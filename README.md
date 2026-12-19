@@ -17,15 +17,21 @@ python bss_tracker.py
 ## Pages
 
 - **Goals**: choose your goals; honeycomb progress for each one, including the 250-quest
-  requirements for the Tide Popper and Dark Scythe.
+  requirements for the Tide Popper (Bucko Bee) and Dark Scythe (Riley Bee).
 - **Inventory**: type what you own; shorthand like `2.38T` works and changes save on their own.
 - **Recipes**: all 20 Blender recipes with pictures, how many you can make, and what a goal still needs.
-- **Craft plan**: what to blend, in order, and the raw materials still to collect.
+- **Craft plan**: what to blend, in order, the raw materials still to collect, and the cheapest
+  way to buy what can be bought: tickets go first to things only tickets buy (Stingers, Magic Beans,
+  Gumdrops), leftover tickets to Royal Jelly, and the rest of the Royal Jelly is priced on the Royal
+  Jelly Shop's rising honey price. You can also buy Gumdrops with tickets instead of blending them.
+- **Quests**: checklists for the Black, Mother, Panda, Science and Spirit Bear questlines and Onett's
+  Star Journey, plus counters with milestones for quest givers that never run out (Brown Bear,
+  Bucko Bee, Riley Bee, Polar Bear, Honey Bee).
 - **Scan**: reads your inventory with Windows' built-in text recognition. A whole-inventory scan
   scrolls the item list for you, takes a screenshot of every screen and shows what it found
-  before changing anything.
+  before changing anything. Honey is read from the counter at the top centre of the screen.
 
-Keyboard: Ctrl+1 to Ctrl+5 switch pages, Ctrl+K jumps to any item, Alt+Left/Right go back and forward.
+Keyboard: Ctrl+1 to Ctrl+6 switch pages, Ctrl+K jumps to any item, Alt+Left/Right go back and forward.
 
 ## Files
 
@@ -41,7 +47,8 @@ Your own numbers are saved to `bss_progress.json` and scans to `bss_scans/`; bot
 ## History
 
 The commit history keeps each version: v1 (the original two-goal tracker), v3 (redesign, pictures,
-OCR scan) and v4 (choose your goals, six new items, whole-inventory scan).
+OCR scan), v4 (choose your goals, six new items, whole-inventory scan) and v5 (ticket shopping,
+quest checklists, honey counter reading).
 
 Recipes and item pictures come from the [Bee Swarm Simulator Wiki](https://bee-swarm-simulator.fandom.com/).
 Bee Swarm Simulator is a Roblox game by Onett; this project isn't affiliated with it.

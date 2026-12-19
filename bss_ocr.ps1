@@ -63,12 +63,33 @@ function Save-Mask([string]$path, [single]$level, [string]$out) {
     return @($w, $h)
 }
 $tmp = [System.IO.Path]::GetTempPath()
+# Zoomed pass of the top-centre strip, where the honey counter sits. Coordinates are mapped back to the full image.
+function Read-Top([string]$path, [int]$w, [int]$h) {
+    $cx = [int]($w * 0.2); $cw = [int]($w * 0.6); $ch = [int]($h * 0.16); $zoom = 2
+    $src = [System.Drawing.Image]::FromFile($path)
+    $crop = New-Object System.Drawing.Bitmap ($cw * $zoom), ($ch * $zoom)
+    $g = [System.Drawing.Graphics]::FromImage($crop)
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.DrawImage($src, (New-Object System.Drawing.Rectangle 0, 0, ($cw * $zoom), ($ch * $zoom)), $cx, 0, $cw, $ch, [System.Drawing.GraphicsUnit]::Pixel)
+    $g.Dispose(); $src.Dispose()
+    $file = Join-Path $tmp "bss_ocr_top.png"
+    $crop.Save($file, [System.Drawing.Imaging.ImageFormat]::Png); $crop.Dispose()
+    $null = Save-Mask $file 0.22 (Join-Path $tmp "bss_ocr_top_mask.png")
+    $found = @(Read-Text $file) + @(Read-Text (Join-Path $tmp "bss_ocr_top_mask.png"))
+    @(foreach ($l in $found) {
+        $words = @(foreach ($wd in $l.words) {
+            [ordered]@{ t = $wd.t; x = [int]($wd.x / $zoom + $cx); y = [int]($wd.y / $zoom);
+                        w = [int]($wd.w / $zoom); h = [int]($wd.h / $zoom) } })
+        [ordered]@{ text = $l.text; words = $words } })
+}
 function Read-All([string]$path) {
     $path = (Resolve-Path $path).Path
     $size = Save-Mask $path 0.22 (Join-Path $tmp "bss_ocr_mask1.png")
     $null = Save-Mask $path 0.08 (Join-Path $tmp "bss_ocr_mask2.png")
     $lines = @(Read-Text $path) + @(Read-Text (Join-Path $tmp "bss_ocr_mask1.png")) + @(Read-Text (Join-Path $tmp "bss_ocr_mask2.png"))
-    [ordered]@{ image = $path; width = $size[0]; height = $size[1]; lines = $lines } | ConvertTo-Json -Depth 5 -Compress
+    $top = @()
+    if ($size[0] -ge 1200) { $top = @(Read-Top $path $size[0] $size[1]) }  # whole-screen shots only
+    [ordered]@{ image = $path; width = $size[0]; height = $size[1]; lines = $lines; top = $top } | ConvertTo-Json -Depth 5 -Compress
 }
 if ($List) {
     # One JSON line per screenshot, so the tracker can show progress

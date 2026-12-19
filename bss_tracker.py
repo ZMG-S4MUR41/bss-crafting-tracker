@@ -5,13 +5,16 @@ Dark Scythe, Coconut Belt and the Planter of Plenty.
 
 Run:  python bss_tracker.py
 
-Pages (sidebar, Ctrl+1 .. Ctrl+5, or Ctrl+K to jump to any item):
+Pages (sidebar, Ctrl+1 .. Ctrl+6, or Ctrl+K to jump to any item):
   Goals       choose which items you're going for; honeycomb progress for each one
   Inventory   type what you own; changes save automatically
   Recipes     all 20 Blender recipes with pictures; click an ingredient to open its recipe
-  Craft plan  what to blend, in order, and which raw materials are still missing
+  Craft plan  what to blend, in order, what's still missing, and the cheapest way to buy it
+              with tickets and honey
+  Quests      questline checklists and counters for quest givers that never run out
   Scan        read your inventory with Windows OCR: one screenshot, or a whole-inventory scan
-              that scrolls the item list for you and reads every screen
+              that scrolls the item list for you and reads every screen. Honey is read from
+              the counter at the top centre of the screen.
 
 Alt+Left / Alt+Right go back and forward, like a web browser.
 Honey accepts shorthand like 2.38T, 150B, 25M or 2,378,764,222,550.
@@ -114,9 +117,117 @@ TARGETS = {
         "Caustic Wax": 100, "Turpentine": 25,
     },
 }
-# Goals that also need 250 quests from a bee: goal -> (bee, short label for its honeycomb cell)
-QUESTS = {"Tide Popper": ("Gifted Bucko Bee", "Bucko quests"), "Dark Scythe": ("Gifted Riley Bee", "Riley quests")}
-QUEST_CELLS = {label: goal for goal, (_bee, label) in QUESTS.items()}
+# Goals that also need 250 quests from a quest giver: goal -> (giver, short label for its honeycomb cell)
+QUESTS = {"Tide Popper": ("Bucko Bee", "Bucko quests"), "Dark Scythe": ("Riley Bee", "Riley quests")}
+QUEST_CELLS = {label: goal for goal, (_giver, label) in QUESTS.items()}
+QUESTS_NEEDED = 250
+
+# Quest givers whose quests never run out: giver -> (where, milestones {quest count: what you get})
+COUNTERS = {
+    "Brown Bear": ("Repeats forever; every quest gives a ticket and Royal Jelly",
+                   {5: "3 Field Dice", 10: "5 Micro-Converters", 20: "25 Bitterberries", 250: "250 Tickets",
+                    275: "1 Gifted Gold Egg", 300: "Brown Cub Buddy skin", 750: "1 Star Treat",
+                    1250: "1 Star Treat", 1750: "1 Star Treat", 2250: "1 Star Treat"}),
+    "Bucko Bee": ("Blue HQ", {250: "Unlocks the Tide Popper"}),
+    "Riley Bee": ("Red HQ", {250: "Unlocks the Dark Scythe"}),
+    "Polar Bear": ("Repeating cooking quests", {}),
+    "Honey Bee": ("Repeating quests near the Basic Bee Gate", {}),
+    "Black Bear repeats": ("Start after the Mythic Egg questline", {}),
+}
+
+# What tickets and honey can buy (wiki Ticket and Royal Jelly pages, December 2026)
+TICKET_PRICES = {"Royal Jelly": 6, "Stinger": 10, "Magic Bean": 20, "Gumdrops": 1 / 3}  # tickets per item
+TICKET_SHOPS = {"Royal Jelly": "Royal Jelly Dispenser", "Stinger": "Stinger Shop", "Magic Bean": "Magic Bean Shop",
+                "Gumdrops": "Gumdrop Shop"}
+RJ_SHOP_START, RJ_SHOP_STEP, RJ_SHOP_CAP = 250_000, 10_000, 1_000_000  # Royal Jelly Shop honey price
+
+QUESTLINES = {  # quest giver -> questline -> quest names, in order (wiki Quests page, December 2026)
+    'Black Bear': {
+        'To Silver Egg': [
+            'Sunflower Start', 'Dandelion Deed', 'Pollen Fetcher', 'Red Request', 'Into The Blue',
+            'Variety Fetcher',
+        ],
+        'To Gold Egg': [
+            'Bamboo Boogie', 'Red Request 2', 'Cobweb Sweeper', 'Leisure Loot', 'White Pollen Wrangler',
+            'Pineapple Picking', 'Pollen Fetcher 2', 'Weed Wacker', 'Red + Blue = Gold',
+        ],
+        'To Diamond Egg': [
+            'Colorless Collection', 'Spirit of Springtime', 'Weed Wacker 2', 'Pollen Fetcher 3',
+            'Lucky Landscaping', 'Azure Adventure', 'Pink Pineapples', 'Blue Mushrooms', 'Cobweb Sweeper 2',
+            'Rojo-A-Go-Go', 'Pumpkin Plower', 'Pollen Fetcher 4', 'Bouncing Around Biomes', 'Blue Pineapples',
+            'Rose Request', 'Search For The White Clover', 'Stomping Grounds', 'Collecting Cliffside',
+            'Mountain Meandering', 'Quest Of Legends',
+        ],
+        'To Star Jelly': [
+            'High Altitude', 'Blissfully Blue', 'Rouge Round-up', 'White As Snow', 'Solo On The Stump',
+            'Colorful Craving', 'Pumpkins, Please!', 'Smorgasbord', 'Pollen Fetcher 5', 'White Clover Redux',
+            'Strawberry Field Forever', 'Tasting The Sky', 'Whispy and Crispy', 'Walk Through The Woods',
+            'Get Red-y', 'One Stop On The Tip Top', 'Blue Mushrooms 2', 'Pretty Pumpkins', 'Black Bear, Why?',
+            'Bee A Star',
+        ],
+        'To Mythic Egg': [
+            'Bamboo Boogie 2: Bamboo Boogaloo', 'Rocky Red Mountain', "Can't Without Ants", 'The 15 Bee Zone',
+            'Bubble Trouble', 'Sweet And Sour', 'Rare Red Clover', 'Low Tier Treck', 'Okey-Pokey',
+            'Pollen Fetcher 6', 'Capsaicin Collector', 'Mountain Mix', 'You Blue It', 'Variety Fetcher 2',
+            'Getting Stumped', 'Weed Wacker 3', 'All-Whitey Then', 'Red Delicacy', 'Boss Battles',
+            'Myth In The Making',
+        ],
+    },
+    'Mother Bear': {
+        'Quests': [
+            'Treat Tutorial', 'Bonding With Bees', 'Search For A Sunflower Seed', 'The Gist Of Jellies',
+            'Search For Strawberries', 'Binging On Blueberries', 'Royal Jelly Jamboree',
+            'Search For Sunflower Seeds', 'Picking Out Pineapples', 'Seven To Seven', "Mother Bear's Midterm",
+            'Eight To Eight', 'Sights On The Stars', 'The Family Final',
+        ],
+    },
+    'Panda Bear': {
+        'Silver Egg Quests': [
+            'Lesson on Ladybugs', 'Rhino Rumble', 'Beetle Battle', 'Spider Slayer', 'Ladybug Bonker',
+            'Spider Slayer 2', 'Rhino Wrecking', 'Final Showdown',
+        ],
+        'Gold Egg Quests': [
+            'Werewolf Hunter', 'Skirmish with Scorpions', 'Mantis Massacre', 'The REAL Final Showdown',
+        ],
+        'Ant quests to Star Treat': [
+            'Ant Arrival', 'Winged Wack Attack', 'Fire Fighter', 'Army Ant Assault', 'Colossal Combat',
+            'Eager Exterminator', "Leaper Lickin'", 'Colossal Combat 2', 'Outrageous Onslaught', 'Royal Rumble',
+            'Ultimate Ant Annihilation 1', 'Ultimate Ant Annihilation 2', 'Ultimate Ant Annihilation 3',
+            'Ultimate Ant Annihilation 4', 'Ultimate Ant Annihilation 5',
+        ],
+    },
+    'Science Bear': {
+        'Initial Quest List': [
+            'Preliminary Research', 'Biology Study', 'Proving The Hypothesis', 'Bear Botany', 'Kingdom Collection',
+            'Defensive Adaptions', 'Benefits Of Technology', 'Spider Study', 'Roses And Weeds', 'Blue Review',
+            'Ongoing Progress', 'Red / Blue Duality', 'Costs Of Computation', 'Pollination Practice',
+            'Optimizing Abilities', 'Ready For Infrared',
+        ],
+        'Translator Quest List': [
+            'Breaking Down Badges', 'Subsidized Agriculture', 'Meticulously Crafted', 'Smart, Not Hard',
+            'Limits of Language', 'Patterns and Probability', 'Chemical Analysis', 'Mark Mechanics',
+            'Meditating On Phenomenon', 'Beesperanto', 'Hive Minded Bias', 'Mushroom Measurement Monotony',
+            'The Power Of Information', 'Testing Teamwork', 'Epistemological Endeavor',
+        ],
+    },
+    'Spirit Bear': {
+        'Quest List': [
+            "Spirit's Starter", 'The First Offering', 'Rules of The Road', 'QR Quest', 'Pleasant Pastimes',
+            "Nature's Lessons", 'The Gifts Of Life', 'Out-Questing Questions', 'Forcefully Friendly', 'Sway Away',
+            'Memories of Memories', 'Beans Becoming', 'Do You Bee-lieve In Magic?',
+            'The Ways Of The Winds / The Wind And Its Way', 'Beauty Duty', 'Witness Grandeur', 'Beeternity',
+            'A Breath Of Blue', 'Glory Of Goo', 'Tickle The Wind', 'Rhubarb That Could Have Been',
+            'Dreams Of Being A Bee', 'The Sky Over The Stump', 'Space Oblivion', 'Pollenpalooza',
+            'Dancing With Stick Bug', 'Bear Without Despair', 'Spirit Spree', 'Echoing Call',
+            'Spring Out Of The Mountain',
+        ],
+    },
+    'Onett': {
+        'Star Journey': [
+            'Star Journey 1', 'Star Journey 2', 'Star Journey 3', 'Star Journey 4', 'Star Journey 5',
+        ],
+    },
+}
 DEFAULT_GOALS = ["Gummy Boots", "Tide Popper"]
 ALL_GOALS = "All"  # craft plan focus: every chosen goal
 
@@ -130,7 +241,7 @@ DEFAULT_INVENTORY = {
     "Blueberry": 36840, "Strawberry": 6665, "Pineapple": 50658, "Sunflower Seed": 33879,
     "Bitterberry": 10468, "Neonberry": 295, "Honeysuckle": 2574,
     "Coconut": 0, "Star Jelly": 0, "Caustic Wax": 0, "Whirligig": 0,
-    "Field Dice": 0, "Smooth Dice": 0, "Loaded Dice": 0, "Turpentine": 0,
+    "Field Dice": 0, "Smooth Dice": 0, "Loaded Dice": 0, "Turpentine": 0, "Ticket": 0,
 }
 ITEMS = list(DEFAULT_INVENTORY)
 
@@ -185,7 +296,7 @@ ITEM_COLORS = {
     "Bitterberry": "#7c3aed", "Neonberry": "#22d3ee", "Honeysuckle": "#fde68a", "Coconut": "#92400e",
     "Star Jelly": "#fde047", "Caustic Wax": "#84cc16", "Whirligig": "#38bdf8", "Field Dice": "#e5e7eb",
     "Smooth Dice": "#93c5fd", "Loaded Dice": "#fca5a5", "Turpentine": "#65a30d",
-    "Invigorating Vial": "#ef4444", "Refreshing Vial": "#34d399",
+    "Invigorating Vial": "#ef4444", "Refreshing Vial": "#34d399", "Ticket": "#facc15",
     "Gummy Boots": "#ec4899", "Tide Popper": "#0ea5e9", "Dark Scythe": "#7c2d12", "Gummyballer": "#f9a8d4",
     "Gummy Mask": "#22d3ee", "Demon Mask": "#b91c1c", "Coconut Belt": "#a16207", "Planter of Plenty": "#65a30d",
 }
@@ -217,8 +328,11 @@ def fmt(item, n):
     return short_number(n) if item == "Honey" else f"{n:,}"
 
 
-def expand(inventory, wants):
-    """Use what you own first, craft the rest; return (crafts, raw shortfall)."""
+def expand(inventory, wants, buy=()):
+    """Use what you own first, craft the rest; return (crafts, raw shortfall).
+
+    Items in buy are bought instead of crafted, so they show up in the shortfall.
+    """
     pool = dict(inventory)
     crafts = defaultdict(int)
     short = defaultdict(int)
@@ -230,7 +344,7 @@ def expand(inventory, wants):
         amount -= used
         if amount <= 0:
             return
-        if item in RECIPES:
+        if item in RECIPES and item not in buy:
             crafts[item] += amount
             for ingredient, per in RECIPES[item].items():
                 need(ingredient, per * amount)
@@ -242,8 +356,65 @@ def expand(inventory, wants):
     return dict(crafts), dict(short)
 
 
-def plan(inventory, target_names):
-    return expand(inventory, [(i, a) for n in target_names for i, a in TARGETS[n].items()])
+def plan(inventory, target_names, buy=()):
+    return expand(inventory, [(i, a) for n in target_names for i, a in TARGETS[n].items()], buy)
+
+
+def rj_shop_cost(n, price):
+    """Honey for n Royal Jelly from the Royal Jelly Shop, whose price rises by a step each purchase up to a cap."""
+    price = max(RJ_SHOP_START, min(price, RJ_SHOP_CAP))
+    below = min(n, -(-(RJ_SHOP_CAP - price) // RJ_SHOP_STEP))  # purchases made before the cap is reached
+    return below * price + RJ_SHOP_STEP * below * (below - 1) // 2 + (n - below) * RJ_SHOP_CAP
+
+
+def shopping(short, tickets, rj_price, ticket_price=0):
+    """Cheapest way to buy the shortfall with tickets and honey.
+
+    short: raw items still missing. tickets: tickets you own. rj_price: what the Royal Jelly Shop charges
+    you right now. ticket_price: honey per ticket at the Ticket Shop (0 if unknown).
+    Ticket-only items (Stingers, Magic Beans, Gumdrops) get your tickets first, because honey can't buy
+    them; leftover tickets go to Royal Jelly, and the rest of the Royal Jelly is bought the cheaper way.
+    Returns rows [{item, need, tickets, honey, how}] and a summary dict.
+    """
+    rows, left = [], tickets
+    for item in ("Stinger", "Magic Bean", "Gumdrops"):
+        n = short.get(item, 0)
+        if n:
+            cost = math.ceil(n * TICKET_PRICES[item])
+            rows.append({"item": item, "need": n, "tickets": cost, "honey": 0,
+                         "how": f"{cost:,} tickets at the {TICKET_SHOPS[item]}"})
+            left -= cost
+    n = short.get("Royal Jelly", 0)
+    if n:
+        with_owned = min(n, max(0, left) // 6)
+        left -= with_owned * 6
+        rest = n - with_owned
+        # Of the rest, buy from the shop while its price is at most what 6 bought tickets cost
+        via_shop = rest
+        if ticket_price:
+            threshold = 6 * ticket_price
+            price = max(RJ_SHOP_START, min(rj_price, RJ_SHOP_CAP))
+            if price > threshold:
+                via_shop = 0
+            elif RJ_SHOP_CAP > threshold:
+                via_shop = min(rest, (threshold - price) // RJ_SHOP_STEP + 1)
+        via_tickets = rest - via_shop
+        honey = rj_shop_cost(via_shop, rj_price)
+        parts = []
+        if with_owned:
+            parts.append(f"{with_owned:,} with your tickets ({with_owned * 6:,})")
+        if via_shop:
+            parts.append(f"{via_shop:,} from the Royal Jelly Shop for {short_number(honey)} honey")
+        if via_tickets:
+            parts.append(f"{via_tickets:,} with {via_tickets * 6:,} bought tickets")
+        rows.append({"item": "Royal Jelly", "need": n, "tickets": (with_owned + via_tickets) * 6, "honey": honey,
+                     "how": "; ".join(parts)})
+        left -= via_tickets * 6
+    need_tickets = sum(r["tickets"] for r in rows)
+    buy_tickets = max(0, need_tickets - tickets)
+    honey = sum(r["honey"] for r in rows) + buy_tickets * ticket_price
+    return rows, {"tickets_needed": need_tickets, "tickets_owned": tickets, "tickets_to_buy": buy_tickets,
+                  "honey": honey, "ticket_price_known": bool(ticket_price)}
 
 
 def plan_item(inventory, item, qty):
@@ -267,17 +438,17 @@ def max_craftable(inventory, item):
     return min(inventory.get(i, 0) // per for i, per in RECIPES[item].items())
 
 
-def goal_parts(inventory, name, quests_done):
+def goal_parts(inventory, name, counts):
     """Progress of each requirement (0..1), with the quest cell last when the goal has one."""
     parts = [min(inventory.get(i, 0) / a, 1.0) for i, a in TARGETS[name].items()]
     if name in QUESTS:
-        parts.append(1.0 if quests_done.get(name) else 0.0)
+        parts.append(min(counts.get(QUESTS[name][0], 0) / QUESTS_NEEDED, 1.0))
     return parts
 
 
-def goal_status(inventory, name, quests_done):
+def goal_status(inventory, name, counts):
     """Return (fraction done, requirements met, requirements total)."""
-    parts = goal_parts(inventory, name, quests_done)
+    parts = goal_parts(inventory, name, counts)
     met = sum(1 for p in parts if p >= 1.0)
     return sum(parts) / len(parts), met, len(parts)
 
@@ -339,6 +510,70 @@ def _center(b):
     return b["x"] + b["w"] / 2, b["y"] + b["h"] / 2
 
 
+def read_honey(ocr):
+    """Read the honey counter at the top centre of the game screen ("Honey 3,330,040,082,627 (+2.2M/sec)").
+
+    Uses the zoomed-in OCR pass of the top strip when there is one, then the whole screen. Returns a
+    detection, or None when the counter isn't on this screenshot (no guessing from other numbers).
+    """
+    width, height = ocr.get("width") or 0, ocr.get("height") or 0
+    if not width or not height:
+        return None
+
+    def at_top(b):
+        cx = b["x"] + b["w"] / 2
+        return b["y"] < height * 0.16 and width * 0.2 < cx < width * 0.8
+
+    labelled, plain = [], []
+    for source in ("top", "lines"):
+        # OCR often puts the label and the number on separate lines, so match words by position instead
+        words = [w for line in ocr.get(source) or [] for w in line.get("words", []) if at_top(w)]
+        labels = [w for w in words if difflib.SequenceMatcher(None, _key(w["t"]), "honey").ratio() >= 0.75
+                  and len(_key(w["t"])) <= 7]
+        for lab in labels:
+            row = sorted((w for w in words if w is not lab and w["x"] > lab["x"]
+                          and abs((w["y"] + w["h"] / 2) - (lab["y"] + lab["h"] / 2)) < max(lab["h"], w["h"]) * 0.7
+                          and w["x"] - (lab["x"] + lab["w"]) < lab["h"] * 12), key=lambda w: w["x"])
+            # digits right after the label, which OCR may split into several words; stop at the rate "(+...)"
+            seen, digits, parts = set(), "", []
+            for nxt in row:
+                if (nxt["x"], nxt["t"]) in seen:
+                    continue  # the same word read by two passes
+                seen.add((nxt["x"], nxt["t"]))
+                t = nxt["t"]
+                if t.startswith(("(", "+")) or "/" in t:
+                    break
+                if parts and nxt["x"] < parts[-1]["x"] + parts[-1]["w"] - 2:
+                    continue  # overlaps the previous word
+                if parts and nxt["x"] - (parts[-1]["x"] + parts[-1]["w"]) > max(nxt["h"], 8) * 1.5:
+                    break
+                if not re.fullmatch(r"[\dOolIi,.:'rR]+", t):
+                    if parts:
+                        break
+                    continue
+                digits += t
+                parts.append(nxt)
+            value = _ocr_number(digits) if digits else None
+            if value is not None and value >= 1000:
+                labelled.append({"item": "Honey", "value": value, "confidence": "high", "score": 0,
+                                 "name_box": _box([lab]), "num_box": _box(parts), "source": source})
+        for w in words:
+            if w["t"].startswith(("(", "+")) or "/" in w["t"]:
+                continue
+            value = _ocr_number(w["t"])
+            if value is not None and value >= 1_000_000:
+                plain.append({"item": "Honey", "value": value, "confidence": "medium", "score": 0,
+                              "name_box": None, "num_box": _box([w]), "source": source})
+        if labelled:
+            break  # the zoomed pass found the counter; trust it over the full-screen pass
+    if labelled:
+        counts = Counter(d["value"] for d in labelled)
+        return max(labelled, key=lambda d: (counts[d["value"]], len(str(d["value"]))))
+    if plain:
+        return max(plain, key=lambda d: d["value"])
+    return None
+
+
 def parse_ocr(ocr):
     """Match item names to the counts printed next to them.
 
@@ -362,7 +597,9 @@ def parse_ocr(ocr):
                     if close:
                         item = ALIASES[close[0]]
                         score = difflib.SequenceMatcher(None, k, close[0]).ratio()
-                if item:
+                if item == "Honey":  # read from the counter at the top instead (see read_honey)
+                    used.update(range(i, i + size))
+                elif item:
                     used.update(range(i, i + size))
                     names.append({"item": item, "box": _box(words[i:i + size]), "score": score})
         i = 0
@@ -440,12 +677,9 @@ def parse_ocr(ocr):
         found[item] = {"item": item, "value": numbers[mi]["value"], "confidence": conf, "score": score,
                        "name_box": names[ni]["box"], "num_box": numbers[mi]["box"]}
 
-    if "Honey" not in found:  # the honey counter at the top of the screen has no label
-        big = [m for i, m in enumerate(numbers) if i not in taken_m and m["value"] >= 1_000_000]
-        if big:
-            m = max(big, key=lambda m: m["value"])
-            found["Honey"] = {"item": "Honey", "value": m["value"], "confidence": "guess", "score": 0,
-                              "name_box": None, "num_box": m["box"]}
+    honey = read_honey(ocr)
+    if honey:
+        found["Honey"] = honey
     order = {name: i for i, name in enumerate(ITEMS)}
     detections = sorted(found.values(), key=lambda d: order.get(d["item"], 999))
     text = "\n".join(line.get("text", "") for line in ocr.get("lines", []))
@@ -517,12 +751,33 @@ function Save-Mask([string]$path, [single]$level, [string]$out) {
     return @($w, $h)
 }
 $tmp = [System.IO.Path]::GetTempPath()
+# Zoomed pass of the top-centre strip, where the honey counter sits. Coordinates are mapped back to the full image.
+function Read-Top([string]$path, [int]$w, [int]$h) {
+    $cx = [int]($w * 0.2); $cw = [int]($w * 0.6); $ch = [int]($h * 0.16); $zoom = 2
+    $src = [System.Drawing.Image]::FromFile($path)
+    $crop = New-Object System.Drawing.Bitmap ($cw * $zoom), ($ch * $zoom)
+    $g = [System.Drawing.Graphics]::FromImage($crop)
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.DrawImage($src, (New-Object System.Drawing.Rectangle 0, 0, ($cw * $zoom), ($ch * $zoom)), $cx, 0, $cw, $ch, [System.Drawing.GraphicsUnit]::Pixel)
+    $g.Dispose(); $src.Dispose()
+    $file = Join-Path $tmp "bss_ocr_top.png"
+    $crop.Save($file, [System.Drawing.Imaging.ImageFormat]::Png); $crop.Dispose()
+    $null = Save-Mask $file 0.22 (Join-Path $tmp "bss_ocr_top_mask.png")
+    $found = @(Read-Text $file) + @(Read-Text (Join-Path $tmp "bss_ocr_top_mask.png"))
+    @(foreach ($l in $found) {
+        $words = @(foreach ($wd in $l.words) {
+            [ordered]@{ t = $wd.t; x = [int]($wd.x / $zoom + $cx); y = [int]($wd.y / $zoom);
+                        w = [int]($wd.w / $zoom); h = [int]($wd.h / $zoom) } })
+        [ordered]@{ text = $l.text; words = $words } })
+}
 function Read-All([string]$path) {
     $path = (Resolve-Path $path).Path
     $size = Save-Mask $path 0.22 (Join-Path $tmp "bss_ocr_mask1.png")
     $null = Save-Mask $path 0.08 (Join-Path $tmp "bss_ocr_mask2.png")
     $lines = @(Read-Text $path) + @(Read-Text (Join-Path $tmp "bss_ocr_mask1.png")) + @(Read-Text (Join-Path $tmp "bss_ocr_mask2.png"))
-    [ordered]@{ image = $path; width = $size[0]; height = $size[1]; lines = $lines } | ConvertTo-Json -Depth 5 -Compress
+    $top = @()
+    if ($size[0] -ge 1200) { $top = @(Read-Top $path $size[0] $size[1]) }  # whole-screen shots only
+    [ordered]@{ image = $path; width = $size[0]; height = $size[1]; lines = $lines; top = $top } | ConvertTo-Json -Depth 5 -Compress
 }
 if ($List) {
     # One JSON line per screenshot, so the tracker can show progress
@@ -588,7 +843,7 @@ def merge_pages(page_detections):
     cands = defaultdict(list)
     for page, dets in enumerate(page_detections):
         for d in dets:
-            if d["confidence"] == "guess" and page > 0:
+            if d["item"] == "Honey" and page > 0:  # only the first screen shows the whole honey counter
                 continue
             cands[d["item"]].append(dict(d, page=page))
     merged = []
@@ -1107,7 +1362,7 @@ class Icons:
 
 
 class App:
-    PAGES = ("Goals", "Inventory", "Recipes", "Craft plan", "Scan")
+    PAGES = ("Goals", "Inventory", "Recipes", "Craft plan", "Quests", "Scan")
 
     def __init__(self, root):
         self.root = root
@@ -1121,7 +1376,12 @@ class App:
         self.icons = Icons(root)
         self.tip = Tip(root)
         self.inv, self.chosen, quests, goal, settings = self.load()
-        self.quest_vars = {g: tk.BooleanVar(value=quests.get(g, False)) for g in QUESTS}
+        self.quest_counts = quests["counts"]  # repeatable quest giver -> quests completed
+        self.quest_ticks = quests["done"]  # set of "giver|questline|quest" ticked off
+        self.quest_giver = "Black Bear"
+        self.buy_gumdrops_var = tk.BooleanVar(value=settings.get("buy_gumdrops", False))
+        self.rj_price = settings.get("rj_price", RJ_SHOP_CAP)  # what the Royal Jelly Shop charges you now
+        self.ticket_price = settings.get("ticket_price", 0)  # honey per ticket at the Ticket Shop, 0 = unknown
         self.goal_var = tk.StringVar(value=goal)
         self.hotkey_var = tk.StringVar(value=settings.get("hotkey", "F8"))
         self.minimize_var = tk.BooleanVar(value=settings.get("minimize", True))
@@ -1328,7 +1588,8 @@ class App:
         label.configure(font=B(11, "bold") if on else B(11), fg=CREAM if on else MUTED if not hover else CREAM)
 
     def quests_done(self):
-        return {g: v.get() for g, v in self.quest_vars.items()}
+        """Quest counts per giver, used for goals that need 250 quests."""
+        return self.quest_counts
 
     def plan_targets(self):
         """Goals the craft plan covers: one chosen goal, or all of them."""
@@ -1414,7 +1675,7 @@ class App:
         page, item = self.state
         for w in self.crumbs.winfo_children():
             w.destroy()
-        parts = [page] + ([item] if item and page in ("Recipes", "Inventory") else [])
+        parts = [page] + ([item] if item and page in ("Recipes", "Inventory", "Quests") else [])
         for k, part in enumerate(parts):
             last = k == len(parts) - 1
             if k:
@@ -1452,6 +1713,7 @@ class App:
             return
         choices = [(p, "page") for p in self.PAGES if text in p.lower()]
         choices += [(g, "goal") for g in TARGETS if text in g.lower()]
+        choices += [(g, "quests") for g in list(QUESTLINES) + list(COUNTERS) if text in g.lower()]
         choices += [(i, "recipe" if i in RECIPES else "item") for i in ITEMS if text in i.lower()]
         choices.sort(key=lambda c: (not c[0].lower().startswith(text), c[0]))
         self.jump_choices = choices[:9]
@@ -1486,6 +1748,8 @@ class App:
             self.navigate(name)
         elif kind == "goal":
             self.navigate("Goals")
+        elif kind == "quests":
+            self.navigate("Quests", name)
         else:
             self.open_item(name)
 
@@ -1515,9 +1779,14 @@ class App:
             if item != self.recipe_item:
                 self.recipe_qty = 1
             self.recipe_item = item
+        if page == "Quests" and (item in QUESTLINES or item in COUNTERS):
+            self.quest_giver = item
         if page == "Recipes" and self.current == "Recipes":
             self.render_recipe_list()
             self.render_recipe_detail()
+        elif page == "Quests" and self.current == "Quests":
+            self.render_quest_list()
+            self.render_quest_detail()
         else:
             self.show(page)
         if page == "Inventory" and item:
@@ -1537,7 +1806,7 @@ class App:
             frame = tk.Frame(self.content, bg=BG)
             self.pages[page] = frame
             {"Goals": self.build_goals, "Inventory": self.build_inventory, "Recipes": self.build_recipes,
-             "Craft plan": self.build_plan, "Scan": self.build_scan}[page](frame)
+             "Craft plan": self.build_plan, "Quests": self.build_quests, "Scan": self.build_scan}[page](frame)
         self.pages[page].pack(fill="both", expand=True)
 
     def refresh_page(self):
@@ -1652,7 +1921,9 @@ class App:
         self.root.after(10, self.rebuild_all)
 
     def goal_block(self, parent, name):
-        done = self.quests_done().get(name, False)
+        giver = QUESTS.get(name, ("", ""))[0]
+        quests = self.quest_counts.get(giver, 0) if giver else 0
+        done = quests >= QUESTS_NEEDED
         frac, met, total = goal_status(self.inv, name, self.quests_done())
         ready = met == total
         block = tk.Frame(parent, bg=BG)
@@ -1672,27 +1943,28 @@ class App:
         short = [(i, a - self.inv.get(i, 0)) for i, a in TARGETS[name].items() if self.inv.get(i, 0) < a]
         line = tk.Frame(block, bg=BG)
         line.pack(fill="x", pady=(6, 0))
-        bee = QUESTS.get(name, ("", ""))[0]
+        left = QUESTS_NEEDED - quests
         if short:
             text = "Still needed: " + ", ".join(f"{fmt(i, n)} {i}" for i, n in short)
-            if bee and not done:
-                text += f", and the 250 {bee} quests"
+            if giver and not done:
+                text += f", and {left} more {giver} quests"
             self.label(line, text, B(10), BERRY, justify="left", wraplength=820).pack(side="left")
-        elif bee and not done:
-            self.label(line, f"Only the 250 {bee} quests are left.", B(10), BERRY).pack(side="left")
-        if bee:
-            tk.Checkbutton(block, text=f"I've finished the 250 {bee} quests", variable=self.quest_vars[name],
-                           command=self.on_quest, bg=BG, fg=CREAM, selectcolor=FIELD, activebackground=BG,
-                           activeforeground=CREAM, font=B(10), bd=0, highlightthickness=2,
-                           highlightbackground=BG, highlightcolor=POLLEN, cursor="hand2",
-                           takefocus=1).pack(anchor="w", pady=(10, 0))
+        elif giver and not done:
+            self.label(line, f"Only {left} more {giver} quests are left.", B(10), BERRY).pack(side="left")
+        if giver:
+            qrow = tk.Frame(block, bg=BG)
+            qrow.pack(anchor="w", pady=(10, 0))
+            self.label(qrow, f"{giver} quests: {quests:,} of {QUESTS_NEEDED}", B(10, "bold"),
+                       LEAF if done else CREAM).pack(side="left")
+            Btn(qrow, "Update on the Quests page", lambda g=giver: self.navigate("Quests", g), "quiet",
+                BG).pack(side="left", padx=(14, 0))
         tk.Frame(parent, bg=EDGE, height=1).pack(fill="x", pady=(26, 0))
 
     def goal_comb(self, parent, name, r=46):
         """The honeycomb: one hexagon per requirement, filled with honey by progress."""
         reqs = list(TARGETS[name].items())
         if name in QUESTS:
-            reqs.append((QUESTS[name][1], 1))
+            reqs.append((QUESTS[name][1], QUESTS_NEEDED))
         step = math.sqrt(3) * r
         top = 4
         width = int(step * len(reqs) + 8)
@@ -1704,9 +1976,10 @@ class App:
         for k, (item, amount) in enumerate(reqs):
             cx, cy = 4 + step / 2 + k * step, top + r
             if item in QUEST_CELLS:
-                have = 1 if self.quest_vars[name].get() else 0
-                count = "done" if have else "to do"
-                tip = f"250 {QUESTS[name][0]} quests: " + ("done." if have else "not done yet.") + "\nClick to change."
+                giver = QUESTS[name][0]
+                have = self.quest_counts.get(giver, 0)
+                count = f"{min(have, amount)} / {amount}"
+                tip = f"{giver} quests: {have:,} of {amount}.\nClick to update them on the Quests page."
             else:
                 have = self.inv.get(item, 0)
                 count = f"{fmt(item, have)} / {fmt(item, amount)}"
@@ -1744,7 +2017,8 @@ class App:
                           font=H(10), anchor="n", tags=tag)
             c.create_text(cx, top + 2 * r + 28, text=item, fill=MUTED, font=B(9), anchor="n",
                           width=step - 8, justify="center", tags=tag)
-            target = ((lambda: self.on_quest(name)) if item in QUEST_CELLS else (lambda i=item: self.open_item(i)))
+            target = ((lambda: self.navigate("Quests", QUESTS[name][0])) if item in QUEST_CELLS
+                      else (lambda i=item: self.open_item(i)))
             cells.append((pts, target))
             c.tag_bind(tag, "<Enter>", lambda e, t=tip: (c.configure(cursor="hand2"), self.tip.show(t)))
             c.tag_bind(tag, "<Leave>", lambda e: (c.configure(cursor=""), self.tip.hide()))
@@ -1771,7 +2045,7 @@ class App:
         return names[0] if len(names) == 1 else f"all {len(names)} goals"
 
     def next_block(self, parent):
-        crafts, short = plan(self.inv, self.plan_targets())
+        crafts, short = plan(self.inv, self.plan_targets(), self.plan_buys())
         steps = craft_order(crafts)
         self.section(parent, "Next in the Blender", f"For {self.plan_label()}")
         body = tk.Frame(parent, bg=BG)
@@ -1794,11 +2068,8 @@ class App:
                        B(10), MUTED).pack(side="left")
         Btn(foot, "Open the craft plan", lambda: self.navigate("Craft plan"), "secondary", BG).pack(side="right")
 
-    def on_quest(self, toggle=None):
-        """Checkbox already changed the value; a honeycomb click passes the goal to flip."""
-        if toggle:
-            var = self.quest_vars[toggle]
-            var.set(not var.get())
+    def on_quest(self):
+        """Quest counts or ticks changed: save and redraw what depends on them."""
         self.schedule_save()
         self.refresh_sidebar()
         self.root.after(10, self.refresh_page)
@@ -2145,7 +2416,7 @@ class App:
                 padx=12, pady=6).grid(row=k // 5, column=k % 5, sticky="w", padx=(0, 8), pady=(0, 8))
 
         names = self.plan_targets()
-        crafts, short = plan(self.inv, names)
+        crafts, short = plan(self.inv, names, self.plan_buys())
         steps = craft_order(crafts)
         total = sum(crafts.values())
 
@@ -2201,22 +2472,328 @@ class App:
             self.label(row, fmt(item, amount), H(14), BERRY).pack(side="right")
             clickable(row, lambda i=item: self.navigate("Inventory", i), BG, WAX)
 
+        self.shopping_block(right, names, short)
+
         self.section(right, "Good to know")
         notes = []
         if len(names) > 1:
             notes.append("Your stock goes to goals in this order: " + ", ".join(names) + ".")
         for g in names:
-            if g in QUESTS and not self.quest_vars[g].get():
-                notes.append(f"The {g} also needs 250 {QUESTS[g][0]} quests. Tick them off on the Goals page.")
+            if g in QUESTS and self.quest_counts.get(QUESTS[g][0], 0) < QUESTS_NEEDED:
+                giver = QUESTS[g][0]
+                notes.append(f"The {g} also needs {QUESTS_NEEDED} {giver} quests; you've done "
+                             f"{self.quest_counts.get(giver, 0):,}. Update them on the Quests page.")
         notes.append("Blender honey fees aren't counted.")
         notes.append("Click a step to see its recipe, or a missing item to change how many you have.")
         for note in notes:
             self.label(right, note, B(10), MUTED, anchor="w", justify="left", wraplength=360).pack(anchor="w", pady=4)
 
+    def plan_buys(self):
+        return {"Gumdrops"} if self.buy_gumdrops_var.get() else set()
+
+    def shopping_block(self, parent, names, short):
+        """Cheapest way to buy what's missing with tickets and honey."""
+        self.section(parent, "Buy instead of farming", "Cheapest way first")
+        tickets = self.inv.get("Ticket", 0)
+        rows, total = shopping(short, tickets, self.rj_price, self.ticket_price)
+        if not rows:
+            self.label(parent, "Nothing on your list can be bought with tickets.", B(10), MUTED).pack(anchor="w")
+        for r in rows:
+            row = tk.Frame(parent, bg=BG, padx=8, pady=6)
+            row.pack(fill="x")
+            self.icon(row, r["item"], 24, BG).pack(side="left", anchor="n", pady=2)
+            txt = tk.Frame(row, bg=BG)
+            txt.pack(side="left", padx=12, fill="x", expand=True)
+            self.label(txt, f"{r['need']:,} {r['item']}", B(10, "bold"), anchor="w").pack(anchor="w")
+            self.label(txt, r["how"], B(9), MUTED, anchor="w", justify="left", wraplength=300).pack(anchor="w")
+        if rows:
+            box = tk.Frame(parent, bg=WAX, padx=14, pady=12)
+            box.pack(fill="x", pady=(10, 0))
+            have_enough = total["tickets_to_buy"] == 0
+            self.label(box, f"{total['tickets_needed']:,} tickets in all", H(13), HONEY, WAX).pack(anchor="w")
+            line = (f"You have {tickets:,}, enough." if have_enough else
+                    f"You have {tickets:,}, so {total['tickets_to_buy']:,} more to earn or buy.")
+            self.label(box, line, B(9), LEAF if have_enough else CREAM, WAX, justify="left",
+                       wraplength=320).pack(anchor="w", pady=(2, 0))
+            if total["honey"]:
+                extra = "" if total["ticket_price_known"] or have_enough else " Add a Ticket Shop price to count tickets too."
+                self.label(box, f"Honey for this shopping: {short_number(total['honey'])}.{extra}", B(9), CREAM,
+                           WAX, justify="left", wraplength=320).pack(anchor="w", pady=(4, 0))
+
+        # Gumdrops: blending them costs fruit; tickets buy them outright
+        if "Gumdrops" not in self.plan_buys():
+            crafts, _short = plan(self.inv, names)
+            g = crafts.get("Gumdrops", 0)
+            note = (f"You'd blend {g:,} Gumdrops ({g * 3:,} each of Pineapple, Strawberry and Blueberry). "
+                    f"The Gumdrop Shop sells them for {math.ceil(g / 3):,} tickets." if g else "")
+        else:
+            note = "Gumdrops are bought with tickets instead of blended."
+        tk.Checkbutton(parent, text="Buy Gumdrops with tickets instead of blending them",
+                       variable=self.buy_gumdrops_var, command=self.on_shop_change, bg=BG, fg=CREAM,
+                       selectcolor=FIELD, activebackground=BG, activeforeground=CREAM, font=B(10), bd=0,
+                       highlightthickness=2, highlightbackground=BG, highlightcolor=POLLEN,
+                       takefocus=1).pack(anchor="w", pady=(14, 0))
+        if note:
+            self.label(parent, note, B(9), MUTED, justify="left", wraplength=340).pack(anchor="w", padx=(24, 0))
+
+        prices = tk.Frame(parent, bg=BG)
+        prices.pack(fill="x", pady=(14, 0))
+        prices.columnconfigure(0, weight=1)
+        for r, (label, attr, hint) in enumerate((
+                ("Royal Jelly Shop price now", "rj_price", "250K at first, +10K each, at most 1M"),
+                ("Ticket Shop price per ticket", "ticket_price", "Leave at 0 if you don't buy tickets"))):
+            self.label(prices, label, B(10), anchor="w").grid(row=r * 2, column=0, sticky="w", pady=(6, 0))
+            e = self.entry(prices, width=11, font=B(10))
+            e.insert(0, short_number(getattr(self, attr)) if getattr(self, attr) else "0")
+            e.grid(row=r * 2, column=1, sticky="e", pady=(6, 0))
+            e.bind("<Return>", lambda ev, a=attr, w=e: self.set_price(a, w))
+            e.bind("<FocusOut>", lambda ev, a=attr, w=e: self.set_price(a, w))
+            self.label(prices, hint, B(8), FAINT, anchor="w").grid(row=r * 2 + 1, column=0, columnspan=2, sticky="w")
+        self.label(parent, "Ticket prices: Royal Jelly 6, Stinger 10, Magic Bean 20, 3 Gumdrops for 1. "
+                           "Keep your Ticket count up to date on the Inventory page.", B(9), FAINT,
+                   justify="left", wraplength=340).pack(anchor="w", pady=(10, 0))
+
+    def set_price(self, attr, entry):
+        try:
+            value = parse_number(entry.get())
+        except ValueError:
+            entry.configure(highlightbackground=BERRY)
+            self.set_status(f"\u201c{entry.get()}\u201d isn't a number. Use digits, or shorthand like 750K.")
+            return
+        if attr == "rj_price":
+            value = min(RJ_SHOP_CAP, max(RJ_SHOP_START, value))
+        if getattr(self, attr) != value:
+            setattr(self, attr, value)
+            self.schedule_save()
+            self.root.after(10, self.refresh_page)
+
+    def on_shop_change(self):
+        self.schedule_save()
+        self.root.after(10, self.refresh_page)
+
     def set_goal(self, option):
         self.goal_var.set(option)
         self.schedule_save()
         self.root.after(10, self.refresh_page)
+
+    # ------------------------------------------------------------ quests page
+
+    @staticmethod
+    def quest_key(giver, line, quest):
+        return f"{giver}|{line}|{quest}"
+
+    def questline_progress(self, giver):
+        quests = [(line, q) for line, qs in QUESTLINES[giver].items() for q in qs]
+        done = sum(1 for line, q in quests if self.quest_key(giver, line, q) in self.quest_ticks)
+        nxt = next(((line, q) for line, q in quests if self.quest_key(giver, line, q) not in self.quest_ticks), None)
+        return done, len(quests), nxt
+
+    def build_quests(self, page):
+        self.page_title(page, "Quests", "Tick off questlines as you finish them, and keep count of quest givers "
+                                        "that never run out. Bucko Bee and Riley Bee counts feed the Tide Popper "
+                                        "and Dark Scythe goals.")
+        body = tk.Frame(page, bg=BG)
+        body.pack(fill="both", expand=True, padx=(44, 0), pady=(12, 0))
+        left = tk.Frame(body, bg=COMB, width=290)
+        left.pack(side="left", fill="y", pady=(0, 28))
+        left.pack_propagate(False)
+        self.quest_list = ScrollFrame(left, bg=COMB)
+        self.quest_list.pack(fill="both", expand=True, pady=10)
+        self.quest_detail = ScrollFrame(body)
+        self.quest_detail.pack(side="left", fill="both", expand=True, padx=(36, 0))
+        self.render_quest_list()
+        self.render_quest_detail()
+
+    def render_quest_list(self):
+        inner = self.quest_list.inner
+        for w in inner.winfo_children():
+            w.destroy()
+        for title, givers in (("Questlines", list(QUESTLINES)), ("Repeating quests", list(COUNTERS))):
+            self.label(inner, title, B(9, "bold"), FAINT, COMB, anchor="w").pack(fill="x", padx=24, pady=(12, 4))
+            for giver in givers:
+                on = giver == self.quest_giver
+                bg = WAX if on else COMB
+                row = tk.Frame(inner, bg=bg, padx=14, pady=8)
+                row.pack(fill="x", padx=10, pady=1)
+                self.label(row, giver, B(10, "bold"), HONEY if on else CREAM, bg, anchor="w").pack(anchor="w")
+                if giver in QUESTLINES:
+                    done, total, _nxt = self.questline_progress(giver)
+                    sub, tone = f"{done} of {total} done", LEAF if done == total else MUTED
+                else:
+                    n = self.quest_counts.get(giver, 0)
+                    goal = next((g for g, (gv, _l) in QUESTS.items() if gv == giver), None)
+                    sub = f"{n:,} quests" + (f" of {QUESTS_NEEDED} for the {goal}" if goal and n < QUESTS_NEEDED else "")
+                    tone = LEAF if goal and n >= QUESTS_NEEDED else MUTED
+                self.label(row, sub, B(9), tone, bg, anchor="w").pack(anchor="w")
+                if not on:
+                    clickable(row, lambda g=giver: self.navigate("Quests", g), COMB, WAX_HI)
+
+    def render_quest_detail(self):
+        inner = self.quest_detail.inner
+        for w in inner.winfo_children():
+            w.destroy()
+        self.quest_detail.canvas.yview_moveto(0)
+        wrap = tk.Frame(inner, bg=BG)
+        wrap.pack(fill="both", expand=True, padx=(0, 44), pady=(0, 40))
+        if self.quest_giver in QUESTLINES:
+            self.questline_detail(wrap, self.quest_giver)
+        else:
+            self.counter_detail(wrap, self.quest_giver)
+
+    def questline_detail(self, wrap, giver):
+        head = tk.Frame(wrap, bg=BG)
+        head.pack(fill="x")
+        self.label(head, giver, H(26)).pack(anchor="w")
+        self.quest_summary = self.label(head, "", B(11), MUTED)
+        self.quest_summary.pack(anchor="w", pady=(2, 8))
+        self.quest_bar = Bar(head, height=8, width=520)
+        self.quest_bar.pack(anchor="w", fill="x")
+
+        nextbox = tk.Frame(wrap, bg=WAX, padx=18, pady=14)
+        nextbox.pack(fill="x", pady=(22, 0))
+        self.quest_next = self.label(nextbox, "", B(12, "bold"), CREAM, WAX, anchor="w", justify="left")
+        self.quest_next.pack(side="left", fill="x", expand=True)
+        Btn(nextbox, "Undo last", lambda: self.quest_step(giver, -1), "secondary", WAX, B(9, "bold"),
+            padx=12, pady=6).pack(side="right", padx=(8, 0))
+        self.quest_next_btn = Btn(nextbox, "Mark done", lambda: self.quest_step(giver, 1), "primary", WAX,
+                                  B(10, "bold"), padx=14, pady=6)
+        self.quest_next_btn.pack(side="right")
+
+        self.quest_vars = {}
+        self.quest_line_notes = {}
+        for line, quests in QUESTLINES[giver].items():
+            box = self.section(wrap, line)
+            note = self.label(box, "", B(10), MUTED)
+            note.pack(side="left", padx=(14, 0), pady=(4, 0))
+            self.quest_line_notes[line] = note
+            Btn(box, "Clear", lambda l=line: self.quest_line_set(giver, l, False), "quiet", BG).pack(side="right")
+            Btn(box, "Tick all", lambda l=line: self.quest_line_set(giver, l, True), "quiet", BG).pack(
+                side="right", padx=(0, 14))
+            grid = tk.Frame(wrap, bg=BG)
+            grid.pack(fill="x")
+            grid.columnconfigure(0, weight=1, uniform="q")
+            grid.columnconfigure(1, weight=1, uniform="q")
+            for n, quest in enumerate(quests):
+                key = self.quest_key(giver, line, quest)
+                var = tk.BooleanVar(value=key in self.quest_ticks)
+                self.quest_vars[key] = var
+                tk.Checkbutton(grid, text=f"{n + 1}.  {quest}", variable=var, anchor="w",
+                               command=lambda k=key: self.quest_toggle(giver, k), bg=BG, fg=CREAM, selectcolor=FIELD,
+                               activebackground=BG, activeforeground=CREAM, font=B(10), bd=0, highlightthickness=2,
+                               highlightbackground=BG, highlightcolor=POLLEN, takefocus=1, cursor="hand2").grid(
+                    row=n // 2, column=n % 2, sticky="w", pady=3, padx=(0, 18))
+        self.update_quest_header(giver)
+
+    def update_quest_header(self, giver):
+        done, total, nxt = self.questline_progress(giver)
+        self.quest_summary.configure(text=f"{done} of {total} quests done", fg=LEAF if done == total else MUTED)
+        self.quest_bar.set(done / max(1, total), LEAF if done == total else HONEY)
+        if nxt:
+            self.quest_next.configure(text=f"Next up: {nxt[1]}\n{nxt[0]}", fg=CREAM)
+        else:
+            self.quest_next.configure(text=f"Every {giver} questline is done.", fg=LEAF)
+        for line, quests in QUESTLINES[giver].items():
+            k = sum(1 for q in quests if self.quest_key(giver, line, q) in self.quest_ticks)
+            self.quest_line_notes[line].configure(text=f"{k} of {len(quests)}", fg=LEAF if k == len(quests) else MUTED)
+        for key, var in self.quest_vars.items():
+            var.set(key in self.quest_ticks)
+
+    def quest_toggle(self, giver, key):
+        if self.quest_vars[key].get():
+            self.quest_ticks.add(key)
+        else:
+            self.quest_ticks.discard(key)
+        self.quest_changed(giver)
+
+    def quest_step(self, giver, direction):
+        """Mark the next quest done, or untick the last one done."""
+        order = [self.quest_key(giver, line, q) for line, qs in QUESTLINES[giver].items() for q in qs]
+        if direction > 0:
+            key = next((k for k in order if k not in self.quest_ticks), None)
+            if key:
+                self.quest_ticks.add(key)
+        else:
+            key = next((k for k in reversed(order) if k in self.quest_ticks), None)
+            if key:
+                self.quest_ticks.discard(key)
+        self.quest_changed(giver)
+
+    def quest_line_set(self, giver, line, value):
+        for q in QUESTLINES[giver][line]:
+            key = self.quest_key(giver, line, q)
+            (self.quest_ticks.add if value else self.quest_ticks.discard)(key)
+        self.quest_changed(giver)
+
+    def quest_changed(self, giver):
+        self.update_quest_header(giver)
+        self.render_quest_list()
+        self.schedule_save()
+
+    def counter_detail(self, wrap, giver):
+        where, milestones = COUNTERS[giver]
+        n = self.quest_counts.get(giver, 0)
+        head = tk.Frame(wrap, bg=BG)
+        head.pack(fill="x")
+        self.label(head, giver, H(26)).pack(anchor="w")
+        self.label(head, where, B(11), MUTED).pack(anchor="w", pady=(2, 0))
+
+        self.section(wrap, "Quests completed")
+        row = tk.Frame(wrap, bg=BG)
+        row.pack(fill="x")
+        e = self.entry(row, width=10, font=H(18))
+        e.insert(0, f"{n:,}")
+        e.pack(side="left")
+        e.bind("<Return>", lambda ev: self.set_count(giver, e.get()))
+        e.bind("<FocusOut>", lambda ev: self.set_count(giver, e.get()))
+        for step in (1, 10):
+            Btn(row, f"+{step}", lambda s=step: self.set_count(giver, self.quest_counts.get(giver, 0) + s),
+                "secondary", BG, H(12), padx=14, pady=6).pack(side="left", padx=(12, 0))
+        self.label(wrap, "Type the number from the game, or add as you hand quests in.", B(9), FAINT).pack(
+            anchor="w", pady=(8, 0))
+
+        goal = next((g for g, (gv, _l) in QUESTS.items() if gv == giver), None)
+        if goal:
+            box = tk.Frame(wrap, bg=WAX, padx=18, pady=14)
+            box.pack(fill="x", pady=(22, 0))
+            left = QUESTS_NEEDED - n
+            text = (f"Done: you can craft the {goal} once its materials are ready." if left <= 0 else
+                    f"{left} more quests until you can craft the {goal}.")
+            self.label(box, text, B(11, "bold"), LEAF if left <= 0 else CREAM, WAX).pack(anchor="w")
+            bar = Bar(box, height=8, bg=WAX, track=BG, width=480)
+            bar.pack(fill="x", pady=(10, 0))
+            bar.set(n / QUESTS_NEEDED, LEAF if left <= 0 else HONEY)
+
+        if milestones:
+            self.section(wrap, "Milestones", "Rewards at these quest counts")
+            nxt = next((m for m in sorted(milestones) if m > n), None)
+            for m in sorted(milestones):
+                reached = n >= m
+                line = tk.Frame(wrap, bg=BG, pady=5)
+                line.pack(fill="x")
+                mark = tk.Canvas(line, width=22, height=24, bg=BG, highlightthickness=0)
+                mark.pack(side="left")
+                mark.create_polygon(hex_points(11, 12, 9), fill=LEAF if reached else "",
+                                    outline=LEAF if reached else (HONEY if m == nxt else LINE), width=2)
+                self.label(line, f"{m:,}", H(12), CREAM if reached else MUTED, width=6, anchor="w").pack(
+                    side="left", padx=(10, 0))
+                self.label(line, milestones[m], B(10, "bold" if m == nxt else "normal"),
+                           CREAM if reached or m == nxt else MUTED).pack(side="left")
+                if m == nxt:
+                    self.label(line, f"{m - n:,} to go", B(9, "bold"), HONEY).pack(side="left", padx=(12, 0))
+
+    def set_count(self, giver, value):
+        try:
+            value = value if isinstance(value, int) else parse_number(str(value))
+        except ValueError:
+            self.set_status(f"\u201c{value}\u201d isn't a number of quests.")
+            return
+        if self.quest_counts.get(giver, 0) == value:
+            return
+        self.quest_counts[giver] = value
+        self.schedule_save()
+        self.refresh_sidebar()
+        self.root.after(10, lambda: (self.render_quest_list(), self.render_quest_detail())
+                        if self.current == "Quests" else None)
 
     # ------------------------------------------------------------ scan page
 
@@ -2573,7 +3150,10 @@ class App:
             e = self.entry(table, width=16, font=B(10))
             e.insert(0, f"{value:,}")
             e.grid(row=r, column=4, padx=(0, 14))
-            note = {"high": "", "medium": "Check this value", "guess": "Guessed from the biggest number"}[d["confidence"]]
+            note = {"high": "", "medium": "Check this value", "guess": "Check this value"}[d["confidence"]]
+            if item == "Honey":
+                note = ("Read from the honey counter" if d["confidence"] == "high" else
+                        "Big number at the top of the screen. Check it")
             if d.get("conflict"):
                 note = "Screens disagree. Check it"
             if value == now:
@@ -2660,7 +3240,8 @@ class App:
 
     def load(self):
         inv = dict(DEFAULT_INVENTORY)
-        chosen, quests, goal, settings = list(DEFAULT_GOALS), {}, ALL_GOALS, {}
+        chosen, goal, settings = list(DEFAULT_GOALS), ALL_GOALS, {}
+        quests = {"counts": {}, "done": set()}
         if SAVE_FILE.exists():
             try:
                 saved = json.loads(SAVE_FILE.read_text(encoding="utf-8"))
@@ -2669,9 +3250,16 @@ class App:
                         inv[k] = int(v)
                 if isinstance(saved.get("goals"), list):
                     chosen = [g for g in TARGETS if g in saved["goals"]]
-                quests = {g: bool(v) for g, v in (saved.get("quests_done") or {}).items() if g in QUESTS}
-                if "bucko_done" in saved and "Tide Popper" not in quests:  # older save files
-                    quests["Tide Popper"] = bool(saved["bucko_done"])
+                q = saved.get("quests") or {}
+                quests["counts"] = {g: max(0, int(v)) for g, v in (q.get("counts") or {}).items() if g in COUNTERS}
+                quests["done"] = {t for t in (q.get("done") or []) if isinstance(t, str)}
+                # older save files only had a tick for the 250 quests
+                old = dict(saved.get("quests_done") or {})
+                if saved.get("bucko_done"):
+                    old.setdefault("Tide Popper", True)
+                for g, ticked in old.items():
+                    if ticked and g in QUESTS:
+                        quests["counts"].setdefault(QUESTS[g][0], QUESTS_NEEDED)
                 if saved.get("goal") in TARGETS:
                     goal = saved["goal"]
                 settings = saved.get("settings", {}) or {}
@@ -2683,6 +3271,12 @@ class App:
                     settings["steps"] = min(10, max(1, int(settings.get("steps", 3))))
                 except (TypeError, ValueError):
                     settings["steps"] = 3
+                for key, low, high, default in (("rj_price", RJ_SHOP_START, RJ_SHOP_CAP, RJ_SHOP_CAP),
+                                                ("ticket_price", 0, 10**15, 0)):
+                    try:
+                        settings[key] = min(high, max(low, int(settings.get(key, default))))
+                    except (TypeError, ValueError):
+                        settings[key] = default
             except (json.JSONDecodeError, OSError, ValueError, TypeError, AttributeError):
                 messagebox.showwarning("Saved numbers not loaded",
                                        "bss_progress.json couldn't be read, so the starting numbers are shown.")
@@ -2705,9 +3299,12 @@ class App:
             self.root.after_cancel(self.save_job)
             self.save_job = None
         data = {"inventory": self.inv, "goals": self.chosen,
-                "quests_done": {g: v.get() for g, v in self.quest_vars.items()}, "goal": self.goal_var.get(),
+                "quests": {"counts": self.quest_counts, "done": sorted(self.quest_ticks)},
+                "goal": self.goal_var.get(),
                 "settings": {"hotkey": self.hotkey_var.get(), "minimize": self.minimize_var.get(),
-                             "mode": self.mode_var.get(), "steps": self.scroll_steps()}}
+                             "mode": self.mode_var.get(), "steps": self.scroll_steps(),
+                             "buy_gumdrops": self.buy_gumdrops_var.get(), "rj_price": self.rj_price,
+                             "ticket_price": self.ticket_price}}
         try:
             SAVE_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
         except OSError as err:
