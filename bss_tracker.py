@@ -1266,29 +1266,88 @@ class Bar(tk.Canvas):
 
 
 class ScrollFrame(tk.Frame):
-    """Vertically scrolling area; put content in .inner."""
+    """Vertically scrolling area; put content in .inner.
+
+    The content frame is moved as one piece (place) rather than drawn on a Canvas, so text and pictures
+    don't smear while scrolling. Mouse-wheel notches glide; trackpad swipes scroll by the pixel.
+    """
+
+    NOTCH = 90  # pixels per mouse-wheel notch
 
     def __init__(self, parent, bg=BG):
         super().__init__(parent, bg=bg)
-        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0)
-        self.vsb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview, style="Hive.Vertical.TScrollbar")
-        self.inner = tk.Frame(self.canvas, bg=bg)
-        self.window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
-        self.canvas.configure(yscrollcommand=self.vsb.set)
-        self.canvas.pack(side="left", fill="both", expand=True)
+        self.view = tk.Frame(self, bg=bg)
+        self.vsb = ttk.Scrollbar(self, orient="vertical", command=self._scrollbar, style="Hive.Vertical.TScrollbar")
+        self.inner = tk.Frame(self.view, bg=bg)
+        self.inner.place(x=0, y=0, relwidth=1)
+        self.view.pack(side="left", fill="both", expand=True)
         self.vsb.pack(side="right", fill="y")
-        self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self.window, width=e.width))
+        self.offset, self.target, self._anim = 0.0, 0.0, None
+        self.inner.bind("<Configure>", lambda e: self._move(self.offset))
+        self.view.bind("<Configure>", lambda e: self._move(self.offset))
+
+    def _limit(self):
+        return max(0, self.inner.winfo_height() - self.view.winfo_height())
+
+    def _move(self, offset):
+        limit = self._limit()
+        self.offset = min(max(0.0, offset), limit)
+        self.inner.place_configure(y=-round(self.offset))
+        total = max(1, self.inner.winfo_height())
+        self.vsb.set(self.offset / total, min(1.0, (self.offset + self.view.winfo_height()) / total))
+        return limit
+
+    def _stop(self):
+        if self._anim:
+            self.after_cancel(self._anim)
+            self._anim = None
+
+    def _glide_to(self, target):
+        """Ease towards target over a few frames (mouse-wheel notches, scrollbar arrows, Page keys)."""
+        self.target = min(max(0.0, target), self._limit())
+        if not self._anim:
+            self._glide()
+
+    def _glide(self):
+        step = (self.target - self.offset) * 0.35
+        if abs(self.target - self.offset) < 1.5:
+            self._move(self.target)
+            self._anim = None
+            return
+        self._move(self.offset + step)
+        self.update_idletasks()  # paint each frame whole
+        self._anim = self.after(12, self._glide)
+
+    def _scrollbar(self, action, amount, unit=None):
+        total = max(1, self.inner.winfo_height())
+        if action == "moveto":
+            self._stop()
+            self._move(float(amount) * total)
+        elif action == "scroll":
+            step = self.NOTCH / 2 if unit == "units" else self.view.winfo_height() * 0.9
+            self._glide_to((self.target if self._anim else self.offset) + int(amount) * step)
 
     def scroll(self, event):
-        if self.inner.winfo_height() > self.canvas.winfo_height():
-            self.canvas.yview_scroll(int(-event.delta / 120), "units")
+        if self._limit() <= 0:
+            return
+        delta = event.delta
+        if delta and delta % 120 == 0:  # mouse wheel: whole notches
+            self._glide_to((self.target if self._anim else self.offset) - delta / 120 * self.NOTCH)
+        else:  # trackpad: many small amounts; follow the fingers exactly
+            self._stop()
+            self._move(self.offset - delta * self.NOTCH / 120)
+            self.update_idletasks()
+
+    def yview_moveto(self, fraction):
+        self._stop()
+        self.update_idletasks()
+        self._move(fraction * max(1, self.inner.winfo_height()))
 
     def scroll_to(self, widget):
         self.update_idletasks()
-        total = max(1, self.inner.winfo_height())
         y = widget.winfo_rooty() - self.inner.winfo_rooty()
-        self.canvas.yview_moveto(max(0.0, (y - 60) / total))
+        self._stop()
+        self._move(y - 60)
 
 
 class Tip:
@@ -2239,7 +2298,7 @@ class App:
         inner = self.recipe_detail.inner
         for w in inner.winfo_children():
             w.destroy()
-        self.recipe_detail.canvas.yview_moveto(0)
+        self.recipe_detail.yview_moveto(0)
         item = self.recipe_item
         wrap = tk.Frame(inner, bg=BG)
         wrap.pack(fill="both", expand=True, padx=(0, 44), pady=(0, 40))
@@ -2632,7 +2691,7 @@ class App:
         inner = self.quest_detail.inner
         for w in inner.winfo_children():
             w.destroy()
-        self.quest_detail.canvas.yview_moveto(0)
+        self.quest_detail.yview_moveto(0)
         wrap = tk.Frame(inner, bg=BG)
         wrap.pack(fill="both", expand=True, padx=(0, 44), pady=(0, 40))
         if self.quest_giver in QUESTLINES:

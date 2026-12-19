@@ -11,8 +11,12 @@ Demon Mask, Coconut Belt and the Planter of Plenty.
 Needs Windows and Python 3 (Tkinter is included). No other packages are needed.
 
 ```powershell
-python bss_tracker.py
+pythonw bss_tracker.py
 ```
+
+`pythonw` starts it without a terminal window (`python` works too, but keeps a terminal open). For a
+double-click shortcut, point a Windows shortcut at `pythonw.exe` with `bss_tracker.py` as its argument;
+`bss_icons/bss_tracker.ico` makes a good icon.
 
 ## Pages
 
@@ -30,6 +34,8 @@ python bss_tracker.py
 - **Scan**: reads your inventory with Windows' built-in text recognition. A whole-inventory scan
   scrolls the item list for you, takes a screenshot of every screen and shows what it found
   before changing anything. Honey is read from the counter at the top centre of the screen.
+
+Scrolling works with a mouse wheel or a two-finger trackpad swipe.
 
 Keyboard: Ctrl+1 to Ctrl+6 switch pages, Ctrl+K jumps to any item, Alt+Left/Right go back and forward.
 
