@@ -1,0 +1,80 @@
+param([string]$Image = "", [string]$Capture = "", [string]$List = "")
+$ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+if ($Capture) {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    Add-Type -Namespace W -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+    [void][W.Dpi]::SetProcessDPIAware()
+    $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $shot = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    $g = [System.Drawing.Graphics]::FromImage($shot)
+    $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $shot.Size)
+    $shot.Save($Capture, [System.Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose(); $shot.Dispose()
+    $Image = $Capture
+}
+$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
+$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+function Await($op, [Type]$type) {
+    $task = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); [void]$task.Wait(); $task.Result }
+function Read-Text([string]$path) {
+    $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($path)) ([Windows.Storage.StorageFile])
+    $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    $dec = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $w = $dec.PixelWidth; $h = $dec.PixelHeight
+    $scale = [Math]::Min(2.0, [Windows.Media.Ocr.OcrEngine]::MaxImageDimension / [double][Math]::Max($w, $h))
+    $t = New-Object Windows.Graphics.Imaging.BitmapTransform
+    $t.ScaledWidth = [uint32][Math]::Floor($w * $scale); $t.ScaledHeight = [uint32][Math]::Floor($h * $scale)
+    $t.InterpolationMode = [Windows.Graphics.Imaging.BitmapInterpolationMode]::Fant
+    $bmp = Await ($dec.GetSoftwareBitmapAsync([Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8,
+        [Windows.Graphics.Imaging.BitmapAlphaMode]::Premultiplied, $t,
+        [Windows.Graphics.Imaging.ExifOrientationMode]::IgnoreExifOrientation,
+        [Windows.Graphics.Imaging.ColorManagementMode]::DoNotColorManage)) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
+    $stream.Dispose()
+    @(foreach ($l in $res.Lines) {
+        $words = @(foreach ($wd in $l.Words) { $r = $wd.BoundingRect
+            [ordered]@{ t = $wd.Text; x = [int]($r.X / $scale); y = [int]($r.Y / $scale);
+                        w = [int]($r.Width / $scale); h = [int]($r.Height / $scale) } })
+        [ordered]@{ text = $l.Text; words = $words } })
+}
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if ($null -eq $engine) { throw "Windows has no OCR language installed." }
+# Extra passes: keep only bright pixels (white game text) as black text on white
+Add-Type -AssemblyName System.Drawing
+function Save-Mask([string]$path, [single]$level, [string]$out) {
+    $src = [System.Drawing.Image]::FromFile($path)
+    $w = $src.Width; $h = $src.Height
+    $mask = New-Object System.Drawing.Bitmap $w, $h
+    $g = [System.Drawing.Graphics]::FromImage($mask)
+    $attr = New-Object System.Drawing.Imaging.ImageAttributes
+    $inv = New-Object System.Drawing.Imaging.ColorMatrix(,[single[][]]@(
+        [single[]]@(-0.3,-0.3,-0.3,0,0), [single[]]@(-0.59,-0.59,-0.59,0,0), [single[]]@(-0.11,-0.11,-0.11,0,0),
+        [single[]]@(0,0,0,1,0), [single[]]@(1,1,1,0,1)))
+    $attr.SetColorMatrix($inv)
+    $attr.SetThreshold($level)
+    $g.DrawImage($src, (New-Object System.Drawing.Rectangle 0, 0, $w, $h), 0, 0, $w, $h, [System.Drawing.GraphicsUnit]::Pixel, $attr)
+    $g.Dispose(); $src.Dispose()
+    $mask.Save($out, [System.Drawing.Imaging.ImageFormat]::Png); $mask.Dispose()
+    return @($w, $h)
+}
+$tmp = [System.IO.Path]::GetTempPath()
+function Read-All([string]$path) {
+    $path = (Resolve-Path $path).Path
+    $size = Save-Mask $path 0.22 (Join-Path $tmp "bss_ocr_mask1.png")
+    $null = Save-Mask $path 0.08 (Join-Path $tmp "bss_ocr_mask2.png")
+    $lines = @(Read-Text $path) + @(Read-Text (Join-Path $tmp "bss_ocr_mask1.png")) + @(Read-Text (Join-Path $tmp "bss_ocr_mask2.png"))
+    [ordered]@{ image = $path; width = $size[0]; height = $size[1]; lines = $lines } | ConvertTo-Json -Depth 5 -Compress
+}
+if ($List) {
+    # One JSON line per screenshot, so the tracker can show progress
+    foreach ($p in (Get-Content -LiteralPath $List -Encoding UTF8 | Where-Object { $_.Trim() })) {
+        [Console]::Out.WriteLine((Read-All $p.Trim())); [Console]::Out.Flush()
+    }
+} else {
+    Read-All $Image
+}

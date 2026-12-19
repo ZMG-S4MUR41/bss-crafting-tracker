@@ -1,13 +1,17 @@
-"""Bee Swarm Simulator crafting tracker: Tide Popper and Gummy Boots.
+"""Bee Swarm Simulator crafting tracker.
+
+Goals you can pick from: Gummy Boots, Tide Popper, Gummyballer, Gummy Mask, Demon Mask,
+Dark Scythe, Coconut Belt and the Planter of Plenty.
 
 Run:  python bss_tracker.py
 
 Pages (sidebar, Ctrl+1 .. Ctrl+5, or Ctrl+K to jump to any item):
-  Goals       honeycomb progress for each goal; click a cell to open that item
+  Goals       choose which items you're going for; honeycomb progress for each one
   Inventory   type what you own; changes save automatically
   Recipes     all 20 Blender recipes with pictures; click an ingredient to open its recipe
   Craft plan  what to blend, in order, and which raw materials are still missing
-  Scan        read your inventory from a screenshot (Windows OCR) with a hotkey you choose
+  Scan        read your inventory with Windows OCR: one screenshot, or a whole-inventory scan
+              that scrolls the item list for you and reads every screen
 
 Alt+Left / Alt+Right go back and forward, like a web browser.
 Honey accepts shorthand like 2.38T, 150B, 25M or 2,378,764,222,550.
@@ -25,6 +29,7 @@ import math
 import os
 import queue
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -32,7 +37,8 @@ import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
-from collections import defaultdict
+import zlib
+from collections import Counter, defaultdict
 from ctypes import wintypes
 from functools import lru_cache
 from pathlib import Path
@@ -44,6 +50,7 @@ ICON_DIR = HERE / "bss_icons"
 SCAN_DIR = HERE / "bss_scans"
 OCR_SCRIPT = HERE / "bss_ocr.ps1"
 ICON_SIZES = (24, 40, 80)
+MAX_SCREENS = 30  # a whole-inventory scan stops after this many screenshots
 CRAFT_MINUTES = 5  # Blender time per crafted item
 
 # ================================================================ game data
@@ -72,24 +79,53 @@ RECIPES = {
     "Turpentine": {"Super Smoothie": 10, "Caustic Wax": 10, "Star Jelly": 100, "Honeysuckle": 1000},
 }
 
+# Items you can go for: item -> what it costs (wiki, December 2026)
+T = 1_000_000_000_000
 TARGETS = {
     "Gummy Boots": {
         "Honey": 100_000_000_000, "Glue": 500, "Glitter": 250, "Red Extract": 250,
         "Blue Extract": 250, "Satisfying Vial": 1, "Motivating Vial": 1,
     },
     "Tide Popper": {
-        "Honey": 2_500_000_000_000, "Blue Extract": 1500, "Stinger": 150,
+        "Honey": int(2.5 * T), "Blue Extract": 1500, "Stinger": 150,
         "Tropical Drink": 150, "Swirled Wax": 75, "Super Smoothie": 50, "Comforting Vial": 3,
     },
+    "Dark Scythe": {
+        "Honey": int(2.5 * T), "Red Extract": 1500, "Stinger": 150, "Hard Wax": 100,
+        "Caustic Wax": 50, "Super Smoothie": 50, "Invigorating Vial": 3,
+    },
+    "Gummyballer": {
+        "Honey": 10 * T, "Glue": 1500, "Gumdrops": 2000, "Caustic Wax": 50,
+        "Super Smoothie": 50, "Turpentine": 5, "Satisfying Vial": 3,
+    },
+    "Gummy Mask": {
+        "Honey": 5_000_000_000, "Glue": 250, "Enzymes": 100, "Oil": 100, "Glitter": 100, "Satisfying Vial": 1,
+    },
+    "Demon Mask": {
+        "Honey": 5_000_000_000, "Stinger": 500, "Red Extract": 250, "Enzymes": 150, "Glue": 100,
+        "Invigorating Vial": 1,
+    },
+    "Coconut Belt": {
+        "Honey": int(7.5 * T), "Coconut": 500, "Tropical Drink": 1500, "Purple Potion": 200,
+        "Hard Wax": 200, "Turpentine": 3, "Refreshing Vial": 3,
+    },
+    "Planter of Plenty": {
+        "Honey": 100 * T, "Magic Bean": 500, "Super Smoothie": 100, "Swirled Wax": 100,
+        "Caustic Wax": 100, "Turpentine": 25,
+    },
 }
-GOAL_OPTIONS = ("Gummy Boots", "Tide Popper", "Both")
+# Goals that also need 250 quests from a bee: goal -> (bee, short label for its honeycomb cell)
+QUESTS = {"Tide Popper": ("Gifted Bucko Bee", "Bucko quests"), "Dark Scythe": ("Gifted Riley Bee", "Riley quests")}
+QUEST_CELLS = {label: goal for goal, (_bee, label) in QUESTS.items()}
+DEFAULT_GOALS = ["Gummy Boots", "Tide Popper"]
+ALL_GOALS = "All"  # craft plan focus: every chosen goal
 
-# Inventory read from the game on 2026-12-18 (the last eight were not read: 0)
+# Inventory read from the game on 2026-12-18 (items it didn't show start at 0)
 DEFAULT_INVENTORY = {
     "Honey": 2_378_764_222_550, "Blue Extract": 363, "Red Extract": 279, "Glitter": 127,
     "Glue": 510, "Stinger": 229, "Tropical Drink": 164, "Swirled Wax": 28,
     "Super Smoothie": 52, "Comforting Vial": 4, "Satisfying Vial": 1, "Motivating Vial": 1,
-    "Purple Potion": 114, "Hard Wax": 50, "Soft Wax": 260, "Moon Charm": 1452,
+    "Invigorating Vial": 0, "Refreshing Vial": 0, "Purple Potion": 114, "Hard Wax": 50, "Soft Wax": 260, "Moon Charm": 1452,
     "Gumdrops": 2953, "Magic Bean": 219, "Oil": 199, "Enzymes": 138, "Royal Jelly": 16059,
     "Blueberry": 36840, "Strawberry": 6665, "Pineapple": 50658, "Sunflower Seed": 33879,
     "Bitterberry": 10468, "Neonberry": 295, "Honeysuckle": 2574,
@@ -108,9 +144,6 @@ def _ordered_unique(seq):
     return out
 
 
-GOAL_ITEMS = _ordered_unique(i for t in TARGETS.values() for i in t)
-
-
 def _tree(item, acc):
     for ing in RECIPES.get(item, {}):
         if ing not in acc:
@@ -119,11 +152,25 @@ def _tree(item, acc):
     return acc
 
 
-_reach = set()
-for _g in GOAL_ITEMS:
-    _tree(_g, _reach)
-TREE_ITEMS = [i for i in ITEMS if i in _reach and i not in GOAL_ITEMS]
-OTHER_ITEMS = [i for i in ITEMS if i not in GOAL_ITEMS and i not in TREE_ITEMS]
+def item_groups(chosen):
+    """Split the inventory into what the chosen goals ask for, their ingredients, and the rest."""
+    goal_items = [i for i in _ordered_unique(i for g in chosen for i in TARGETS[g]) if i in ITEMS]
+    reach = set()
+    for g in goal_items:
+        _tree(g, reach)
+    tree = [i for i in ITEMS if i in reach and i not in goal_items]
+    other = [i for i in ITEMS if i not in goal_items and i not in tree]
+    return goal_items, tree, other
+
+
+def short_honey(n):
+    for suffix, size in (("T", 1e12), ("B", 1e9), ("M", 1e6)):
+        if n >= size:
+            v = n / size
+            return f"{v:g}{suffix}" if v == int(v) or v >= 100 else f"{v:.1f}{suffix}"
+    return f"{n:,}"
+
+
 USED_IN = {i: [r for r, ings in RECIPES.items() if i in ings] for i in ITEMS}
 ICON_NAMES = _ordered_unique(list(TARGETS) + ITEMS)
 
@@ -138,7 +185,9 @@ ITEM_COLORS = {
     "Bitterberry": "#7c3aed", "Neonberry": "#22d3ee", "Honeysuckle": "#fde68a", "Coconut": "#92400e",
     "Star Jelly": "#fde047", "Caustic Wax": "#84cc16", "Whirligig": "#38bdf8", "Field Dice": "#e5e7eb",
     "Smooth Dice": "#93c5fd", "Loaded Dice": "#fca5a5", "Turpentine": "#65a30d",
-    "Gummy Boots": "#ec4899", "Tide Popper": "#0ea5e9",
+    "Invigorating Vial": "#ef4444", "Refreshing Vial": "#34d399",
+    "Gummy Boots": "#ec4899", "Tide Popper": "#0ea5e9", "Dark Scythe": "#7c2d12", "Gummyballer": "#f9a8d4",
+    "Gummy Mask": "#22d3ee", "Demon Mask": "#b91c1c", "Coconut Belt": "#a16207", "Planter of Plenty": "#65a30d",
 }
 
 # ================================================================ crafting logic
@@ -193,10 +242,6 @@ def expand(inventory, wants):
     return dict(crafts), dict(short)
 
 
-def goal_names(goal):
-    return list(TARGETS) if goal == "Both" else [goal]
-
-
 def plan(inventory, target_names):
     return expand(inventory, [(i, a) for n in target_names for i, a in TARGETS[n].items()])
 
@@ -222,23 +267,29 @@ def max_craftable(inventory, item):
     return min(inventory.get(i, 0) // per for i, per in RECIPES[item].items())
 
 
-def goal_status(inventory, name, bucko):
-    """Return (fraction done, requirements met, requirements total)."""
+def goal_parts(inventory, name, quests_done):
+    """Progress of each requirement (0..1), with the quest cell last when the goal has one."""
     parts = [min(inventory.get(i, 0) / a, 1.0) for i, a in TARGETS[name].items()]
-    if name == "Tide Popper":
-        parts.append(1.0 if bucko else 0.0)
+    if name in QUESTS:
+        parts.append(1.0 if quests_done.get(name) else 0.0)
+    return parts
+
+
+def goal_status(inventory, name, quests_done):
+    """Return (fraction done, requirements met, requirements total)."""
+    parts = goal_parts(inventory, name, quests_done)
     met = sum(1 for p in parts if p >= 1.0)
     return sum(parts) / len(parts), met, len(parts)
 
 
-def item_note(inventory, item):
-    """One plain sentence about where an item stands."""
+def item_note(inventory, item, chosen):
+    """One plain sentence about where an item stands, for the goals the player chose."""
     have = inventory.get(item, 0)
-    short = [(g, req[item] - have) for g, req in TARGETS.items() if item in req and req[item] > have]
+    short = [(g, TARGETS[g][item] - have) for g in chosen if TARGETS[g].get(item, 0) > have]
     if short:
         g, n = max(short, key=lambda s: s[1])
         return f"Need {fmt(item, n)} more for {g}", "bad"
-    if any(item in req for req in TARGETS.values()):
+    if any(item in TARGETS[g] for g in chosen):
         return "Enough for your goals", "good"
     if USED_IN.get(item):
         uses = USED_IN[item]
@@ -269,7 +320,8 @@ _NUM_RE = re.compile(r"\d{1,3}(?:[,.]\d{3})+|\d+")
 
 def _ocr_number(text):
     t = text.strip().lstrip("xX\u00d7*:").rstrip(".,:;")
-    t = t.translate(str.maketrans({"O": "0", "o": "0", "D": "0", "l": "1", "I": "1", "|": "1", "S": "5"}))
+    t = re.sub(r"(?<=[\dlI])[rRi'](?=\d{3}(?!\d))", ",", t)  # a comma read as r, i or '
+    t = t.translate(str.maketrans({"O": "0", "o": "0", "D": "0", "l": "1", "I": "1", "i": "1", "|": "1", "S": "5"}))
     if _NUM_RE.fullmatch(t):
         return int(re.sub(r"[,.]", "", t))
     return None
@@ -313,12 +365,29 @@ def parse_ocr(ocr):
                 if item:
                     used.update(range(i, i + size))
                     names.append({"item": item, "box": _box(words[i:i + size]), "score": score})
-        for i, w in enumerate(words):
+        i = 0
+        while i < len(words):
             if i in used:
+                i += 1
                 continue
-            value = _ocr_number(w["t"])
-            if value is not None:
-                numbers.append({"value": value, "box": _box([w])})
+            # A count is sometimes split in two ("x1" "6,335"): join close neighbours that make one number
+            best = None
+            for size in (3, 2, 1):
+                part = words[i:i + size]
+                if len(part) < size or any(j in used for j in range(i, i + size)):
+                    continue
+                close = all(part[k + 1]["x"] - (part[k]["x"] + part[k]["w"]) < max(part[k]["h"], 8) * 0.9
+                            for k in range(size - 1))
+                value = _ocr_number("".join(w["t"] for w in part)) if close else None
+                if value is not None:
+                    best = (size, value, part)
+                    break
+            if best:
+                size, value, part = best
+                numbers.append({"value": value, "box": _box(part)})
+                i += size
+            else:
+                i += 1
 
     def dedupe(entries, same):
         out = []
@@ -354,15 +423,15 @@ def parse_ocr(ocr):
                 score, conf = (abs(dy) if dy < 0 else dy * 1.3) + abs(dx) * 0.4, "medium"
             else:
                 continue
-            if score <= lh * 9:
+            if score <= lh * (30 if conf == "high" else 9):  # counts can sit far right on the same row
                 pairs.append((score, ni, mi, conf))
-    pairs.sort()
+    pairs.sort(key=lambda p: (p[3] != "high", p[0]))  # a count on the same row beats one above or below
     taken_n, taken_m, found = set(), set(), {}
     for score, ni, mi, conf in pairs:
         if ni in taken_n or mi in taken_m:
             continue
         item = names[ni]["item"]
-        if item in found and found[item]["score"] <= score:
+        if item in found:  # pairs are in order of preference
             continue
         taken_n.add(ni)
         taken_m.add(mi)
@@ -383,7 +452,7 @@ def parse_ocr(ocr):
     return detections, text
 
 
-OCR_PS1 = r"""param([string]$Image = "", [string]$Capture = "")
+OCR_PS1 = r"""param([string]$Image = "", [string]$Capture = "", [string]$List = "")
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -429,7 +498,6 @@ function Read-Text([string]$path) {
 }
 $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
 if ($null -eq $engine) { throw "Windows has no OCR language installed." }
-$Image = (Resolve-Path $Image).Path
 # Extra passes: keep only bright pixels (white game text) as black text on white
 Add-Type -AssemblyName System.Drawing
 function Save-Mask([string]$path, [single]$level, [string]$out) {
@@ -449,11 +517,21 @@ function Save-Mask([string]$path, [single]$level, [string]$out) {
     return @($w, $h)
 }
 $tmp = [System.IO.Path]::GetTempPath()
-$size = Save-Mask $Image 0.22 (Join-Path $tmp "bss_ocr_mask1.png")
-$null = Save-Mask $Image 0.08 (Join-Path $tmp "bss_ocr_mask2.png")
-$w = $size[0]; $h = $size[1]
-$lines = @(Read-Text $Image) + @(Read-Text (Join-Path $tmp "bss_ocr_mask1.png")) + @(Read-Text (Join-Path $tmp "bss_ocr_mask2.png"))
-[ordered]@{ image = $Image; width = $w; height = $h; lines = $lines } | ConvertTo-Json -Depth 5 -Compress
+function Read-All([string]$path) {
+    $path = (Resolve-Path $path).Path
+    $size = Save-Mask $path 0.22 (Join-Path $tmp "bss_ocr_mask1.png")
+    $null = Save-Mask $path 0.08 (Join-Path $tmp "bss_ocr_mask2.png")
+    $lines = @(Read-Text $path) + @(Read-Text (Join-Path $tmp "bss_ocr_mask1.png")) + @(Read-Text (Join-Path $tmp "bss_ocr_mask2.png"))
+    [ordered]@{ image = $path; width = $size[0]; height = $size[1]; lines = $lines } | ConvertTo-Json -Depth 5 -Compress
+}
+if ($List) {
+    # One JSON line per screenshot, so the tracker can show progress
+    foreach ($p in (Get-Content -LiteralPath $List -Encoding UTF8 | Where-Object { $_.Trim() })) {
+        [Console]::Out.WriteLine((Read-All $p.Trim())); [Console]::Out.Flush()
+    }
+} else {
+    Read-All $Image
+}
 """
 
 
@@ -470,6 +548,229 @@ def run_ocr(image=None, capture=None, timeout=90):
         err = proc.stderr.decode("utf-8", "replace").strip().splitlines()
         raise RuntimeError(next((e for e in err if e.strip()), "Windows OCR didn't return any text."))
     return json.loads(out)
+
+
+def run_ocr_many(paths, progress=None, timeout=600):
+    """Read several screenshots in one PowerShell run; progress(done, total) after each."""
+    if not OCR_SCRIPT.exists() or OCR_SCRIPT.read_text(encoding="utf-8") != OCR_PS1:
+        OCR_SCRIPT.write_text(OCR_PS1, encoding="utf-8")
+    listing = Path(tempfile.gettempdir()) / "bss_ocr_list.txt"
+    listing.write_text("\n".join(str(p) for p in paths), encoding="utf-8")
+    args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(OCR_SCRIPT), "-List", str(listing)]
+    flags = 0x08000000 if os.name == "nt" else 0
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags)
+    results, start = [], time.time()
+    for raw in proc.stdout:
+        line = raw.decode("utf-8", "replace").strip()
+        if line.startswith("{"):
+            results.append(json.loads(line))
+            if progress:
+                progress(len(results), len(paths))
+        if time.time() - start > timeout:
+            proc.kill()
+            break
+    err = proc.stderr.read().decode("utf-8", "replace").strip().splitlines()
+    proc.wait()
+    if len(results) != len(paths):
+        raise RuntimeError(next((e for e in err if e.strip()), "Windows OCR stopped before reading every screen."))
+    return results
+
+
+RANK = {"high": 3, "medium": 2, "guess": 1}
+
+
+def merge_pages(page_detections):
+    """Combine the items found on each screen of a scrolling scan into one list.
+
+    An item seen on several screens keeps the most confident reading; if confident readings
+    disagree, it is flagged so the player checks it. Honey is only guessed from the first screen.
+    """
+    cands = defaultdict(list)
+    for page, dets in enumerate(page_detections):
+        for d in dets:
+            if d["confidence"] == "guess" and page > 0:
+                continue
+            cands[d["item"]].append(dict(d, page=page))
+    merged = []
+    for item, ds in cands.items():
+        counts = Counter(d["value"] for d in ds)
+        best = dict(max(ds, key=lambda d: (RANK[d["confidence"]], counts[d["value"]], len(str(d["value"])))))
+        strong = {d["value"] for d in ds if RANK[d["confidence"]] >= RANK[best["confidence"]]}
+        if len(strong) > 1:
+            best["confidence"] = "medium"
+            best["conflict"] = True
+        merged.append(best)
+    order = {name: i for i, name in enumerate(ITEMS)}
+    return sorted(merged, key=lambda d: order.get(d["item"], 999))
+
+
+def write_png(path, width, height, bgra):
+    """Save 32-bit BGRA pixels as an RGB PNG using only the standard library."""
+    rgb = bytearray(width * height * 3)
+    rgb[0::3], rgb[1::3], rgb[2::3] = bgra[2::4], bgra[1::4], bgra[0::4]
+    stride = width * 3
+    raw = b"".join(b"\x00" + rgb[r * stride:(r + 1) * stride] for r in range(height))
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    Path(path).write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                           + chunk(b"IDAT", zlib.compress(bytes(raw), 3)) + chunk(b"IEND", b""))
+
+
+class _BIH(ctypes.Structure):
+    _fields_ = [("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
+                ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", ctypes.c_long),
+                ("biYPelsPerMeter", ctypes.c_long), ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
+
+
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD)]
+
+
+class ScreenDriver:
+    """Screenshots and mouse-wheel scrolling for the whole-inventory scan.
+
+    Create it on the worker thread: it makes that thread DPI-aware, so screenshots are full
+    resolution on scaled displays without changing how the tracker window itself is drawn.
+    """
+
+    def __init__(self):
+        self.u = u = ctypes.windll.user32
+        self.g = g = ctypes.windll.gdi32
+        try:
+            u.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+            u.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+            u.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # per-monitor aware v2
+        except AttributeError:
+            pass
+        for name in ("GetDC", "CreateCompatibleDC", "CreateCompatibleBitmap", "SelectObject", "MonitorFromPoint"):
+            fn = getattr(u, name, None) or getattr(g, name)
+            fn.restype = ctypes.c_void_p
+        u.GetDC.argtypes = [ctypes.c_void_p]
+        u.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        g.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+        g.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        g.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        g.BitBlt.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 4 + [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                                                         wintypes.DWORD]
+        g.GetDIBits.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT, wintypes.UINT, ctypes.c_void_p,
+                                ctypes.c_void_p, wintypes.UINT]
+        g.DeleteObject.argtypes = [ctypes.c_void_p]
+        g.DeleteDC.argtypes = [ctypes.c_void_p]
+        u.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        u.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        u.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
+
+    def cursor(self):
+        p = wintypes.POINT()
+        self.u.GetCursorPos(ctypes.byref(p))
+        return p.x, p.y
+
+    def monitor(self, x, y):
+        """(left, top, width, height) of the monitor under a point."""
+        info = _MONITORINFO()
+        info.cbSize = ctypes.sizeof(info)
+        self.u.GetMonitorInfoW(self.u.MonitorFromPoint(wintypes.POINT(x, y), 2), ctypes.byref(info))
+        r = info.rcMonitor
+        return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+    def grab(self, left, top, width, height):
+        """Raw BGRA pixels of a screen rectangle."""
+        screen = self.u.GetDC(None)
+        mem = self.g.CreateCompatibleDC(screen)
+        bmp = self.g.CreateCompatibleBitmap(screen, width, height)
+        old = self.g.SelectObject(mem, bmp)
+        self.g.BitBlt(mem, 0, 0, width, height, screen, left, top, 0x00CC0020 | 0x40000000)  # SRCCOPY | CAPTUREBLT
+        info = _BIH(ctypes.sizeof(_BIH), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+        buf = ctypes.create_string_buffer(width * height * 4)
+        self.g.GetDIBits(mem, bmp, 0, height, buf, ctypes.byref(info), 0)
+        self.g.SelectObject(mem, old)
+        self.g.DeleteObject(bmp)
+        self.g.DeleteDC(mem)
+        self.u.ReleaseDC(None, screen)
+        return buf.raw
+
+    def wheel(self, x, y, notches):
+        """Scroll at (x, y): positive notches scroll up, negative scroll down."""
+        self.u.SetCursorPos(x, y)
+        self.u.mouse_event(0x0001, 1, 0, 0, 0)  # nudge so the game notices the pointer is over the list
+        self.u.mouse_event(0x0001, 0xFFFFFFFF, 0, 0, 0)
+        time.sleep(0.05)
+        delta = 120 if notches > 0 else -120
+        for _ in range(abs(notches)):
+            self.u.mouse_event(0x0800, 0, 0, delta & 0xFFFFFFFF, 0)
+            time.sleep(0.04)
+
+
+def changed_fraction(a, b, width, height, step=4):
+    """Share of sampled pixels that clearly changed between two BGRA grabs of the same size."""
+    if a is None or b is None or len(a) != len(b):
+        return 1.0
+    changed = total = 0
+    for y in range(0, height, step):
+        row = y * width * 4
+        for x in range(0, width, step):
+            i = row + x * 4
+            total += 1
+            if abs(a[i] - b[i]) + abs(a[i + 1] - b[i + 1]) + abs(a[i + 2] - b[i + 2]) > 60:
+                changed += 1
+    return changed / max(1, total)
+
+
+def auto_scan(steps, max_screens, stop, report):
+    """Scroll through the inventory under the mouse pointer, saving a screenshot of every screen.
+
+    Returns (list of image paths, reason it stopped). report(text) shows progress.
+    """
+    sd = ScreenDriver()
+    x, y = sd.cursor()
+    ml, mt, mw, mh = sd.monitor(x, y)
+    # The item list is a column around the pointer; the first screen is kept whole for the honey counter.
+    band_l = max(ml, x - mw // 4)
+    band_w = min(ml + mw, x + mw // 4) - band_l
+    probe = (max(ml, x - 160), mt + mh // 8, min(320, ml + mw - max(ml, x - 160)), mh * 3 // 4)
+
+    def look():
+        return sd.grab(*probe)
+
+    report("Scrolling to the top of your inventory\u2026")
+    before = look()
+    for _ in range(12):
+        sd.wheel(x, y, 15)
+        time.sleep(0.35)
+        now = look()
+        if changed_fraction(before, now, probe[2], probe[3]) < 0.02:
+            break
+        before = now
+
+    SCAN_DIR.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    paths, previous, reason = [], None, "Reached the end of the list."
+    for page in range(max_screens):
+        if stop.is_set():
+            reason = "Stopped when you pressed the scan key."
+            break
+        cx, cy = sd.cursor()
+        if abs(cx - x) > 40 or abs(cy - y) > 40:
+            reason = "Stopped because the mouse moved."
+            break
+        current = look()
+        if page and changed_fraction(previous, current, probe[2], probe[3]) < 0.02:
+            break
+        previous = current
+        report(f"Taking screenshot {page + 1}\u2026")
+        rect = (ml, mt, mw, mh) if page == 0 else (band_l, mt, band_w, mh)
+        path = SCAN_DIR / f"scan_{stamp}_{page + 1:02d}.png"
+        write_png(path, rect[2], rect[3], sd.grab(*rect))
+        paths.append(path)
+        sd.wheel(x, y, -steps)
+        time.sleep(0.45)
+    else:
+        reason = f"Stopped after {max_screens} screens, the most it takes."
+    return paths, reason
 
 
 # ================================================================ hotkey
@@ -819,15 +1120,18 @@ class App:
 
         self.icons = Icons(root)
         self.tip = Tip(root)
-        self.inv, bucko, goal, settings = self.load()
-        self.bucko_var = tk.BooleanVar(value=bucko)
+        self.inv, self.chosen, quests, goal, settings = self.load()
+        self.quest_vars = {g: tk.BooleanVar(value=quests.get(g, False)) for g in QUESTS}
         self.goal_var = tk.StringVar(value=goal)
         self.hotkey_var = tk.StringVar(value=settings.get("hotkey", "F8"))
         self.minimize_var = tk.BooleanVar(value=settings.get("minimize", True))
+        self.mode_var = tk.StringVar(value=settings.get("mode", "whole"))  # what the scan key does
+        self.steps_var = tk.StringVar(value=str(settings.get("steps", 3)))  # wheel notches per screen
         self.save_job = None
         self.events = queue.Queue()
         self.scanning = False
-        self.last_scan = None  # (image path, ocr json, detections, text)
+        self.stop_scan = threading.Event()
+        self.last_scan = None  # {"pages": [(image path, ocr json)], "detections": [...], "text": str, "note": str}
         self.hotkey_ok = False
 
         self.recipe_item = "Glue"
@@ -997,21 +1301,10 @@ class App:
             row.bind("<Enter>", lambda e, p=page: self.nav_paint(p, hover=True))
             row.bind("<Leave>", lambda e, p=page: self.nav_paint(p))
 
-        self.label(side, "Progress", H(11), MUTED, COMB).pack(anchor="w", padx=28, pady=(34, 8))
+        self.label(side, "Progress", H(11), MUTED, COMB).pack(anchor="w", padx=28, pady=(30, 6))
+        self.side_box = tk.Frame(side, bg=COMB)
+        self.side_box.pack(fill="x")
         self.side_goals = {}
-        for name in TARGETS:
-            box = tk.Frame(side, bg=COMB, cursor="hand2")
-            box.pack(fill="x", padx=28, pady=(2, 12))
-            top = tk.Frame(box, bg=COMB)
-            top.pack(fill="x")
-            self.label(top, name, B(10), CREAM, COMB).pack(side="left")
-            pct = self.label(top, "", H(10), HONEY, COMB)
-            pct.pack(side="right")
-            comb = tk.Canvas(box, height=24, width=190, bg=COMB, highlightthickness=0)
-            comb.pack(fill="x", pady=(6, 0))
-            self.side_goals[name] = (pct, comb)
-            for w in walk(box):
-                w.bind("<Button-1>", lambda e: self.navigate("Goals"))
 
         bottom = tk.Frame(side, bg=COMB)
         bottom.pack(side="bottom", fill="x", padx=24, pady=22)
@@ -1034,19 +1327,50 @@ class App:
             mark.create_polygon(hex_points(7, 8, 6), fill=HONEY, outline="")
         label.configure(font=B(11, "bold") if on else B(11), fg=CREAM if on else MUTED if not hover else CREAM)
 
+    def quests_done(self):
+        return {g: v.get() for g, v in self.quest_vars.items()}
+
+    def plan_targets(self):
+        """Goals the craft plan covers: one chosen goal, or all of them."""
+        goal = self.goal_var.get()
+        return [goal] if goal in self.chosen else list(self.chosen)
+
+    def rebuild_side_goals(self):
+        for w in self.side_box.winfo_children():
+            w.destroy()
+        self.side_goals = {}
+        if not self.chosen:
+            note = self.label(self.side_box, "No goals chosen yet. Pick some on the Goals page.", B(9), FAINT, COMB,
+                              justify="left", wraplength=190, cursor="hand2")
+            note.pack(anchor="w", padx=28)
+            note.bind("<Button-1>", lambda e: self.navigate("Goals"))
+        compact = len(self.chosen) > 4  # keep eight goals on screen without scrolling
+        for name in self.chosen:
+            box = tk.Frame(self.side_box, bg=COMB, cursor="hand2")
+            box.pack(fill="x", padx=28, pady=(2, 6 if compact else 12))
+            top = tk.Frame(box, bg=COMB)
+            top.pack(fill="x")
+            self.label(top, name, B(9 if compact else 10), CREAM, COMB).pack(side="left")
+            pct = self.label(top, "", H(9 if compact else 10), HONEY, COMB)
+            pct.pack(side="right")
+            comb = tk.Canvas(box, height=16 if compact else 24, width=190, bg=COMB, highlightthickness=0)
+            comb.pack(fill="x", pady=(4, 0))
+            self.side_goals[name] = (pct, comb, 8 if compact else 11)
+            for w in walk(box):
+                w.bind("<Button-1>", lambda e: self.navigate("Goals"))
+
     def refresh_sidebar(self):
-        for name, (pct, comb) in self.side_goals.items():
-            frac, met, total = goal_status(self.inv, name, self.bucko_var.get())
+        if getattr(self, "_side_for", None) != self.chosen:
+            self._side_for = list(self.chosen)
+            self.rebuild_side_goals()
+        for name, (pct, comb, r) in self.side_goals.items():
+            frac, met, total = goal_status(self.inv, name, self.quests_done())
             pct.configure(text=f"{frac:.0%}", fg=LEAF if met == total else HONEY)
             comb.delete("all")
-            reqs = list(TARGETS[name].items())
-            fracs = [min(self.inv.get(i, 0) / a, 1.0) for i, a in reqs]
-            if name == "Tide Popper":
-                fracs.append(1.0 if self.bucko_var.get() else 0.0)
-            r = 11
+            fracs = goal_parts(self.inv, name, self.quests_done())
             step = math.sqrt(3) * r
             for k, f in enumerate(fracs):
-                cx, cy = r + k * step, 12
+                cx, cy = r + k * step, r + 1
                 pts = hex_points(cx, cy, r - 1)
                 comb.create_polygon(pts, fill=WAX, outline=LINE)
                 if f > 0:
@@ -1265,19 +1589,71 @@ class App:
     # ------------------------------------------------------------ goals page
 
     def build_goals(self, page):
-        self.page_title(page, "Goals", "Each cell is one thing a goal asks for. It fills with honey as you collect it. "
-                                       "Click a cell to see its recipe or change how many you have.")
+        self.page_title(page, "Goals", "Pick the items you're going for. Each cell below is one thing a goal asks for "
+                                       "and fills with honey as you collect it. Click a cell to see its recipe or "
+                                       "change how many you have.")
         sf = ScrollFrame(page)
         sf.pack(fill="both", expand=True)
         wrap = tk.Frame(sf.inner, bg=BG)
         wrap.pack(fill="both", expand=True, padx=44, pady=(0, 40))
-        for name in TARGETS:
+        self.goal_picker(wrap)
+        if not self.chosen:
+            self.label(wrap, "No goals chosen. Pick one or more items above to see what they need.",
+                       B(11), MUTED).pack(anchor="w", pady=(30, 0))
+            return
+        for name in self.chosen:
             self.goal_block(wrap, name)
         self.next_block(wrap)
 
+    def goal_picker(self, parent):
+        n = len(self.chosen)
+        self.section(parent, "What are you going for?",
+                     f"{n} of {len(TARGETS)} chosen" if n else "Click items to choose them")
+        grid = tk.Frame(parent, bg=BG)
+        grid.pack(fill="x")
+        for c in range(4):
+            grid.columnconfigure(c, weight=1, uniform="pick")
+        for k, name in enumerate(TARGETS):
+            on = name in self.chosen
+            ring = tk.Frame(grid, bg=HONEY if on else BG, padx=2, pady=2)
+            ring.keep_bg = True
+            ring.grid(row=k // 4, column=k % 4, sticky="nsew", padx=(0, 12), pady=(0, 12))
+            base = WAX if on else BG
+            card = tk.Frame(ring, bg=base, padx=12, pady=10, highlightthickness=1,
+                            highlightbackground=base if on else EDGE)
+            card.pack(fill="both", expand=True)
+            self.icon(card, name, 40, base).pack(side="left")
+            txt = tk.Frame(card, bg=base)
+            txt.pack(side="left", padx=(12, 0), fill="x", expand=True)
+            self.label(txt, name, B(10, "bold"), CREAM, base, anchor="w").pack(anchor="w")
+            frac, met, total = goal_status(self.inv, name, self.quests_done())
+            sub = f"{short_honey(TARGETS[name]['Honey'])} honey, {frac:.0%} there"
+            self.label(txt, sub, B(9), MUTED, base, anchor="w").pack(anchor="w")
+            mark = tk.Canvas(card, width=22, height=24, bg=base, highlightthickness=0)
+            mark.pack(side="right")
+            mark.create_polygon(hex_points(11, 12, 10), fill=HONEY if on else "", outline=HONEY if on else LINE,
+                                width=2)
+            if on:
+                mark.create_text(11, 12, text="\u2713", fill=COMB, font=B(9, "bold"))
+            clickable(card, lambda g=name: self.toggle_goal(g), base, WAX_HI)
+
+    def toggle_goal(self, name):
+        if name in self.chosen:
+            self.chosen.remove(name)
+        else:
+            self.chosen.append(name)
+            self.chosen.sort(key=list(TARGETS).index)
+        if self.goal_var.get() not in self.chosen:
+            self.goal_var.set(ALL_GOALS)
+        self.save()
+        self.set_status(f"{'Added' if name in self.chosen else 'Removed'} {name} "
+                        f"{'to' if name in self.chosen else 'from'} your goals.")
+        self.refresh_sidebar()
+        self.root.after(10, self.rebuild_all)
+
     def goal_block(self, parent, name):
-        bucko = self.bucko_var.get()
-        frac, met, total = goal_status(self.inv, name, bucko)
+        done = self.quests_done().get(name, False)
+        frac, met, total = goal_status(self.inv, name, self.quests_done())
         ready = met == total
         block = tk.Frame(parent, bg=BG)
         block.pack(fill="x", pady=(26, 8))
@@ -1296,16 +1672,17 @@ class App:
         short = [(i, a - self.inv.get(i, 0)) for i, a in TARGETS[name].items() if self.inv.get(i, 0) < a]
         line = tk.Frame(block, bg=BG)
         line.pack(fill="x", pady=(6, 0))
+        bee = QUESTS.get(name, ("", ""))[0]
         if short:
             text = "Still needed: " + ", ".join(f"{fmt(i, n)} {i}" for i, n in short)
-            if name == "Tide Popper" and not bucko:
-                text += ", and the 250 Gifted Bucko Bee quests"
+            if bee and not done:
+                text += f", and the 250 {bee} quests"
             self.label(line, text, B(10), BERRY, justify="left", wraplength=820).pack(side="left")
-        elif name == "Tide Popper" and not bucko:
-            self.label(line, "Only the 250 Gifted Bucko Bee quests are left.", B(10), BERRY).pack(side="left")
-        if name == "Tide Popper":
-            tk.Checkbutton(block, text="I've finished the 250 Gifted Bucko Bee quests", variable=self.bucko_var,
-                           command=self.on_bucko, bg=BG, fg=CREAM, selectcolor=FIELD, activebackground=BG,
+        elif bee and not done:
+            self.label(line, f"Only the 250 {bee} quests are left.", B(10), BERRY).pack(side="left")
+        if bee:
+            tk.Checkbutton(block, text=f"I've finished the 250 {bee} quests", variable=self.quest_vars[name],
+                           command=self.on_quest, bg=BG, fg=CREAM, selectcolor=FIELD, activebackground=BG,
                            activeforeground=CREAM, font=B(10), bd=0, highlightthickness=2,
                            highlightbackground=BG, highlightcolor=POLLEN, cursor="hand2",
                            takefocus=1).pack(anchor="w", pady=(10, 0))
@@ -1314,8 +1691,8 @@ class App:
     def goal_comb(self, parent, name, r=46):
         """The honeycomb: one hexagon per requirement, filled with honey by progress."""
         reqs = list(TARGETS[name].items())
-        if name == "Tide Popper":
-            reqs.append(("Bucko quests", 1))
+        if name in QUESTS:
+            reqs.append((QUESTS[name][1], 1))
         step = math.sqrt(3) * r
         top = 4
         width = int(step * len(reqs) + 8)
@@ -1326,10 +1703,10 @@ class App:
         cells = []
         for k, (item, amount) in enumerate(reqs):
             cx, cy = 4 + step / 2 + k * step, top + r
-            if item == "Bucko quests":
-                have = 1 if self.bucko_var.get() else 0
+            if item in QUEST_CELLS:
+                have = 1 if self.quest_vars[name].get() else 0
                 count = "done" if have else "to do"
-                tip = "250 Gifted Bucko Bee quests: " + ("done." if have else "not done yet.")
+                tip = f"250 {QUESTS[name][0]} quests: " + ("done." if have else "not done yet.") + "\nClick to change."
             else:
                 have = self.inv.get(item, 0)
                 count = f"{fmt(item, have)} / {fmt(item, amount)}"
@@ -1351,7 +1728,7 @@ class App:
                         if len(xs) >= 2:
                             c.create_line(min(xs), y, max(xs), y, fill=HONEY, width=3, tags=tag)
             c.create_polygon(pts, fill="", outline=HONEY if frac >= 1 else LINE, width=3, tags=tag)
-            if item == "Bucko quests":
+            if item in QUEST_CELLS:
                 c.create_text(cx, cy - 6, text="250", fill=CREAM, font=H(15), tags=tag)
                 c.create_text(cx, cy + 14, text="quests", fill=MUTED, font=B(8), tags=tag)
             else:
@@ -1367,7 +1744,7 @@ class App:
                           font=H(10), anchor="n", tags=tag)
             c.create_text(cx, top + 2 * r + 28, text=item, fill=MUTED, font=B(9), anchor="n",
                           width=step - 8, justify="center", tags=tag)
-            target = (lambda: self.on_bucko(toggle=True)) if item == "Bucko quests" else (lambda i=item: self.open_item(i))
+            target = ((lambda: self.on_quest(name)) if item in QUEST_CELLS else (lambda i=item: self.open_item(i)))
             cells.append((pts, target))
             c.tag_bind(tag, "<Enter>", lambda e, t=tip: (c.configure(cursor="hand2"), self.tip.show(t)))
             c.tag_bind(tag, "<Leave>", lambda e: (c.configure(cursor=""), self.tip.hide()))
@@ -1389,11 +1766,14 @@ class App:
         c.bind("<Return>", lambda e: self.root.after_idle(cells[c.focus_index][1]))
         return c
 
+    def plan_label(self):
+        names = self.plan_targets()
+        return names[0] if len(names) == 1 else f"all {len(names)} goals"
+
     def next_block(self, parent):
-        goal = self.goal_var.get()
-        crafts, short = plan(self.inv, goal_names(goal))
+        crafts, short = plan(self.inv, self.plan_targets())
         steps = craft_order(crafts)
-        self.section(parent, "Next in the Blender", f"For {goal if goal != 'Both' else 'both goals'}")
+        self.section(parent, "Next in the Blender", f"For {self.plan_label()}")
         body = tk.Frame(parent, bg=BG)
         body.pack(fill="x")
         if not steps:
@@ -1414,9 +1794,11 @@ class App:
                        B(10), MUTED).pack(side="left")
         Btn(foot, "Open the craft plan", lambda: self.navigate("Craft plan"), "secondary", BG).pack(side="right")
 
-    def on_bucko(self, toggle=False):
+    def on_quest(self, toggle=None):
+        """Checkbox already changed the value; a honeycomb click passes the goal to flip."""
         if toggle:
-            self.bucko_var.set(not self.bucko_var.get())
+            var = self.quest_vars[toggle]
+            var.set(not var.get())
         self.schedule_save()
         self.refresh_sidebar()
         self.root.after(10, self.refresh_page)
@@ -1434,10 +1816,12 @@ class App:
         wrap.pack(fill="both", expand=True, padx=44, pady=(0, 40))
         self.inv_sections = []
         self.inv_rows = {}
+        goal_items, tree_items, other_items = item_groups(self.chosen)
         groups = [
-            ("Goal materials", "What Gummy Boots and Tide Popper ask for", GOAL_ITEMS),
-            ("Ingredients", "Used somewhere in those recipes", TREE_ITEMS),
-            ("Other Blender items", "Not needed for your goals", OTHER_ITEMS),
+            ("Goal materials", "What your chosen goals ask for", goal_items),
+            ("Ingredients", "Used somewhere in those recipes", tree_items),
+            ("Other items", "Not needed for your goals" if self.chosen else "Choose goals to sort these",
+             other_items),
         ]
         for title, note, items in groups:
             head = tk.Frame(wrap, bg=BG)
@@ -1479,7 +1863,7 @@ class App:
 
     def update_row(self, item):
         _row, _inner, e, note = self.inv_rows[item]
-        text, tone = item_note(self.inv, item)
+        text, tone = item_note(self.inv, item, self.chosen)
         note.configure(text=text, fg=TONE[tone])
 
     def set_row_value(self, item):
@@ -1596,7 +1980,7 @@ class App:
         t.pack(side="left", padx=20, fill="x", expand=True)
         self.label(t, item, H(26)).pack(anchor="w")
         self.label(t, f"Made in the Blender, {CRAFT_MINUTES} minutes each", B(10), MUTED).pack(anchor="w")
-        goals = [g for g, req in TARGETS.items() if item in req]
+        goals = [g for g in self.chosen if item in TARGETS[g]]
         if goals:
             tags = tk.Frame(t, bg=BG)
             tags.pack(anchor="w", pady=(8, 0))
@@ -1742,15 +2126,25 @@ class App:
     def build_plan(self, page):
         head = self.page_title(page, "Craft plan", "Everything left to blend, in an order that works, and the raw "
                                                    "materials the Blender can't make.")
-        seg = tk.Frame(head, bg=WAX, padx=4, pady=4)
-        seg.pack(side="right", anchor="s", pady=(0, 4))
-        for option in GOAL_OPTIONS:
-            on = self.goal_var.get() == option
-            Btn(seg, option if option != "Both" else "Both goals", lambda o=option: self.set_goal(o),
-                "primary" if on else "secondary", WAX, B(10, "bold"), padx=14, pady=6).pack(side="left")
+        if not self.chosen:
+            box = tk.Frame(page, bg=BG)
+            box.pack(fill="x", padx=44, pady=30)
+            self.label(box, "No goals chosen yet. Pick the items you're going for, and the plan shows what to "
+                            "blend for them.", B(11), MUTED).pack(anchor="w")
+            Btn(box, "Choose goals", lambda: self.navigate("Goals"), "primary", BG).pack(anchor="w", pady=(14, 0))
+            return
+        # Which goals the plan covers: all chosen ones, or just one of them
+        seg = tk.Frame(page, bg=BG)
+        seg.pack(fill="x", padx=44, pady=(6, 0))
+        options = ([ALL_GOALS] if len(self.chosen) > 1 else []) + self.chosen
+        current = self.goal_var.get() if self.goal_var.get() in self.chosen else ALL_GOALS
+        for k, option in enumerate(options):
+            on = option == current or (len(self.chosen) == 1)
+            text = f"All {len(self.chosen)} goals" if option == ALL_GOALS else option
+            Btn(seg, text, lambda o=option: self.set_goal(o), "primary" if on else "secondary", BG, B(9, "bold"),
+                padx=12, pady=6).grid(row=k // 5, column=k % 5, sticky="w", padx=(0, 8), pady=(0, 8))
 
-        goal = self.goal_var.get()
-        names = goal_names(goal)
+        names = self.plan_targets()
         crafts, short = plan(self.inv, names)
         steps = craft_order(crafts)
         total = sum(crafts.values())
@@ -1758,7 +2152,7 @@ class App:
         sf = ScrollFrame(page)
         sf.pack(fill="both", expand=True)
         wrap = tk.Frame(sf.inner, bg=BG)
-        wrap.pack(fill="both", expand=True, padx=44, pady=(8, 40))
+        wrap.pack(fill="both", expand=True, padx=44, pady=(0, 40))
 
         hours = total * CRAFT_MINUTES / 60
         when = f"about {hours:,.0f} hours" if hours >= 2 else f"about {total * CRAFT_MINUTES} minutes"
@@ -1809,10 +2203,11 @@ class App:
 
         self.section(right, "Good to know")
         notes = []
-        if goal == "Both":
-            notes.append("This plan makes the Gummy Boots first, then the Tide Popper.")
-        if "Tide Popper" in names and not self.bucko_var.get():
-            notes.append("The Tide Popper also needs 250 Gifted Bucko Bee quests. Tick them off on the Goals page.")
+        if len(names) > 1:
+            notes.append("Your stock goes to goals in this order: " + ", ".join(names) + ".")
+        for g in names:
+            if g in QUESTS and not self.quest_vars[g].get():
+                notes.append(f"The {g} also needs 250 {QUESTS[g][0]} quests. Tick them off on the Goals page.")
         notes.append("Blender honey fees aren't counted.")
         notes.append("Click a step to see its recipe, or a missing item to change how many you have.")
         for note in notes:
@@ -1826,14 +2221,52 @@ class App:
     # ------------------------------------------------------------ scan page
 
     def build_scan(self, page):
+        key = self.hotkey_var.get()
         self.page_title(page, "Scan your inventory",
-                        "Open your inventory in Bee Swarm Simulator and press your scan key. The tracker takes a "
-                        "screenshot, reads the item names and counts with Windows' built-in text recognition, "
-                        "and shows you what it found before changing anything.")
+                        "The tracker scrolls through your inventory in the game, takes a screenshot of every screen, "
+                        "and reads the item names and counts with Windows' built-in text recognition. You see what "
+                        "it found before anything changes.")
         sf = ScrollFrame(page)
         sf.pack(fill="both", expand=True)
         wrap = tk.Frame(sf.inner, bg=BG)
         wrap.pack(fill="both", expand=True, padx=44, pady=(0, 40))
+
+        self.section(wrap, "Scan your whole inventory", "It scrolls the item list for you")
+        how = tk.Frame(wrap, bg=BG)
+        how.pack(fill="x")
+        steps = ["Open your inventory in Bee Swarm Simulator.",
+                 "Rest the mouse pointer on the item list.",
+                 f"Press {key}. The tracker scrolls to the top, then down one screen at a time, "
+                 "taking a screenshot of each.",
+                 "Check what it found and update."]
+        for n, text in enumerate(steps, 1):
+            row = tk.Frame(how, bg=BG)
+            row.pack(fill="x", pady=3)
+            self.label(row, str(n), H(13), HONEY, width=2, anchor="w").pack(side="left")
+            self.label(row, text, B(11), CREAM, anchor="w", justify="left", wraplength=760).pack(side="left")
+        self.label(wrap, f"Keep your hands off the mouse while it scrolls. Moving the mouse or pressing {key} "
+                         "again stops the scan, and the screens taken so far are still read.",
+                   B(10), MUTED, justify="left", wraplength=800).pack(anchor="w", pady=(10, 0))
+
+        tune = tk.Frame(wrap, bg=BG)
+        tune.pack(fill="x", pady=(16, 0))
+        self.label(tune, "Scroll", B(11)).pack(side="left")
+        spin = tk.Spinbox(tune, from_=1, to=10, textvariable=self.steps_var, width=4, font=B(11), bg=FIELD,
+                          fg=CREAM, insertbackground=CREAM, relief="flat", bd=6, buttonbackground=WAX,
+                          highlightthickness=2, highlightbackground=LINE, highlightcolor=HONEY,
+                          command=self.schedule_save, justify="right")
+        spin.pack(side="left", padx=10)
+        spin.bind("<KeyRelease>", lambda e: self.schedule_save())
+        self.label(tune, "mouse-wheel steps per screen", B(11)).pack(side="left")
+        self.label(tune, "Lower it if items get skipped between screens.", B(9), FAINT).pack(side="left", padx=(18, 0))
+
+        actions = tk.Frame(wrap, bg=BG)
+        actions.pack(fill="x", pady=(18, 0))
+        Btn(actions, "Scan whole inventory in 5 seconds", lambda: self.scan_countdown(5, whole=True),
+            "primary", BG).pack(side="left")
+        Btn(actions, "Scan one screen in 3 seconds", lambda: self.scan_countdown(3), "secondary",
+            BG).pack(side="left", padx=12)
+        Btn(actions, "Read a screenshot file\u2026", self.scan_file, "secondary", BG).pack(side="left")
 
         self.section(wrap, "Scan key", "Works while the game is in front")
         keyrow = tk.Frame(wrap, bg=BG)
@@ -1843,18 +2276,17 @@ class App:
                              width=8, style="Hive.TCombobox", font=B(11))
         combo.pack(side="left", padx=10)
         combo.bind("<<ComboboxSelected>>", lambda e: self.apply_hotkey())
-        self.label(keyrow, "to scan.", B(11)).pack(side="left")
-        state = ("Ready: press " + self.hotkey_var.get() + " to scan") if self.hotkey_ok else "This key is taken by another app. Choose a different one."
-        self.label(keyrow, state, B(10, "bold"), LEAF if self.hotkey_ok else BERRY).pack(side="left", padx=(24, 0))
+        self.label(keyrow, "to", B(11)).pack(side="left")
+        for value, text in (("whole", "scan my whole inventory"), ("one", "scan one screen")):
+            tk.Radiobutton(keyrow, text=text, value=value, variable=self.mode_var, command=self.on_mode, bg=BG,
+                           fg=CREAM, selectcolor=FIELD, activebackground=BG, activeforeground=CREAM, font=B(11),
+                           bd=0, highlightthickness=2, highlightbackground=BG, highlightcolor=POLLEN,
+                           takefocus=1).pack(side="left", padx=(10, 0))
+        state = "Ready" if self.hotkey_ok else "This key is taken by another app. Choose a different one."
+        self.label(wrap, state, B(10, "bold"), LEAF if self.hotkey_ok else BERRY).pack(anchor="w", pady=(10, 0))
         self.label(wrap, "Pick a key the game doesn't use. Roblox uses F9 and F11, so they aren't offered.",
-                   B(9), FAINT).pack(anchor="w", pady=(8, 0))
-
-        self.section(wrap, "Scan now")
-        actions = tk.Frame(wrap, bg=BG)
-        actions.pack(fill="x")
-        Btn(actions, "Scan my screen in 3 seconds", self.scan_countdown, "primary", BG).pack(side="left")
-        Btn(actions, "Read a screenshot file\u2026", self.scan_file, "secondary", BG).pack(side="left", padx=12)
-        tk.Checkbutton(wrap, text="Hide the tracker while it takes the screenshot", variable=self.minimize_var,
+                   B(9), FAINT).pack(anchor="w", pady=(4, 0))
+        tk.Checkbutton(wrap, text="Hide the tracker while it takes screenshots", variable=self.minimize_var,
                        command=self.schedule_save, bg=BG, fg=CREAM, selectcolor=FIELD, activebackground=BG,
                        activeforeground=CREAM, font=B(10), bd=0, highlightthickness=2, highlightbackground=BG,
                        highlightcolor=POLLEN, takefocus=1).pack(anchor="w", pady=(14, 0))
@@ -1863,18 +2295,24 @@ class App:
 
         self.section(wrap, "Last scan")
         if self.last_scan is None:
-            self.label(wrap, "No scan yet. Each scan is saved in the bss_scans folder next to this program.",
+            self.label(wrap, "No scan yet. Screenshots are saved in the bss_scans folder next to this program.",
                        B(10), MUTED).pack(anchor="w")
         else:
-            path, ocr, detections, text = self.last_scan
+            scan = self.last_scan
+            detections, text, pages = scan["detections"], scan["text"], scan["pages"]
             row = tk.Frame(wrap, bg=BG)
             row.pack(fill="x")
-            self.scan_preview(row, path, ocr, detections, 520).pack(side="left", anchor="n")
+            self.scan_preview(row, pages[0][0], [d for d in detections if d.get("page", 0) == 0],
+                              520).pack(side="left", anchor="n")
             side = tk.Frame(row, bg=BG)
             side.pack(side="left", padx=28, anchor="n", fill="x", expand=True)
-            self.label(side, f"Found {len(detections)} item{'s' if len(detections) != 1 else ''}", H(16)).pack(anchor="w")
-            self.label(side, Path(path).name, B(9), FAINT).pack(anchor="w", pady=(2, 12))
-            Btn(side, "Review and update", lambda: self.review(*self.last_scan), "primary", BG).pack(anchor="w")
+            found = f"Found {len(detections)} item{'s' if len(detections) != 1 else ''}"
+            if len(pages) > 1:
+                found += f" on {len(pages)} screens"
+            self.label(side, found, H(16)).pack(anchor="w")
+            self.label(side, scan.get("note") or Path(pages[0][0]).name, B(9), FAINT, justify="left",
+                       wraplength=360).pack(anchor="w", pady=(2, 12))
+            Btn(side, "Review and update", lambda: self.review(self.last_scan), "primary", BG).pack(anchor="w")
             self.label(side, "Text the scan read", B(10, "bold"), MUTED).pack(anchor="w", pady=(18, 4))
             raw = tk.Text(side, height=12, width=40, bg=FIELD, fg=MUTED, font=B(9), relief="flat", bd=8,
                           wrap="word", highlightthickness=0)
@@ -1897,21 +2335,66 @@ class App:
                 self.refresh_page()
         return self.hotkey_ok
 
-    def scan_countdown(self, seconds=3):
+    def on_mode(self):
+        self.schedule_save()
+
+    def show_progress(self, text):
+        self.set_status(text)
+        if self.current == "Scan" and getattr(self, "scan_state", None) is not None and self.scan_state.winfo_exists():
+            self.scan_state.configure(text=text)
+
+    def scan_countdown(self, seconds=3, whole=False):
         if self.scanning:
             return
         if self.minimize_var.get():
             self.root.iconify()
-        self._countdown(seconds)
+        self._countdown(seconds, whole)
 
-    def _countdown(self, n):
+    def _countdown(self, n, whole=False):
         if n > 0:
-            self.set_status(f"Taking a screenshot in {n}\u2026")
-            if self.current == "Scan" and self.scan_state.winfo_exists():
-                self.scan_state.configure(text=f"Taking a screenshot in {n}\u2026 Switch to the game now.")
-            self.root.after(1000, lambda: self._countdown(n - 1))
+            where = " and rest the pointer on your item list" if whole else ""
+            self.show_progress(f"Scanning in {n}\u2026 Switch to the game{where}.")
+            self.root.after(1000, lambda: self._countdown(n - 1, whole))
+        elif whole:
+            self.start_whole_scan()
         else:
             self.start_scan(capture=True)
+
+    def start_whole_scan(self):
+        """Scroll through the inventory under the pointer, screenshot each screen, then read them all."""
+        if self.scanning:
+            return
+        if os.name != "nt":
+            messagebox.showerror("Scan didn't start", "The whole-inventory scan only works on Windows.",
+                                 parent=self.root)
+            return
+        self.scanning = True
+        self.stop_scan.clear()
+        delay = 10
+        if self.minimize_var.get() and self.root.state() != "iconic":
+            self.root.iconify()
+            delay = 400
+
+        def report(text):
+            self.events.put(("progress", text))
+
+        def work():
+            try:
+                paths, reason = auto_scan(self.scroll_steps(), MAX_SCREENS, self.stop_scan, report)
+                if not paths:
+                    raise RuntimeError(reason + " No screenshots were taken.")
+                report(f"Reading {len(paths)} screens\u2026")
+                ocrs = run_ocr_many(paths, lambda done, total: report(f"Reading screen {done} of {total}\u2026"))
+                per_page = [parse_ocr(o) for o in ocrs]
+                text = "\n\n".join(f"Screen {i + 1}\n{t}" for i, (_d, t) in enumerate(per_page))
+                pages = [(o.get("image") or str(p), o) for o, p in zip(ocrs, paths)]
+                note = f"{len(paths)} screen{'s' if len(paths) != 1 else ''}. {reason}"
+                self.events.put(("scan", {"pages": pages, "detections": merge_pages([d for d, _t in per_page]),
+                                          "text": text, "note": note}))
+            except Exception as err:  # shown to the user
+                self.events.put(("scan_error", str(err)))
+
+        self.root.after(delay, lambda: threading.Thread(target=work, daemon=True).start())
 
     def scan_file(self):
         path = filedialog.askopenfilename(parent=self.root, title="Choose a screenshot of your inventory",
@@ -1940,7 +2423,9 @@ class App:
             try:
                 ocr = run_ocr(image=image, capture=target)
                 detections, text = parse_ocr(ocr)
-                self.events.put(("scan", (ocr.get("image") or str(target or image), ocr, detections, text)))
+                path = ocr.get("image") or str(target or image)
+                self.events.put(("scan", {"pages": [(path, ocr)], "text": text, "note": Path(path).name,
+                                          "detections": [dict(d, page=0) for d in detections]}))
             except Exception as err:  # OCR failures are shown to the user
                 self.events.put(("scan_error", str(err)))
 
@@ -1951,16 +2436,24 @@ class App:
             while True:
                 kind, value = self.events.get_nowait()
                 if kind == "hotkey":
-                    self.root.bell()
-                    self.start_scan(capture=True)
+                    if self.scanning:
+                        self.stop_scan.set()  # second press stops a whole-inventory scan
+                    elif self.mode_var.get() == "whole":
+                        self.root.bell()
+                        self.start_whole_scan()
+                    else:
+                        self.root.bell()
+                        self.start_scan(capture=True)
+                elif kind == "progress":
+                    self.show_progress(value)
                 elif kind == "scan":
                     self.scanning = False
                     self.last_scan = value
                     self.bring_to_front()
-                    self.set_status(f"Scan finished: found {len(value[2])} items.")
+                    self.set_status(f"Scan finished: found {len(value['detections'])} items.")
                     if self.current == "Scan":
                         self.refresh_page()
-                    self.review(*value)
+                    self.review(value)
                 elif kind == "scan_error":
                     self.scanning = False
                     self.bring_to_front()
@@ -1980,7 +2473,7 @@ class App:
         self.root.after(300, lambda: self.root.attributes("-topmost", False))
         self.root.focus_force()
 
-    def scan_preview(self, parent, path, ocr, detections, width):
+    def scan_preview(self, parent, path, detections, width, max_height=560):
         """The screenshot, shrunk, with boxes around each name and count that were matched."""
         holder = tk.Frame(parent, bg=FIELD, padx=6, pady=6)
         try:
@@ -1989,7 +2482,7 @@ class App:
             self.label(holder, "The screenshot can't be shown here (only PNG and GIF previews are supported).",
                        B(9), MUTED, FIELD, wraplength=width).pack()
             return holder
-        factor = max(1, math.ceil(img.width() / width))
+        factor = max(1, math.ceil(img.width() / width), math.ceil(img.height() / max_height))
         small = img.subsample(factor)
         c = tk.Canvas(holder, width=small.width(), height=small.height(), bg=FIELD, highlightthickness=0)
         c.pack()
@@ -2006,22 +2499,48 @@ class App:
                 c.create_line(a[0] / factor, a[1] / factor, b[0] / factor, b[1] / factor, fill=HONEY, dash=(3, 2))
         return holder
 
-    def review(self, path, ocr, detections, text):
+    def review(self, scan):
         """Show what the scan found; the user picks which numbers to keep."""
+        pages, detections = scan["pages"], scan["detections"]
         win = tk.Toplevel(self.root, bg=BG)
         win.title("Review the scan")
-        win.geometry("1180x760")
+        win.geometry("1180x800")
         win.transient(self.root)
         win.grab_set()
         head = tk.Frame(win, bg=BG)
         head.pack(fill="x", padx=36, pady=(26, 10))
-        self.label(head, "Review the scan", H(22)).pack(anchor="w")
+        title = "Review the scan" if len(pages) == 1 else f"Review the scan: {len(detections)} items on {len(pages)} screens"
+        self.label(head, title, H(22)).pack(anchor="w")
         self.label(head, "Tick the numbers you want to keep. You can correct any value before updating. "
-                         "Gold boxes on the screenshot are item names, blue boxes are the counts matched to them.",
-                   B(10), MUTED, justify="left", wraplength=1000).pack(anchor="w", pady=(4, 0))
+                         "Gold boxes on the screenshot are item names, blue boxes are the counts matched to them."
+                         + (" Click an item to see the screen it was found on." if len(pages) > 1 else ""),
+                   B(10), MUTED, justify="left", wraplength=1080).pack(anchor="w", pady=(4, 0))
         body = tk.Frame(win, bg=BG)
         body.pack(fill="both", expand=True, padx=36)
-        self.scan_preview(body, path, ocr, detections, 480).pack(side="left", anchor="n")
+        left = tk.Frame(body, bg=BG)
+        left.pack(side="left", anchor="n")
+        holder = tk.Frame(left, bg=BG)
+        holder.pack()
+        nav = tk.Frame(left, bg=BG)
+        shown = {"page": 0}
+        page_label = self.label(nav, "", B(10, "bold"), CREAM)
+
+        def show_page(p):
+            shown["page"] = p % len(pages)
+            for w in holder.winfo_children():
+                w.destroy()
+            self.scan_preview(holder, pages[shown["page"]][0],
+                              [d for d in detections if d.get("page", 0) == shown["page"]], 480).pack()
+            page_label.configure(text=f"Screen {shown['page'] + 1} of {len(pages)}")
+
+        if len(pages) > 1:
+            nav.pack(fill="x", pady=(10, 0))
+            Btn(nav, "Previous screen", lambda: show_page(shown["page"] - 1), "secondary", BG, B(9, "bold"),
+                padx=12, pady=6).pack(side="left")
+            page_label.pack(side="left", padx=14)
+            Btn(nav, "Next screen", lambda: show_page(shown["page"] + 1), "secondary", BG, B(9, "bold"),
+                padx=12, pady=6).pack(side="left")
+        show_page(0)
         right = ScrollFrame(body)
         right.pack(side="left", fill="both", expand=True, padx=(28, 0))
         table = right.inner
@@ -2045,12 +2564,18 @@ class App:
             if r == 1:
                 box.focus_set()
             self.icon(table, item, 24, BG).grid(row=r, column=1, padx=(0, 12))
-            self.label(table, item, B(10, "bold"), anchor="w").grid(row=r, column=2, sticky="w")
+            name = self.label(table, item, B(10, "bold"), anchor="w")
+            name.grid(row=r, column=2, sticky="w")
+            if len(pages) > 1:
+                name.configure(cursor="hand2")
+                name.bind("<Button-1>", lambda e, p=d.get("page", 0): show_page(p))
             self.label(table, fmt(item, now), B(10), MUTED).grid(row=r, column=3, sticky="e", padx=(0, 14))
             e = self.entry(table, width=16, font=B(10))
             e.insert(0, f"{value:,}")
             e.grid(row=r, column=4, padx=(0, 14))
             note = {"high": "", "medium": "Check this value", "guess": "Guessed from the biggest number"}[d["confidence"]]
+            if d.get("conflict"):
+                note = "Screens disagree. Check it"
             if value == now:
                 note = "Same as now"
             elif now and value < now * 0.5:
@@ -2135,23 +2660,39 @@ class App:
 
     def load(self):
         inv = dict(DEFAULT_INVENTORY)
-        bucko, goal, settings = False, "Both", {}
+        chosen, quests, goal, settings = list(DEFAULT_GOALS), {}, ALL_GOALS, {}
         if SAVE_FILE.exists():
             try:
                 saved = json.loads(SAVE_FILE.read_text(encoding="utf-8"))
                 for k, v in saved.get("inventory", {}).items():
                     if k in inv:
                         inv[k] = int(v)
-                bucko = bool(saved.get("bucko_done", False))
-                if saved.get("goal") in GOAL_OPTIONS:
+                if isinstance(saved.get("goals"), list):
+                    chosen = [g for g in TARGETS if g in saved["goals"]]
+                quests = {g: bool(v) for g, v in (saved.get("quests_done") or {}).items() if g in QUESTS}
+                if "bucko_done" in saved and "Tide Popper" not in quests:  # older save files
+                    quests["Tide Popper"] = bool(saved["bucko_done"])
+                if saved.get("goal") in TARGETS:
                     goal = saved["goal"]
                 settings = saved.get("settings", {}) or {}
                 if settings.get("hotkey") not in VK_KEYS:
                     settings.pop("hotkey", None)
+                if settings.get("mode") not in ("whole", "one"):
+                    settings.pop("mode", None)
+                try:
+                    settings["steps"] = min(10, max(1, int(settings.get("steps", 3))))
+                except (TypeError, ValueError):
+                    settings["steps"] = 3
             except (json.JSONDecodeError, OSError, ValueError, TypeError, AttributeError):
                 messagebox.showwarning("Saved numbers not loaded",
                                        "bss_progress.json couldn't be read, so the starting numbers are shown.")
-        return inv, bucko, goal, settings
+        return inv, chosen, quests, goal, settings
+
+    def scroll_steps(self):
+        try:
+            return min(10, max(1, int(self.steps_var.get())))
+        except ValueError:
+            return 3
 
     def schedule_save(self):
         if self.save_job:
@@ -2163,8 +2704,10 @@ class App:
         if self.save_job:
             self.root.after_cancel(self.save_job)
             self.save_job = None
-        data = {"inventory": self.inv, "bucko_done": self.bucko_var.get(), "goal": self.goal_var.get(),
-                "settings": {"hotkey": self.hotkey_var.get(), "minimize": self.minimize_var.get()}}
+        data = {"inventory": self.inv, "goals": self.chosen,
+                "quests_done": {g: v.get() for g, v in self.quest_vars.items()}, "goal": self.goal_var.get(),
+                "settings": {"hotkey": self.hotkey_var.get(), "minimize": self.minimize_var.get(),
+                             "mode": self.mode_var.get(), "steps": self.scroll_steps()}}
         try:
             SAVE_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
         except OSError as err:
