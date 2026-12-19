@@ -32,7 +32,7 @@ double-click shortcut, point a Windows shortcut at `pythonw.exe` with `bss_track
   Star Journey, plus counters with milestones for quest givers that never run out (Brown Bear,
   Bucko Bee, Riley Bee, Polar Bear, Honey Bee).
 - **Scan**: reads your inventory with Windows' built-in text recognition. A whole-inventory scan
-  scrolls the item list for you, takes a screenshot of every screen and shows what it found
+  opens your inventory if it's closed, moves the pointer onto the item list, scrolls it for you, takes a screenshot of every screen and shows what it found
   before changing anything. Honey is read from the counter at the top centre of the screen.
 
 Scrolling works with a mouse wheel or a two-finger trackpad swipe.

@@ -946,7 +946,7 @@ if ($Crops) {
 """
 
 
-def run_ocr(image=None, capture=None, timeout=90):
+def run_ocr(image=None, capture=None, timeout=90, counts=True):
     """Run Windows OCR (through PowerShell) on an image file, or capture the screen first."""
     if not OCR_SCRIPT.exists() or OCR_SCRIPT.read_text(encoding="utf-8") != OCR_PS1:
         OCR_SCRIPT.write_text(OCR_PS1, encoding="utf-8")
@@ -958,7 +958,8 @@ def run_ocr(image=None, capture=None, timeout=90):
     if proc.returncode != 0 or not out.startswith("{"):
         err = proc.stderr.decode("utf-8", "replace").strip().splitlines()
         raise RuntimeError(next((e for e in err if e.strip()), "Windows OCR didn't return any text."))
-    return read_counts([json.loads(out)])[0]
+    result = json.loads(out)
+    return read_counts([result])[0] if counts else result
 
 
 def read_counts(ocrs, timeout=300):
@@ -1145,6 +1146,41 @@ class ScreenDriver:
         self.u.ReleaseDC(None, screen)
         return buf.raw
 
+    def game_window(self):
+        """(hwnd, left, top, width, height) of the Roblox window's inside, or None if it isn't open."""
+        u = self.u
+        u.FindWindowW.restype = ctypes.c_void_p
+        u.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        hwnd = u.FindWindowW(None, "Roblox")
+        if not hwnd or u.IsIconic(ctypes.c_void_p(hwnd)):
+            return None
+        rect, origin = wintypes.RECT(), wintypes.POINT(0, 0)
+        u.GetClientRect(ctypes.c_void_p(hwnd), ctypes.byref(rect))
+        u.ClientToScreen(ctypes.c_void_p(hwnd), ctypes.byref(origin))
+        if rect.right < 200 or rect.bottom < 200:
+            return None
+        return hwnd, origin.x, origin.y, rect.right, rect.bottom
+
+    def focus(self, hwnd):
+        try:
+            self.u.SetForegroundWindow(ctypes.c_void_p(hwnd))
+        except OSError:
+            pass
+        time.sleep(0.25)
+
+    def move(self, x, y):
+        self.u.SetCursorPos(int(x), int(y))
+        self.u.mouse_event(0x0001, 1, 0, 0, 0)  # nudge so the game notices the pointer
+        self.u.mouse_event(0x0001, 0xFFFFFFFF, 0, 0, 0)
+        time.sleep(0.08)
+
+    def click(self, x, y):
+        self.move(x, y)
+        self.u.mouse_event(0x0002, 0, 0, 0, 0)  # left button down
+        time.sleep(0.06)
+        self.u.mouse_event(0x0004, 0, 0, 0, 0)  # left button up
+        time.sleep(0.1)
+
     def wheel(self, x, y, notches):
         """Scroll at (x, y): positive notches scroll up, negative scroll down."""
         self.u.SetCursorPos(x, y)
@@ -1172,13 +1208,85 @@ def changed_fraction(a, b, width, height, step=4):
     return changed / max(1, total)
 
 
+# Where the game's inventory button (the egg, first of the menu buttons at the top left) sits, in pixels from
+# the top-left corner of the Roblox window's inside
+INVENTORY_BUTTON = (28, 128)
+
+
+def inventory_layout(ocr):
+    """Find the open inventory's item list in a screenshot.
+
+    Returns {"cx", "left", "right", "top", "bottom"} in image pixels, or None when no item list shows.
+    Uses item titles; failing that, the "Sticker Book" and "Beequip Case" buttons above the list.
+    """
+    width = ocr.get("width") or 10**5
+    names, _numbers = _names_and_numbers(ocr)
+    titles = [n for n in names if n["item"] != "Honey" and _center(n["box"])[0] < width * 0.5]
+    if len(titles) >= 2:
+        rows = _row_height(titles) or max(n["box"]["h"] for n in titles) * 5
+        xs = sorted(_center(n["box"])[0] for n in titles)
+        cx = xs[len(xs) // 2]
+        top = min(n["box"]["y"] for n in titles) - 0.3 * rows
+        bottom = max(n["box"]["y"] for n in titles) + 0.9 * rows
+        return {"cx": cx, "left": cx - 2.3 * rows, "right": cx + 1.1 * rows, "top": top, "bottom": bottom}
+    words = [w for line in ocr.get("lines", []) for w in line.get("words", [])]
+    marks = [w for w in words if _key(w["t"]) in ("sticker", "beequip") and _center(w)[0] < width * 0.5]
+    if marks:
+        h = max(w["h"] for w in marks)
+        rows = h * 7.5
+        cx = sum(_center(w)[0] for w in marks) / len(marks) + 0.3 * rows
+        top = max(w["y"] + w["h"] for w in marks) + 0.4 * rows
+        return {"cx": cx, "left": cx - 2.3 * rows, "right": cx + 1.1 * rows, "top": top, "bottom": top + 6 * rows}
+    return None
+
+
+def prepare_inventory(sd, report):
+    """Make sure the inventory is open and the pointer rests on its item list, opening it if needed.
+
+    Returns the screen point to scroll at, or raises RuntimeError when the inventory can't be found.
+    """
+    game = sd.game_window()
+    if game:
+        hwnd, gl, gt, gw, gh = game
+    else:
+        hwnd = None
+        gl, gt, gw, gh = sd.monitor(*sd.cursor())
+    check = Path(tempfile.gettempdir()) / "bss_scan_check.png"
+    clicks = 0
+    while True:
+        write_png(check, gw, gh, sd.grab(gl, gt, gw, gh))
+        layout = inventory_layout(run_ocr(image=check, counts=False))
+        if layout:
+            break
+        if not hwnd or clicks >= 2:
+            raise RuntimeError("Couldn't find your inventory on screen. Open it in Bee Swarm Simulator "
+                               "(the egg button at the top left) and scan again.")
+        report("Opening your inventory\u2026")
+        sd.focus(hwnd)
+        sd.click(gl + INVENTORY_BUTTON[0], gt + INVENTORY_BUTTON[1])
+        clicks += 1
+        time.sleep(1.2)
+    x, y = sd.cursor()
+    inside = (gl + layout["left"] <= x <= gl + layout["right"] and gt + layout["top"] <= y <= gt + layout["bottom"])
+    if inside:
+        return x, y
+    report("Moving the pointer onto your item list\u2026")
+    if hwnd:
+        sd.focus(hwnd)
+    tx = int(gl + layout["cx"])
+    ty = int(gt + (layout["top"] + min(layout["bottom"], gh - 20)) / 2)
+    sd.move(tx, ty)
+    return tx, ty
+
+
 def auto_scan(steps, max_screens, stop, report):
-    """Scroll through the inventory under the mouse pointer, saving a screenshot of every screen.
+    """Open the inventory if needed, then scroll through it, saving a screenshot of every screen.
 
     Returns (list of image paths, reason it stopped). report(text) shows progress.
     """
     sd = ScreenDriver()
-    x, y = sd.cursor()
+    report("Looking for your inventory\u2026")
+    x, y = prepare_inventory(sd, report)
     ml, mt, mw, mh = sd.monitor(x, y)
     # The item list is a column around the pointer; the first screen is kept whole for the honey counter.
     band_l = max(ml, x - mw // 4)
@@ -3089,18 +3197,19 @@ class App:
         self.section(wrap, "Scan your whole inventory", "It scrolls the item list for you")
         how = tk.Frame(wrap, bg=BG)
         how.pack(fill="x")
-        steps = ["Open your inventory in Bee Swarm Simulator.",
-                 "Rest the mouse pointer on the item list.",
-                 f"Press {key}. The tracker scrolls to the top, then down one screen at a time, "
-                 "taking a screenshot of each.",
+        steps = ["Have Bee Swarm Simulator open.",
+                 f"Press {key}. The tracker opens your inventory if it's closed, puts the pointer on the item "
+                 "list, scrolls to the top, then goes down one screen at a time, taking a screenshot of each.",
                  "Check what it found and update."]
         for n, text in enumerate(steps, 1):
             row = tk.Frame(how, bg=BG)
             row.pack(fill="x", pady=3)
             self.label(row, str(n), H(13), HONEY, width=2, anchor="w").pack(side="left")
             self.label(row, text, B(11), CREAM, anchor="w", justify="left", wraplength=760).pack(side="left")
-        self.label(wrap, f"Keep your hands off the mouse while it scrolls. Moving the mouse or pressing {key} "
-                         "again stops the scan, and the screens taken so far are still read.",
+        self.label(wrap, f"Keep your hands off the mouse while it works: the tracker moves the pointer and may "
+                         f"click the inventory button. Moving the mouse or pressing {key} again stops the scan, "
+                         "and the screens taken so far are still read. Pause any macro first, or it will fight "
+                         "the tracker for the mouse.",
                    B(10), MUTED, justify="left", wraplength=800).pack(anchor="w", pady=(10, 0))
 
         tune = tk.Frame(wrap, bg=BG)
