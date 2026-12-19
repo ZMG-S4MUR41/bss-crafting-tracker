@@ -11,7 +11,7 @@ NAMES = ["Gummy Boots", "Tide Popper", "Honey", "Blue Extract", "Red Extract", "
          "Bitterberry", "Neonberry", "Honeysuckle", "Coconut", "Star Jelly", "Caustic Wax", "Whirligig",
          "Field Dice", "Smooth Dice", "Loaded Dice", "Turpentine",
          "Dark Scythe", "Gummyballer", "Gummy Mask", "Demon Mask", "Coconut Belt", "Planter of Plenty",
-         "Invigorating Vial", "Refreshing Vial"]
+         "Invigorating Vial", "Refreshing Vial", "Ticket"]
 OVERRIDE = {n: a for n, a in (arg.split("=", 1) for arg in sys.argv[2:])}  # Name=WikiFile.png
 WIKI_FILE = {"Planter of Plenty": "The_Planter_Of_Plenty.png"}  # wiki file names that differ from the item name
 

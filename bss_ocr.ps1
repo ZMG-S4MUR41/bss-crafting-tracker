@@ -1,4 +1,4 @@
-param([string]$Image = "", [string]$Capture = "", [string]$List = "")
+param([string]$Image = "", [string]$Capture = "", [string]$List = "", [string]$Crops = "")
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -91,7 +91,47 @@ function Read-All([string]$path) {
     if ($size[0] -ge 1200) { $top = @(Read-Top $path $size[0] $size[1]) }  # whole-screen shots only
     [ordered]@{ image = $path; width = $size[0]; height = $size[1]; lines = $lines; top = $top } | ConvertTo-Json -Depth 5 -Compress
 }
-if ($List) {
+# Item counts sit on the item pictures as white text with a dark outline, which a whole-screen read often
+# misses. Zoom into each count spot, stack the spots in one image, and read it plain and with only the
+# white text kept. -Crops takes a JSON file: [{"image": path, "rects": [[x, y, w, h], ...]}, ...]
+function Read-Crops($job) {
+    $zoom = 4; $pad = 24; $gap = 36
+    $src = [System.Drawing.Image]::FromFile($job.image)
+    $rects = @($job.rects)
+    $maxw = 1; foreach ($r in $rects) { $maxw = [Math]::Max($maxw, [int]$r[2]) }
+    $slot = 1; foreach ($r in $rects) { $slot = [Math]::Max($slot, [int]$r[3]) }
+    $W = $maxw * $zoom + 2 * $pad; $H = $rects.Count * ($slot * $zoom + $gap) + 2 * $pad
+    $sheet = New-Object System.Drawing.Bitmap $W, $H
+    $g = [System.Drawing.Graphics]::FromImage($sheet)
+    $g.Clear([System.Drawing.Color]::FromArgb(40, 40, 40))
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    for ($i = 0; $i -lt $rects.Count; $i++) {
+        $r = $rects[$i]
+        $dest = New-Object System.Drawing.Rectangle $pad, ($pad + $i * ($slot * $zoom + $gap)), ([int]$r[2] * $zoom), ([int]$r[3] * $zoom)
+        $g.DrawImage($src, $dest, [int]$r[0], [int]$r[1], [int]$r[2], [int]$r[3], [System.Drawing.GraphicsUnit]::Pixel)
+    }
+    $g.Dispose(); $src.Dispose()
+    $file = Join-Path $tmp "bss_ocr_counts.png"
+    $sheet.Save($file, [System.Drawing.Imaging.ImageFormat]::Png); $sheet.Dispose()
+    $null = Save-Mask $file 0.10 (Join-Path $tmp "bss_ocr_counts_m1.png")
+    $null = Save-Mask $file 0.20 (Join-Path $tmp "bss_ocr_counts_m2.png")
+    $reads = @(foreach ($i in 0..($rects.Count - 1)) { ,@() })
+    foreach ($f in @($file, (Join-Path $tmp "bss_ocr_counts_m1.png"), (Join-Path $tmp "bss_ocr_counts_m2.png"))) {
+        foreach ($l in @(Read-Text $f)) {
+            $ws = @($l.words); if ($ws.Count -eq 0) { continue }
+            $cy = ($ws[0].y + $ws[0].h / 2 - $pad) / ($slot * $zoom + $gap)
+            $i = [int][Math]::Floor($cy)
+            if ($i -ge 0 -and $i -lt $rects.Count) { $reads[$i] += ,(($ws | ForEach-Object { $_.t }) -join "") }
+        }
+    }
+    [ordered]@{ image = $job.image; reads = $reads } | ConvertTo-Json -Depth 4 -Compress
+}
+if ($Crops) {
+    $jobs = Get-Content -LiteralPath $Crops -Raw -Encoding UTF8 | ConvertFrom-Json  # PowerShell 5.1: assign, then loop
+    foreach ($job in $jobs) {
+        [Console]::Out.WriteLine((Read-Crops $job)); [Console]::Out.Flush()
+    }
+} elseif ($List) {
     # One JSON line per screenshot, so the tracker can show progress
     foreach ($p in (Get-Content -LiteralPath $List -Encoding UTF8 | Where-Object { $_.Trim() })) {
         [Console]::Out.WriteLine((Read-All $p.Trim())); [Console]::Out.Flush()

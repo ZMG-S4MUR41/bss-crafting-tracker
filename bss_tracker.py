@@ -498,6 +498,29 @@ def _ocr_number(text):
     return None
 
 
+def _ocr_count(text):
+    """Read an inventory count: "x740", "x3,120", or "have/max" such as "269/500" (gives 269).
+
+    Returns (value, formatted) where formatted says the text looked like a count (an x or a slash),
+    or None when it isn't a count.
+    """
+    t = text.strip().lstrip("-~\u2014\u2013\u2022.,'`\"")
+    if "%" in t or "+" in t:
+        return None  # "+100%" in a description
+    t = re.sub(r"^[^\dxX\u00d7*]{1,2}(?=[xX\u00d7*]['`,.]?\d)", "", t)  # "cX'10487": junk before the x
+    t = t.replace("\u00d6", "0").replace("\u00f6", "0")  # "x1Ö487"
+    formatted = t[:1] in "xX\u00d7*" or "/" in t
+    if t[:1] in "xX\u00d7*":
+        t = t[1:].lstrip("-~\u2014.,:;'`*\u2022 ")  # "x,521", "x.138", "x-372"
+    t = re.sub(r"(?<=\d)['`J\u00b4](?=\d{1,2}(?!\d))", "", t)  # "4392'3": a stray mark between digits
+    if "/" in t:
+        t = t.split("/")[0].strip(" )'`")
+        if not t:
+            return None
+    value = _ocr_number(t)
+    return None if value is None else (value, formatted)
+
+
 def _box(words):
     x0 = min(w["x"] for w in words)
     y0 = min(w["y"] for w in words)
@@ -574,15 +597,13 @@ def read_honey(ocr):
     return None
 
 
-def parse_ocr(ocr):
-    """Match item names to the counts printed next to them.
-
-    Returns detections [{item, value, confidence, name_box, num_box}] and the text that was read.
-    """
+def _names_and_numbers(ocr):
+    """Item titles and count-like numbers found in an OCR result."""
     names, numbers = [], []
     for line in ocr.get("lines", []):
         words = line.get("words", [])
         used = set()
+        line_names = []
         for size in (3, 2, 1):
             for i in range(len(words) - size + 1):
                 if any(j in used for j in range(i, i + size)):
@@ -601,7 +622,15 @@ def parse_ocr(ocr):
                     used.update(range(i, i + size))
                 elif item:
                     used.update(range(i, i + size))
-                    names.append({"item": item, "box": _box(words[i:i + size]), "score": score})
+                    line_names.append({"item": item, "box": _box(words[i:i + size]), "score": score,
+                                       "span": (i, i + size)})
+        # An item's title stands on its own line. A name inside a description ("Drops a huge Coconut into
+        # the field") has other words around it, so it isn't a title.
+        for n in line_names:
+            others = [w for j, w in enumerate(words) if not (n["span"][0] <= j < n["span"][1])
+                      and re.search(r"[A-Za-z]{2,}", w["t"]) and _ocr_count(w["t"]) is None]
+            if not others:
+                names.append(n)
         i = 0
         while i < len(words):
             if i in used:
@@ -615,13 +644,15 @@ def parse_ocr(ocr):
                     continue
                 close = all(part[k + 1]["x"] - (part[k]["x"] + part[k]["w"]) < max(part[k]["h"], 8) * 0.9
                             for k in range(size - 1))
-                value = _ocr_number("".join(w["t"] for w in part)) if close else None
-                if value is not None:
-                    best = (size, value, part)
+                got = _ocr_count("".join(w["t"] for w in part)) if close else None
+                if got is not None:
+                    best = (size, got, part)
                     break
             if best:
-                size, value, part = best
-                numbers.append({"value": value, "box": _box(part)})
+                size, (value, formatted), part = best
+                numbers.append({"value": value, "box": _box(part), "formatted": formatted,
+                                "zoom": any(w.get("z") for w in part),
+                                "votes": next((w["votes"] for w in part if w.get("votes")), None)})
                 i += size
             else:
                 i += 1
@@ -634,7 +665,7 @@ def parse_ocr(ocr):
             for o in out:
                 ox, oy = _center(o["box"])
                 if same(e, o) and abs(cx - ox) < 14 and abs(cy - oy) < 10:
-                    if len(str(e.get("value", ""))) > len(str(o.get("value", ""))):
+                    if e.get("zoom") or (not o.get("zoom") and len(str(e.get("value", ""))) > len(str(o.get("value", "")))):
                         o.update(e)
                     dup = True
                     break
@@ -644,27 +675,110 @@ def parse_ocr(ocr):
 
     names = dedupe(names, lambda a, b: a["item"] == b["item"])
     numbers = dedupe(numbers, lambda a, b: True)
+    return names, numbers
+
+
+def _row_height(names):
+    """Median gap between item titles stacked in one column (about 5 title heights in the game)."""
+    gaps = []
+    for n in names:
+        below = [o["box"]["y"] - n["box"]["y"] for o in names
+                 if o is not n and abs(_center(o["box"])[0] - _center(n["box"])[0]) < 160
+                 and o["box"]["y"] - n["box"]["y"] > n["box"]["h"] * 2]
+        if below:
+            gaps.append(min(below))
+    gaps.sort()
+    return gaps[len(gaps) // 2] if gaps else None
+
+
+def _row_for(name, rows):
+    lh = max(name["box"]["h"], 10)
+    return min(max(rows or lh * 5, lh * 3), lh * 8)
+
+
+def count_spots(ocr):
+    """Where each item title's count should be: the bottom-left of its picture. [(x, y, w, h)]"""
+    names, _numbers = _names_and_numbers(ocr)
+    rows = _row_height(names)
+    words = [w for line in ocr.get("lines", []) for w in line.get("words", [])]
+    width, height = ocr.get("width") or 10**5, ocr.get("height") or 10**5
+    spots = []
+    for n in names:
+        if n["item"] == "Honey":
+            continue
+        b, row = n["box"], _row_for(n, rows)
+        cx = b["x"] + b["w"] / 2
+        y0, y1 = b["y"] + 0.25 * row, min(height, b["y"] + 0.8 * row)
+        # Stop at the white description area, which would read as a stray "1" once cleaned up
+        desc = [w["x"] for w in words if re.search(r"[A-Za-z]{2,}", w["t"]) and w["x"] > cx - 1.6 * row
+                and y0 - 0.1 * row < w["y"] < y1]
+        x0 = max(0, cx - 2.3 * row)
+        x1 = max(0, min([cx - 1.15 * row] + [d - 4 for d in desc]))
+        x1 = min(x1, width)
+        if x1 - x0 > 10 and y1 - y0 > 8:
+            spots.append((int(x0), int(y0), int(x1 - x0), int(y1 - y0)))
+    return spots
+
+
+def add_count_reads(ocr, spots, reads):
+    """Put the zoomed count reads back into the OCR result as words where the counts are."""
+    first = [w for line in ocr.get("lines", []) for w in line.get("words", []) if not w.get("z")]
+    lines = []
+    for (x, y, w, h), texts in zip(spots, reads):
+        # Every reading of this count: the zoomed reads plus what the whole-screen pass saw there
+        texts = list(texts or []) + [f["t"] for f in first
+                                     if x - 6 <= f["x"] <= x + w and y - 6 <= f["y"] <= y + h]
+        got = [c[0] for c in (_ocr_count(t) for t in texts) if c and c[1]]
+        if not got:
+            continue
+        votes = Counter()
+        for v in got:
+            votes[v] += 1
+            digits = str(v)
+            # Outlined digits often gain a stray "1"; a read with an extra 1 also backs the number without it
+            for shorter in {digits[:i] + digits[i + 1:] for i, ch in enumerate(digits) if ch == "1"}:
+                if shorter and not shorter.startswith("0"):
+                    votes[int(shorter)] += 0.6
+        value = max(votes, key=lambda v: (votes[v], -len(str(v))))
+        word = {"t": f"x{value}", "x": int(x + 0.1 * w), "y": int(y + 0.3 * h), "w": int(0.5 * w),
+                "h": max(8, int(0.4 * h)), "z": True, "votes": dict(votes)}
+        lines.append({"text": word["t"], "words": [word]})
+    ocr["lines"] = list(ocr.get("lines", [])) + lines
+    return ocr
+
+
+def parse_ocr(ocr):
+    """Match item names to the counts printed next to them.
+
+    Returns detections [{item, value, confidence, name_box, num_box}] and the text that was read.
+    """
+    names, numbers = _names_and_numbers(ocr)
+    rows = _row_height(names)
 
     pairs = []
     for ni, n in enumerate(names):
         ib = n["box"]
         icx, icy = _center(ib)
         lh = max(ib["h"], 10)
+        row = _row_for(n, rows)
         for mi, m in enumerate(numbers):
             nb = m["box"]
             ncx, ncy = _center(nb)
-            dx, dy = ncx - icx, ncy - icy
-            if abs(dy) < lh * 0.8 and nb["x"] >= ib["x"] + ib["w"] - 6:
-                score, conf = (nb["x"] - ib["x"] - ib["w"]) * 0.6, "high"
-            elif abs(dx) < max(ib["w"], 70):
-                score, conf = (abs(dy) if dy < 0 else dy * 1.3) + abs(dx) * 0.4, "medium"
-            else:
-                continue
-            if score <= lh * (30 if conf == "high" else 9):  # counts can sit far right on the same row
-                pairs.append((score, ni, mi, conf))
-    pairs.sort(key=lambda p: (p[3] != "high", p[0]))  # a count on the same row beats one above or below
+            dy = ncy - icy
+            # The game: count at the bottom-left of the item's picture, left of the title and below it
+            if (0.2 * row < dy < 0.85 * row and nb["x"] + nb["w"] <= ib["x"] - 0.12 * row
+                    and nb["x"] <= ib["x"] - 0.55 * row and ncx > icx - 2.6 * row):
+                score = abs(dy - 0.52 * row) + (0 if m["formatted"] else row)
+                rank = -1 if m.get("zoom") else (0 if m["formatted"] else 1)  # zoomed reads are the clearest
+                pairs.append((rank, score, ni, mi, "high" if m["formatted"] else "medium"))
+            # Other layouts: a count on the same line, to the right of the name ("Glue   x510")
+            elif abs(dy) < lh * 0.8 and nb["x"] >= ib["x"] + ib["w"] - 6 and m["formatted"]:
+                score = (nb["x"] - ib["x"] - ib["w"]) * 0.6
+                if score <= lh * 30:
+                    pairs.append((2, score, ni, mi, "high"))
+    pairs.sort(key=lambda p: (p[0], p[1]))
     taken_n, taken_m, found = set(), set(), {}
-    for score, ni, mi, conf in pairs:
+    for _rank, score, ni, mi, conf in pairs:
         if ni in taken_n or mi in taken_m:
             continue
         item = names[ni]["item"]
@@ -676,6 +790,8 @@ def parse_ocr(ocr):
             conf = "medium"
         found[item] = {"item": item, "value": numbers[mi]["value"], "confidence": conf, "score": score,
                        "name_box": names[ni]["box"], "num_box": numbers[mi]["box"]}
+        if numbers[mi].get("votes"):
+            found[item]["votes"] = numbers[mi]["votes"]
 
     honey = read_honey(ocr)
     if honey:
@@ -686,7 +802,7 @@ def parse_ocr(ocr):
     return detections, text
 
 
-OCR_PS1 = r"""param([string]$Image = "", [string]$Capture = "", [string]$List = "")
+OCR_PS1 = r"""param([string]$Image = "", [string]$Capture = "", [string]$List = "", [string]$Crops = "")
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -779,7 +895,47 @@ function Read-All([string]$path) {
     if ($size[0] -ge 1200) { $top = @(Read-Top $path $size[0] $size[1]) }  # whole-screen shots only
     [ordered]@{ image = $path; width = $size[0]; height = $size[1]; lines = $lines; top = $top } | ConvertTo-Json -Depth 5 -Compress
 }
-if ($List) {
+# Item counts sit on the item pictures as white text with a dark outline, which a whole-screen read often
+# misses. Zoom into each count spot, stack the spots in one image, and read it plain and with only the
+# white text kept. -Crops takes a JSON file: [{"image": path, "rects": [[x, y, w, h], ...]}, ...]
+function Read-Crops($job) {
+    $zoom = 4; $pad = 24; $gap = 36
+    $src = [System.Drawing.Image]::FromFile($job.image)
+    $rects = @($job.rects)
+    $maxw = 1; foreach ($r in $rects) { $maxw = [Math]::Max($maxw, [int]$r[2]) }
+    $slot = 1; foreach ($r in $rects) { $slot = [Math]::Max($slot, [int]$r[3]) }
+    $W = $maxw * $zoom + 2 * $pad; $H = $rects.Count * ($slot * $zoom + $gap) + 2 * $pad
+    $sheet = New-Object System.Drawing.Bitmap $W, $H
+    $g = [System.Drawing.Graphics]::FromImage($sheet)
+    $g.Clear([System.Drawing.Color]::FromArgb(40, 40, 40))
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    for ($i = 0; $i -lt $rects.Count; $i++) {
+        $r = $rects[$i]
+        $dest = New-Object System.Drawing.Rectangle $pad, ($pad + $i * ($slot * $zoom + $gap)), ([int]$r[2] * $zoom), ([int]$r[3] * $zoom)
+        $g.DrawImage($src, $dest, [int]$r[0], [int]$r[1], [int]$r[2], [int]$r[3], [System.Drawing.GraphicsUnit]::Pixel)
+    }
+    $g.Dispose(); $src.Dispose()
+    $file = Join-Path $tmp "bss_ocr_counts.png"
+    $sheet.Save($file, [System.Drawing.Imaging.ImageFormat]::Png); $sheet.Dispose()
+    $null = Save-Mask $file 0.10 (Join-Path $tmp "bss_ocr_counts_m1.png")
+    $null = Save-Mask $file 0.20 (Join-Path $tmp "bss_ocr_counts_m2.png")
+    $reads = @(foreach ($i in 0..($rects.Count - 1)) { ,@() })
+    foreach ($f in @($file, (Join-Path $tmp "bss_ocr_counts_m1.png"), (Join-Path $tmp "bss_ocr_counts_m2.png"))) {
+        foreach ($l in @(Read-Text $f)) {
+            $ws = @($l.words); if ($ws.Count -eq 0) { continue }
+            $cy = ($ws[0].y + $ws[0].h / 2 - $pad) / ($slot * $zoom + $gap)
+            $i = [int][Math]::Floor($cy)
+            if ($i -ge 0 -and $i -lt $rects.Count) { $reads[$i] += ,(($ws | ForEach-Object { $_.t }) -join "") }
+        }
+    }
+    [ordered]@{ image = $job.image; reads = $reads } | ConvertTo-Json -Depth 4 -Compress
+}
+if ($Crops) {
+    $jobs = Get-Content -LiteralPath $Crops -Raw -Encoding UTF8 | ConvertFrom-Json  # PowerShell 5.1: assign, then loop
+    foreach ($job in $jobs) {
+        [Console]::Out.WriteLine((Read-Crops $job)); [Console]::Out.Flush()
+    }
+} elseif ($List) {
     # One JSON line per screenshot, so the tracker can show progress
     foreach ($p in (Get-Content -LiteralPath $List -Encoding UTF8 | Where-Object { $_.Trim() })) {
         [Console]::Out.WriteLine((Read-All $p.Trim())); [Console]::Out.Flush()
@@ -802,7 +958,33 @@ def run_ocr(image=None, capture=None, timeout=90):
     if proc.returncode != 0 or not out.startswith("{"):
         err = proc.stderr.decode("utf-8", "replace").strip().splitlines()
         raise RuntimeError(next((e for e in err if e.strip()), "Windows OCR didn't return any text."))
-    return json.loads(out)
+    return read_counts([json.loads(out)])[0]
+
+
+def read_counts(ocrs, timeout=300):
+    """Second pass: zoom into every count spot found in these OCR results and read them again."""
+    jobs = []
+    for o in ocrs:
+        spots = count_spots(o)
+        if spots and o.get("image"):
+            jobs.append((o, spots))
+    if not jobs:
+        return ocrs
+    spec = Path(tempfile.gettempdir()) / "bss_ocr_crops.json"
+    spec.write_text(json.dumps([{"image": o["image"], "rects": [list(r) for r in spots]} for o, spots in jobs]),
+                    encoding="utf-8")
+    args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(OCR_SCRIPT), "-Crops", str(spec)]
+    flags = 0x08000000 if os.name == "nt" else 0
+    try:
+        proc = subprocess.run(args, capture_output=True, timeout=timeout, creationflags=flags)
+    except subprocess.TimeoutExpired:
+        return ocrs  # keep the first pass
+    outs = [json.loads(l) for l in proc.stdout.decode("utf-8", "replace").splitlines() if l.startswith("{")]
+    for (o, spots), out in zip(jobs, outs):
+        reads = out.get("reads") or []
+        if isinstance(reads, list) and len(reads) == len(spots):
+            add_count_reads(o, spots, [r if isinstance(r, list) else [r] for r in reads])
+    return ocrs
 
 
 def run_ocr_many(paths, progress=None, timeout=600):
@@ -828,7 +1010,12 @@ def run_ocr_many(paths, progress=None, timeout=600):
     proc.wait()
     if len(results) != len(paths):
         raise RuntimeError(next((e for e in err if e.strip()), "Windows OCR stopped before reading every screen."))
-    return results
+    if progress:
+        try:
+            progress(len(paths), len(paths), "counts")  # tell the caller the count pass has started
+        except TypeError:
+            pass  # a caller that only takes (done, total)
+    return read_counts(results)
 
 
 RANK = {"high": 3, "medium": 2, "guess": 1}
@@ -851,6 +1038,16 @@ def merge_pages(page_detections):
         counts = Counter(d["value"] for d in ds)
         best = dict(max(ds, key=lambda d: (RANK[d["confidence"]], counts[d["value"]], len(str(d["value"])))))
         strong = {d["value"] for d in ds if RANK[d["confidence"]] >= RANK[best["confidence"]]}
+        if len(strong) > 1:
+            # Screens disagree: add up every individual read of the count from all screens
+            total = Counter()
+            for d in ds:
+                if RANK[d["confidence"]] >= RANK[best["confidence"]]:
+                    for v, n in (d.get("votes") or {d["value"]: 1}).items():
+                        total[int(v)] += n
+            pick = max(total, key=lambda v: (total[v], -len(str(v))))
+            same = [d for d in ds if d["value"] == pick]
+            best = dict(same[0]) if same else dict(best, value=pick)
         if len(strong) > 1:
             best["confidence"] = "medium"
             best["conflict"] = True
@@ -1283,8 +1480,22 @@ class ScrollFrame(tk.Frame):
         self.view.pack(side="left", fill="both", expand=True)
         self.vsb.pack(side="right", fill="y")
         self.offset, self.target, self._anim = 0.0, 0.0, None
+        self._pending, self._flush_job = 0.0, None
         self.inner.bind("<Configure>", lambda e: self._move(self.offset))
         self.view.bind("<Configure>", lambda e: self._move(self.offset))
+        self.after_idle(self._double_buffer)
+
+    def _double_buffer(self):
+        """Ask Windows to paint this area off-screen first (WS_EX_COMPOSITED), so moving it doesn't tear."""
+        if os.name != "nt":
+            return
+        try:
+            user32 = ctypes.windll.user32
+            hwnd = self.view.winfo_id()
+            style = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE
+            user32.SetWindowLongW(hwnd, -20, style | 0x02000000)
+        except (OSError, AttributeError, tk.TclError):
+            pass
 
     def _limit(self):
         return max(0, self.inner.winfo_height() - self.view.winfo_height())
@@ -1333,9 +1544,17 @@ class ScrollFrame(tk.Frame):
         delta = event.delta
         if delta and delta % 120 == 0:  # mouse wheel: whole notches
             self._glide_to((self.target if self._anim else self.offset) - delta / 120 * self.NOTCH)
-        else:  # trackpad: many small amounts; follow the fingers exactly
+        else:  # trackpad: many small amounts; gather them and move once per frame
             self._stop()
-            self._move(self.offset - delta * self.NOTCH / 120)
+            self._pending -= delta * self.NOTCH / 120
+            if not self._flush_job:
+                self._flush_job = self.after(8, self._flush)
+
+    def _flush(self):
+        self._flush_job = None
+        if self._pending:
+            self._move(self.offset + self._pending)
+            self._pending = 0.0
             self.update_idletasks()
 
     def yview_moveto(self, fraction):
@@ -3020,7 +3239,8 @@ class App:
                 if not paths:
                     raise RuntimeError(reason + " No screenshots were taken.")
                 report(f"Reading {len(paths)} screens\u2026")
-                ocrs = run_ocr_many(paths, lambda done, total: report(f"Reading screen {done} of {total}\u2026"))
+                ocrs = run_ocr_many(paths, lambda done, total, stage=None: report(
+                    "Reading the item counts\u2026" if stage else f"Reading screen {done} of {total}\u2026"))
                 per_page = [parse_ocr(o) for o in ocrs]
                 text = "\n\n".join(f"Screen {i + 1}\n{t}" for i, (_d, t) in enumerate(per_page))
                 pages = [(o.get("image") or str(p), o) for o, p in zip(ocrs, paths)]
