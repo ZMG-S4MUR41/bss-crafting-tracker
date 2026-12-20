@@ -14,7 +14,10 @@ Step kinds and their fields (* = required):
   tap           key*, ms, times
   wait          ms*
   route         name*                    run another route file here
-  strafe_until  keys*, detector*, max_s*, overshoot_back_tiles, poll_ms, settle_ms, on_fail
+  strafe_until  keys*, detector*, max_s*, overshoot_back_tiles, poll_ms, settle_ms, on_fail,
+                step_tiles (walk in steps this long and look after each, for small targets),
+                fallback_route (step mode only: if not found, run this route once instead of failing),
+                both_ways (step mode only: if not found ahead, search as far again the other way)
   cannon        hold*, deploy_after_ms*, glide_ms*, post_rotate, land_ms
   confirm       detector*, timeout_s*, on_fail, poll_ms
   orient        detector*, max_turns, presses, good, min_score, settle_ms, on_fail
@@ -47,7 +50,8 @@ STEP_FIELDS = {
     "wait": (("ms",), ()),
     "route": (("name",), ()),
     "strafe_until": (("keys", "detector", "max_s"),
-                     ("overshoot_back_tiles", "poll_ms", "settle_ms", "on_fail")),
+                     ("overshoot_back_tiles", "poll_ms", "settle_ms", "on_fail", "step_tiles",
+                      "fallback_route", "both_ways")),
     "cannon": (("hold", "deploy_after_ms", "glide_ms"), ("post_rotate", "land_ms")),
     "confirm": (("detector", "timeout_s"), ("on_fail", "poll_ms")),
     "orient": (("detector",), ("max_turns", "presses", "good", "min_score", "settle_ms", "on_fail")),
@@ -158,7 +162,7 @@ def _check_step(kind, args):
     elif kind == "strafe_until":
         _check_move_keys(args["keys"], "keys")
         _check_number(args, "max_s", minimum=0)
-        for f in ("overshoot_back_tiles", "poll_ms", "settle_ms"):
+        for f in ("overshoot_back_tiles", "poll_ms", "settle_ms", "step_tiles"):
             _check_number(args, f, minimum=0)
     elif kind == "cannon":
         _check_move_keys(args["hold"], "hold", allow_empty=True)
@@ -269,6 +273,8 @@ class RouteRunner:
             kind, args = normalise_step(step)
             if kind == "route":
                 self.check(args["name"], _stack + (name,))
+            elif kind == "strafe_until" and args.get("fallback_route"):
+                self.route(args["fallback_route"])  # must exist; it runs at most once, so may loop back
 
     def run(self, name):
         self.check(name)
@@ -318,6 +324,19 @@ class RouteRunner:
         detector = args["detector"]
         on_fail = args.get("on_fail", "reset")
         poll = args.get("poll_ms", self.POLL_MS) / 1000
+        if args.get("step_tiles"):
+            try:
+                return self._step_until(name, i, step, args, keys, detector, on_fail)
+            except RouteFailed:
+                again = args.get("fallback_route")
+                if not again or getattr(self, "_in_fallback", False):
+                    raise
+                self.log.append(f"{detector} not found; trying again via {again}")
+                self._in_fallback = True
+                try:
+                    return self._run(again)
+                finally:
+                    self._in_fallback = False
         end = c.clock.now() + args["max_s"]
         found = False
         c.down(*keys)
@@ -341,6 +360,24 @@ class RouteRunner:
         self.walker.walk(back, *(OPPOSITE[k] for k in keys))
         if self.detect(detector) is not True:
             raise RouteFailed(name, i, step, on_fail, f"{detector} lost after overshoot correction")
+
+    def _step_until(self, name, i, step, args, keys, detector, on_fail):
+        """Short steps with a look after each, for small targets a held key would run past
+        (the hive pad: OCR takes long enough that walking on through it loses the prompt)."""
+        size = args["step_tiles"]
+        from bss.macro.movement import STUDS_PER_TILE
+        steps = max(1, int(round(args["max_s"] * self.walker._speed() / STUDS_PER_TILE / size)))
+        settle = args.get("settle_ms", self.SETTLE_MS) / 1000
+        legs = [(keys, steps)]
+        if args.get("both_ways"):  # not ahead: go back past the start and as far the other way
+            legs.append((tuple(OPPOSITE[k] for k in keys), 2 * steps))
+        for leg_keys, n in legs:
+            for _ in range(n + 1):
+                if self.detect(detector) is True:
+                    return
+                self.walker.walk(size, *leg_keys)
+                self.controller.wait(settle)
+        raise RouteFailed(name, i, step, on_fail, f"{detector} not seen within {args['max_s']} s")
 
     def _do_cannon(self, name, i, step, args):
         c = self.controller

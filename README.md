@@ -71,13 +71,14 @@ python -m bss.macro check-routes
 python -m bss.macro dry-run --field Sunflower --minutes 20
 ```
 
-`check-routes` validates every route file in `bss/data/routes/`. `dry-run` runs the whole loop
+`python -m bss.macro run --field Sunflower --slot 4 --minutes 10` runs it on the real game (Roblox in
+front; click away from Roblox to stop it). `check-routes` validates every route file in `bss/data/routes/`. `dry-run` runs the whole loop
 (travel, gather, walk back, convert, repeat) in simulated time and prints a timeline.
 
 Routes and detectors say whether they were measured in the game (`measured` / `calibrated`).
 Measured so far, on a 1920x1009 window at movespeed 27: `reset_to_hive`, `hive_to_ramp`,
-`ramp_to_cannon`, `gtf_sunflower`, the Sunflower field size, and the pollen, honey, hive-banner,
-facing and cannon-prompt detectors. The rest are still placeholders.
+`ramp_to_cannon`, `gtf_sunflower`, `wf_sunflower`, `ramp_to_hive`, the Sunflower field size, and the pollen, honey, hive-banner,
+facing, cannon-prompt and hive-prompt detectors. The rest are still placeholders.
 
 ## Code layout
 

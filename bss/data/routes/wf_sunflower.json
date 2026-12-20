@@ -1,13 +1,40 @@
 {
   "name": "wf_sunflower",
-  "measured": false,
+  "measured": true,
   "method": "walk",
-  "note": "Placeholder numbers. Walk back from the field centre, then strafe along the hives until the Make Honey prompt shows.",
+  "note": "Measured 2026-12-20 at movespeed 27. Works from anywhere in the field: left into the sunflower-side wall and right 11 is the middle lane; back 38 to the ramp foot; then ramp_to_hive. Never resets on purpose: a reset empties the bag.",
   "lands": "hive",
   "facing": "away_from_hive",
-  "params": [],
+  "params": [
+    "hive_slot"
+  ],
   "steps": [
-    {"walk": {"tiles": 8, "keys": ["s"]}},
-    {"strafe_until": {"keys": ["d"], "detector": "hive_prompt", "max_s": 12, "overshoot_back_tiles": 0.5, "on_fail": "reset"}}
+    {
+      "walk": {
+        "tiles": 25,
+        "keys": [
+          "a"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": 11,
+        "keys": [
+          "d"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": 38,
+        "keys": [
+          "s"
+        ]
+      }
+    },
+    {
+      "route": "ramp_to_hive"
+    }
   ]
 }

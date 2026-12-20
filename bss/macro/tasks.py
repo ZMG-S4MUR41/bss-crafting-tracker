@@ -103,6 +103,10 @@ class ConvertTask(Task):
         c = ctx.controller
         if ctx.state.get("where") != "hive":
             reset_to_hive(ctx)
+        # E also answers other prompts (a trade request on someone else's pad): never press it blind.
+        # None means the detector can't tell (uncalibrated, or the simulator): go ahead as before.
+        if ctx.detect.value("hive_prompt") is False:
+            raise TaskFailed("not on the hive pad (no Make Honey prompt); E not pressed")
         c.tap("e", 0.05)
         ctx.state["converting"] = True
         try:

@@ -150,7 +150,7 @@ Each task gets a retry limit (Revolution uses 5) and is skipped for the session 
 | 4 Navigation | ✅ Framework done: `bss/macro/movement.py` (speed model, walking by distance, camera), `routes.py` (JSON routes covering walk, strafe-until, cannon, confirm), and 6 example routes, all `measured: false`. Still to do: measuring real routes in the game. |
 | 5 One-field loop | ✅ Works in the simulator: `bss/macro/engine.py`, `tasks.py` (gather, convert, reset-to-hive recovery), `patterns.py` (snake, squares, corner_x_snake, stationary), and `python -m bss.macro dry-run`. Still to do: arming it against the real game, which needs calibration and measured routes first. |
 
-**Measured in the game (2026-12-20, 1920x1009 window, hive slot 4, movespeed 27).** Nothing was spent, bought, crafted or converted.
+**Measured in the game (2026-12-20, 1920x1009 window, hive slot 4, movespeed 27).** Nothing was spent, bought or crafted. Pollen was converted at the hive (allowed).
 
 | What | Result |
 |---|---|
@@ -162,6 +162,9 @@ Each task gets a retry limit (Revolution uses 5) and is skipped for the session 
 | Cannon | Firing with no steering lands in a red/blue/white field by the 30-bee gate after about 4 s. Steering routes to named fields are still to do. |
 | `gtf_sunflower` | Walk route from the ramp foot: lands in the middle of the field. Sunflower is about 34 x 22 tiles. |
 | Speed | 6.74 tiles/s on the ground at movespeed 27; hive pads are about 9.6 tiles apart. |
+| `wf_sunflower`, `ramp_to_hive` | Walk back with a full bag. A reset empties the bag, so the macro only resets when walking back fails. The return lines up against the field's side wall, the ramp's side and your hive's wall (the "Make Honey" zone is 2.5–6.5 tiles out from it), then steps both ways until "Make Honey" shows. 3 of the last 4 returns in the live loop reached the pad; a failed one resets and goes on. |
+| Live loop | `python -m bss.macro run --field Sunflower --slot 4 --minutes 10` ran reset → walk to Sunflower → snake pattern → walk back → convert, repeatedly, for up to 9 minutes. |
+| Still to do | Converting reads the bag poorly inside the hive (dark background), so it often converts for the fixed 60 s instead. Routes to the other 16 fields, cannon steering, and their sizes. |
 
 
 

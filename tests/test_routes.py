@@ -24,7 +24,7 @@ def route(*steps, name="t", params=None):
     return r
 
 
-MEASURED_ROUTES = {"reset_to_hive", "hive_to_ramp", "ramp_to_cannon", "gtf_sunflower"}  # checked in the game
+MEASURED_ROUTES = {"reset_to_hive", "hive_to_ramp", "ramp_to_cannon", "gtf_sunflower", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again"}  # checked in the game
 
 
 class Detector:
@@ -331,3 +331,47 @@ class CannonSafety(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StepSearch(unittest.TestCase):
+    """strafe_until with step_tiles: short steps with a look after each (the hive pad)."""
+
+    def run_step(self, answers, routes=None, **args):
+        clock = FakeClock()
+        backend = RecordingBackend(clock)
+        c = Controller(backend, clock)
+        runner = RouteRunner(c, Walker(c, lambda: 27), Detector(pad=answers))
+        if routes:
+            runner._cache = getattr(runner, "_cache", {})
+            real = runner.route
+            runner.route = lambda n: routes[n] if n in routes else real(n)
+        step = {"strafe_until": dict({"keys": ["d"], "detector": "pad", "max_s": 1, "step_tiles": 1}, **args)}
+        from bss.macro.routes import normalise_step
+        kind, a = normalise_step(step)
+        runner._do_strafe_until("t", 0, step, a)
+        return [k for _t, k, e in backend.events if e == "down"], runner
+
+    def test_stops_when_seen(self):
+        downs, _ = self.run_step([False, False, True])
+        self.assertEqual(downs, ["d", "d"])
+
+    def test_both_ways_searches_back(self):
+        # 1 s at 27 studs/s is about 7 one-tile steps right, then up to 14 left
+        downs, _ = self.run_step([False] * 10 + [True], both_ways=True)
+        self.assertEqual(downs.count("d"), 8)
+        self.assertEqual(downs.count("a"), 2)
+
+    def test_fails_without_both_ways(self):
+        from bss.macro.routes import RouteFailed
+        with self.assertRaises(RouteFailed):
+            self.run_step([False])
+
+    def test_fallback_route_runs_once(self):
+        from bss.macro.routes import RouteFailed
+        again = route({"walk": {"tiles": 2, "keys": ["a"]}},
+                      {"strafe_until": {"keys": ["d"], "detector": "pad", "max_s": 1, "step_tiles": 1,
+                                        "fallback_route": "again"}}, name="again")
+        with self.assertRaises(RouteFailed):  # never found: the fallback runs once, not forever
+            self.run_step([False], routes={"again": again}, fallback_route="again")
+        downs, runner = self.run_step([False] * 9 + [True], routes={"again": again}, fallback_route="again")
+        self.assertIn("route again", runner.log)

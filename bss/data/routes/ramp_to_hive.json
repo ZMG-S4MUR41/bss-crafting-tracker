@@ -1,0 +1,70 @@
+{
+  "name": "ramp_to_hive",
+  "measured": true,
+  "method": "walk",
+  "note": "Measured 2026-12-20 at movespeed 27. From anywhere between the ramp foot and the hives: left into the ramp's side squares up sideways. Out 3 to clear the hive fronts, right to just short of your hive, back into its wall (squares up front-to-back), then out 4.5: the 'Make Honey' zone is 2.5 to 6.5 tiles from the wall. Then step right, and if it isn't there step back left as far again, until it shows (the ramp's side isn't flat, so the sideways start varies by a few tiles). E is never pressed here.",
+  "lands": "hive",
+  "facing": "away_from_hive",
+  "params": [
+    "hive_slot"
+  ],
+  "steps": [
+    {
+      "walk": {
+        "tiles": 15,
+        "keys": [
+          "a"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": 3,
+        "keys": [
+          "w"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": {
+          "per_slot": 9.6,
+          "plus": 0
+        },
+        "keys": [
+          "d"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": 10,
+        "keys": [
+          "s"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": 4.5,
+        "keys": [
+          "w"
+        ]
+      }
+    },
+    {
+      "strafe_until": {
+        "keys": [
+          "d"
+        ],
+        "detector": "hive_prompt",
+        "max_s": 1.5,
+        "step_tiles": 1,
+        "settle_ms": 120,
+        "on_fail": "reset",
+        "fallback_route": "ramp_to_hive_again",
+        "both_ways": true
+      }
+    }
+  ]
+}

@@ -69,6 +69,14 @@ class Tasks(unittest.TestCase):
         self.assertFalse(ctx.state["need_convert"])
         self.assertFalse(ctx.state["converting"])
 
+    def test_convert_never_presses_e_off_the_pad(self):
+        ctx = bare_ctx(lambda name: False if name == "hive_prompt" else 50.0)
+        ctx.state.update(where="hive", need_convert=True)
+        with self.assertRaisesRegex(TaskFailed, "E not pressed"):
+            ConvertTask().run(ctx)
+        self.assertNotIn("e", [k for k, *_ in getattr(ctx.controller.backend, "presses", [])])
+        self.assertTrue(ctx.state["need_convert"])
+
     def test_convert_stalls(self):
         ctx = bare_ctx(lambda name: 50.0)
         ctx.state.update(where="hive", need_convert=True)

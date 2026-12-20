@@ -164,16 +164,15 @@
       ]
     },
     "hive_prompt": {
-      "calibrated": false,
-      "note": "placeholder: the hive's E prompt while standing on the hive pad",
+      "calibrated": true,
+      "note": "measured: standing on your own hive pad the E prompt reads 'Make Honey' (even with an empty bag). OCR only, as for the cannon: another player's pad shows 'Send Trade Request' in the same place.",
       "combine": "first",
       "strategies": [
         {
           "type": "ocr_text",
           "region": "prompt",
           "keywords": [
-            "Make Honey",
-            "Collect Pollen"
+            "Make Honey"
           ],
           "mode": "any",
           "threshold": 0.8,

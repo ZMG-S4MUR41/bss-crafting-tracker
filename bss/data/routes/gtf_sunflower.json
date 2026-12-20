@@ -2,13 +2,39 @@
   "name": "gtf_sunflower",
   "measured": true,
   "method": "walk",
-  "note": "Measured 2026-12-20 at movespeed 27 (6.74 tiles/s on the ground). Starts at the ramp foot (after hive_to_ramp). Forward 21 tiles reaches the field and 17 more is its middle row; left runs into the sunflower-side wall on purpose to square up, then right 11 tiles is the middle. No in-field check yet: the in_field detector is not calibrated.",
+  "note": "Measured 2026-12-20 at movespeed 27 (6.74 tiles/s on the ground). Starts on the hive pad: hive_to_ramp first, then from the ramp foot Forward 21 tiles reaches the field and 17 more is its middle row; left runs into the sunflower-side wall on purpose to square up, then right 11 tiles is the middle. No in-field check yet: the in_field detector is not calibrated.",
   "lands": "center",
   "facing": "away_from_hive",
-  "params": [],
+  "params": [
+    "hive_slot"
+  ],
   "steps": [
-    {"walk": {"tiles": 38, "keys": ["w"]}},
-    {"walk": {"tiles": 20, "keys": ["a"]}},
-    {"walk": {"tiles": 11, "keys": ["d"]}}
+    {
+      "route": "hive_to_ramp"
+    },
+    {
+      "walk": {
+        "tiles": 38,
+        "keys": [
+          "w"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": 20,
+        "keys": [
+          "a"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": 11,
+        "keys": [
+          "d"
+        ]
+      }
+    }
   ]
 }

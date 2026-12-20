@@ -1,8 +1,9 @@
-"""Command line for the macro. Only simulated runs for now; nothing here touches the game.
+"""Command line for the macro. check-routes and dry-run never touch the game; run does.
 
     python -m bss.macro check-routes
     python -m bss.macro dry-run [--field Sunflower] [--minutes 20] [--slot 3] [--speed 28]
                                 [--pattern snake] [--size M] [--reps 3]
+    python -m bss.macro run --field Sunflower --slot 4 --speed 27 --minutes 10 [--sprinkler 1]
 """
 
 import argparse
@@ -16,7 +17,7 @@ from bss.macro.patterns import PATTERNS, SIZES  # noqa: E402
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="python -m bss.macro", description="BSS macro (simulator only for now)")
+    ap = argparse.ArgumentParser(prog="python -m bss.macro", description="BSS macro")
     sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("check-routes", help="validate every route file")
     d = sub.add_parser("dry-run", help="run the macro loop against the simulator")
@@ -28,7 +29,26 @@ def main(argv=None):
     d.add_argument("--pattern", default="snake", choices=sorted(PATTERNS))
     d.add_argument("--size", default="M", choices=list(SIZES))
     d.add_argument("--reps", type=int, default=3)
+    r = sub.add_parser("run", help="run the macro on the real game (click away from Roblox to stop)")
+    r.add_argument("--field", default="Sunflower")
+    r.add_argument("--minutes", type=float, default=10, help="stop starting new tasks after this long")
+    r.add_argument("--slot", type=int, required=True, help="your hive slot, counted from the cannon end")
+    r.add_argument("--speed", type=float, default=27, help="your base movespeed")
+    r.add_argument("--pattern", default="snake", choices=sorted(PATTERNS))
+    r.add_argument("--size", default="M", choices=list(SIZES))
+    r.add_argument("--reps", type=int, default=3)
+    r.add_argument("--until", type=float, default=95, help="go and convert when the bag is this full (%%)")
+    r.add_argument("--gather-minutes", type=float, default=15)
+    r.add_argument("--sprinkler", default=None, help="hotbar key of your sprinkler (off by default)")
     args = ap.parse_args(argv)
+
+    if args.command == "run":
+        from bss.macro import live
+        ctx = live.run(field=args.field, hive_slot=args.slot, speed=args.speed, minutes=args.minutes,
+                       pattern=args.pattern, size=args.size, reps=args.reps, until_pct=args.until,
+                       gather_minutes=args.gather_minutes, sprinkler_key=args.sprinkler)
+        print("ended:", getattr(ctx, "result", "stopped"))
+        return 0
 
     if args.command == "check-routes":
         bad = 0

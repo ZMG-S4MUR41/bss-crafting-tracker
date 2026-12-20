@@ -96,6 +96,8 @@ class SimDetect:
         self.calls.append(name)
         if name == "backpack_pct":
             return round(self.bag, 2)
+        if name == "hive_prompt" and self.ctx.state.get("where") == "hive" and not self.ctx.state.get("walking_in"):
+            return True  # standing on the pad
         if name in ("cannon_prompt", "hive_prompt"):  # seen after a few polls, then stays up for a second
             now = self.ctx.controller.clock.now()
             seen = self._seen.get(name)
