@@ -509,9 +509,10 @@ def _ocr_count(text):
         return None  # "+100%" in a description
     t = re.sub(r"^[^\dxX\u00d7*]{1,2}(?=[xX\u00d7*]['`,.]?\d)", "", t)  # "cX'10487": junk before the x
     t = t.replace("\u00d6", "0").replace("\u00f6", "0")  # "x1Ö487"
+    t = re.sub(r"^(?:\d?[<>]|[kK])(?=\d)", "x", t)  # the x read as "k" or "3<" ("k523", "3<131")
     formatted = t[:1] in "xX\u00d7*" or "/" in t
     if t[:1] in "xX\u00d7*":
-        t = t[1:].lstrip("-~\u2014.,:;'`*\u2022 ")  # "x,521", "x.138", "x-372"
+        t = t[1:].lstrip("-~\u2014.,:;'`*\u2022 kK")  # "x,521", "x.138", "x-372", "*k131"
     t = re.sub(r"(?<=\d)['`J\u00b4](?=\d{1,2}(?!\d))", "", t)  # "4392'3": a stray mark between digits
     if "/" in t:
         t = t.split("/")[0].strip(" )'`")
@@ -652,7 +653,8 @@ def _names_and_numbers(ocr):
                 size, (value, formatted), part = best
                 numbers.append({"value": value, "box": _box(part), "formatted": formatted,
                                 "zoom": any(w.get("z") for w in part),
-                                "votes": next((w["votes"] for w in part if w.get("votes")), None)})
+                                "votes": next((w["votes"] for w in part if w.get("votes")), None),
+                                "strength": max((w.get("strength", 0) for w in part), default=0)})
                 i += size
             else:
                 i += 1
@@ -708,11 +710,11 @@ def count_spots(ocr):
             continue
         b, row = n["box"], _row_for(n, rows)
         cx = b["x"] + b["w"] / 2
-        y0, y1 = b["y"] + 0.25 * row, min(height, b["y"] + 0.8 * row)
+        y0, y1 = b["y"] + 0.34 * row, min(height, b["y"] + 0.8 * row)  # just the count, not the picture
         # Stop at the white description area, which would read as a stray "1" once cleaned up
         desc = [w["x"] for w in words if re.search(r"[A-Za-z]{2,}", w["t"]) and w["x"] > cx - 1.6 * row
                 and y0 - 0.1 * row < w["y"] < y1]
-        x0 = max(0, cx - 2.3 * row)
+        x0 = max(0, cx - 2.1 * row)
         x1 = max(0, min([cx - 1.15 * row] + [d - 4 for d in desc]))
         x1 = min(x1, width)
         if x1 - x0 > 10 and y1 - y0 > 8:
@@ -729,9 +731,19 @@ def add_count_reads(ocr, spots, reads):
         texts = list(texts or []) + [f["t"] for f in first
                                      if x - 6 <= f["x"] <= x + w and y - 6 <= f["y"] <= y + h]
         got = [c[0] for c in (_ocr_count(t) for t in texts) if c and c[1]]
-        if not got:
+        # Weak backup: a count-looking read with stray letters between the digits ("x1f1r280" -> 11280)
+        weak = []
+        for t in texts:
+            m = re.match(r"^\W{0,2}[xX\u00d7*]\W*(.*)$", t.strip())
+            if m and _ocr_count(t) is None:
+                digits = re.sub(r"\D", "", m.group(1).split("/")[0])
+                if len(digits) >= 3 and not digits.startswith("0"):
+                    weak.append(int(digits))
+        if not got and not weak:
             continue
         votes = Counter()
+        for v in weak:
+            votes[v] += 0.5
         for v in got:
             votes[v] += 1
             digits = str(v)
@@ -741,7 +753,7 @@ def add_count_reads(ocr, spots, reads):
                     votes[int(shorter)] += 0.6
         value = max(votes, key=lambda v: (votes[v], -len(str(v))))
         word = {"t": f"x{value}", "x": int(x + 0.1 * w), "y": int(y + 0.3 * h), "w": int(0.5 * w),
-                "h": max(8, int(0.4 * h)), "z": True, "votes": dict(votes)}
+                "h": max(8, int(0.4 * h)), "z": True, "votes": dict(votes), "strength": votes[value]}
         lines.append({"text": word["t"], "words": [word]})
     ocr["lines"] = list(ocr.get("lines", [])) + lines
     return ocr
@@ -770,12 +782,15 @@ def parse_ocr(ocr):
                     and nb["x"] <= ib["x"] - 0.55 * row and ncx > icx - 2.6 * row):
                 score = abs(dy - 0.52 * row) + (0 if m["formatted"] else row)
                 rank = -1 if m.get("zoom") else (0 if m["formatted"] else 1)  # zoomed reads are the clearest
-                pairs.append((rank, score, ni, mi, "high" if m["formatted"] else "medium"))
+                sure = m["formatted"] and (not m.get("zoom") or m.get("strength", 0) >= 1.5)  # one lone read: check it
+                pairs.append((rank, score, ni, mi, "high" if sure else "medium"))
             # Other layouts: a count on the same line, to the right of the name ("Glue   x510")
             elif abs(dy) < lh * 0.8 and nb["x"] >= ib["x"] + ib["w"] - 6 and m["formatted"]:
                 score = (nb["x"] - ib["x"] - ib["w"]) * 0.6
                 if score <= lh * 30:
                     pairs.append((2, score, ni, mi, "high"))
+    if any(p[0] < 2 for p in pairs):  # the game's layout: ignore numbers further along the same row
+        pairs = [p for p in pairs if p[0] < 2]
     pairs.sort(key=lambda p: (p[0], p[1]))
     taken_n, taken_m, found = set(), set(), {}
     for _rank, score, ni, mi, conf in pairs:
@@ -850,15 +865,21 @@ $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
 if ($null -eq $engine) { throw "Windows has no OCR language installed." }
 # Extra passes: keep only bright pixels (white game text) as black text on white
 Add-Type -AssemblyName System.Drawing
-function Save-Mask([string]$path, [single]$level, [string]$out) {
+function Save-Mask([string]$path, [single]$level, [string]$out, [switch]$Dark) {
     $src = [System.Drawing.Image]::FromFile($path)
     $w = $src.Width; $h = $src.Height
     $mask = New-Object System.Drawing.Bitmap $w, $h
     $g = [System.Drawing.Graphics]::FromImage($mask)
     $attr = New-Object System.Drawing.Imaging.ImageAttributes
+    if ($Dark) {  # keep dark pixels (the outline around game text) as black on white
+        $inv = New-Object System.Drawing.Imaging.ColorMatrix(,[single[][]]@(
+            [single[]]@(0.3,0.3,0.3,0,0), [single[]]@(0.59,0.59,0.59,0,0), [single[]]@(0.11,0.11,0.11,0,0),
+            [single[]]@(0,0,0,1,0), [single[]]@(0,0,0,0,1)))
+    } else {
     $inv = New-Object System.Drawing.Imaging.ColorMatrix(,[single[][]]@(
         [single[]]@(-0.3,-0.3,-0.3,0,0), [single[]]@(-0.59,-0.59,-0.59,0,0), [single[]]@(-0.11,-0.11,-0.11,0,0),
         [single[]]@(0,0,0,1,0), [single[]]@(1,1,1,0,1)))
+    }
     $attr.SetColorMatrix($inv)
     $attr.SetThreshold($level)
     $g.DrawImage($src, (New-Object System.Drawing.Rectangle 0, 0, $w, $h), 0, 0, $w, $h, [System.Drawing.GraphicsUnit]::Pixel, $attr)
@@ -907,7 +928,7 @@ function Read-Crops($job) {
     $W = $maxw * $zoom + 2 * $pad; $H = $rects.Count * ($slot * $zoom + $gap) + 2 * $pad
     $sheet = New-Object System.Drawing.Bitmap $W, $H
     $g = [System.Drawing.Graphics]::FromImage($sheet)
-    $g.Clear([System.Drawing.Color]::FromArgb(40, 40, 40))
+    $g.Clear([System.Drawing.Color]::FromArgb(128, 128, 128))  # mid grey: blank in every mask
     $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     for ($i = 0; $i -lt $rects.Count; $i++) {
         $r = $rects[$i]
@@ -917,10 +938,14 @@ function Read-Crops($job) {
     $g.Dispose(); $src.Dispose()
     $file = Join-Path $tmp "bss_ocr_counts.png"
     $sheet.Save($file, [System.Drawing.Imaging.ImageFormat]::Png); $sheet.Dispose()
-    $null = Save-Mask $file 0.10 (Join-Path $tmp "bss_ocr_counts_m1.png")
-    $null = Save-Mask $file 0.20 (Join-Path $tmp "bss_ocr_counts_m2.png")
+    $variants = @($file)
+    $k = 0
+    foreach ($level in @(0.06, 0.10, 0.16, 0.24)) {
+        $k++; $f = Join-Path $tmp "bss_ocr_counts_m$k.png"; $null = Save-Mask $file $level $f; $variants += $f }
+    foreach ($level in @(0.22, 0.32)) {
+        $k++; $f = Join-Path $tmp "bss_ocr_counts_m$k.png"; $null = Save-Mask $file $level $f -Dark; $variants += $f }
     $reads = @(foreach ($i in 0..($rects.Count - 1)) { ,@() })
-    foreach ($f in @($file, (Join-Path $tmp "bss_ocr_counts_m1.png"), (Join-Path $tmp "bss_ocr_counts_m2.png"))) {
+    foreach ($f in $variants) {
         foreach ($l in @(Read-Text $f)) {
             $ws = @($l.words); if ($ws.Count -eq 0) { continue }
             $cy = ($ws[0].y + $ws[0].h / 2 - $pad) / ($slot * $zoom + $gap)
@@ -1296,14 +1321,20 @@ def auto_scan(steps, max_screens, stop, report):
     def look():
         return sd.grab(*probe)
 
+    # Start from the very top, however far down the list is: keep scrolling up until two checks in a row
+    # show the list no longer moving (one still check can just be the game lagging behind)
     report("Scrolling to the top of your inventory\u2026")
-    before = look()
-    for _ in range(12):
+    before, still = look(), 0
+    for _ in range(25):
         sd.wheel(x, y, 15)
-        time.sleep(0.35)
+        time.sleep(0.4)
         now = look()
         if changed_fraction(before, now, probe[2], probe[3]) < 0.02:
-            break
+            still += 1
+            if still >= 2:
+                break
+        else:
+            still = 0
         before = now
 
     SCAN_DIR.mkdir(exist_ok=True)
@@ -1591,30 +1622,37 @@ class ScrollFrame(tk.Frame):
         self._pending, self._flush_job = 0.0, None
         self.inner.bind("<Configure>", lambda e: self._move(self.offset))
         self.view.bind("<Configure>", lambda e: self._move(self.offset))
-        self.after_idle(self._double_buffer)
-
-    def _double_buffer(self):
-        """Ask Windows to paint this area off-screen first (WS_EX_COMPOSITED), so moving it doesn't tear."""
-        if os.name != "nt":
-            return
-        try:
-            user32 = ctypes.windll.user32
-            hwnd = self.view.winfo_id()
-            style = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE
-            user32.SetWindowLongW(hwnd, -20, style | 0x02000000)
-        except (OSError, AttributeError, tk.TclError):
-            pass
 
     def _limit(self):
         return max(0, self.inner.winfo_height() - self.view.winfo_height())
 
     def _move(self, offset):
         limit = self._limit()
-        self.offset = min(max(0.0, offset), limit)
+        new = min(max(0.0, offset), limit)
+        self.offset = new
         self.inner.place_configure(y=-round(self.offset))
         total = max(1, self.inner.winfo_height())
         self.vsb.set(self.offset / total, min(1.0, (self.offset + self.view.winfo_height()) / total))
         return limit
+
+    _painting = False
+
+    def _paint_now(self):
+        """Finish drawing this frame before the next move.
+
+        update_idletasks alone leaves Windows' repaint requests waiting, so the next move would copy a
+        half-drawn picture (rows shown twice, stretched text). update() handles those too; the flag stops a
+        scroll event that arrives meanwhile from starting a second, nested update.
+        """
+        if ScrollFrame._painting:
+            return
+        ScrollFrame._painting = True
+        try:
+            self.update()
+        except tk.TclError:
+            pass  # the window closed meanwhile
+        finally:
+            ScrollFrame._painting = False
 
     def _stop(self):
         if self._anim:
@@ -1634,7 +1672,7 @@ class ScrollFrame(tk.Frame):
             self._anim = None
             return
         self._move(self.offset + step)
-        self.update_idletasks()  # paint each frame whole
+        self._paint_now()
         self._anim = self.after(12, self._glide)
 
     def _scrollbar(self, action, amount, unit=None):
@@ -1663,7 +1701,7 @@ class ScrollFrame(tk.Frame):
         if self._pending:
             self._move(self.offset + self._pending)
             self._pending = 0.0
-            self.update_idletasks()
+            self._paint_now()
 
     def yview_moveto(self, fraction):
         self._stop()

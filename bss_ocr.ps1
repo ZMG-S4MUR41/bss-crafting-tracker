@@ -46,15 +46,21 @@ $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
 if ($null -eq $engine) { throw "Windows has no OCR language installed." }
 # Extra passes: keep only bright pixels (white game text) as black text on white
 Add-Type -AssemblyName System.Drawing
-function Save-Mask([string]$path, [single]$level, [string]$out) {
+function Save-Mask([string]$path, [single]$level, [string]$out, [switch]$Dark) {
     $src = [System.Drawing.Image]::FromFile($path)
     $w = $src.Width; $h = $src.Height
     $mask = New-Object System.Drawing.Bitmap $w, $h
     $g = [System.Drawing.Graphics]::FromImage($mask)
     $attr = New-Object System.Drawing.Imaging.ImageAttributes
+    if ($Dark) {  # keep dark pixels (the outline around game text) as black on white
+        $inv = New-Object System.Drawing.Imaging.ColorMatrix(,[single[][]]@(
+            [single[]]@(0.3,0.3,0.3,0,0), [single[]]@(0.59,0.59,0.59,0,0), [single[]]@(0.11,0.11,0.11,0,0),
+            [single[]]@(0,0,0,1,0), [single[]]@(0,0,0,0,1)))
+    } else {
     $inv = New-Object System.Drawing.Imaging.ColorMatrix(,[single[][]]@(
         [single[]]@(-0.3,-0.3,-0.3,0,0), [single[]]@(-0.59,-0.59,-0.59,0,0), [single[]]@(-0.11,-0.11,-0.11,0,0),
         [single[]]@(0,0,0,1,0), [single[]]@(1,1,1,0,1)))
+    }
     $attr.SetColorMatrix($inv)
     $attr.SetThreshold($level)
     $g.DrawImage($src, (New-Object System.Drawing.Rectangle 0, 0, $w, $h), 0, 0, $w, $h, [System.Drawing.GraphicsUnit]::Pixel, $attr)
@@ -103,7 +109,7 @@ function Read-Crops($job) {
     $W = $maxw * $zoom + 2 * $pad; $H = $rects.Count * ($slot * $zoom + $gap) + 2 * $pad
     $sheet = New-Object System.Drawing.Bitmap $W, $H
     $g = [System.Drawing.Graphics]::FromImage($sheet)
-    $g.Clear([System.Drawing.Color]::FromArgb(40, 40, 40))
+    $g.Clear([System.Drawing.Color]::FromArgb(128, 128, 128))  # mid grey: blank in every mask
     $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     for ($i = 0; $i -lt $rects.Count; $i++) {
         $r = $rects[$i]
@@ -113,10 +119,14 @@ function Read-Crops($job) {
     $g.Dispose(); $src.Dispose()
     $file = Join-Path $tmp "bss_ocr_counts.png"
     $sheet.Save($file, [System.Drawing.Imaging.ImageFormat]::Png); $sheet.Dispose()
-    $null = Save-Mask $file 0.10 (Join-Path $tmp "bss_ocr_counts_m1.png")
-    $null = Save-Mask $file 0.20 (Join-Path $tmp "bss_ocr_counts_m2.png")
+    $variants = @($file)
+    $k = 0
+    foreach ($level in @(0.06, 0.10, 0.16, 0.24)) {
+        $k++; $f = Join-Path $tmp "bss_ocr_counts_m$k.png"; $null = Save-Mask $file $level $f; $variants += $f }
+    foreach ($level in @(0.22, 0.32)) {
+        $k++; $f = Join-Path $tmp "bss_ocr_counts_m$k.png"; $null = Save-Mask $file $level $f -Dark; $variants += $f }
     $reads = @(foreach ($i in 0..($rects.Count - 1)) { ,@() })
-    foreach ($f in @($file, (Join-Path $tmp "bss_ocr_counts_m1.png"), (Join-Path $tmp "bss_ocr_counts_m2.png"))) {
+    foreach ($f in $variants) {
         foreach ($l in @(Read-Text $f)) {
             $ws = @($l.words); if ($ws.Count -eq 0) { continue }
             $cy = ($ws[0].y + $ws[0].h / 2 - $pad) / ($slot * $zoom + $gap)
