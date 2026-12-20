@@ -1,0 +1,140 @@
+"""Get back into the game after a disconnect, and claim a hive.
+
+rejoin() handles Roblox's "Disconnected" dialog (idle kick, lost connection, server shutdown):
+it reads the dialog with OCR, clicks its Reconnect button (found by reading the word, so a moved
+button still works), and if there is no button, or Roblox isn't open at all, starts Bee Swarm
+Simulator with a roblox:// link. Then it waits until the game's top bar (honey count) can be read.
+
+claim_hive() walks along the hive row from the cannon end reading the E prompt at each pad and
+claims the first free one ("Claim Hive"). Every other prompt it passes ("Send Trade Request to ..."
+on another player's pad) is left alone: E is only ever pressed on a prompt it has just read.
+It returns the slot it claimed, counted from the cannon end like the routes' hive_slot.
+
+Both work through small seams (driver, ocr, sleep, launch) so they can be tested without the game.
+"""
+
+import os
+import re
+import time
+
+BSS_PLACE_ID = 1537690962
+JOIN_LINK = f"roblox://placeId={BSS_PLACE_ID}"
+
+DIALOG = (0.35, 0.33, 0.30, 0.34)  # where Roblox draws its disconnect dialog (fractions of the window)
+PROMPT = (0.35, 0.05, 0.30, 0.08)  # the E prompt band at the top
+HUD = (0.33, 0.015, 0.35, 0.045)   # honey and pollen counters
+
+# Hive row, measured 2026-12-20: pad k (1 = cannon end) is centred about 9.6 x k - 5.6 tiles from the
+# ramp's side, and its prompt shows from about 2 tiles before the centre.
+PAD_SPACING, PAD_OFFSET, PAD_ZONE_EDGE = 9.6, -5.6, 2
+
+
+def _crop(frame, box):
+    x, y, w, h = box
+    return frame.crop(int(frame.width * x), int(frame.height * y), int(frame.width * w), int(frame.height * h))
+
+
+def _lines(ocr, frame, box):
+    try:
+        result = ocr(_crop(frame, box))
+    except Exception:
+        return []
+    return (result or {}).get("lines", []) if isinstance(result, dict) else []
+
+
+def read_text(ocr, frame, box):
+    return " | ".join(line.get("text", "") for line in _lines(ocr, frame, box))
+
+
+def disconnected(ocr, frame):
+    """True when Roblox's disconnect dialog is showing."""
+    text = read_text(ocr, frame, DIALOG).lower()
+    return "disconnected" in text or ("reconnect" in text and "leave" in text)
+
+
+def reconnect_button(ocr, frame):
+    """(x, y) inside the window of the word "Reconnect", or None."""
+    crop = _crop(frame, DIALOG)
+    x0, y0 = int(frame.width * DIALOG[0]), int(frame.height * DIALOG[1])
+    try:
+        result = ocr(crop)
+    except Exception:
+        return None
+    if not isinstance(result, dict):
+        return None
+    k = crop.width / (result.get("width") or crop.width)  # OCR may have read an enlarged copy
+    for line in result.get("lines", []):
+        for word in line.get("words", []):
+            if word.get("t", "").lower().startswith("reconnect"):
+                return x0 + (word["x"] + word["w"] / 2) * k, y0 + (word["y"] + word["h"] / 2) * k
+    return None
+
+
+def in_game(ocr, frame):
+    """True once the top bar shows the honey counter (the game has loaded and you're in it)."""
+    text = read_text(ocr, frame, HUD)
+    return "Honey" in text and bool(re.search(r"\d", text))
+
+
+def rejoin(driver, ocr, log=print, timeout_s=180, sleep=time.sleep, launch=os.startfile, now=time.monotonic):
+    """Get back into BSS. Returns True when the game has loaded, False on timeout."""
+    start = now()
+    clicked = launched = False
+    while now() - start < timeout_s:
+        win = driver.game_window()
+        frame = driver.game_frame() if win else None
+        if frame is not None and in_game(ocr, frame) and not disconnected(ocr, frame):
+            log("rejoin: in the game")
+            return True
+        if frame is not None and disconnected(ocr, frame):
+            button = None if clicked else reconnect_button(ocr, frame)
+            if button is not None:
+                _, left, top, _, _ = win
+                driver.focus(win[0])
+                driver.click(left + button[0], top + button[1])
+                log("rejoin: clicked Reconnect")
+                clicked = True
+                sleep(10)
+                continue
+        if (frame is None or clicked) and not launched and now() - start > (60 if clicked else 0):
+            launch(JOIN_LINK)  # Roblox closed, or Reconnect didn't bring us back: start the game fresh
+            log("rejoin: started Bee Swarm Simulator")
+            launched = True
+            sleep(20)
+            continue
+        sleep(3)
+    log("rejoin: gave up")
+    return False
+
+
+def prompt_text(ocr, frame):
+    return read_text(ocr, frame, PROMPT)
+
+
+def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press=True, log=print):
+    """Find a hive on the row, claim it if it's free, and return its slot (1 = cannon end) or None.
+
+    Starts where you spawn after joining: in front of the hives, camera facing them. Walks into the
+    hive wall and back out 4.5 tiles (the pads' prompt zone is 2.5 to 6.5 tiles from the wall),
+    runs right into the ramp's side at the cannon end, then steps back along the row one tile at a
+    time reading the E prompt (pad k is about 9.6 x k - 5.6 tiles from the ramp). "Claim Hive" is claimed (E pressed only on that text); "Make Honey"
+    means the hive is already yours (same server). The slot comes from the distance walked. press=False reads without pressing (for testing).
+    """
+    toward_hives, away, to_ramp, from_ramp = ("w", "s", "d", "a") if facing_hives else ("s", "w", "a", "d")
+    walker.walk(12, toward_hives)
+    walker.walk(4.5, away)
+    walker.walk(9.6 * slots + 12, to_ramp)
+    for tiles in range(int(9.6 * slots + 8)):
+        text = prompt_text(ocr, frame_source()).lower()
+        slot = max(1, min(slots, round((tiles + PAD_ZONE_EDGE - PAD_OFFSET) / PAD_SPACING)))
+        if "claim hive" in text:
+            if press:
+                tap("e", 0.08)
+            log(f"claim_hive: {'claimed' if press else 'found free'} slot {slot} ({tiles} tiles from the ramp)")
+            return slot
+        if "make honey" in text:
+            log(f"claim_hive: slot {slot} is already yours ({tiles} tiles from the ramp)")
+            return slot
+        walker.walk(1, from_ramp)
+    log("claim_hive: no free hive found")
+    return None

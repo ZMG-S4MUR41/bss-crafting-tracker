@@ -6,7 +6,11 @@ Same engine, tasks and route files as the dry run, but with real keys (SendInput
 guard), real screenshots (PrintWindow) and the OCR service. Click away from Roblox to stop it: the
 focus guard refuses keys when Roblox isn't in front, and the run ends.
 
-It starts with reset_to_hive so it knows where the player is (a reset empties the bag).
+It starts with reset_to_hive so it knows where the player is (a reset empties the bag). Without
+--slot it finds your hive itself by walking the hive row once.
+
+If Roblox disconnects (the 20-minute idle kick, a lost connection, a server shutdown) it reconnects,
+claims a free hive (a new server gives you a new one), works out the new slot and carries on.
 """
 
 import ctypes
@@ -23,6 +27,7 @@ from bss.macro.dryrun import route_names
 from bss.macro.engine import Engine, load_fields
 from bss.macro.movement import SpeedModel, Walker
 from bss.macro.routes import RouteRunner
+from bss.macro.rejoin import claim_hive, rejoin
 from bss.macro.tasks import ConvertTask, GatherTask, recover, reset_to_hive
 
 
@@ -39,7 +44,34 @@ def focus_game(drv):
     return True
 
 
-def run(field="Sunflower", hive_slot=4, speed=27.0, minutes=10, pattern="snake", size="M", reps=3,
+def find_slot(ctx, ocr, drv, press):
+    """From a fresh spawn (press=True: claim a free hive) or from your own pad (press=False): the slot."""
+    if not press:
+        ctx.walker.rotate(4)  # reset_to_hive leaves the camera facing away from the hives
+    slot = claim_hive(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, press=press,
+                      log=lambda m: ctx.log("hive", message=m))
+    if slot is None:
+        raise RuntimeError("couldn't find or claim a hive")
+    ctx.runner.hive_slot = slot
+    ctx.controller.wait(1.5)
+    reset_to_hive(ctx)  # back on the pad, camera the way the routes expect
+    ctx.state["where"] = "hive"
+    return slot
+
+
+def back_in_game(ctx, ocr, drv):
+    """After a disconnect: reconnect, claim a hive, and carry on from it."""
+    ctx.log("disconnected")
+    if not rejoin(drv, ocr, log=lambda m: ctx.log("rejoin", message=m)):
+        raise RuntimeError("couldn't get back into the game")
+    focus_game(drv)
+    ctx.controller.wait(5)  # let the character and camera settle after loading
+    slot = find_slot(ctx, ocr, drv, press=True)
+    ctx.log("hive", slot=slot)
+    ctx.state.update(need_convert=True)  # the bag is kept across servers
+
+
+def run(field="Sunflower", hive_slot=None, speed=27.0, minutes=10, pattern="snake", size="M", reps=3,
         until_pct=95, gather_minutes=15, sprinkler_key=None, print_fn=print):
     fields = load_fields()
     if field not in fields:
@@ -67,11 +99,16 @@ def run(field="Sunflower", hive_slot=4, speed=27.0, minutes=10, pattern="snake",
     ctx.walker = Walker(ctx.controller, model.speed)
     with OcrService() as ocr, high_resolution_timer():
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
-        ctx.runner = RouteRunner(ctx.controller, ctx.walker, ctx.detect, hive_slot=hive_slot)
+        ctx.runner = RouteRunner(ctx.controller, ctx.walker, ctx.detect, hive_slot=hive_slot or 1)
         gather = GatherTask(field, route_to, route_back if route_back in names else None, pattern=pattern,
                             size=size, reps=reps, until_pct=until_pct, max_minutes=gather_minutes,
                             sprinkler_key=sprinkler_key, field_info=fields[field])
-        engine = Engine(ctx, [ConvertTask(), gather], recover=recover, log=log)
+        def recover_or_rejoin(ctx):
+            if ctx.detect.value("disconnected") is True or drv.game_window() is None:
+                back_in_game(ctx, ocr, drv)
+            else:
+                recover(ctx)
+        engine = Engine(ctx, [ConvertTask(), gather], recover=recover_or_rejoin, log=log)
         limit = minutes * 60
         real_pick = engine.pick
         def pick():  # out of time: end the run instead of idling
@@ -81,9 +118,14 @@ def run(field="Sunflower", hive_slot=4, speed=27.0, minutes=10, pattern="snake",
             return real_pick()
         engine.pick = pick
         try:
-            log("start", task="reset_to_hive")
-            reset_to_hive(ctx)
-            ctx.state["where"] = "hive"
+            if ctx.detect.value("disconnected") is True:
+                back_in_game(ctx, ocr, drv)
+            else:
+                log("start", task="reset_to_hive")
+                reset_to_hive(ctx)
+                ctx.state["where"] = "hive"
+                if hive_slot is None:
+                    log("hive", slot=find_slot(ctx, ocr, drv, press=False))
             ctx.result = engine.run(max_tasks=None)
         finally:
             ctx.controller.release_all()

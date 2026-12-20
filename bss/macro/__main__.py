@@ -3,7 +3,7 @@
     python -m bss.macro check-routes
     python -m bss.macro dry-run [--field Sunflower] [--minutes 20] [--slot 3] [--speed 28]
                                 [--pattern snake] [--size M] [--reps 3]
-    python -m bss.macro run --field Sunflower --slot 4 --speed 27 --minutes 10 [--sprinkler 1]
+    python -m bss.macro run --field Sunflower [--slot 6] --speed 27 --minutes 10 [--sprinkler 1]
 """
 
 import argparse
@@ -32,7 +32,8 @@ def main(argv=None):
     r = sub.add_parser("run", help="run the macro on the real game (click away from Roblox to stop)")
     r.add_argument("--field", default="Sunflower")
     r.add_argument("--minutes", type=float, default=10, help="stop starting new tasks after this long")
-    r.add_argument("--slot", type=int, required=True, help="your hive slot, counted from the cannon end")
+    r.add_argument("--slot", type=int, default=None,
+                   help="your hive slot, 1-6 from the cannon end (left out: the macro finds it)")
     r.add_argument("--speed", type=float, default=27, help="your base movespeed")
     r.add_argument("--pattern", default="snake", choices=sorted(PATTERNS))
     r.add_argument("--size", default="M", choices=list(SIZES))

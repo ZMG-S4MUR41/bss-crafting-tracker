@@ -77,6 +77,26 @@ class Tasks(unittest.TestCase):
         self.assertNotIn("e", [k for k, *_ in getattr(ctx.controller.backend, "presses", [])])
         self.assertTrue(ctx.state["need_convert"])
 
+    def test_convert_ends_on_the_empty_bag_banner(self):
+        calls = []
+
+        def answers(name):
+            calls.append(name)
+            if name == "hive_banner":
+                return calls.count("hive_banner") >= 3  # shows up on the third look
+            return None if name == "backpack_pct" else True
+        ctx = bare_ctx(answers)
+        ctx.state.update(where="hive", need_convert=True)
+        ConvertTask().run(ctx)
+        self.assertLess(ctx.controller.clock.now(), 5)
+        self.assertFalse(ctx.state["need_convert"])
+
+    def test_convert_skips_e_when_already_empty(self):
+        ctx = bare_ctx(lambda name: {"hive_prompt": False, "hive_banner": True}.get(name))
+        ctx.state.update(where="hive", need_convert=True)
+        ConvertTask().run(ctx)
+        self.assertFalse(ctx.state["need_convert"])
+
     def test_convert_stalls(self):
         ctx = bare_ctx(lambda name: 50.0)
         ctx.state.update(where="hive", need_convert=True)

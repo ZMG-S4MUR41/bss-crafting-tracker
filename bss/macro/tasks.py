@@ -86,7 +86,13 @@ class GatherTask(Task):
 
 
 class ConvertTask(Task):
-    """At the hive: press E and wait until the bag is empty (or stops emptying, or times out)."""
+    """At the hive: press E on "Make Honey" and wait until the bag is empty.
+
+    Empty is told two ways: the hive's banner "To Make Honey, Collect Pollen From Flower Fields"
+    (the game shows it on your pad once the bag is empty, and it reads reliably), or the pollen
+    counter at or below empty_pct. Inside the hive the counter often can't be read (dark, busy
+    background), so the banner is the main signal. With neither readable it converts for fallback_s.
+    """
 
     name = "convert"
     priority = 10
@@ -106,31 +112,40 @@ class ConvertTask(Task):
         # E also answers other prompts (a trade request on someone else's pad): never press it blind.
         # None means the detector can't tell (uncalibrated, or the simulator): go ahead as before.
         if ctx.detect.value("hive_prompt") is False:
+            if ctx.detect.value("hive_banner") is True:  # bag already empty: nothing to convert
+                ctx.state["need_convert"] = False
+                note(ctx, "converted", seconds=0, how="already empty")
+                return
             raise TaskFailed("not on the hive pad (no Make Honey prompt); E not pressed")
         c.tap("e", 0.05)
         ctx.state["converting"] = True
+        how = "time"
         try:
             start = c.clock.now()
-            last, last_change = None, start
+            last, last_change, seen = None, start, False
             while True:
                 c.wait(self.poll_s)
-                bag = ctx.detect.value("backpack_pct")
                 now = c.clock.now()
-                if bag is None:  # can't read the bag: convert for a fixed time instead
-                    if now - start >= self.fallback_s:
-                        break
-                    continue
-                if bag <= self.empty_pct:
+                if ctx.detect.value("hive_banner") is True:
+                    how = "banner"
                     break
-                if last is None or bag < last - 0.1:
-                    last, last_change = bag, now
-                elif now - last_change >= self.stall_s:
-                    raise TaskFailed(f"bag stopped emptying at {bag:g}%")
+                bag = ctx.detect.value("backpack_pct")
+                if bag is not None:
+                    seen = True
+                    if bag <= self.empty_pct:
+                        how = "bag"
+                        break
+                    if last is None or bag < last - 0.1:
+                        last, last_change = bag, now
+                    elif now - last_change >= self.stall_s:
+                        raise TaskFailed(f"bag stopped emptying at {bag:g}%")
+                elif not seen and now - start >= self.fallback_s:
+                    break  # can't read the bag or the banner: convert for a fixed time instead
                 if now - start >= self.max_s:
                     raise TaskFailed("converting took too long")
         finally:
             ctx.state["converting"] = False
-        note(ctx, "converted", seconds=round(c.clock.now() - start, 1))
+        note(ctx, "converted", seconds=round(c.clock.now() - start, 1), how=how)
         ctx.state["need_convert"] = False
 
 

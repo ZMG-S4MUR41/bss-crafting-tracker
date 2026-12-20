@@ -24,11 +24,11 @@
       "note": "placeholder: health bar"
     },
     "dialog": {
-      "x": 0.25,
-      "y": 0.25,
-      "w": 0.5,
-      "h": 0.5,
-      "note": "placeholder: centre of the screen where Roblox shows the disconnect dialog"
+      "x": 0.35,
+      "y": 0.33,
+      "w": 0.3,
+      "h": 0.34,
+      "note": "measured: Roblox's centred dialog (Disconnected: x 760-1160, y 380-630 at 1920x1009)"
     },
     "sky": {
       "x": 0.3,
@@ -223,17 +223,15 @@
       ]
     },
     "disconnected": {
-      "calibrated": false,
-      "note": "placeholder: Roblox's disconnect dialog",
+      "calibrated": true,
+      "note": "measured: Roblox's 'Disconnected' dialog (seen for the 20-minute idle kick, error 278), with Leave and Reconnect buttons",
       "combine": "first",
       "strategies": [
         {
           "type": "ocr_text",
           "region": "dialog",
           "keywords": [
-            "Disconnected",
-            "Reconnect",
-            "Leave"
+            "Disconnected"
           ],
           "mode": "any",
           "threshold": 0.8
