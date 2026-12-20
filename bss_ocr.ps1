@@ -102,6 +102,7 @@ function Read-All([string]$path) {
 # white text kept. -Crops takes a JSON file: [{"image": path, "rects": [[x, y, w, h], ...]}, ...]
 function Read-Crops($job) {
     $zoom = 4; $pad = 24; $gap = 36
+    if ($job.zoom) { $zoom = [int]$job.zoom }
     $src = [System.Drawing.Image]::FromFile($job.image)
     $rects = @($job.rects)
     $maxw = 1; foreach ($r in $rects) { $maxw = [Math]::Max($maxw, [int]$r[2]) }

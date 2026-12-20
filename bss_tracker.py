@@ -453,6 +453,102 @@ def goal_status(inventory, name, counts):
     return sum(parts) / len(parts), met, len(parts)
 
 
+HISTORY_KEEP = 200  # scans remembered
+RATE_DAYS = 14  # how far back gathering rates look
+
+
+def gather_rates(history, now=None):
+    """Items gained per day, from the scans of the last RATE_DAYS days.
+
+    Only rises between scans count, so crafting or spending doesn't hide what you gather. An item needs
+    scans at least 6 hours apart before it gets a rate.
+    """
+    now = now or time.time()
+    recent = sorted((h for h in history if now - h.get("t", 0) <= RATE_DAYS * 86400), key=lambda h: h["t"])
+    seen = defaultdict(list)
+    for h in recent:
+        for item, v in (h.get("inv") or {}).items():
+            seen[item].append((h["t"], v))
+    rates = {}
+    for item, pts in seen.items():
+        span = pts[-1][0] - pts[0][0]
+        if len(pts) < 2 or span < 6 * 3600:
+            continue
+        gained = sum(max(0, b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+        rates[item] = gained / (span / 86400)
+    return rates
+
+
+def short_days(days):
+    if days < 1:
+        hours = max(1, round(days * 24))
+        return f"{hours} hour{'s' if hours != 1 else ''}"
+    if days < 60:
+        d = round(days)
+        return f"{d} day{'s' if d != 1 else ''}"
+    return f"{days / 30:.0f} months"
+
+
+def time_to_goal(inventory, names, rates, buy=()):
+    """(days or None, slowest item, [items with no rate yet], {item: days}) to collect what the goals still need.
+
+    A requirement that has its own rate (however you get it: gathering, quests or the Blender) is timed
+    directly; one without is broken down into the raw materials it is crafted from.
+    """
+    pool = dict(inventory)
+    need = defaultdict(int)
+    unknown = []
+    crafted = []  # requirements with no rate of their own, broken down together so shared stock counts once
+    for name in names:
+        for item, amount in TARGETS[name].items():
+            have = pool.get(item, 0)
+            used = min(have, amount)
+            pool[item] = have - used
+            left = amount - used
+            if left <= 0:
+                continue
+            if rates.get(item, 0) > 0:
+                need[item] += left
+                continue
+            crafted.append((item, left))
+    _crafts, short = expand(pool, crafted, buy)
+    for raw, amt in short.items():
+        if rates.get(raw, 0) > 0:
+            need[raw] += amt
+        elif raw not in unknown:
+            unknown.append(raw)
+    per = {item: amt / rates[item] for item, amt in need.items()}
+    if not per:
+        return None, None, unknown, per
+    slowest = max(per, key=per.get)
+    return per[slowest], slowest, unknown, per
+
+
+def craftable_now(inventory, chosen):
+    """[(item, how many, useful for a goal)] for every recipe you have all the ingredients for."""
+    useful = set()
+    for g in chosen:
+        for i in TARGETS[g]:
+            useful.add(i)
+            _tree(i, useful)
+    out = []
+    for item in RECIPES:
+        n = max_craftable(inventory, item)
+        if n > 0:
+            out.append((item, n, item in useful))
+    order = list(RECIPES)
+    return sorted(out, key=lambda t: (not t[2], order.index(t[0])))
+
+
+def scan_changes(before, after):
+    """[(item, change)] between two scans, biggest first by size relative to the old count."""
+    out = []
+    for item, v in after.items():
+        if item in before and v != before[item]:
+            out.append((item, v - before[item]))
+    return sorted(out, key=lambda t: -abs(t[1]) / max(1, before[t[0]]))
+
+
 def item_note(inventory, item, chosen):
     """One plain sentence about where an item stands, for the goals the player chose."""
     have = inventory.get(item, 0)
@@ -722,6 +818,34 @@ def count_spots(ocr):
     return spots
 
 
+def _count_votes(texts):
+    """Every reading of one count -> Counter {value: votes}."""
+    got = [c[0] for c in (_ocr_count(t) for t in texts) if c and c[1]]
+    # Weak backup: a count-looking read with stray letters between the digits ("x1f1r280" -> 11280)
+    weak = []
+    for t in texts:
+        m = re.match(r"^\W{0,2}[xX\u00d7*]\W*(.*)$", t.strip())
+        if m and _ocr_count(t) is None:
+            digits = re.sub(r"\D", "", m.group(1).split("/")[0])
+            if len(digits) >= 3 and not digits.startswith("0"):
+                weak.append(int(digits))
+    votes = Counter()
+    for v in weak:
+        votes[v] += 0.5
+    for v in got:
+        votes[v] += 1
+        digits = str(v)
+        # Outlined digits often gain a stray "1"; a read with an extra 1 also backs the number without it
+        for shorter in {digits[:i] + digits[i + 1:] for i, ch in enumerate(digits) if ch == "1"}:
+            if shorter and not shorter.startswith("0"):
+                votes[int(shorter)] += 0.6
+    return votes
+
+
+def _top_vote(votes):
+    return max(votes, key=lambda v: (votes[v], -len(str(v))))  # ties go to the shorter number
+
+
 def add_count_reads(ocr, spots, reads):
     """Put the zoomed count reads back into the OCR result as words where the counts are."""
     first = [w for line in ocr.get("lines", []) for w in line.get("words", []) if not w.get("z")]
@@ -730,28 +854,10 @@ def add_count_reads(ocr, spots, reads):
         # Every reading of this count: the zoomed reads plus what the whole-screen pass saw there
         texts = list(texts or []) + [f["t"] for f in first
                                      if x - 6 <= f["x"] <= x + w and y - 6 <= f["y"] <= y + h]
-        got = [c[0] for c in (_ocr_count(t) for t in texts) if c and c[1]]
-        # Weak backup: a count-looking read with stray letters between the digits ("x1f1r280" -> 11280)
-        weak = []
-        for t in texts:
-            m = re.match(r"^\W{0,2}[xX\u00d7*]\W*(.*)$", t.strip())
-            if m and _ocr_count(t) is None:
-                digits = re.sub(r"\D", "", m.group(1).split("/")[0])
-                if len(digits) >= 3 and not digits.startswith("0"):
-                    weak.append(int(digits))
-        if not got and not weak:
+        votes = _count_votes(texts)
+        if not votes:
             continue
-        votes = Counter()
-        for v in weak:
-            votes[v] += 0.5
-        for v in got:
-            votes[v] += 1
-            digits = str(v)
-            # Outlined digits often gain a stray "1"; a read with an extra 1 also backs the number without it
-            for shorter in {digits[:i] + digits[i + 1:] for i, ch in enumerate(digits) if ch == "1"}:
-                if shorter and not shorter.startswith("0"):
-                    votes[int(shorter)] += 0.6
-        value = max(votes, key=lambda v: (votes[v], -len(str(v))))
+        value = _top_vote(votes)
         word = {"t": f"x{value}", "x": int(x + 0.1 * w), "y": int(y + 0.3 * h), "w": int(0.5 * w),
                 "h": max(8, int(0.4 * h)), "z": True, "votes": dict(votes), "strength": votes[value]}
         lines.append({"text": word["t"], "words": [word]})
@@ -921,6 +1027,7 @@ function Read-All([string]$path) {
 # white text kept. -Crops takes a JSON file: [{"image": path, "rects": [[x, y, w, h], ...]}, ...]
 function Read-Crops($job) {
     $zoom = 4; $pad = 24; $gap = 36
+    if ($job.zoom) { $zoom = [int]$job.zoom }
     $src = [System.Drawing.Image]::FromFile($job.image)
     $rects = @($job.rects)
     $maxw = 1; foreach ($r in $rects) { $maxw = [Math]::Max($maxw, [int]$r[2]) }
@@ -1042,6 +1149,94 @@ def run_ocr_many(paths, progress=None, timeout=600):
         except TypeError:
             pass  # a caller that only takes (done, total)
     return read_counts(results)
+
+
+def _run_crops(jobs, timeout=300):
+    """Run the OCR script's crop reader on [{"image", "rects", "zoom"?}]; one result per job, or []."""
+    if not jobs:
+        return []
+    if not OCR_SCRIPT.exists() or OCR_SCRIPT.read_text(encoding="utf-8") != OCR_PS1:
+        OCR_SCRIPT.write_text(OCR_PS1, encoding="utf-8")
+    spec = Path(tempfile.gettempdir()) / "bss_ocr_recheck.json"
+    spec.write_text(json.dumps(jobs), encoding="utf-8")
+    args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(OCR_SCRIPT), "-Crops", str(spec)]
+    flags = 0x08000000 if os.name == "nt" else 0
+    try:
+        proc = subprocess.run(args, capture_output=True, timeout=timeout, creationflags=flags)
+    except subprocess.TimeoutExpired:
+        return []
+    outs = [json.loads(l) for l in proc.stdout.decode("utf-8", "replace").splitlines() if l.startswith("{")]
+    return outs if len(outs) == len(jobs) else []
+
+
+def _spot_for(ocr, name_box):
+    """The count spot that belongs to the item title in name_box."""
+    best = None
+    for x, y, w, h in count_spots(ocr):
+        gap = y - name_box["y"]
+        if 0 < gap < 4 * max(name_box["h"], 10) and x < name_box["x"] and (best is None or gap < best[0]):
+            best = (gap, (x, y, w, h))
+    return best[1] if best else None
+
+
+RECHECK_ZOOMS = (3, 5, 6)
+
+
+def recheck_counts(merged, ocrs, per_page, budget=120, progress=None):
+    """Read every unsure count again, harder: more zoom levels and slightly shifted crops on each screen
+    the item was seen on. A clear winner makes the value sure; otherwise it stays flagged for the player."""
+    unsure = {d["item"]: d for d in merged if d["item"] != "Honey" and d["confidence"] != "high"}
+    many = len(unsure) > 8
+    per_item, zooms = (1, (5,)) if many else (2, RECHECK_ZOOMS)  # lots of unsure counts: one quick look each
+    seen = Counter()
+    jobs, owners = [], []  # one job per screen and zoom level; owners[job][rect] = item
+    for page, dets in enumerate(per_page):
+        o = ocrs[page] if page < len(ocrs) else {}
+        if not o.get("image"):
+            continue
+        rects, who = [], []
+        for pd in dets:
+            if pd["item"] not in unsure or not pd.get("name_box") or seen[pd["item"]] >= per_item:
+                continue
+            spot = _spot_for(o, pd["name_box"])
+            if not spot:
+                continue
+            seen[pd["item"]] += 1
+            x, y, w, h = spot
+            for r in ([x, y, w, h], [max(0, x - 3), y, w, h], [x + 3, y, w, h], [x, max(0, y - 3), w, h],
+                      [x, y + 3, w, h]):
+                rects.append(r)
+                who.append(pd["item"])
+        if rects:
+            for z in zooms:
+                jobs.append({"image": o["image"], "rects": rects, "zoom": z})
+                owners.append(who)
+    texts = defaultdict(list)
+    start, chunk = time.time(), 4
+    for k in range(0, len(jobs), chunk):  # in batches, so a slow PC stops at the time limit with what it has
+        left = budget - (time.time() - start)
+        if left < 5:
+            break
+        if progress:
+            progress(k, len(jobs))
+        for who, out in zip(owners[k:k + chunk], _run_crops(jobs[k:k + chunk], timeout=left)):
+            reads = out.get("reads") or []
+            if len(reads) == len(who):
+                for item, r in zip(who, reads):
+                    texts[item] += r if isinstance(r, list) else [r]
+    for item, d in unsure.items():
+        votes = _count_votes(texts.get(item, []))
+        if not votes:
+            continue
+        top = _top_vote(votes)
+        second = max((n for v, n in votes.items() if v != top), default=0)
+        need = 2 if many else 4  # fewer reads were taken when many counts were unsure
+        if votes[top] >= need and votes[top] >= 2 * second:
+            d.update(value=top, confidence="high", sure_after_recheck=True)
+            d.pop("conflict", None)
+        elif votes[top] >= 1 and votes[top] > votes.get(d["value"], 0):
+            d["value"] = top  # a better guess, still flagged
+    return merged
 
 
 RANK = {"high": 3, "medium": 2, "guess": 1}
@@ -1802,6 +1997,7 @@ class App:
         self.inv, self.chosen, quests, goal, settings = self.load()
         self.quest_counts = quests["counts"]  # repeatable quest giver -> quests completed
         self.quest_ticks = quests["done"]  # set of "giver|questline|quest" ticked off
+        self.history = settings.pop("_history", [])  # [{"t": epoch seconds, "inv": {item: count}}], oldest first
         self.quest_giver = "Black Bear"
         self.buy_gumdrops_var = tk.BooleanVar(value=settings.get("buy_gumdrops", False))
         self.rj_price = settings.get("rj_price", RJ_SHOP_CAP)  # what the Royal Jelly Shop charges you now
@@ -1915,6 +2111,7 @@ class App:
         left.pack(side="left", fill="x", expand=True)
         self.label(left, title, H(26)).pack(anchor="w")
         self.label(left, intro, B(11), MUTED, justify="left", wraplength=720).pack(anchor="w", pady=(4, 0))
+        head.left = left  # a search box goes here, under the intro, so it never covers the text
         return head
 
     def search_box(self, parent, on_change, hint, bg=BG):
@@ -2375,6 +2572,9 @@ class App:
             self.label(line, text, B(10), BERRY, justify="left", wraplength=820).pack(side="left")
         elif giver and not done:
             self.label(line, f"Only {left} more {giver} quests are left.", B(10), BERRY).pack(side="left")
+        eta, color = self.eta_text([name])
+        if eta:
+            self.label(block, eta, B(10), color, justify="left", wraplength=820).pack(anchor="w", pady=(6, 0))
         if giver:
             qrow = tk.Frame(block, bg=BG)
             qrow.pack(anchor="w", pady=(10, 0))
@@ -2503,8 +2703,8 @@ class App:
     def build_inventory(self, page):
         head = self.page_title(page, "Inventory", "Type how many of each item you have. Shorthand like 2.38T works, "
                                                   "and changes save on their own. The Scan page can fill these in from a screenshot.")
-        box, self.search_Inventory = self.search_box(head, self.inv_filter, "Filter items   Ctrl+F")
-        box.pack(side="right", anchor="s", pady=(0, 4))
+        box, self.search_Inventory = self.search_box(head.left, self.inv_filter, "Filter items   Ctrl+F")
+        box.pack(anchor="w", pady=(12, 0))
         self.inv_scroll = sf = ScrollFrame(page)
         sf.pack(fill="both", expand=True)
         wrap = tk.Frame(sf.inner, bg=BG)
@@ -2622,8 +2822,8 @@ class App:
     def build_recipes(self, page):
         head = self.page_title(page, "Recipes", f"All {len(RECIPES)} Blender recipes. Click an ingredient to open its "
                                                 "recipe; the arrows at the top take you back.")
-        box, self.search_Recipes = self.search_box(head, self.recipe_filter, "Filter recipes   Ctrl+F")
-        box.pack(side="right", anchor="s", pady=(0, 4))
+        box, self.search_Recipes = self.search_box(head.left, self.recipe_filter, "Filter recipes   Ctrl+F")
+        box.pack(anchor="w", pady=(12, 0))
         body = tk.Frame(page, bg=BG)
         body.pack(fill="both", expand=True, padx=(44, 0), pady=(12, 0))
         left = tk.Frame(body, bg=COMB, width=290)
@@ -2827,6 +3027,7 @@ class App:
             self.label(box, "No goals chosen yet. Pick the items you're going for, and the plan shows what to "
                             "blend for them.", B(11), MUTED).pack(anchor="w")
             Btn(box, "Choose goals", lambda: self.navigate("Goals"), "primary", BG).pack(anchor="w", pady=(14, 0))
+            self.craft_now_block(box)
             return
         # Which goals the plan covers: all chosen ones, or just one of them
         seg = tk.Frame(page, bg=BG)
@@ -2859,6 +3060,10 @@ class App:
                 side="left", padx=(14, 0), pady=(12, 0))
         else:
             self.label(summary, "Nothing to blend", H(30), LEAF).pack(side="left")
+        eta, color = self.eta_text(names)
+        if eta:
+            self.label(wrap, eta, B(11), color, justify="left", wraplength=900).pack(anchor="w", pady=(6, 0))
+        per_item = time_to_goal(self.inv, names, gather_rates(self.history), self.plan_buys())[3]
 
         cols = tk.Frame(wrap, bg=BG)
         cols.pack(fill="both", expand=True)
@@ -2868,6 +3073,8 @@ class App:
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 40))
         right = tk.Frame(cols, bg=BG)
         right.grid(row=0, column=1, sticky="nsew")
+
+        self.craft_now_block(left)
 
         self.section(left, "Blender steps", "Top to bottom")
         if not steps:
@@ -2894,6 +3101,8 @@ class App:
             self.icon(row, item, 40, BG).pack(side="left")
             self.label(row, item, B(11, "bold")).pack(side="left", padx=14)
             self.label(row, fmt(item, amount), H(14), BERRY).pack(side="right")
+            if item in per_item:
+                self.label(row, short_days(per_item[item]), B(9), MUTED).pack(side="right", padx=(0, 12))
             clickable(row, lambda i=item: self.navigate("Inventory", i), BG, WAX)
 
         self.shopping_block(right, names, short)
@@ -2911,6 +3120,34 @@ class App:
         notes.append("Click a step to see its recipe, or a missing item to change how many you have.")
         for note in notes:
             self.label(right, note, B(10), MUTED, anchor="w", justify="left", wraplength=360).pack(anchor="w", pady=4)
+
+    def craft_now_block(self, parent):
+        """Every recipe you could blend right now with what you own."""
+        ready = craftable_now(self.inv, self.chosen)
+        self.section(parent, "Craft right now", "You have every ingredient for these")
+        if not ready:
+            self.label(parent, "Nothing yet: no recipe has all its ingredients in your inventory.", B(10),
+                       MUTED).pack(anchor="w")
+            return
+        grid = tk.Frame(parent, bg=BG)
+        grid.pack(fill="x")
+        cols = 2
+        for c in range(cols):
+            grid.columnconfigure(c, weight=1, uniform="now")
+        shown = ready[:10]
+        for k, (item, n, useful) in enumerate(shown):
+            cell = tk.Frame(grid, bg=BG, padx=8, pady=8)
+            cell.grid(row=k // cols, column=k % cols, sticky="ew")
+            self.icon(cell, item, 40, BG).pack(side="left")
+            txt = tk.Frame(cell, bg=BG)
+            txt.pack(side="left", padx=12, fill="x", expand=True)
+            self.label(txt, item, B(11, "bold"), anchor="w").pack(anchor="w")
+            sub = f"Up to {n:,}" + (", for your goals" if useful else "")
+            self.label(txt, sub, B(9), LEAF if useful else MUTED, anchor="w").pack(anchor="w")
+            clickable(cell, lambda i=item: self.navigate("Recipes", i), BG, WAX)
+        if len(ready) > len(shown):
+            rest = ", ".join(i for i, _n, _u in ready[len(shown):])
+            self.label(parent, f"Also: {rest}", B(9), MUTED, justify="left", wraplength=560).pack(anchor="w", pady=(6, 0))
 
     def plan_buys(self):
         return {"Gumdrops"} if self.buy_gumdrops_var.get() else set()
@@ -3322,11 +3559,77 @@ class App:
             raw.configure(state="disabled")
             raw.pack(anchor="w", fill="x")
 
+        self.history_block(wrap)
+
         self.section(wrap, "Item pictures", f"{self.icons.available()} of {len(ICON_NAMES)} items have one")
         self.label(wrap, "Put PNG files named after items (for example Moon Charm.png) in a folder and import it, "
                          "or right-click any picture to choose one for that item.", B(10), MUTED,
                    justify="left", wraplength=760).pack(anchor="w")
         Btn(wrap, "Import a folder of pictures\u2026", self.import_pictures, "secondary", BG).pack(anchor="w", pady=(12, 0))
+
+    @staticmethod
+    def when_text(t):
+        day = time.localtime(t)
+        today = time.localtime()
+        if day.tm_yday == today.tm_yday and day.tm_year == today.tm_year:
+            return "Today " + time.strftime("%H:%M", day)
+        yday = time.localtime(time.time() - 86400)
+        if (day.tm_year, day.tm_yday) == (yday.tm_year, yday.tm_yday):
+            return "Yesterday " + time.strftime("%H:%M", day)
+        return time.strftime("%d %b %H:%M", day)
+
+    def history_block(self, parent):
+        """The last few scans you saved, with what changed since the one before."""
+        self.section(parent, "Scan history", "What changed between your saved scans")
+        if not self.history:
+            self.label(parent, "Each scan you update from is remembered here. After two scans a few hours apart, "
+                               "the Goals and Craft plan pages estimate how long your goals will take.",
+                       B(10), MUTED, justify="left", wraplength=760).pack(anchor="w")
+            return
+        recent = list(enumerate(self.history))[-8:][::-1]
+        for k, h in recent:
+            row = tk.Frame(parent, bg=BG, pady=8)
+            row.pack(fill="x")
+            self.label(row, self.when_text(h["t"]), B(10, "bold"), CREAM, width=16, anchor="w").pack(
+                side="left", anchor="n")
+            if k == 0:
+                text, color = f"First scan saved: {len(h['inv'])} items", MUTED
+            else:
+                # compare each item with the last scan that had it
+                before = {}
+                for older in self.history[:k]:
+                    before.update(older["inv"])
+                ch = scan_changes(before, h["inv"])
+                if not ch:
+                    text, color = "No changes", FAINT
+                else:
+                    parts = [("+" if d > 0 else "\u2212") + f"{fmt(i, abs(d))} {i}" for i, d in ch[:6]]
+                    more = f", and {len(ch) - 6} more" if len(ch) > 6 else ""
+                    text, color = ", ".join(parts) + more, CREAM
+            self.label(row, text, B(10), color, anchor="w", justify="left", wraplength=640).pack(
+                side="left", fill="x")
+            tk.Frame(parent, bg=EDGE, height=1).pack(fill="x")
+        if len(self.history) > 8:
+            self.label(parent, f"Showing the last 8 of {len(self.history)} scans.", B(9), FAINT).pack(
+                anchor="w", pady=(6, 0))
+
+    def eta_text(self, names):
+        """One sentence: how long the goals' missing materials take at your gathering rate."""
+        rates = gather_rates(self.history)
+        days, slowest, unknown, _per = time_to_goal(self.inv, names, rates, self.plan_buys())
+        _c, short = plan(self.inv, names, self.plan_buys())
+        if not short:
+            return None, LEAF
+        if not rates:
+            return ("Scan again in a few hours, then again later, to see how long this will take at your "
+                    "gathering rate."), FAINT
+        if days is None:
+            return "No gathering seen yet for what's missing, so there's no time estimate.", FAINT
+        text = f"About {short_days(days)} at your current rate, waiting longest on {slowest}."
+        if unknown:
+            text += " Not counted (no gathering seen yet): " + ", ".join(unknown[:4]) + (
+                "\u2026" if len(unknown) > 4 else "") + "."
+        return text, CREAM
 
     def apply_hotkey(self, quiet=False):
         self.hotkey_ok = self.hotkey.start(self.hotkey_var.get())
@@ -3392,8 +3695,12 @@ class App:
                 text = "\n\n".join(f"Screen {i + 1}\n{t}" for i, (_d, t) in enumerate(per_page))
                 pages = [(o.get("image") or str(p), o) for o, p in zip(ocrs, paths)]
                 note = f"{len(paths)} screen{'s' if len(paths) != 1 else ''}. {reason}"
-                self.events.put(("scan", {"pages": pages, "detections": merge_pages([d for d, _t in per_page]),
-                                          "text": text, "note": note}))
+                dets = [d for d, _t in per_page]
+                merged = merge_pages(dets)
+                if any(d["confidence"] != "high" and d["item"] != "Honey" for d in merged):
+                    report("Taking a closer look at the counts it wasn't sure about\u2026")
+                    recheck_counts(merged, ocrs, dets)
+                self.events.put(("scan", {"pages": pages, "detections": merged, "text": text, "note": note}))
             except Exception as err:  # shown to the user
                 self.events.put(("scan_error", str(err)))
 
@@ -3426,6 +3733,9 @@ class App:
             try:
                 ocr = run_ocr(image=image, capture=target)
                 detections, text = parse_ocr(ocr)
+                if any(d["confidence"] != "high" and d["item"] != "Honey" for d in detections):
+                    self.events.put(("progress", "Taking a closer look at the counts it wasn't sure about\u2026"))
+                    recheck_counts(detections, [ocr], [detections])
                 path = ocr.get("image") or str(target or image)
                 self.events.put(("scan", {"pages": [(path, ocr)], "text": text, "note": Path(path).name,
                                           "detections": [dict(d, page=0) for d in detections]}))
@@ -3555,16 +3865,52 @@ class App:
             self.label(table, "No item names were recognised. Make sure the inventory is open and the item names "
                               "are visible, then scan again.", B(10), BERRY, wraplength=480, justify="left").grid(
                 row=1, column=0, columnspan=6, sticky="w")
-        for r, d in enumerate(detections, start=1):
+        # Work out each row first, then show them by priority: honey, then values to check, then changes
+        entries = []
+        goal_tree = set()
+        for g in self.chosen:
+            for i in TARGETS[g]:
+                goal_tree |= {i} | _tree(i, set())
+        for d in detections:
             item, value = d["item"], d["value"]
             now = self.inv.get(item, 0)
-            var = tk.BooleanVar(value=d["confidence"] != "guess" and value != now)
+            tick = d["confidence"] != "guess" and value != now
+            note = {"high": "", "medium": "Check this value", "guess": "Check this value"}[d["confidence"]]
+            if item == "Honey":
+                note = ("Read from the honey counter" if d["confidence"] == "high" else
+                        "Big number at the top of the screen. Check it")
+            if d.get("conflict"):
+                note = "Screens disagree. Check it"
+            if d.get("sure_after_recheck") and value != now:
+                note = "Confirmed on a closer look"
+            check = bool(note) and "Check" in note
+            if value == now:
+                note, check = "Same as now", False
+            elif now and value < now * 0.5:
+                tick = False  # a big drop is usually a misread digit
+                note, check = "Much lower than now. Check it", True
+            group = 0 if item == "Honey" else 1 if check else 2 if value != now else 3
+            entries.append((group, item not in goal_tree, d, now, tick, note))
+        order = {name: i for i, name in enumerate(ITEMS)}
+        entries.sort(key=lambda e: (e[0], e[1], order.get(e[2]["item"], 999)))
+        headings = {1: "Check these", 2: "Changed", 3: "Same as now"}
+        r, last_group = 1, None
+        for group, _other, d, now, tick, note in entries:
+            if group != last_group and group in headings:
+                count = sum(1 for e in entries if e[0] == group)
+                self.label(table, f"{headings[group]} ({count})", B(10, "bold"),
+                           HONEY if group == 1 else MUTED).grid(row=r, column=0, columnspan=6, sticky="w",
+                                                                pady=(16 if r > 1 else 0, 4))
+                r += 1
+            last_group = group
+            item, value = d["item"], d["value"]
+            var = tk.BooleanVar(value=tick)
             box = tk.Checkbutton(table, variable=var, bg=BG, fg=CREAM, activebackground=BG, activeforeground=CREAM,
-                           selectcolor=FIELD, bd=0,
-                           highlightthickness=2, highlightbackground=BG, highlightcolor=POLLEN,
-                           takefocus=1)
+                                 selectcolor=FIELD, bd=0,
+                                 highlightthickness=2, highlightbackground=BG, highlightcolor=POLLEN,
+                                 takefocus=1)
             box.grid(row=r, column=0, padx=(0, 6), pady=6)
-            if r == 1:
+            if not rows:
                 box.focus_set()
             self.icon(table, item, 24, BG).grid(row=r, column=1, padx=(0, 12))
             name = self.label(table, item, B(10, "bold"), anchor="w")
@@ -3576,27 +3922,20 @@ class App:
             e = self.entry(table, width=16, font=B(10))
             e.insert(0, f"{value:,}")
             e.grid(row=r, column=4, padx=(0, 14))
-            note = {"high": "", "medium": "Check this value", "guess": "Check this value"}[d["confidence"]]
-            if item == "Honey":
-                note = ("Read from the honey counter" if d["confidence"] == "high" else
-                        "Big number at the top of the screen. Check it")
-            if d.get("conflict"):
-                note = "Screens disagree. Check it"
-            if value == now:
-                note = "Same as now"
-            elif now and value < now * 0.5:
-                var.set(False)  # a big drop is usually a misread digit
-                note = "Much lower than now. Check it"
-            self.label(table, note, B(9), FAINT if value == now else HONEY).grid(row=r, column=5, sticky="w")
-            rows.append((item, var, e))
+            color = HONEY if group <= 1 else LEAF if note else FAINT
+            self.label(table, "" if group == 3 else note, B(9), color).grid(row=r, column=5, sticky="w")
+            rows.append((item, var, e, now))
+            r += 1
 
         foot = tk.Frame(win, bg=BG)
         foot.pack(fill="x", padx=36, pady=22)
 
         def apply():
-            changed = []
-            for item, var, e in rows:
+            changed, snapshot = [], {}
+            for item, var, e, now in rows:
                 if not var.get():
+                    if e.get().replace(",", "").strip() == str(now):
+                        snapshot[item] = now  # unticked but the same as now: still a real count for history
                     continue
                 try:
                     v = parse_number(e.get())
@@ -3604,10 +3943,14 @@ class App:
                     messagebox.showerror("Check the numbers", f"{item}: \u201c{e.get()}\u201d isn't a number.",
                                          parent=win)
                     return
+                snapshot[item] = v
                 if self.inv.get(item) != v:
                     self.inv[item] = v
                     changed.append(item)
             win.destroy()
+            if snapshot:
+                self.history.append({"t": time.time(), "inv": snapshot})
+                self.history = self.history[-HISTORY_KEEP:]
             for item in changed:
                 if item in self.inv_rows:
                     self.set_row_value(item)
@@ -3689,6 +4032,14 @@ class App:
                 if saved.get("goal") in TARGETS:
                     goal = saved["goal"]
                 settings = saved.get("settings", {}) or {}
+                history = []
+                for h in saved.get("history") or []:
+                    try:
+                        history.append({"t": float(h["t"]),
+                                        "inv": {k: int(v) for k, v in h["inv"].items() if k in inv}})
+                    except (KeyError, TypeError, ValueError, AttributeError):
+                        continue  # skip a damaged entry, keep the rest
+                settings["_history"] = history[-HISTORY_KEEP:]
                 if settings.get("hotkey") not in VK_KEYS:
                     settings.pop("hotkey", None)
                 if settings.get("mode") not in ("whole", "one"):
@@ -3726,7 +4077,7 @@ class App:
             self.save_job = None
         data = {"inventory": self.inv, "goals": self.chosen,
                 "quests": {"counts": self.quest_counts, "done": sorted(self.quest_ticks)},
-                "goal": self.goal_var.get(),
+                "goal": self.goal_var.get(), "history": self.history[-HISTORY_KEEP:],
                 "settings": {"hotkey": self.hotkey_var.get(), "minimize": self.minimize_var.get(),
                              "mode": self.mode_var.get(), "steps": self.scroll_steps(),
                              "buy_gumdrops": self.buy_gumdrops_var.get(), "rj_price": self.rj_price,
