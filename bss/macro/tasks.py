@@ -6,7 +6,7 @@ ctx.detect (screen questions), ctx.state (shared notes such as where the player 
 
 from bss.macro.engine import Task, TaskFailed
 from bss.macro.movement import Directions
-from bss.macro.patterns import fits_field, get_pattern, run_pattern
+from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
 from bss.macro.routes import RouteFailed
 
 
@@ -17,13 +17,19 @@ def note(ctx, event, **info):
 
 class GatherTask(Task):
     """Travel to a field, place the sprinkler, run pattern cycles until the bag is full or time is up,
-    then come back (walk route, or reset when there is no walk-back route or it's set to reset)."""
+    then come back (walk route, or reset when there is no walk-back route or it's set to reset).
+
+    The sprinkler goes in the middle of the pattern's area (the pattern starts where the route lands,
+    which isn't always its middle): walk there, tap the sprinkler's hotbar key, walk back. With click
+    on, the left mouse button is held while the pattern runs so the tool collects pollen too; it is let
+    go between cycles and on any stop (ctx.aim_mouse, when set, first puts the pointer somewhere safe).
+    """
 
     priority = 1
 
     def __init__(self, field, route_to, route_back=None, pattern="snake", size="M", reps=3,
                  until_pct=95, max_minutes=15, sprinkler_key="1", invert_fb=False, invert_lr=False,
-                 field_info=None):
+                 field_info=None, click=True):
         self.field = field
         self.name = f"gather {field}"
         self.route_to, self.route_back = route_to, route_back
@@ -33,6 +39,9 @@ class GatherTask(Task):
         self.sprinkler_key = sprinkler_key
         self.directions = Directions(invert_fb, invert_lr)
         self.field_info = field_info or {}
+        self.click = click
+        x0, y0, x1, y1 = bounding_box(self.moves)
+        self.middle = ((x0 + x1) / 2, (y0 + y1) / 2)  # tiles from the pattern's start
 
     def ready(self, ctx):
         return not ctx.state.get("need_convert")
@@ -55,12 +64,12 @@ class GatherTask(Task):
         ctx.runner.run(self.route_to)
         ctx.state["where"] = "field"
         if self.sprinkler_key:
-            ctx.controller.tap(self.sprinkler_key, 0.05)
+            self.place_sprinkler(ctx)
         start, cycles, reason = clock.now(), 0, "time"
         while True:
             if ctx.detect("disconnected") is True:
                 raise TaskFailed("disconnected")
-            run_pattern(ctx.walker, self.directions, self.moves)
+            self.one_cycle(ctx)
             cycles += 1
             bag = ctx.detect.value("backpack_pct")
             if bag is not None and bag >= self.until_pct:
@@ -72,6 +81,33 @@ class GatherTask(Task):
              seconds=round(clock.now() - start, 1))
         self.go_home(ctx)
         ctx.state["need_convert"] = True
+
+    def walk_offset(self, ctx, x, y):
+        """Walk x tiles along away_lr and y along away_fb (negative: the other way)."""
+        for tiles, pos, neg in ((x, "away_lr", "toward_lr"), (y, "away_fb", "toward_fb")):
+            if abs(tiles) >= 0.25:
+                ctx.walker.walk(abs(tiles), *self.directions.keys(pos if tiles > 0 else neg))
+
+    def place_sprinkler(self, ctx):
+        mx, my = self.middle
+        self.walk_offset(ctx, mx, my)
+        ctx.controller.tap(self.sprinkler_key, 0.05)
+        ctx.controller.wait(0.4)  # let it land before walking off
+        self.walk_offset(ctx, -mx, -my)
+        note(ctx, "sprinkler", key=self.sprinkler_key, at=(round(mx, 1), round(my, 1)))
+
+    def one_cycle(self, ctx):
+        c = ctx.controller
+        if not self.click:
+            run_pattern(ctx.walker, self.directions, self.moves)
+            return
+        if getattr(ctx, "aim_mouse", None):
+            ctx.aim_mouse()
+        c.down("lmb")
+        try:
+            run_pattern(ctx.walker, self.directions, self.moves)
+        finally:
+            c.up("lmb")
 
     def go_home(self, ctx):
         if self.route_back:

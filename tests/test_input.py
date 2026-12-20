@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from bss.core import input as inp
-from bss.core.contracts import KEYS, Controller, FakeClock, StopRequested
+from bss.core.contracts import KEYBOARD_KEYS, KEYS, Controller, FakeClock, StopRequested
 
 EXPECTED_SIZE = 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28
 
@@ -83,7 +83,7 @@ class StructTests(InputTestCase):
         self.assertEqual(ctypes.sizeof(inp.INPUT), EXPECTED_SIZE)
 
     def test_every_key_has_a_scancode(self):
-        for k in KEYS:
+        for k in KEYBOARD_KEYS:
             self.assertIn(k, inp.SCANCODES)
 
     def test_scancode_values(self):
@@ -95,6 +95,18 @@ class StructTests(InputTestCase):
 
 
 class SendInputBackendTests(InputTestCase):
+    def test_left_mouse_is_held_and_released_like_a_key(self):
+        u = FakeUser32()
+        b = self.backend(u)
+        b.key_down("lmb")
+        self.assertIn("lmb", b.held)
+        b.release_all()
+        self.assertEqual(b.held, set())
+        self.assertEqual(len(u.calls), 2)
+        down, up = inp.key_input("lmb"), inp.key_input("lmb", up=True)
+        self.assertEqual((down.type, down.mi.dwFlags), (inp.INPUT_MOUSE, inp.MOUSEEVENTF_LEFTDOWN))
+        self.assertEqual((up.type, up.mi.dwFlags), (inp.INPUT_MOUSE, inp.MOUSEEVENTF_LEFTUP))
+
     def test_down_and_up_structs(self):
         u = FakeUser32()
         b = self.backend(u)
@@ -111,12 +123,12 @@ class SendInputBackendTests(InputTestCase):
     def test_every_key_flags(self):
         u = FakeUser32()
         b = self.backend(u)
-        for k in KEYS:
+        for k in KEYBOARD_KEYS:
             b.key_down(k)
             b.key_up(k)
         evs = u.events()
-        self.assertEqual(len(evs), 2 * len(KEYS))
-        for i, k in enumerate(KEYS):
+        self.assertEqual(len(evs), 2 * len(KEYBOARD_KEYS))
+        for i, k in enumerate(KEYBOARD_KEYS):
             down, up = evs[2 * i], evs[2 * i + 1]
             for _, vk, scan, flags in (down, up):
                 self.assertEqual(scan, inp.SCANCODES[k])

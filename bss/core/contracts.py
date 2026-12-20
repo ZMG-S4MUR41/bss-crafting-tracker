@@ -13,7 +13,9 @@ MOVE_KEYS = ("w", "a", "s", "d")
 CAMERA_KEYS = ("comma", "period", "pageup", "pagedown", "i", "o")  # , . turn; PgUp PgDn tilt; I O zoom
 ACTION_KEYS = ("space", "e", "r", "esc", "enter", "shift", "tab")
 HOTBAR_KEYS = ("1", "2", "3", "4", "5", "6", "7")
-KEYS = MOVE_KEYS + CAMERA_KEYS + ACTION_KEYS + HOTBAR_KEYS
+MOUSE_KEYS = ("lmb",)  # the left mouse button, held like a key (the tool swings while it's down)
+KEYBOARD_KEYS = MOVE_KEYS + CAMERA_KEYS + ACTION_KEYS + HOTBAR_KEYS
+KEYS = KEYBOARD_KEYS + MOUSE_KEYS
 
 
 class StopRequested(Exception):

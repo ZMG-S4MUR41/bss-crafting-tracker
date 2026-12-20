@@ -11,9 +11,12 @@ import weakref
 from contextlib import contextmanager
 from ctypes import wintypes
 
-from .contracts import KEYS, Controller, KeyBackend, RealClock, StopRequested
+from .contracts import KEYBOARD_KEYS, KEYS, MOUSE_KEYS, Controller, KeyBackend, RealClock, StopRequested
 
+INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
 KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_SCANCODE = 0x0008
@@ -27,7 +30,7 @@ SCANCODES = {
 }
 EXTENDED = frozenset(("pageup", "pagedown"))
 
-_missing = [k for k in KEYS if k not in SCANCODES]
+_missing = [k for k in KEYBOARD_KEYS if k not in SCANCODES]
 assert not _missing, f"keys without a scancode: {_missing}"
 
 
@@ -56,7 +59,12 @@ class INPUT(ctypes.Structure):
 
 
 def key_input(key, up=False):
-    """The INPUT struct for pressing or releasing one named key by scancode."""
+    """The INPUT struct for pressing or releasing one named key by scancode (or the left mouse button)."""
+    if key in MOUSE_KEYS:
+        inp = INPUT(type=INPUT_MOUSE)
+        inp.mi = MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=MOUSEEVENTF_LEFTUP if up else MOUSEEVENTF_LEFTDOWN,
+                            time=0, dwExtraInfo=0)
+        return inp
     flags = KEYEVENTF_SCANCODE
     if up:
         flags |= KEYEVENTF_KEYUP
@@ -126,7 +134,7 @@ class SendInputBackend(KeyBackend):
         atexit.unregister(self._exit_hook)
 
     def _send(self, key, up):
-        if key not in SCANCODES:
+        if key not in SCANCODES and key not in MOUSE_KEYS:
             raise ValueError(f"unknown key {key!r}")
         events = (INPUT * 1)(key_input(key, up))
         sent = self.user32.SendInput(1, events, ctypes.sizeof(INPUT))

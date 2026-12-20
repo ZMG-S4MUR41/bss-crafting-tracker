@@ -3,7 +3,7 @@
     python -m bss.macro check-routes
     python -m bss.macro dry-run [--field Sunflower] [--minutes 20] [--slot 3] [--speed 28]
                                 [--pattern snake] [--size M] [--reps 3]
-    python -m bss.macro run --field Sunflower [--slot 6] --speed 27 --minutes 10 [--sprinkler 1]
+    python -m bss.macro run --field Sunflower [--slot 6] --speed 27 --minutes 10 [--sprinkler 1|off] [--no-click]
 """
 
 import argparse
@@ -40,14 +40,17 @@ def main(argv=None):
     r.add_argument("--reps", type=int, default=3)
     r.add_argument("--until", type=float, default=95, help="go and convert when the bag is this full (%%)")
     r.add_argument("--gather-minutes", type=float, default=15)
-    r.add_argument("--sprinkler", default=None, help="hotbar key of your sprinkler (off by default)")
+    r.add_argument("--sprinkler", default="1",
+                   help="hotbar key of your sprinkler, placed in the middle of the pattern (default 1; off: none)")
+    r.add_argument("--no-click", action="store_true", help="don't hold the mouse button to swing the tool")
     args = ap.parse_args(argv)
 
     if args.command == "run":
         from bss.macro import live
         ctx = live.run(field=args.field, hive_slot=args.slot, speed=args.speed, minutes=args.minutes,
                        pattern=args.pattern, size=args.size, reps=args.reps, until_pct=args.until,
-                       gather_minutes=args.gather_minutes, sprinkler_key=args.sprinkler)
+                       gather_minutes=args.gather_minutes, sprinkler_key=None if args.sprinkler.lower() == "off" else args.sprinkler,
+                       click=not args.no_click)
         print("ended:", getattr(ctx, "result", "stopped"))
         return 0
 

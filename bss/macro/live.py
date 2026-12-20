@@ -44,6 +44,9 @@ def focus_game(drv):
     return True
 
 
+AIM = (0.5, 0.22)  # where the pointer rests while the tool swings, as a share of the game area
+
+
 def find_slot(ctx, ocr, drv, press):
     """From a fresh spawn (press=True: claim a free hive) or from your own pad (press=False): the slot."""
     if not press:
@@ -72,7 +75,7 @@ def back_in_game(ctx, ocr, drv):
 
 
 def run(field="Sunflower", hive_slot=None, speed=27.0, minutes=10, pattern="snake", size="M", reps=3,
-        until_pct=95, gather_minutes=15, sprinkler_key=None, print_fn=print):
+        until_pct=95, gather_minutes=15, sprinkler_key="1", click=True, print_fn=print):
     fields = load_fields()
     if field not in fields:
         raise ValueError(f"unknown field {field!r}; choose from {', '.join(fields)}")
@@ -93,6 +96,15 @@ def run(field="Sunflower", hive_slot=None, speed=27.0, minutes=10, pattern="snak
         ctx.events.append((t, event, info))
         print_fn(f"{t:7.1f}s  {event:<9} " + ", ".join(f"{k}={v}" for k, v in info.items()), flush=True)
     ctx.log = log
+
+    def aim_mouse():
+        """Pointer over open ground, above where dialogs and below where the HUD sit, so a held click
+        only swings the tool (it never lands on a button)."""
+        gw = drv.game_window()
+        if gw:
+            _, x, y, w, h = gw
+            drv.move(x + w * AIM[0], y + h * AIM[1])
+    ctx.aim_mouse = aim_mouse
     ctx.controller = make_controller(stop=stop, armed=True)
     model = SpeedModel.from_entered_speed(speed)
     ctx.speed = model
@@ -102,7 +114,7 @@ def run(field="Sunflower", hive_slot=None, speed=27.0, minutes=10, pattern="snak
         ctx.runner = RouteRunner(ctx.controller, ctx.walker, ctx.detect, hive_slot=hive_slot or 1)
         gather = GatherTask(field, route_to, route_back if route_back in names else None, pattern=pattern,
                             size=size, reps=reps, until_pct=until_pct, max_minutes=gather_minutes,
-                            sprinkler_key=sprinkler_key, field_info=fields[field])
+                            sprinkler_key=sprinkler_key, field_info=fields[field], click=click)
         def recover_or_rejoin(ctx):
             if ctx.detect.value("disconnected") is True or drv.game_window() is None:
                 back_in_game(ctx, ocr, drv)
