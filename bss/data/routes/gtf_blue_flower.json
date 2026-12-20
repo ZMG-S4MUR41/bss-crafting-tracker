@@ -1,0 +1,15 @@
+{
+  "name": "gtf_blue_flower",
+  "measured": false,
+  "method": "cannon",
+  "note": "Placeholder numbers. Cannon and glide timings are fixed milliseconds; tune them per PC.",
+  "lands": "center",
+  "facing": "away_from_hive",
+  "params": ["hive_slot"],
+  "steps": [
+    {"route": "hive_to_ramp"},
+    {"route": "ramp_to_cannon"},
+    {"cannon": {"hold": ["a"], "deploy_after_ms": 500, "glide_ms": 2000, "post_rotate": 2, "land_ms": 1200}},
+    {"confirm": {"detector": "in_field", "timeout_s": 10, "on_fail": "reset"}}
+  ]
+}

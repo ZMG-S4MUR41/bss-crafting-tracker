@@ -96,7 +96,11 @@ class Controller:
             if k not in KEYS:
                 raise ValueError(f"unknown key {k!r}")
             if k not in self.held:
-                self.backend.key_down(k)
+                try:
+                    self.backend.key_down(k)
+                except StopRequested:  # e.g. the game lost focus: the backend already let go of its keys
+                    self.held.clear()
+                    raise
                 self.held.add(k)
 
     def up(self, *keys):
@@ -112,9 +116,18 @@ class Controller:
 
     # -- time
     def check_stop(self):
+        """Raise StopRequested (keys released) if stop was pressed or the backend's own check fails,
+        e.g. FocusGuard.check() when the game window is no longer in front during a long hold."""
         if self.stop.is_set():
             self.release_all()
             raise StopRequested()
+        check = getattr(self.backend, "check", None)
+        if check:
+            try:
+                check()
+            except StopRequested:  # the backend already let go of its keys
+                self.held.clear()
+                raise
 
     def wait(self, seconds):
         end = self.clock.now() + max(0.0, seconds)

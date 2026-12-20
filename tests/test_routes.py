@@ -1,0 +1,333 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from bss.core.contracts import Controller, FakeClock, RecordingBackend
+from bss.macro.movement import Walker
+from bss.macro.routes import (
+    ROUTES_DIR,
+    RouteError,
+    RouteFailed,
+    RouteRunner,
+    load_route,
+    resolve_tiles,
+    validate,
+)
+from bss.macro.sim import SimBackend
+
+
+def route(*steps, name="t", params=None):
+    r = {"name": name, "measured": False, "lands": "center", "facing": "north", "steps": list(steps)}
+    if params is not None:
+        r["params"] = params
+    return r
+
+
+MEASURED_ROUTES = {"reset_to_hive", "hive_to_ramp", "ramp_to_cannon", "gtf_sunflower"}  # checked in the game
+
+
+class Detector:
+    """Fake detector: answers from a dict of name -> list of answers (last one repeats)."""
+
+    def __init__(self, **answers):
+        self.answers = {k: list(v) for k, v in answers.items()}
+        self.calls = {}
+
+    def __call__(self, name):
+        n = self.calls.get(name, 0)
+        self.calls[name] = n + 1
+        seq = self.answers.get(name, [True])
+        return seq[min(n, len(seq) - 1)]
+
+
+class Rig:
+    """A runner over a temporary route folder, on a fake clock with a recording backend."""
+
+    def __init__(self, routes, detect=None, hive_slot=1, speed=20.0, sim=False):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        for r in routes:
+            (self.folder / f"{r['name']}.json").write_text(json.dumps(r), encoding="utf-8")
+        self.clock = FakeClock()
+        self.backend = SimBackend(self.clock, lambda: speed) if sim else RecordingBackend(self.clock)
+        self.c = Controller(self.backend, self.clock)
+        self.walker = Walker(self.c, lambda: speed)
+        self.detect = detect or Detector()
+        self.runner = RouteRunner(self.c, self.walker, self.detect, hive_slot, folder=self.folder)
+
+    def run(self, name="t"):
+        try:
+            self.runner.run(name)
+        finally:
+            self.tmp.cleanup()
+
+    def downs(self):
+        return [k for _t, k, e in self.backend.events if e == "down"]
+
+
+class Validation(unittest.TestCase):
+    def assertInvalid(self, r, text):
+        with self.assertRaises(RouteError) as cm:
+            validate(r)
+        self.assertIn(text, str(cm.exception))
+
+    def test_shipped_routes_valid_and_marked(self):
+        files = sorted(ROUTES_DIR.glob("*.json"))
+        self.assertGreaterEqual(len(files), 6)
+        for f in files:
+            with self.subTest(route=f.stem):
+                r = load_route(f.stem)
+                self.assertIs(r["measured"], f.stem in MEASURED_ROUTES)
+
+    def test_shipped_includes_resolve(self):
+        runner = RouteRunner(None, None, None)
+        for f in ROUTES_DIR.glob("*.json"):
+            runner.check(f.stem)
+
+    def test_unknown_kind(self):
+        self.assertInvalid(route({"fly": {"tiles": 2}}), "unknown step kind 'fly'")
+
+    def test_missing_field(self):
+        self.assertInvalid(route({"walk": {"keys": ["w"]}}), "step 1: walk is missing 'tiles'")
+
+    def test_unknown_field(self):
+        self.assertInvalid(route({"walk": {"tiles": 1, "keys": ["w"], "speed": 3}}), "unknown field 'speed'")
+
+    def test_bad_key(self):
+        self.assertInvalid(route({"walk": {"tiles": 1, "keys": ["q"]}}), "'q' is not a movement key")
+        self.assertInvalid(route({"tap": {"key": "f13"}}), "unknown key 'f13'")
+        self.assertInvalid(route({"walk": {"tiles": 1, "keys": ["w", "s"]}}), "cancel out")
+
+    def test_missing_top_level(self):
+        r = route()
+        del r["measured"]
+        self.assertInvalid(r, "missing 'measured'")
+
+    def test_per_slot_needs_param(self):
+        self.assertInvalid(route({"walk": {"tiles": {"per_slot": 2, "plus": 1}, "keys": ["d"]}}),
+                           "hive_slot")
+        validate(route({"walk": {"tiles": {"per_slot": 2, "plus": 1}, "keys": ["d"]}}, params=["hive_slot"]))
+
+    def test_bad_on_fail(self):
+        self.assertInvalid(route({"confirm": {"detector": "x", "timeout_s": 1, "on_fail": "panic"}}),
+                           "on_fail must be one of")
+
+    def test_short_forms(self):
+        validate(route({"route": "other"}, {"rotate": -2}, {"wait": 100}, {"jump": {}},
+                       {"confirm": {"detector": "x", "timeout_s": 1}}))
+        self.assertInvalid(route({"walk": 3}), "needs an object")
+
+    def test_load_missing(self):
+        with self.assertRaises(RouteError):
+            load_route("no_such_route")
+
+
+class Running(unittest.TestCase):
+    def test_per_slot_maths(self):
+        tiles = {"per_slot": 9, "plus": -2}
+        self.assertEqual([resolve_tiles(tiles, s) for s in range(1, 7)], [7, 16, 25, 34, 43, 52])
+        for slot in range(1, 7):
+            with self.subTest(slot=slot):
+                rig = Rig([route({"walk": {"tiles": tiles, "keys": ["d"]}}, params=["hive_slot"])],
+                          hive_slot=slot)
+                rig.run()
+                t = rig.clock.now()
+                self.assertAlmostEqual(t, (9 * slot - 2) * 4 / 20, delta=Controller.STEP)
+
+    def test_bad_slot(self):
+        with self.assertRaises(ValueError):
+            RouteRunner(None, None, None, hive_slot=7)
+
+    def test_strafe_until_detector(self):
+        det = Detector(cannon_prompt=[False] * 5 + [True])
+        rig = Rig([route({"strafe_until": {"keys": ["d"], "detector": "cannon_prompt", "max_s": 3,
+                                           "poll_ms": 50, "settle_ms": 100}})], detect=det)
+        rig.run()
+        downs = [t for t, k, e in rig.backend.events if k == "d" and e == "down"]
+        ups = [t for t, k, e in rig.backend.events if k == "d" and e == "up"]
+        self.assertAlmostEqual(ups[0] - downs[0], 0.25, delta=Controller.STEP)  # 5 polls of 50 ms
+        self.assertEqual(det.calls["cannon_prompt"], 7)  # 6 while strafing, 1 after settling
+        self.assertEqual(rig.downs(), ["d"])  # no step back
+
+    def test_overshoot_correction(self):
+        det = Detector(cannon_prompt=[False, False, True, False, True])
+        rig = Rig([route({"strafe_until": {"keys": ["d"], "detector": "cannon_prompt", "max_s": 3,
+                                           "overshoot_back_tiles": 0.5}})], detect=det, sim=True)
+        rig.run()
+        self.assertIn("a", [k for _t, k in rig.backend.presses])
+        x, _y = rig.backend.position
+        strafed = 2 * 0.05 * 20 / 4  # two 50 ms polls at 5 tiles/s
+        self.assertAlmostEqual(x, strafed - 0.5, delta=0.01)
+        self.assertTrue(any("stepping back" in line for line in rig.runner.log))
+
+    def test_overshoot_still_lost_fails(self):
+        det = Detector(cannon_prompt=[True, False])
+        rig = Rig([route({"strafe_until": {"keys": ["d"], "detector": "cannon_prompt", "max_s": 3,
+                                           "on_fail": "retry"}})], detect=det)
+        with self.assertRaises(RouteFailed) as cm:
+            rig.run()
+        self.assertEqual(cm.exception.on_fail, "retry")
+
+    def test_strafe_times_out(self):
+        rig = Rig([route({"strafe_until": {"keys": ["a"], "detector": "hive_prompt", "max_s": 2}})],
+                  detect=Detector(hive_prompt=[False]))
+        with self.assertRaises(RouteFailed) as cm:
+            rig.run()
+        self.assertEqual(cm.exception.on_fail, "reset")
+        self.assertEqual(cm.exception.index, 0)
+        self.assertAlmostEqual(rig.clock.now(), 2.0, delta=Controller.STEP)
+        self.assertEqual(rig.c.held, set())
+
+    def test_cannon_sequence(self):
+        rig = Rig([route({"cannon": {"hold": ["a", "w"], "deploy_after_ms": 600, "glide_ms": 2000,
+                                     "post_rotate": -2, "land_ms": 1000}})])
+        rig.run()
+        ev = rig.backend.events
+        self.assertEqual([(k, e) for _t, k, e in ev], [
+            ("e", "down"), ("e", "up"),
+            ("a", "down"), ("w", "down"),
+            ("space", "down"), ("space", "up"), ("space", "down"), ("space", "up"),
+            ("space", "down"), ("space", "up"),
+            ("a", "up"), ("w", "up"),
+            ("comma", "down"), ("comma", "up"), ("comma", "down"), ("comma", "up"),
+        ])
+        t = [round(x, 3) for x, _k, _e in ev]
+        self.assertAlmostEqual(t[1] - t[0], 0.1, places=3)     # E held ~100 ms
+        self.assertEqual(t[2], t[1])                            # direction held straight after
+        self.assertAlmostEqual(t[4] - t[2], 0.6, places=3)      # deploy_after_ms
+        self.assertAlmostEqual(t[8] - t[7], 2.0, places=3)      # glide_ms after the second Space
+        self.assertAlmostEqual(rig.clock.now() - t[-1], 1.0, places=3)  # land_ms
+
+    def test_cannon_glide_in_sim(self):
+        rig = Rig([route({"cannon": {"hold": ["w"], "deploy_after_ms": 500, "glide_ms": 2000,
+                                     "post_rotate": 0, "land_ms": 0}})], sim=True)
+        rig.backend.glide_speed = 10.0
+        rig.run()
+        _x, y = rig.backend.position
+        # glide from the second Space down: its 50 ms hold + 2 s at 10 tiles/s; then walking
+        # (5 tiles/s) while the closing Space is held 50 ms before the keys are let go
+        self.assertAlmostEqual(y, 10.0 * 2.05 + 5.0 * 0.05, delta=0.01)
+        self.assertEqual(rig.backend.state, "walk")
+
+    def test_include_runs_and_cycle_detected(self):
+        a = route({"route": "b"}, name="a")
+        b = route({"walk": {"tiles": 1, "keys": ["w"]}}, name="b")
+        rig = Rig([a, b])
+        rig.run("a")
+        self.assertEqual(rig.runner.log, ["route a", "route b"])
+
+        a = route({"walk": {"tiles": 1, "keys": ["w"]}}, {"route": "b"}, name="a")
+        b = route({"route": "c"}, name="b")
+        c = route({"route": "a"}, name="c")
+        rig = Rig([a, b, c])
+        with self.assertRaises(RouteError) as cm:
+            rig.run("a")
+        self.assertIn("a -> b -> c -> a", str(cm.exception))
+        self.assertEqual(rig.backend.events, [])  # caught before any key went down
+
+    def test_confirm_fails_with_on_fail(self):
+        rig = Rig([route({"wait": 100}, {"confirm": {"detector": "in_field", "timeout_s": 2,
+                                                     "on_fail": "abort"}})],
+                  detect=Detector(in_field=[False]))
+        with self.assertRaises(RouteFailed) as cm:
+            rig.run()
+        e = cm.exception
+        self.assertEqual((e.on_fail, e.index, e.route), ("abort", 1, "t"))
+        self.assertEqual(e.step, {"confirm": {"detector": "in_field", "timeout_s": 2, "on_fail": "abort"}})
+        self.assertAlmostEqual(rig.clock.now(), 2.1, delta=Controller.STEP)
+
+    def test_confirm_passes_late(self):
+        det = Detector(in_field=[False, False, True])
+        rig = Rig([route({"confirm": {"detector": "in_field", "timeout_s": 2}})], detect=det)
+        rig.run()
+        self.assertAlmostEqual(rig.clock.now(), 0.1, delta=Controller.STEP)
+
+    def test_confirm_unknown_detector_carries_on(self):
+        rig = Rig([route({"confirm": {"detector": "in_field", "timeout_s": 2}})],
+                  detect=Detector(in_field=[None]))
+        rig.run()
+        self.assertTrue(any("unchecked" in line for line in rig.runner.log))
+
+    def test_taps_and_camera(self):
+        rig = Rig([route({"tap": {"key": "esc", "ms": 50}}, {"tap": {"key": "r", "times": 2}},
+                         {"rotate": 1}, {"zoom": -1}, {"tilt": 1}, {"jump": {}})])
+        rig.run()
+        self.assertEqual(rig.downs(), ["esc", "r", "r", "period", "i", "pageup", "space"])
+
+    def test_shipped_blue_flower_dry_run(self):
+        clock = FakeClock()
+        sim = SimBackend(clock, lambda: 28)
+        c = Controller(sim, clock)
+        runner = RouteRunner(c, Walker(c, lambda: 28), Detector(), hive_slot=3)
+        runner.run("gtf_blue_flower")
+        self.assertEqual(runner.log[:3], ["route gtf_blue_flower", "route hive_to_ramp", "route ramp_to_cannon"])
+        self.assertEqual(c.held, set())
+        self.assertEqual(sim.yaw, 90)  # post_rotate 2 presses
+        self.assertGreater(len(sim.path), 4)
+
+    def test_shipped_reset_dry_run(self):
+        clock = FakeClock()
+        backend = RecordingBackend(clock)
+        c = Controller(backend, clock)
+        det = Detector(facing_away_from_hive=[0.0, 0.29, 1.0])
+        RouteRunner(c, Walker(c, lambda: 28), det).run("reset_to_hive")
+        downs = [k for _t, k, e in backend.events if e == "down"]
+        self.assertEqual(downs[:3], ["esc", "r", "enter"])
+        self.assertEqual(downs.count("comma"), 2)  # turned until the view went dark
+        self.assertEqual(det.calls, {"facing_away_from_hive": 3})
+
+
+
+class Orient(unittest.TestCase):
+    def run_orient(self, scores, **args):
+        clock = FakeClock()
+        backend = RecordingBackend(clock)
+        c = Controller(backend, clock)
+        runner = RouteRunner(c, Walker(c, lambda: 28), Detector(dark=scores))
+        step = {"orient": dict({"detector": "dark"}, **args)}
+        from bss.macro.routes import normalise_step
+        kind, a = normalise_step(step)
+        runner._do_orient("t", 0, step, a)
+        downs = [k for _t, k, e in backend.events if e == "down"]
+        return downs.count("period") - downs.count("comma"), runner
+
+    def test_stops_on_first_good_direction(self):
+        net, _ = self.run_orient([0.0, 0.0, 0.95, 0.0])
+        self.assertEqual(net, 2)
+
+    def test_goes_back_to_the_best_when_none_is_good(self):
+        net, _ = self.run_orient([0.1, 0.7, 0.2, 0.1], max_turns=4)
+        self.assertEqual(net, 1)  # three turns out, two back
+
+    def test_fails_when_nothing_scores(self):
+        from bss.macro.routes import RouteFailed
+        with self.assertRaises(RouteFailed) as cm:
+            self.run_orient([0.1] * 8)
+        self.assertEqual(cm.exception.on_fail, "retry")
+
+    def test_cannot_tell_leaves_camera_as_it_was(self):
+        net, runner = self.run_orient([0.0, None])
+        self.assertEqual(net, 0)
+        self.assertIn("can't tell", runner.log[-1])
+
+    def test_bad_orient_step(self):
+        with self.assertRaises(RouteError):
+            validate({"name": "x", "measured": False, "steps": [{"orient": {"detector": "d", "presses": 0}}]})
+
+
+class CannonSafety(unittest.TestCase):
+    def test_no_e_without_the_cannon_prompt(self):
+        from bss.macro.routes import RouteFailed
+        clock = FakeClock()
+        backend = RecordingBackend(clock)
+        c = Controller(backend, clock)
+        runner = RouteRunner(c, Walker(c, lambda: 28), Detector(cannon_prompt=[False]))
+        step = {"cannon": {"hold": [], "deploy_after_ms": 1, "glide_ms": 1}}
+        with self.assertRaises(RouteFailed):
+            runner._do_cannon("t", 0, step, step["cannon"])
+        self.assertNotIn("e", [k for _t, k, e in backend.events])
+
+
+if __name__ == "__main__":
+    unittest.main()

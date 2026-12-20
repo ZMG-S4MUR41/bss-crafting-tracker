@@ -113,6 +113,35 @@ class ScreenDriver:
             return None
         return hwnd, origin.x, origin.y, rect.right, rect.bottom
 
+    def grab_window(self, hwnd, width, height):
+        """Raw BGRA pixels of a window's inside via PrintWindow: works while other windows cover it."""
+        u, g = self.u, self.g
+        u.PrintWindow.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+        screen = u.GetDC(None)
+        mem = g.CreateCompatibleDC(screen)
+        bmp = g.CreateCompatibleBitmap(screen, width, height)
+        old = g.SelectObject(mem, bmp)
+        ok = u.PrintWindow(ctypes.c_void_p(hwnd), mem, 1 | 2)  # PW_CLIENTONLY | PW_RENDERFULLCONTENT
+        info = _BIH(ctypes.sizeof(_BIH), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+        buf = ctypes.create_string_buffer(width * height * 4)
+        if ok:
+            g.GetDIBits(mem, bmp, 0, height, buf, ctypes.byref(info), 0)
+        g.SelectObject(mem, old)
+        g.DeleteObject(bmp)
+        g.DeleteDC(mem)
+        u.ReleaseDC(None, screen)
+        return buf.raw if ok else None
+
+    def game_frame(self):
+        """The Roblox window's inside as a Frame, or None when the game isn't open (read-only)."""
+        from bss.core.contracts import Frame
+        gw = self.game_window()
+        if gw is None:
+            return None
+        hwnd, _, _, w, h = gw
+        raw = self.grab_window(hwnd, w, h)
+        return Frame(w, h, raw) if raw else None
+
     def focus(self, hwnd):
         try:
             self.u.SetForegroundWindow(ctypes.c_void_p(hwnd))

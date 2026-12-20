@@ -1,0 +1,334 @@
+{
+  "ui_version": "pre-update, partly measured 2026-12-20 on a 1920x1009 window",
+  "note": "Regions are fractions of the Roblox window's inside; colours are [r, g, b] with a per-colour max channel difference (tol). Detectors marked calibrated: true were checked on real screenshots; the rest are still placeholders.",
+  "regions": {
+    "prompt": {
+      "x": 0.4,
+      "y": 0.055,
+      "w": 0.2,
+      "h": 0.07,
+      "note": "measured: the E prompt (white E key + blue panel, x 783-1135, y 62-120 at 1920x1009). Other players' hive pads show a trade-request prompt here too."
+    },
+    "pollen_bar": {
+      "x": 0.532,
+      "y": 0.026,
+      "w": 0.113,
+      "h": 0.024,
+      "note": "measured position; the bar is see-through, so its empty colour follows the background. Fill colour not measured yet."
+    },
+    "health_bar": {
+      "x": 0.4,
+      "y": 0.04,
+      "w": 0.2,
+      "h": 0.02,
+      "note": "placeholder: health bar"
+    },
+    "dialog": {
+      "x": 0.25,
+      "y": 0.25,
+      "w": 0.5,
+      "h": 0.5,
+      "note": "placeholder: centre of the screen where Roblox shows the disconnect dialog"
+    },
+    "sky": {
+      "x": 0.3,
+      "y": 0.18,
+      "w": 0.4,
+      "h": 0.1,
+      "note": "placeholder: patch of sky used for the night tint"
+    },
+    "world": {
+      "x": 0.1,
+      "y": 0.2,
+      "w": 0.8,
+      "h": 0.7,
+      "note": "placeholder: game view without the top bar, for scene changes"
+    },
+    "pollen_text": {
+      "x": 0.52,
+      "y": 0.02,
+      "w": 0.135,
+      "h": 0.036,
+      "note": "measured: the 'amount/capacity' text inside the pollen bar (x 998-1258, y 20-56 at 1920x1009)"
+    },
+    "honey_text": {
+      "x": 0.372,
+      "y": 0.022,
+      "w": 0.122,
+      "h": 0.033,
+      "note": "measured: the honey counter's number (x 714-948, y 22-55 at 1920x1009)"
+    },
+    "hive_banner": {
+      "x": 0.406,
+      "y": 0.059,
+      "w": 0.19,
+      "h": 0.065,
+      "note": "measured: 'To Make Honey, Collect Pollen From Flower Fields', shown on the hive pad with an empty bag"
+    },
+    "view_middle": {
+      "x": 0.1,
+      "y": 0.2,
+      "w": 0.8,
+      "h": 0.45,
+      "note": "measured: middle of the game view, below the top bars and above the hotbar"
+    },
+    "pollen_number": {
+      "x": 0.531,
+      "y": 0.0218,
+      "w": 0.124,
+      "h": 0.0317,
+      "note": "measured: just the number part of the pollen text, without the label (x 1020-1258, y 22-54 at 1920x1009)"
+    }
+  },
+  "colours": {
+    "prompt_button": {
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "tol": 40,
+      "note": "placeholder"
+    },
+    "pollen_fill": {
+      "rgb": [
+        255,
+        200,
+        40
+      ],
+      "tol": 50,
+      "note": "placeholder"
+    },
+    "pollen_empty": {
+      "rgb": [
+        60,
+        60,
+        60
+      ],
+      "tol": 40,
+      "note": "placeholder"
+    },
+    "health_fill": {
+      "rgb": [
+        60,
+        200,
+        60
+      ],
+      "tol": 50,
+      "note": "placeholder"
+    },
+    "health_empty": {
+      "rgb": [
+        60,
+        60,
+        60
+      ],
+      "tol": 40,
+      "note": "placeholder"
+    },
+    "night_sky": {
+      "rgb": [
+        20,
+        25,
+        60
+      ],
+      "tol": 40,
+      "note": "placeholder"
+    },
+    "inside_hive": {
+      "rgb": [
+        18,
+        18,
+        20
+      ],
+      "tol": 12,
+      "note": "measured: the near-black the view turns when the zoomed-out camera sits inside the hive wall (day and night)"
+    }
+  },
+  "detectors": {
+    "cannon_prompt": {
+      "calibrated": true,
+      "note": "measured: the E prompt reads 'Fire the Red Cannon' on the 25 circle behind the red cannon. OCR only: the E key box alone also appears for trade requests, so a colour check could make the macro press E on the wrong prompt.",
+      "combine": "first",
+      "strategies": [
+        {
+          "type": "ocr_text",
+          "region": "prompt",
+          "keywords": [
+            "Red Cannon"
+          ],
+          "mode": "any",
+          "threshold": 0.8,
+          "anchor_as": "prompt_text"
+        }
+      ]
+    },
+    "hive_prompt": {
+      "calibrated": false,
+      "note": "placeholder: the hive's E prompt while standing on the hive pad",
+      "combine": "first",
+      "strategies": [
+        {
+          "type": "ocr_text",
+          "region": "prompt",
+          "keywords": [
+            "Make Honey",
+            "Collect Pollen"
+          ],
+          "mode": "any",
+          "threshold": 0.8,
+          "anchor_as": "prompt_text"
+        }
+      ]
+    },
+    "backpack_pct": {
+      "calibrated": true,
+      "note": "measured: reads the pollen bar's 'amount/capacity' text with OCR (capacity changes per field, so the text beats the bar colour). Windows OCR sometimes drops this small text: two crops with bright-text passes read 48 of 55 real frames (87%), with misses scattered, and never misread one. A miss is 'can't tell' and the macro polls again.",
+      "combine": "first",
+      "strategies": [
+        {
+          "type": "ocr_ratio",
+          "region": "pollen_text",
+          "masks": [
+            0.22,
+            0.5
+          ]
+        },
+        {
+          "type": "ocr_ratio",
+          "region": "pollen_number",
+          "masks": [
+            0.22,
+            0.5
+          ],
+          "pad": 12
+        }
+      ]
+    },
+    "health_empty": {
+      "calibrated": false,
+      "note": "placeholder: True when the health bar reads (almost) empty, used to confirm a reset",
+      "combine": "first",
+      "strategies": [
+        {
+          "type": "bar_fill",
+          "region": "health_bar",
+          "fill": "health_fill",
+          "empty": "health_empty",
+          "axis": "x",
+          "line": 0.5,
+          "samples": 40,
+          "min_seen": 0.3,
+          "below": 0.03
+        }
+      ]
+    },
+    "disconnected": {
+      "calibrated": false,
+      "note": "placeholder: Roblox's disconnect dialog",
+      "combine": "first",
+      "strategies": [
+        {
+          "type": "ocr_text",
+          "region": "dialog",
+          "keywords": [
+            "Disconnected",
+            "Reconnect",
+            "Leave"
+          ],
+          "mode": "any",
+          "threshold": 0.8
+        }
+      ]
+    },
+    "night": {
+      "calibrated": false,
+      "note": "placeholder: dark blue sky tint at night; real colours unknown",
+      "combine": "first",
+      "strategies": [
+        {
+          "type": "colour_probe",
+          "region": "sky",
+          "mode": "all",
+          "points": [
+            {
+              "x": 0.25,
+              "y": 0.5,
+              "colour": "night_sky"
+            },
+            {
+              "x": 0.5,
+              "y": 0.5,
+              "colour": "night_sky"
+            },
+            {
+              "x": 0.75,
+              "y": 0.5,
+              "colour": "night_sky"
+            }
+          ]
+        }
+      ]
+    },
+    "scene_changed": {
+      "calibrated": false,
+      "note": "placeholder threshold: a big change in the game view since the previous frame (a reset, a cannon launch)",
+      "combine": "first",
+      "strategies": [
+        {
+          "type": "scene_changed",
+          "region": "world",
+          "threshold": 0.4,
+          "step": 8,
+          "pixel_delta": 60
+        }
+      ]
+    },
+    "honey": {
+      "calibrated": true,
+      "note": "measured: the honey counter as a number (checked on a real frame)",
+      "combine": "first",
+      "strategies": [
+        {
+          "type": "ocr_number",
+          "region": "honey_text",
+          "masks": [
+            0.22,
+            0.5
+          ]
+        }
+      ]
+    },
+    "hive_banner": {
+      "calibrated": true,
+      "note": "measured: the empty-bag notice on the hive pad, which also means 'standing at the hive'",
+      "combine": "first",
+      "strategies": [
+        {
+          "type": "ocr_text",
+          "region": "hive_banner",
+          "keywords": [
+            "Make Honey",
+            "Collect Pollen",
+            "Flower Fields"
+          ],
+          "mode": "any",
+          "threshold": 0.75
+        }
+      ]
+    },
+    "facing_away_from_hive": {
+      "calibrated": true,
+      "note": "measured: share of the view that is the hive wall's inside, zoomed out on the hive pad. Facing away from the hive gives 0.99-1.0, the next turn 0.29 at most, other directions under 0.03.",
+      "combine": "first",
+      "strategies": [
+        {
+          "type": "colour_fraction",
+          "region": "view_middle",
+          "colour": "inside_hive",
+          "step": 12
+        }
+      ]
+    }
+  }
+}

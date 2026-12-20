@@ -1,0 +1,184 @@
+"""Open-loop movement: the movespeed model, walking a distance, camera presses and direction keys.
+
+Distances are in tiles (1 tile = 4 studs). A walk holds its keys until speed x elapsed time adds up
+to the distance, the way the game's own movement works; nothing here looks at the screen.
+"""
+
+import math
+from dataclasses import dataclass
+
+STUDS_PER_TILE = 4
+ROTATE_DEG = 45  # camera turn per , or . press (4 presses = half a turn); unverified, configurable
+TAP_S = 0.05     # how long a camera or jump key is held
+TAP_GAP_S = 0.05
+MIN_WAIT_S = 1e-4  # smallest wait in a walk, so float rounding can't stall the clock
+
+# Buff multipliers used by the speed model and by from_entered_speed.
+HASTY_GUARD = 1.1
+GIFTED_HASTY = 1.15
+BOTH_GUARDS = HASTY_GUARD * GIFTED_HASTY  # 1.265
+
+
+@dataclass
+class SpeedModel:
+    """Movespeed in studs per second from a base speed and buffs.
+
+    base is the whole-number speed without hasty guard / gifted hasty; the user enters their unbuffed
+    in-game speed and from_entered_speed works out base and the two guards from it.
+    """
+
+    base: float = 28.0
+    coconut_haste: int = 0
+    bear_morph: bool = False
+    hasty_guard: bool = False
+    gifted_hasty: bool = False
+    haste_stacks: int = 0
+    haste_plus: bool = False
+    oil: bool = False
+    smoothie: bool = False
+    ambiguous: bool = False  # set by from_entered_speed when more than one reading fits
+
+    def speed(self):
+        v = self.base + 10 * self.coconut_haste + (4 if self.bear_morph else 0)
+        if self.hasty_guard:
+            v *= HASTY_GUARD
+        if self.gifted_hasty:
+            v *= GIFTED_HASTY
+        v *= 1 + 0.1 * self.haste_stacks
+        if self.haste_plus:
+            v *= 2
+        if self.oil:
+            v *= 1.2
+        if self.smoothie:
+            v *= 1.25
+        return v
+
+    @classmethod
+    def from_entered_speed(cls, value, tol=0.06):
+        """Read base and guards from the speed shown in game with no temporary buffs.
+
+        A reading fits when value / factor is within tol of a whole number. A whole-number value is
+        taken as plain (no guards) even if a guard reading also fits, e.g. 33 = 33 or 30 x 1.1; that
+        case is flagged ambiguous. speed() returns the entered value either way; the reading only
+        matters once additive buffs (coconut haste, bear morph) are added before the multipliers.
+        Otherwise the closest fitting guard reading wins. If nothing fits, base = value, no guards.
+        """
+        value = float(value)
+        if value <= 0:
+            raise ValueError(f"movespeed must be positive, got {value}")
+        readings = (
+            (1.0, False, False),
+            (HASTY_GUARD, True, False),
+            (GIFTED_HASTY, False, True),
+            (BOTH_GUARDS, True, True),
+        )
+        fits = []
+        for factor, hasty, gifted in readings:
+            base = round(value / factor)
+            err = abs(value - base * factor)
+            if base > 0 and err <= tol:
+                fits.append((err, factor, base, hasty, gifted))
+        if not fits:
+            return cls(base=value)
+        plain = [f for f in fits if f[1] == 1.0]
+        _err, _factor, base, hasty, gifted = plain[0] if plain else min(fits)
+        return cls(base=float(base), hasty_guard=hasty, gifted_hasty=gifted, ambiguous=len(fits) > 1)
+
+
+class Directions:
+    """Maps pattern directions to w/a/s/d.
+
+    Abstract directions are relative to the field: away_fb / toward_fb on the front-back axis,
+    away_lr / toward_lr on the left-right axis. By default away_fb = w, toward_fb = s, away_lr = d,
+    toward_lr = a; invert_fb / invert_lr swap a pair. Plain forward/back/left/right never invert.
+    """
+
+    ABSTRACT = ("away_fb", "toward_fb", "away_lr", "toward_lr")
+    PLAIN = {"forward": "w", "back": "s", "left": "a", "right": "d"}
+    OPPOSITE = {"w": "s", "s": "w", "a": "d", "d": "a"}
+
+    def __init__(self, invert_fb=False, invert_lr=False):
+        fb = ("s", "w") if invert_fb else ("w", "s")
+        lr = ("a", "d") if invert_lr else ("d", "a")
+        self.map = dict(self.PLAIN)
+        self.map.update(away_fb=fb[0], toward_fb=fb[1], away_lr=lr[0], toward_lr=lr[1])
+        for k in "wasd":
+            self.map[k] = k
+
+    def key(self, name):
+        try:
+            return self.map[name]
+        except KeyError:
+            raise ValueError(f"unknown direction {name!r}") from None
+
+    def keys(self, direction):
+        """A direction or a pair of them (a diagonal) as a tuple of keys."""
+        names = (direction,) if isinstance(direction, str) else tuple(direction)
+        return tuple(self.key(n) for n in names)
+
+
+class Walker:
+    """Walks distances and works the camera through a Controller.
+
+    speed_fn() returns the current movespeed in studs per second; it is sampled every
+    controller.STEP so a buff that changes mid-walk is followed (trapezoid integration).
+    A diagonal (two keys) is measured along the diagonal: the game moves at full speed that way.
+    """
+
+    def __init__(self, controller, speed_fn, rotate_deg=ROTATE_DEG):
+        self.controller = controller
+        self.speed_fn = speed_fn
+        self.rotate_deg = rotate_deg
+
+    def walk(self, tiles, *keys):
+        """Hold keys until tiles x 4 studs are covered. Returns the seconds held."""
+        if not keys:
+            raise ValueError("walk needs at least one key")
+        if tiles <= 0:
+            return 0.0
+        c = self.controller
+        target = tiles * STUDS_PER_TILE
+        done = 0.0
+        v_prev = self._speed()
+        c.down(*keys)
+        start = last = c.clock.now()
+        try:
+            while done < target - 1e-9:
+                c.wait(max(MIN_WAIT_S, min(c.STEP, (target - done) / v_prev)))
+                now = c.clock.now()
+                v = self._speed()
+                done += (v_prev + v) / 2 * (now - last)
+                last, v_prev = now, v
+        finally:
+            c.up(*keys)
+        return last - start
+
+    def _speed(self):
+        v = self.speed_fn()
+        if v <= 0:
+            raise ValueError(f"movespeed must be positive, got {v}")
+        return v
+
+    def _taps(self, key, n):
+        if n > 0:
+            self.controller.tap(key, TAP_S, times=n, gap=TAP_GAP_S)
+
+    def rotate(self, n):
+        """Turn the camera n presses: positive = . (right), negative = , (left)."""
+        self._taps("period" if n > 0 else "comma", abs(n))
+
+    def zoom(self, n):
+        """Zoom n presses: positive = o (out), negative = i (in)."""
+        self._taps("o" if n > 0 else "i", abs(n))
+
+    def tilt(self, n):
+        """Tilt n presses: positive = Page Up, negative = Page Down."""
+        self._taps("pageup" if n > 0 else "pagedown", abs(n))
+
+    def jump(self):
+        self._taps("space", 1)
+
+
+def diagonal_parts(tiles):
+    """How far a diagonal move of this length goes along each axis."""
+    return tiles / math.sqrt(2)

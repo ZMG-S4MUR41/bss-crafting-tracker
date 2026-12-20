@@ -1,4 +1,4 @@
-param([string]$Image = "", [string]$Capture = "", [string]$List = "", [string]$Crops = "")
+param([string]$Image = "", [string]$Capture = "", [string]$List = "", [string]$Crops = "", [switch]$Serve)
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -137,7 +137,28 @@ function Read-Crops($job) {
     }
     [ordered]@{ image = $job.image; reads = $reads } | ConvertTo-Json -Depth 4 -Compress
 }
-if ($Crops) {
+# -Serve: stay running for the macro. Each stdin line is an image path, or JSON {"image": path, "masks": [0.22]}
+# (extra bright-text passes). Each answer is one JSON line; an empty line or EOF ends the server.
+function Serve-One([string]$req) {
+    $path = $req; $masks = @()
+    if ($req.StartsWith("{")) { $j = $req | ConvertFrom-Json; $path = $j.image; if ($j.masks) { $masks = @($j.masks) } }
+    $src = [System.Drawing.Image]::FromFile($path); $w = $src.Width; $h = $src.Height; $src.Dispose()
+    $lines = @(Read-Text $path)
+    $k = 0
+    foreach ($level in $masks) {
+        $k++; $f = Join-Path $tmp "bss_ocr_serve_m$k.png"; $null = Save-Mask $path ([single]$level) $f; $lines += @(Read-Text $f) }
+    [ordered]@{ image = $path; width = $w; height = $h; lines = $lines } | ConvertTo-Json -Depth 5 -Compress
+}
+if ($Serve) {
+    [Console]::Out.WriteLine('{"ready": true}'); [Console]::Out.Flush()
+    while ($true) {
+        $req = [Console]::In.ReadLine()
+        if ($null -eq $req -or $req.Trim() -eq "") { break }
+        try { $out = Serve-One $req.Trim() }
+        catch { $out = [ordered]@{ error = $_.Exception.Message } | ConvertTo-Json -Compress }
+        [Console]::Out.WriteLine($out); [Console]::Out.Flush()
+    }
+} elseif ($Crops) {
     $jobs = Get-Content -LiteralPath $Crops -Raw -Encoding UTF8 | ConvertFrom-Json  # PowerShell 5.1: assign, then loop
     foreach ($job in $jobs) {
         [Console]::Out.WriteLine((Read-Crops $job)); [Console]::Out.Flush()

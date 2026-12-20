@@ -1,0 +1,409 @@
+"""Route files (JSON) and the runner that walks them.
+
+A route is {"name", "measured", "lands", "facing", "params", "steps"}. Each step is a one-key
+object, {kind: args}, for example {"walk": {"tiles": 3, "keys": ["w"]}}. Short forms:
+{"route": "name"}, {"rotate": 2}, {"zoom": 5}, {"tilt": -1}, {"wait": 250}, {"jump": {}},
+{"confirm": "detector"}.
+
+Step kinds and their fields (* = required):
+  walk          tiles*, keys*            tiles is a number or {"per_slot": a, "plus": b} = a*slot + b
+  rotate        presses*                 + = . (right), - = , (left)
+  zoom          presses*                 + = out, - = in
+  tilt          presses*                 + = Page Up, - = Page Down
+  jump
+  tap           key*, ms, times
+  wait          ms*
+  route         name*                    run another route file here
+  strafe_until  keys*, detector*, max_s*, overshoot_back_tiles, poll_ms, settle_ms, on_fail
+  cannon        hold*, deploy_after_ms*, glide_ms*, post_rotate, land_ms
+  confirm       detector*, timeout_s*, on_fail, poll_ms
+  orient        detector*, max_turns, presses, good, min_score, settle_ms, on_fail
+                turn the camera step by step and stop on the direction where the detector's score
+                (a number 0..1) is highest; used after a reset, when the camera's direction varies
+
+Keys are w/a/s/d (or forward/back/left/right) for movement and any contracts.KEYS name for tap.
+Every in-game number in the shipped route files is a placeholder until "measured" is true.
+"""
+
+import json
+
+from bss.core.contracts import KEYS
+from bss.macro.movement import Directions
+from bss.paths import HERE
+
+ROUTES_DIR = HERE / "bss" / "data" / "routes"
+ON_FAIL = ("reset", "retry", "abort")
+MOVE_NAMES = ("w", "a", "s", "d", "forward", "back", "left", "right")
+OPPOSITE = {"w": "s", "s": "w", "a": "d", "d": "a"}
+
+# kind -> (required fields, optional fields)
+STEP_FIELDS = {
+    "walk": (("tiles", "keys"), ()),
+    "rotate": (("presses",), ()),
+    "zoom": (("presses",), ()),
+    "tilt": (("presses",), ()),
+    "jump": ((), ()),
+    "tap": (("key",), ("ms", "times")),
+    "wait": (("ms",), ()),
+    "route": (("name",), ()),
+    "strafe_until": (("keys", "detector", "max_s"),
+                     ("overshoot_back_tiles", "poll_ms", "settle_ms", "on_fail")),
+    "cannon": (("hold", "deploy_after_ms", "glide_ms"), ("post_rotate", "land_ms")),
+    "confirm": (("detector", "timeout_s"), ("on_fail", "poll_ms")),
+    "orient": (("detector",), ("max_turns", "presses", "good", "min_score", "settle_ms", "on_fail")),
+}
+SHORT_FORM = {"route": "name", "rotate": "presses", "zoom": "presses", "tilt": "presses",
+              "wait": "ms", "confirm": "detector"}
+TOP_FIELDS = {"name": str, "measured": bool, "lands": str, "facing": str, "params": list,
+              "steps": list, "method": str, "note": str}
+KNOWN_PARAMS = ("hive_slot",)
+
+
+class RouteError(ValueError):
+    """A route file is malformed, missing, or includes itself."""
+
+
+class RouteFailed(Exception):
+    """A step's check failed at run time. on_fail says what the caller should do next."""
+
+    def __init__(self, route, index, step, on_fail, reason):
+        super().__init__(f"{route} step {index + 1} ({step_kind(step)}): {reason}; on_fail={on_fail}")
+        self.route, self.index, self.step, self.on_fail, self.reason = route, index, step, on_fail, reason
+
+
+def step_kind(step):
+    return next(iter(step)) if isinstance(step, dict) and len(step) == 1 else "?"
+
+
+def normalise_step(step):
+    """(kind, args dict) from a step in long or short form. Raises RouteError if it isn't one."""
+    if not isinstance(step, dict) or len(step) != 1:
+        raise RouteError(f"a step must be an object with exactly one key (its kind), got {step!r}")
+    kind, args = next(iter(step.items()))
+    if kind not in STEP_FIELDS:
+        raise RouteError(f"unknown step kind {kind!r}; use one of {', '.join(STEP_FIELDS)}")
+    if args is None or args is True:
+        args = {}
+    elif not isinstance(args, dict):
+        if kind not in SHORT_FORM:
+            raise RouteError(f"{kind} needs an object of fields, got {args!r}")
+        args = {SHORT_FORM[kind]: args}
+    return kind, args
+
+
+def _is_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _check_tiles(v):
+    if _is_number(v):
+        if v < 0:
+            raise RouteError(f"tiles can't be negative, got {v}")
+        return False
+    if isinstance(v, dict) and set(v) <= {"per_slot", "plus"} and "per_slot" in v:
+        if not all(_is_number(x) for x in v.values()):
+            raise RouteError(f"per_slot and plus must be numbers, got {v!r}")
+        return True
+    raise RouteError(f"tiles must be a number or {{\"per_slot\": a, \"plus\": b}}, got {v!r}")
+
+
+def _check_move_keys(keys, field, allow_empty=False):
+    if isinstance(keys, str):
+        keys = [keys]
+    if not isinstance(keys, list) or not (0 if allow_empty else 1) <= len(keys) <= 2:
+        raise RouteError(f"{field} must be a list of one or two movement keys, got {keys!r}")
+    bad = [k for k in keys if k not in MOVE_NAMES]
+    if bad:
+        raise RouteError(f"{field}: {bad[0]!r} is not a movement key; use {', '.join(MOVE_NAMES)}")
+    real = Directions().keys(keys)
+    if len(real) == 2 and (real[0] == real[1] or OPPOSITE[real[0]] == real[1]):
+        raise RouteError(f"{field}: {keys!r} cancel out or repeat")
+
+
+def _check_number(args, field, minimum=None, integer=False):
+    if field not in args:
+        return
+    v = args[field]
+    if not _is_number(v) or (integer and int(v) != v):
+        raise RouteError(f"{field} must be {'a whole number' if integer else 'a number'}, got {v!r}")
+    if minimum is not None and v < minimum:
+        raise RouteError(f"{field} must be at least {minimum}, got {v}")
+
+
+def _check_step(kind, args):
+    """Returns True if the step needs hive_slot."""
+    required, optional = STEP_FIELDS[kind]
+    for f in required:
+        if f not in args:
+            raise RouteError(f"{kind} is missing {f!r}")
+    extra = set(args) - set(required) - set(optional)
+    if extra:
+        raise RouteError(f"{kind} has unknown field {sorted(extra)[0]!r}")
+    needs_slot = False
+    if kind == "walk":
+        needs_slot = _check_tiles(args["tiles"])
+        _check_move_keys(args["keys"], "keys")
+    elif kind in ("rotate", "zoom", "tilt"):
+        _check_number(args, "presses", integer=True)
+    elif kind == "tap":
+        if args["key"] not in KEYS:
+            raise RouteError(f"tap: unknown key {args['key']!r}")
+        _check_number(args, "ms", minimum=1)
+        _check_number(args, "times", minimum=1, integer=True)
+    elif kind == "wait":
+        _check_number(args, "ms", minimum=0)
+    elif kind == "route":
+        if not isinstance(args["name"], str) or not args["name"]:
+            raise RouteError(f"route name must be text, got {args['name']!r}")
+    elif kind == "strafe_until":
+        _check_move_keys(args["keys"], "keys")
+        _check_number(args, "max_s", minimum=0)
+        for f in ("overshoot_back_tiles", "poll_ms", "settle_ms"):
+            _check_number(args, f, minimum=0)
+    elif kind == "cannon":
+        _check_move_keys(args["hold"], "hold", allow_empty=True)
+        for f in ("deploy_after_ms", "glide_ms", "land_ms"):
+            _check_number(args, f, minimum=0)
+        _check_number(args, "post_rotate", integer=True)
+    elif kind == "confirm":
+        _check_number(args, "timeout_s", minimum=0)
+        _check_number(args, "poll_ms", minimum=1)
+    elif kind == "orient":
+        _check_number(args, "max_turns", minimum=1, integer=True)
+        _check_number(args, "presses", integer=True)
+        if args.get("presses", 1) == 0:
+            raise RouteError("orient: presses can't be 0")
+        _check_number(args, "settle_ms", minimum=0)
+        for f in ("good", "min_score"):
+            _check_number(args, f, minimum=0)
+    if kind in ("strafe_until", "confirm", "orient"):
+        if not isinstance(args["detector"], str) or not args["detector"]:
+            raise RouteError(f"{kind}: detector must be a name, got {args['detector']!r}")
+        if args.get("on_fail", "reset") not in ON_FAIL:
+            raise RouteError(f"{kind}: on_fail must be one of {', '.join(ON_FAIL)}, "
+                             f"got {args['on_fail']!r}")
+    return needs_slot
+
+
+def validate(route):
+    """Check a loaded route; raises RouteError naming the route and step. Returns the route."""
+    if not isinstance(route, dict):
+        raise RouteError("a route must be a JSON object")
+    name = route.get("name", "?")
+    for f in ("name", "measured", "steps"):
+        if f not in route:
+            raise RouteError(f"route {name}: missing {f!r}")
+    for f, t in TOP_FIELDS.items():
+        if f in route and not isinstance(route[f], t):
+            raise RouteError(f"route {name}: {f!r} must be {t.__name__}")
+    params = route.get("params", [])
+    unknown = [p for p in params if p not in KNOWN_PARAMS]
+    if unknown:
+        raise RouteError(f"route {name}: unknown param {unknown[0]!r}; known: {', '.join(KNOWN_PARAMS)}")
+    for i, step in enumerate(route["steps"]):
+        try:
+            kind, args = normalise_step(step)
+            if _check_step(kind, args) and "hive_slot" not in params:
+                raise RouteError("tiles use per_slot but the route doesn't list \"hive_slot\" in params")
+        except RouteError as e:
+            raise RouteError(f"route {name} step {i + 1}: {e}") from None
+    return route
+
+
+def load_route(name, folder=ROUTES_DIR):
+    """Read and validate folder/<name>.json."""
+    path = folder / f"{name}.json"
+    try:
+        with open(path, encoding="utf-8") as f:
+            route = json.load(f)
+    except FileNotFoundError:
+        raise RouteError(f"no route file {path.name} in {folder}") from None
+    except json.JSONDecodeError as e:
+        raise RouteError(f"{path.name} isn't valid JSON: {e}") from None
+    validate(route)
+    if route["name"] != name:
+        raise RouteError(f"{path.name} says its name is {route['name']!r}")
+    return route
+
+
+def resolve_tiles(tiles, hive_slot):
+    if isinstance(tiles, dict):
+        return tiles["per_slot"] * hive_slot + tiles.get("plus", 0)
+    return tiles
+
+
+class RouteRunner:
+    """Runs route files through a Controller and Walker.
+
+    detect(name) -> True / False / None is injected: None means the detector can't tell (not built
+    yet, or broken by a game UI change). strafe_until treats None as "not yet"; confirm treats None
+    as unchecked and carries on (logged), so routes still run open-loop when a detector is down.
+    """
+
+    POLL_MS = 50
+    SETTLE_MS = 150
+    OVERSHOOT_BACK_TILES = 0.5
+
+    def __init__(self, controller, walker, detect, hive_slot=1, folder=ROUTES_DIR):
+        if not 1 <= hive_slot <= 6:
+            raise ValueError(f"hive_slot must be 1-6, got {hive_slot}")
+        self.controller = controller
+        self.walker = walker
+        self.detect = detect
+        self.hive_slot = hive_slot
+        self.folder = folder
+        self.directions = Directions()
+        self.log = []
+        self._cache = {}
+
+    def route(self, name):
+        if name not in self._cache:
+            self._cache[name] = load_route(name, self.folder)
+        return self._cache[name]
+
+    def check(self, name, _stack=()):
+        """Load and validate name and every route it includes; raises RouteError on a cycle."""
+        if name in _stack:
+            raise RouteError(f"route include cycle: {' -> '.join(_stack + (name,))}")
+        for step in self.route(name)["steps"]:
+            kind, args = normalise_step(step)
+            if kind == "route":
+                self.check(args["name"], _stack + (name,))
+
+    def run(self, name):
+        self.check(name)
+        self._run(name)
+
+    def _run(self, name):
+        route = self.route(name)
+        self.log.append(f"route {name}")
+        for i, step in enumerate(route["steps"]):
+            kind, args = normalise_step(step)
+            getattr(self, f"_do_{kind}")(name, i, step, args)
+
+    # -- steps
+    def _keys(self, keys):
+        return self.directions.keys([keys] if isinstance(keys, str) else keys)
+
+    def _do_walk(self, name, i, step, args):
+        tiles = resolve_tiles(args["tiles"], self.hive_slot)
+        if tiles < 0:
+            raise RouteFailed(name, i, step, "abort", f"tiles worked out negative ({tiles:g})")
+        self.walker.walk(tiles, *self._keys(args["keys"]))
+
+    def _do_rotate(self, name, i, step, args):
+        self.walker.rotate(args["presses"])
+
+    def _do_zoom(self, name, i, step, args):
+        self.walker.zoom(args["presses"])
+
+    def _do_tilt(self, name, i, step, args):
+        self.walker.tilt(args["presses"])
+
+    def _do_jump(self, name, i, step, args):
+        self.walker.jump()
+
+    def _do_tap(self, name, i, step, args):
+        self.controller.tap(args["key"], args.get("ms", 50) / 1000, times=args.get("times", 1))
+
+    def _do_wait(self, name, i, step, args):
+        self.controller.wait(args["ms"] / 1000)
+
+    def _do_route(self, name, i, step, args):
+        self._run(args["name"])
+
+    def _do_strafe_until(self, name, i, step, args):
+        c = self.controller
+        keys = self._keys(args["keys"])
+        detector = args["detector"]
+        on_fail = args.get("on_fail", "reset")
+        poll = args.get("poll_ms", self.POLL_MS) / 1000
+        end = c.clock.now() + args["max_s"]
+        found = False
+        c.down(*keys)
+        try:
+            while True:
+                if self.detect(detector) is True:
+                    found = True
+                    break
+                if c.clock.now() >= end:
+                    break
+                c.wait(min(poll, max(0.0, end - c.clock.now())))
+        finally:
+            c.up(*keys)
+        if not found:
+            raise RouteFailed(name, i, step, on_fail, f"{detector} not seen within {args['max_s']} s")
+        c.wait(args.get("settle_ms", self.SETTLE_MS) / 1000)
+        if self.detect(detector) is True:
+            return
+        back = args.get("overshoot_back_tiles", self.OVERSHOOT_BACK_TILES)
+        self.log.append(f"{detector} lost after stopping; stepping back {back:g} tiles")
+        self.walker.walk(back, *(OPPOSITE[k] for k in keys))
+        if self.detect(detector) is not True:
+            raise RouteFailed(name, i, step, on_fail, f"{detector} lost after overshoot correction")
+
+    def _do_cannon(self, name, i, step, args):
+        c = self.controller
+        hold = self._keys(args["hold"]) if args["hold"] else ()
+        # E also answers other prompts (a trade request on someone's hive pad): never press it blind
+        if self.detect("cannon_prompt") is not True:
+            raise RouteFailed(name, i, step, "reset", "cannon prompt not confirmed; E not pressed")
+        c.tap("e", 0.1)
+        c.down(*hold)
+        try:
+            c.wait(args["deploy_after_ms"] / 1000)
+            c.tap("space", 0.05, times=2, gap=0.05)
+            c.wait(args["glide_ms"] / 1000)
+            c.tap("space", 0.05)
+        finally:
+            c.up(*hold)
+        self.walker.rotate(args.get("post_rotate", 0))
+        c.wait(args.get("land_ms", 0) / 1000)
+
+    def _do_orient(self, name, i, step, args):
+        c = self.controller
+        detector = args["detector"]
+        score_of = getattr(self.detect, "value", self.detect)
+        turns = args.get("max_turns", 8)
+        press = args.get("presses", 1)
+        good, floor = args.get("good", 0.9), args.get("min_score", 0.6)
+        settle = args.get("settle_ms", 350) / 1000
+        scores = []
+        for k in range(turns):
+            if k:
+                self.walker.rotate(press)
+                c.wait(settle)
+            v = score_of(detector)
+            if v is None:
+                self.log.append(f"orient {detector}: detector can't tell; camera left as it is")
+                if k:
+                    self.walker.rotate(-press * k)
+                return
+            v = float(v)
+            scores.append(v)
+            if v >= good:
+                return
+        best = max(range(len(scores)), key=scores.__getitem__)
+        if scores[best] < floor:
+            raise RouteFailed(name, i, step, args.get("on_fail", "retry"),
+                              f"{detector} best score {scores[best]:.2f} below {floor}")
+        back = best - (len(scores) - 1)  # we're on the last direction tried
+        self.walker.rotate(press * back)
+        c.wait(settle)
+
+    def _do_confirm(self, name, i, step, args):
+        c = self.controller
+        detector = args["detector"]
+        poll = args.get("poll_ms", self.POLL_MS) / 1000
+        end = c.clock.now() + args["timeout_s"]
+        while True:
+            seen = self.detect(detector)
+            if seen is True:
+                return
+            if seen is None:
+                self.log.append(f"confirm {detector}: detector can't tell; carrying on unchecked")
+                return
+            if c.clock.now() >= end:
+                raise RouteFailed(name, i, step, args.get("on_fail", "reset"),
+                                  f"{detector} not confirmed within {args['timeout_s']} s")
+            c.wait(min(poll, max(0.0, end - c.clock.now())))

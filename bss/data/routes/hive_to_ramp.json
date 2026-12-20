@@ -1,0 +1,12 @@
+{
+  "name": "hive_to_ramp",
+  "measured": true,
+  "note": "Measured 2026-12-20 from hive slot 4 at movespeed 27 (slots counted from the cannon end; pads are 9.6 tiles apart). Starts on the hive pad after reset_to_hive, camera facing away from the hive. The left leg runs a few tiles past the ramp's side on purpose: the character stops against it, which squares it up however far it drifted.",
+  "lands": "ramp_foot",
+  "facing": "away_from_hive",
+  "params": ["hive_slot"],
+  "steps": [
+    {"walk": {"tiles": 1.8, "keys": ["w"]}},
+    {"walk": {"tiles": {"per_slot": 9.6, "plus": 4}, "keys": ["a"]}}
+  ]
+}

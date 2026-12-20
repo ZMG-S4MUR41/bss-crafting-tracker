@@ -1,0 +1,13 @@
+{
+  "name": "wf_sunflower",
+  "measured": false,
+  "method": "walk",
+  "note": "Placeholder numbers. Walk back from the field centre, then strafe along the hives until the Make Honey prompt shows.",
+  "lands": "hive",
+  "facing": "away_from_hive",
+  "params": [],
+  "steps": [
+    {"walk": {"tiles": 8, "keys": ["s"]}},
+    {"strafe_until": {"keys": ["d"], "detector": "hive_prompt", "max_s": 12, "overshoot_back_tiles": 0.5, "on_fail": "reset"}}
+  ]
+}

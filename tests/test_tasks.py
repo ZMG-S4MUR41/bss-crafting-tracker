@@ -1,0 +1,122 @@
+"""The gather/convert loop, the detector adapter and the dry run, all on the simulator."""
+import json
+import threading
+import types
+import unittest
+
+from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
+from bss.core.vision import DEFAULT_PROFILE, profile_from_dict
+from bss.macro import dryrun
+from bss.macro.detect import Detect
+from bss.macro.engine import TaskFailed
+from bss.macro.tasks import ConvertTask, GatherTask
+
+
+def bare_ctx(detect_value):
+    clock = FakeClock()
+    ctx = types.SimpleNamespace(state={"where": "hive"}, log=None)
+    ctx.controller = Controller(RecordingBackend(clock), clock, threading.Event())
+    ctx.detect = types.SimpleNamespace(value=detect_value, __call__=None)
+    ctx.runner = types.SimpleNamespace(run=lambda name: None)
+    return ctx
+
+
+class DryRun(unittest.TestCase):
+    def test_sunflower_loop_gathers_and_converts(self):
+        ctx = dryrun.run(minutes=12, field="Sunflower")
+        kinds = [e for _t, e, _i in ctx.events]
+        self.assertGreaterEqual(kinds.count("converted"), 2)
+        self.assertGreaterEqual(kinds.count("gathered"), 2)
+        self.assertNotIn("fail", kinds)
+        self.assertEqual(ctx.result, "stopped")
+        self.assertEqual(ctx.controller.held, set())
+        gathered = [i for _t, e, i in ctx.events if e == "gathered"]
+        self.assertTrue(all(g["reason"] == "bag full" for g in gathered))
+
+    def test_field_without_walk_back_resets(self):
+        ctx = dryrun.run(minutes=4, field="Blue Flower", hive_slot=6)
+        self.assertIn("route reset_to_hive", ctx.runner.log)
+        self.assertIn("route ramp_to_cannon", ctx.runner.log)
+        self.assertNotIn("fail", [e for _t, e, _i in ctx.events])
+
+    def test_every_route_file_is_valid(self):
+        for name, status, _measured in dryrun.check_routes():
+            self.assertEqual(status, "ok", name)
+
+    def test_unknown_field(self):
+        with self.assertRaises(ValueError):
+            dryrun.build(field="Moon")
+        with self.assertRaises(ValueError):  # a real field with no route file yet
+            dryrun.build(field="Rose")
+
+
+class Tasks(unittest.TestCase):
+    def test_pattern_too_big_for_field(self):
+        task = GatherTask("Tiny", "gtf_x", pattern="snake", size="XL", reps=4,
+                          field_info={"length": 4, "width": 4})
+        self.assertFalse(task.check_fits())
+        with self.assertRaises(TaskFailed):
+            task.run(bare_ctx(lambda name: 0))
+
+    def test_unmeasured_field_is_not_checked(self):
+        self.assertIsNone(GatherTask("Sunflower", "gtf_sunflower", field_info={"length": None}).check_fits())
+
+    def test_convert_without_bag_reading_waits_fixed_time(self):
+        ctx = bare_ctx(lambda name: None)
+        ctx.state.update(where="hive", need_convert=True)
+        ConvertTask(fallback_s=30).run(ctx)
+        self.assertAlmostEqual(ctx.controller.clock.now(), 30.05, delta=1.1)
+        self.assertFalse(ctx.state["need_convert"])
+        self.assertFalse(ctx.state["converting"])
+
+    def test_convert_stalls(self):
+        ctx = bare_ctx(lambda name: 50.0)
+        ctx.state.update(where="hive", need_convert=True)
+        with self.assertRaisesRegex(TaskFailed, "stopped emptying"):
+            ConvertTask(stall_s=10).run(ctx)
+        self.assertFalse(ctx.state["converting"])
+        self.assertTrue(ctx.state["need_convert"])
+
+
+class DetectAdapter(unittest.TestCase):
+    def profile(self, calibrated):
+        data = load_profile_dict()
+        data["detectors"]["backpack_pct"] = {"calibrated": calibrated, "strategies": [
+            {"type": "bar_fill", "region": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}, "fill": "pollen_fill",
+             "empty": "pollen_empty", "axis": "x", "line": 0.5, "samples": 60, "min_seen": 0.3}]}
+        return profile_from_dict(data)
+
+    def frame(self, filled):
+        f = Frame.solid(100, 10, (60, 60, 60))  # empty-bar colour
+        return f.with_rect(0, 0, int(100 * filled), 10, (255, 200, 40))  # fill colour
+
+    def test_uncalibrated_detector_answers_none(self):
+        d = Detect(self.profile(False), lambda: self.frame(0.5), FakeClock())
+        self.assertIsNone(d.value("backpack_pct"))
+        self.assertIsNone(d("backpack_pct"))
+
+    def test_backpack_reported_in_percent(self):
+        d = Detect(self.profile(True), lambda: self.frame(0.5), FakeClock())
+        self.assertAlmostEqual(d.value("backpack_pct"), 50, delta=3)
+
+    def test_in_field_needs_bag_rising(self):
+        clock, fill = FakeClock(), [0.10]
+        d = Detect(self.profile(True), lambda: self.frame(fill[0]), clock)
+        self.assertFalse(d("in_field"))  # first call records the level
+        clock.sleep(0.5)
+        self.assertFalse(d("in_field"))  # not risen yet
+        fill[0] = 0.15
+        clock.sleep(0.5)
+        self.assertTrue(d("in_field"))
+
+    def test_no_frame_is_none(self):
+        d = Detect(self.profile(True), lambda: None, FakeClock())
+        self.assertIsNone(d("backpack_pct"))
+
+
+def load_profile_dict():
+    return json.loads(DEFAULT_PROFILE.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

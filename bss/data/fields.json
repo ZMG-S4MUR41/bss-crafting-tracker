@@ -1,0 +1,156 @@
+{
+  "note": "Field list for the macro. Pollen colours and travel methods follow the BSS wiki and common macro practice; verify in game. length/width are in tiles (1 tile = 4 studs) and are unmeasured (null) until you measure them; the macro refuses patterns that need a size it doesn't know.",
+  "fields": {
+    "Sunflower": {
+      "colour": "white",
+      "travel": [
+        "walk"
+      ],
+      "length": 34,
+      "width": 22,
+      "measured": "2026-12-20: walked across at movespeed 27 in the top-down view (5.0 s long, 3.25 s wide at 6.74 tiles/s); about +-1 tile"
+    },
+    "Dandelion": {
+      "colour": "white",
+      "travel": [
+        "walk"
+      ],
+      "length": null,
+      "width": null
+    },
+    "Mushroom": {
+      "colour": "red",
+      "travel": [
+        "walk"
+      ],
+      "length": null,
+      "width": null
+    },
+    "Blue Flower": {
+      "colour": "blue",
+      "travel": [
+        "cannon",
+        "walk"
+      ],
+      "length": null,
+      "width": null
+    },
+    "Clover": {
+      "colour": "mixed",
+      "travel": [
+        "cannon",
+        "walk"
+      ],
+      "length": null,
+      "width": null
+    },
+    "Strawberry": {
+      "colour": "red",
+      "travel": [
+        "cannon",
+        "walk"
+      ],
+      "length": null,
+      "width": null
+    },
+    "Spider": {
+      "colour": "white",
+      "travel": [
+        "cannon",
+        "walk"
+      ],
+      "length": null,
+      "width": null
+    },
+    "Bamboo": {
+      "colour": "blue",
+      "travel": [
+        "cannon",
+        "walk"
+      ],
+      "length": null,
+      "width": null
+    },
+    "Pineapple": {
+      "colour": "white",
+      "travel": [
+        "cannon",
+        "walk"
+      ],
+      "length": null,
+      "width": null
+    },
+    "Stump": {
+      "colour": "blue",
+      "travel": [
+        "cannon",
+        "walk"
+      ],
+      "length": null,
+      "width": null
+    },
+    "Cactus": {
+      "colour": "mixed",
+      "travel": [
+        "cannon",
+        "walk"
+      ],
+      "length": null,
+      "width": null
+    },
+    "Pumpkin": {
+      "colour": "white",
+      "travel": [
+        "cannon",
+        "walk"
+      ],
+      "length": null,
+      "width": null
+    },
+    "Pine Tree": {
+      "colour": "blue",
+      "travel": [
+        "cannon",
+        "walk"
+      ],
+      "length": null,
+      "width": null
+    },
+    "Rose": {
+      "colour": "red",
+      "travel": [
+        "cannon",
+        "walk"
+      ],
+      "length": null,
+      "width": null
+    },
+    "Mountain Top": {
+      "colour": "mixed",
+      "travel": [
+        "cannon"
+      ],
+      "length": null,
+      "width": null,
+      "glide": false
+    },
+    "Coconut": {
+      "colour": "white",
+      "travel": [
+        "walk"
+      ],
+      "length": null,
+      "width": null,
+      "jumps": true
+    },
+    "Pepper": {
+      "colour": "red",
+      "travel": [
+        "walk"
+      ],
+      "length": null,
+      "width": null,
+      "jumps": true
+    }
+  }
+}

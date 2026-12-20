@@ -58,6 +58,27 @@ Keyboard: Ctrl+1 to Ctrl+6 switch pages, Ctrl+K jumps to any item, Alt+Left/Righ
 
 Your own numbers are saved to `bss_progress.json` and scans to `bss_scans/`; both are ignored by git.
 
+## Macro (in progress, simulator only)
+
+The farming macro is being built in `bss/macro/` (plan: `BSS_MACRO_PLAN.md`). So far it only runs
+against a simulator, never the game:
+
+```powershell
+python -m bss.macro check-routes
+```
+
+```powershell
+python -m bss.macro dry-run --field Sunflower --minutes 20
+```
+
+`check-routes` validates every route file in `bss/data/routes/`. `dry-run` runs the whole loop
+(travel, gather, walk back, convert, repeat) in simulated time and prints a timeline.
+
+Routes and detectors say whether they were measured in the game (`measured` / `calibrated`).
+Measured so far, on a 1920x1009 window at movespeed 27: `reset_to_hive`, `hive_to_ramp`,
+`ramp_to_cannon`, `gtf_sunflower`, the Sunflower field size, and the pollen, honey, hive-banner,
+facing and cannon-prompt detectors. The rest are still placeholders.
+
 ## Code layout
 
 | Module | What's in it |
@@ -72,6 +93,11 @@ Your own numbers are saved to `bss_progress.json` and scans to `bss_scans/`; bot
 | `bss/core/hotkey.py` | The global scan hotkey |
 | `bss/ui/widgets.py` | Colours, fonts and small widgets |
 | `bss/ui/app.py` | The window and its six pages |
+| `bss/core/contracts.py` | Macro basics: key names, clocks, the key controller with stop, frames |
+| `bss/core/input.py` | Real keyboard input (SendInput scancodes); only sends once armed, stops if Roblox loses focus |
+| `bss/core/vision.py`, `bss/core/png.py` | Screen checks driven by `bss/data/ui_profile.json`; PNG reader |
+| `bss/macro/` | Engine, tasks, movement, patterns, routes, simulator, dry run |
+| `bss/data/` | Fields, routes, UI profile |
 
 ## Tests
 

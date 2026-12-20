@@ -140,6 +140,31 @@ Each task gets a retry limit (Revolution uses 5) and is skipped for the session 
 
 ## 6. Build phases (each one testable on its own)
 
+### Progress (2026-12-20, branch `phase1/macro-core`)
+
+| Phase | Status |
+|---|---|
+| 1 Input | ✅ Code done: `bss/core/input.py` sends scancodes with SendInput. It only sends after `arm()`, a focus guard stops it within about 10 ms if Roblox isn't in front, it releases all held keys on exit, and it has a 1 ms timer. **Never run against the game yet.** |
+| 2 Vision | ✅ Framework done: `bss/core/vision.py` (swappable detectors with fallbacks), `bss/core/png.py`, and `bss/data/ui_profile.json` with **every value a placeholder** (`calibrated: false`). Still to do: the calibration wizard and labelled test screenshots of the current UI. |
+| 3 OCR service | Not started |
+| 4 Navigation | ✅ Framework done: `bss/macro/movement.py` (speed model, walking by distance, camera), `routes.py` (JSON routes covering walk, strafe-until, cannon, confirm), and 6 example routes, all `measured: false`. Still to do: measuring real routes in the game. |
+| 5 One-field loop | ✅ Works in the simulator: `bss/macro/engine.py`, `tasks.py` (gather, convert, reset-to-hive recovery), `patterns.py` (snake, squares, corner_x_snake, stationary), and `python -m bss.macro dry-run`. Still to do: arming it against the real game, which needs calibration and measured routes first. |
+
+**Measured in the game (2026-12-20, 1920x1009 window, hive slot 4, movespeed 27).** Nothing was spent, bought, crafted or converted.
+
+| What | Result |
+|---|---|
+| Input | Works in the game. Losing focus stops it (tested by clicking away mid-run). |
+| OCR service | `bss_ocr.ps1 -Serve` in `bss/core/ocr_service.py`: startup about 2 s, then 25–100 ms per read. |
+| Detectors | Calibrated: `backpack_pct` (reads the pollen text; 48 of 55 real frames, none wrong; a miss means "can't tell" and the macro polls again), `honey`, `hive_banner`, `facing_away_from_hive`, `cannon_prompt` (only "Red Cannon" text, never colour, because other players' hives show a trade-request E prompt in the same place). Still placeholders: `hive_prompt`, `health_empty`, `disconnected`, `night`, `in_field`, `scene_changed`. |
+| `reset_to_hive` | Esc, R, Enter, wait, zoom out, then the new `orient` step turns the camera until it faces away from the hive (the camera direction after a respawn varies). 9 of 9 runs OK, 8.6–10.6 s. |
+| `hive_to_ramp`, `ramp_to_cannon` | The ramp is to the left. Hop onto it, walk back until "Fire the Red Cannon" shows. 3 of 3 runs reached the prompt; E is only pressed after OCR reads it. |
+| Cannon | Firing with no steering lands in a red/blue/white field by the 30-bee gate after about 4 s. Steering routes to named fields are still to do. |
+| `gtf_sunflower` | Walk route from the ramp foot: lands in the middle of the field. Sunflower is about 34 x 22 tiles. |
+| Speed | 6.74 tiles/s on the ground at movespeed 27; hive pads are about 9.6 tiles apart. |
+
+
+
 | # | Phase | Done when |
 |---|---|---|
 | 0 | ✅ **Done (2026-12-20, branch `phase0/module-split`).** The single file is split into `bss/` (`paths`, `core/{ocr,capture,hotkey}`, `tracker/{data,planning,ocr_parse,inventory_scan}`, `ui/{widgets,app}`) with no change in behaviour. `bss_ocr.ps1` is the only OCR script copy. Old versions are in `old/`. Tests use unittest, so nothing needs installing; your saved scans act as local test files. | Done: 122 of 128 definitions moved unchanged (the other 6 were changed on purpose); 27 saved scans read the same; all 6 pages open; 17 tests pass. |
