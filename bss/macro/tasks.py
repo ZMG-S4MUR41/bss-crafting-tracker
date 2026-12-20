@@ -17,7 +17,9 @@ def note(ctx, event, **info):
 
 class GatherTask(Task):
     """Travel to a field, place the sprinkler, run pattern cycles until the bag is full or time is up,
-    then come back (walk route, or reset when there is no walk-back route or it's set to reset).
+    then come back. A reset (respawn at the hive) is the quick, sure way home but drops what's in the
+    bag, so the walk-back route is only used when the bag holds at least walk_above_pct (or can't be
+    read); a nearly empty bag (bees that turn pollen into honey in the field keep it that way) resets.
 
     The sprinkler goes in the middle of the pattern's area (the pattern starts where the route lands,
     which isn't always its middle): walk there, tap the sprinkler's hotbar key, walk back. With click
@@ -29,7 +31,7 @@ class GatherTask(Task):
 
     def __init__(self, field, route_to, route_back=None, pattern="snake", size="M", reps=3,
                  until_pct=95, max_minutes=15, sprinkler_key="1", invert_fb=False, invert_lr=False,
-                 field_info=None, click=True):
+                 field_info=None, click=True, walk_above_pct=10):
         self.field = field
         self.name = f"gather {field}"
         self.route_to, self.route_back = route_to, route_back
@@ -40,6 +42,7 @@ class GatherTask(Task):
         self.directions = Directions(invert_fb, invert_lr)
         self.field_info = field_info or {}
         self.click = click
+        self.walk_above_pct = walk_above_pct
         x0, y0, x1, y1 = bounding_box(self.moves)
         self.middle = ((x0 + x1) / 2, (y0 + y1) / 2)  # tiles from the pattern's start
 
@@ -71,6 +74,8 @@ class GatherTask(Task):
                 raise TaskFailed("disconnected")
             self.one_cycle(ctx)
             cycles += 1
+            if cycles == 1:
+                self.check_field(ctx)
             bag = ctx.detect.value("backpack_pct")
             if bag is not None and bag >= self.until_pct:
                 reason = "bag full"
@@ -79,8 +84,19 @@ class GatherTask(Task):
                 break
         note(ctx, "gathered", task=self.name, cycles=cycles, reason=reason, bag=bag,
              seconds=round(clock.now() - start, 1))
-        self.go_home(ctx)
+        self.go_home(ctx, bag)
         ctx.state["need_convert"] = True
+
+    def check_field(self, ctx):
+        """After the first cycle the message feed names the field being gathered in
+        ("+Honey (from Rose Field)"); in the wrong one, fail so the engine resets and tries again."""
+        reader = getattr(ctx, "field_here", None)
+        here = reader() if reader else None
+        if here is None:
+            return  # nothing in the feed yet (or no reader): can't tell, carry on
+        note(ctx, "field", here=here)
+        if here != self.field:
+            raise TaskFailed(f"landed in {here}, not {self.field}")
 
     def walk_offset(self, ctx, x, y):
         """Walk x tiles along away_lr and y along away_fb (negative: the other way)."""
@@ -109,8 +125,8 @@ class GatherTask(Task):
         finally:
             c.up("lmb")
 
-    def go_home(self, ctx):
-        if self.route_back:
+    def go_home(self, ctx, bag=None):
+        if self.route_back and (bag is None or bag >= self.walk_above_pct):
             ctx.state["where"] = "walking"
             try:
                 ctx.runner.run(self.route_back)
@@ -118,6 +134,8 @@ class GatherTask(Task):
                 return
             except RouteFailed as e:
                 note(ctx, "warn", task=self.name, message=f"walk back failed ({e}); resetting")
+        else:
+            note(ctx, "home", how="reset", bag=bag)
         reset_to_hive(ctx)
 
 

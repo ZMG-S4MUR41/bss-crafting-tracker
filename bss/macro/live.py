@@ -27,6 +27,7 @@ from bss.macro.dryrun import route_names
 from bss.macro.engine import Engine, load_fields
 from bss.macro.movement import SpeedModel, Walker
 from bss.macro.routes import RouteRunner
+from bss.macro.fieldcheck import current_field
 from bss.macro.rejoin import claim_hive, rejoin
 from bss.macro.tasks import ConvertTask, GatherTask, recover, reset_to_hive
 
@@ -111,6 +112,7 @@ def run(field="Sunflower", hive_slot=None, speed=27.0, minutes=10, pattern="snak
     ctx.walker = Walker(ctx.controller, model.speed)
     with OcrService() as ocr, high_resolution_timer():
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
+        ctx.field_here = lambda: current_field(drv.game_frame(), ocr)
         ctx.runner = RouteRunner(ctx.controller, ctx.walker, ctx.detect, hive_slot=hive_slot or 1)
         gather = GatherTask(field, route_to, route_back if route_back in names else None, pattern=pattern,
                             size=size, reps=reps, until_pct=until_pct, max_minutes=gather_minutes,

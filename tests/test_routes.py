@@ -24,7 +24,7 @@ def route(*steps, name="t", params=None):
     return r
 
 
-MEASURED_ROUTES = {"reset_to_hive", "hive_to_ramp", "ramp_to_cannon", "gtf_sunflower", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "gtf_dandelion", "wf_dandelion"}  # checked in the game
+MEASURED_ROUTES = {"reset_to_hive", "hive_to_ramp", "ramp_to_cannon", "gtf_sunflower", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "gtf_dandelion", "wf_dandelion", "gtf_mountain_top"}  # checked in the game
 
 
 class Detector:
@@ -86,7 +86,7 @@ class Validation(unittest.TestCase):
             runner.check(f.stem)
 
     def test_unknown_kind(self):
-        self.assertInvalid(route({"fly": {"tiles": 2}}), "unknown step kind 'fly'")
+        self.assertInvalid(route({"soar": {"tiles": 2}}), "unknown step kind 'soar'")
 
     def test_missing_field(self):
         self.assertInvalid(route({"walk": {"keys": ["w"]}}), "step 1: walk is missing 'tiles'")
@@ -375,3 +375,28 @@ class StepSearch(unittest.TestCase):
             self.run_step([False], routes={"again": again}, fallback_route="again")
         downs, runner = self.run_step([False] * 9 + [True], routes={"again": again}, fallback_route="again")
         self.assertIn("route again", runner.log)
+
+
+class Fly(unittest.TestCase):
+    def test_flight_replays_the_measured_timings(self):
+        rig = Rig([route({"fly": {"actions": [["space", 0.5, 0], ["w+a", 0.6, 2]], "land_ms": 1000}})])
+        rig.run()
+        ev = [(round(t, 2), k, e) for t, k, e in rig.backend.events]
+        self.assertEqual([(k, e) for _t, k, e in ev][:2], [("e", "down"), ("e", "up")])
+        fired = ev[1][0]
+        times = {(k, e): t - fired for t, k, e in ev[2:]}
+        self.assertAlmostEqual(times[("space", "down")], 0.5, places=2)
+        self.assertAlmostEqual(times[("w", "down")], 0.6, places=2)
+        self.assertAlmostEqual(times[("a", "up")], 2.6, places=2)
+        self.assertEqual(rig.c.held, set())
+
+    def test_no_e_without_the_cannon_prompt(self):
+        from bss.macro.routes import RouteFailed
+        rig = Rig([route({"fly": {"actions": [["space", 0.5, 0]]}})], detect=Detector(cannon_prompt=[False]))
+        with self.assertRaises(RouteFailed):
+            rig.run()
+        self.assertNotIn("e", rig.downs())
+
+    def test_bad_action(self):
+        with self.assertRaises(RouteError):
+            validate(route({"fly": {"actions": [["jump", 0.5, 0]]}}))

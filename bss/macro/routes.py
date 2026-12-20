@@ -19,6 +19,9 @@ Step kinds and their fields (* = required):
                 fallback_route (step mode only: if not found, run this route once instead of failing),
                 both_ways (step mode only: if not found ahead, search as far again the other way)
   cannon        hold*, deploy_after_ms*, glide_ms*, post_rotate, land_ms
+  fly           actions*, land_ms         fire the Red Cannon (only on a confirmed "Fire the Red Cannon"
+                prompt) and steer: actions is a list of [keys, start_s, hold_s], times counted from
+                firing; keys is "space" or move keys joined by "+" ("w+a"); hold_s 0 is a tap
   confirm       detector*, timeout_s*, on_fail, poll_ms
   orient        detector*, max_turns, presses, good, min_score, settle_ms, on_fail
                 turn the camera step by step and stop on the direction where the detector's score
@@ -53,6 +56,7 @@ STEP_FIELDS = {
                      ("overshoot_back_tiles", "poll_ms", "settle_ms", "on_fail", "step_tiles",
                       "fallback_route", "both_ways")),
     "cannon": (("hold", "deploy_after_ms", "glide_ms"), ("post_rotate", "land_ms")),
+    "fly": (("actions",), ("land_ms",)),
     "confirm": (("detector", "timeout_s"), ("on_fail", "poll_ms")),
     "orient": (("detector",), ("max_turns", "presses", "good", "min_score", "settle_ms", "on_fail")),
 }
@@ -169,6 +173,16 @@ def _check_step(kind, args):
         for f in ("deploy_after_ms", "glide_ms", "land_ms"):
             _check_number(args, f, minimum=0)
         _check_number(args, "post_rotate", integer=True)
+    elif kind == "fly":
+        if not isinstance(args["actions"], list):
+            raise RouteError("fly: actions must be a list of [keys, start_s, hold_s]")
+        for a in args["actions"]:
+            if not (isinstance(a, list) and len(a) == 3 and isinstance(a[0], str)
+                    and all(isinstance(v, (int, float)) and v >= 0 for v in a[1:])):
+                raise RouteError(f"fly: bad action {a!r}; use [keys, start_s, hold_s]")
+            if a[0] != "space":
+                _check_move_keys(a[0].split("+"), "actions")
+        _check_number(args, "land_ms", minimum=0)
     elif kind == "confirm":
         _check_number(args, "timeout_s", minimum=0)
         _check_number(args, "poll_ms", minimum=1)
@@ -396,6 +410,26 @@ class RouteRunner:
             c.up(*hold)
         self.walker.rotate(args.get("post_rotate", 0))
         c.wait(args.get("land_ms", 0) / 1000)
+
+    def _do_fly(self, name, i, step, args):
+        c = self.controller
+        if self.detect("cannon_prompt") is not True:
+            raise RouteFailed(name, i, step, "reset", "cannon prompt not confirmed; E not pressed")
+        events = []
+        for keys, start, hold in args["actions"]:
+            keys = ("space",) if keys == "space" else self._keys(keys.split("+"))
+            events.append((start, 1, keys))
+            events.append((start + max(hold, 0.06), 0, keys))
+        events.sort()
+        c.tap("e", 0.1)
+        t0 = c.clock.now()
+        try:
+            for at, down, keys in events:
+                c.wait(max(0.0, t0 + at - c.clock.now()))
+                (c.down if down else c.up)(*keys)
+        finally:
+            c.release_all()
+        c.wait(args.get("land_ms", 3000) / 1000)
 
     def _do_orient(self, name, i, step, args):
         c = self.controller

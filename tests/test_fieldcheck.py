@@ -1,0 +1,72 @@
+import threading
+import types
+import unittest
+
+from bss.core.contracts import Controller, FakeClock, RecordingBackend
+from bss.macro.engine import TaskFailed
+from bss.macro.fieldcheck import field_in_line, lines_field
+from bss.macro.tasks import GatherTask
+
+
+class Reading(unittest.TestCase):
+    def test_lines_as_ocr_reads_them(self):  # real OCR output from game frames
+        self.assertEqual(field_in_line("+647 Honev (from Dandelion Field)"), "Dandelion")
+        self.assertEqual(field_in_line("+602 Honey {trom Dandelion Field;"), None)  # 'trom': no 'from'
+        self.assertEqual(field_in_line("+1 Sunflower Seed (from Sunflower Field)"), "Sunflower")
+        self.assertEqual(field_in_line("+3 Honey (from Pine Tree Forest)"), "Pine Tree")
+        self.assertEqual(field_in_line("+9 Honey (from Mountain Top Field)"), "Mountain Top")
+        self.assertEqual(field_in_line("+990 Hone (from Token Link)"), None)
+
+    def test_newest_line_wins(self):
+        lines = ["+5 Honey (from Sunflower Field)", "+7 Honey (from Rose Field)", "+60 Honey (from Falling Coconut)"]
+        self.assertEqual(lines_field(lines), "Rose")
+        self.assertIsNone(lines_field(["Surprise Balloons from"]))
+
+
+class FakeDetect:
+    def __init__(self, bag):
+        self.bag = bag
+
+    def __call__(self, name):
+        return None
+
+    def value(self, name):
+        return self.bag if name == "backpack_pct" else None
+
+
+def ctx_for(field_here, bag):
+    clock = FakeClock()
+    ctx = types.SimpleNamespace(state={"where": "hive"}, log=None, events=[])
+    ctx.log = lambda e, **i: ctx.events.append((e, i))
+    ctx.controller = Controller(RecordingBackend(clock), clock, threading.Event())
+    ctx.walker = types.SimpleNamespace(walk=lambda tiles, *keys: clock.sleep(tiles / 6))
+    ctx.detect = FakeDetect(bag)
+    ran = []
+    ctx.runner = types.SimpleNamespace(run=ran.append)
+    ctx.field_here = field_here
+    return ctx, ran
+
+
+class Gather(unittest.TestCase):
+    def task(self, **kw):
+        return GatherTask("Rose", "gtf_rose", "wf_rose", max_minutes=0.01, sprinkler_key=None, click=False, **kw)
+
+    def test_wrong_field_fails_so_the_engine_resets(self):
+        ctx, _ = ctx_for(lambda: "Clover", bag=0)
+        with self.assertRaises(TaskFailed):
+            self.task().run(ctx)
+
+    def test_nearly_empty_bag_resets_instead_of_walking(self):
+        ctx, ran = ctx_for(lambda: "Rose", bag=1)
+        self.task().run(ctx)
+        self.assertNotIn("wf_rose", ran)
+        self.assertIn(("home", {"how": "reset", "bag": 1}), ctx.events)
+
+    def test_full_bag_walks_back(self):
+        ctx, ran = ctx_for(lambda: None, bag=97)
+        self.task().run(ctx)
+        self.assertIn("wf_rose", ran)
+
+
+if __name__ == "__main__":
+    unittest.main()

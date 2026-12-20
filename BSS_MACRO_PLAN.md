@@ -167,7 +167,11 @@ Each task gets a retry limit (Revolution uses 5) and is skipped for the session 
 | Converting | Ends when the hive shows "To Make Honey, Collect Pollen From Flower Fields" (the bag is empty), or when the pollen counter reads empty. The counter often can't be read inside the hive, so the banner is the main signal. A 4.18M bag converted in under 3 s. |
 | Disconnects | Roblox's "Disconnected" dialog (e.g. the 20-minute idle kick, error 278) is detected; the macro clicks Reconnect (found by reading the word), or starts the game with a roblox:// link if Roblox closed, waits for the HUD, claims the first free hive ("Claim Hive", E only on that text) and carries on with the new slot. Tested on a real idle kick: reconnected and claimed slot 6. |
 | Hive slot | `--slot` is optional: the macro walks the hive row once and reads "Make Honey" to find your slot. Pad k is about 9.6 x k - 5.6 tiles from the ramp's side. Last live run: 4 of 4 walks back reached the pad. |
-| Still to do | Routes to the other 16 fields (walking and cannon steering) and their sizes. |
+| Getting home | A reset is the default way back (respawn at the hive, then convert). It drops what's in the bag, but bees that turn pollen into honey in the field keep the bag near empty (a 50 s test held 43k of 83.5M); the walk-back route is used only when the bag is at least 10% full. |
+| Field check | The message feed names the field you gather in ("+18,237 Honey (from Dandelion Field)"); after the first cycle the macro reads it and, in the wrong field, resets and tries again. The feed is irregular, so "can't tell" carries on. |
+| Gathering | The left mouse button is held during each pattern cycle (the tool swings; this tool also turns pollen into honey). The sprinkler (hotbar 1) goes in the middle of the pattern. |
+| Fields done | Sunflower (walk), Dandelion (walk; walk-back lines up on its end wall), Mountain Top (Red Cannon, glide at 0.5 s; steering only moves the landing within the field). All three checked live with the field read from the feed. |
+| Still to do | Walking routes out to the other 14 fields and their sizes. |
 
 
 

@@ -1,0 +1,31 @@
+{
+  "name": "gtf_mountain_top",
+  "measured": true,
+  "method": "cannon",
+  "note": "Measured 2026-12-20: from the hive up the ramp to the Red Cannon; fired (only on a confirmed 'Fire the Red Cannon' prompt) with the glide opened 0.5 s after firing, it lands in Mountain Top by the 30-bee gate (10 of 10 landings, read from the message feed twice). Steering while gliding only moves the landing within the field. Back home is a reset.",
+  "lands": "field",
+  "facing": "away_from_hive",
+  "params": [
+    "hive_slot"
+  ],
+  "steps": [
+    {
+      "route": "hive_to_ramp"
+    },
+    {
+      "route": "ramp_to_cannon"
+    },
+    {
+      "fly": {
+        "actions": [
+          [
+            "space",
+            0.5,
+            0
+          ]
+        ],
+        "land_ms": 3000
+      }
+    }
+  ]
+}

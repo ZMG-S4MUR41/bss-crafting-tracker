@@ -1,0 +1,55 @@
+"""Which field the player is gathering in, read from the game's message feed.
+
+While you gather, the bottom-right feed fills with lines such as "+18,237 Honey (from Dandelion Field)"
+or "+1 Sunflower Seed (from Sunflower Field)". The newest line that names a field says where you are.
+Lines stay up for a while after you leave, so read it only after gathering a few seconds.
+"""
+
+import re
+
+# The game's own names: most end in Field, three in Patch, one in Forest.
+GAME_NAMES = {
+    "Sunflower Field": "Sunflower", "Dandelion Field": "Dandelion", "Mushroom Field": "Mushroom",
+    "Blue Flower Field": "Blue Flower", "Clover Field": "Clover", "Strawberry Field": "Strawberry",
+    "Spider Field": "Spider", "Bamboo Field": "Bamboo", "Pineapple Patch": "Pineapple",
+    "Stump Field": "Stump", "Cactus Field": "Cactus", "Pumpkin Patch": "Pumpkin",
+    "Pine Tree Forest": "Pine Tree", "Rose Field": "Rose", "Mountain Top Field": "Mountain Top",
+    "Coconut Field": "Coconut", "Pepper Patch": "Pepper",
+}
+_KEYS = sorted(GAME_NAMES, key=len, reverse=True)  # "Blue Flower Field" before "Flower Field" style clashes
+_SQUASH = re.compile(r"[^a-z]")
+
+FEED = (0.76, 0.70, 0.236, 0.28)  # x, y, w, h as shares of the game area: the bottom-right message feed
+
+
+def field_in_line(text):
+    """The field a feed line names ("... (from Rose Field)"), or None. Tolerates OCR slips like
+    'Hone' and braces in place of brackets by comparing letters only."""
+    if "from" not in text.lower():
+        return None
+    tail = _SQUASH.sub("", text.lower().split("from", 1)[1])
+    for name in _KEYS:
+        if tail.startswith(_SQUASH.sub("", name.lower())):
+            return GAME_NAMES[name]
+    return None
+
+
+def lines_field(lines):
+    """The newest (lowest) feed line that names a field."""
+    for text in reversed(lines):
+        name = field_in_line(text)
+        if name:
+            return name
+    return None
+
+
+def current_field(frame, ocr):
+    """Read the feed in a game frame; the field name (as in fields.json) or None when no line names one."""
+    x, y, w, h = FEED
+    left, top = int(frame.width * x), int(frame.height * y)
+    crop = frame.crop(left, top, min(int(frame.width * w), frame.width - left), min(int(frame.height * h), frame.height - top))
+    try:
+        result = ocr(crop, masks=[0.22, 0.5])
+    except TypeError:
+        result = ocr(crop)
+    return lines_field([line["text"] for line in result.get("lines", [])])

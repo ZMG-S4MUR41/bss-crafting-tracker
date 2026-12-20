@@ -73,7 +73,9 @@ python -m bss.macro dry-run --field Sunflower --minutes 20
 
 `python -m bss.macro run --field Sunflower --minutes 10` runs it on the real game (Roblox in front;
 click away from Roblox to stop it). It finds your hive slot itself (or pass `--slot`), and if Roblox
-disconnects it reconnects, claims a free hive and carries on. `check-routes` validates every route file in `bss/data/routes/`. `dry-run` runs the whole loop
+disconnects it reconnects, claims a free hive and carries on. While gathering it holds the mouse button
+(`--no-click` to stop that) and puts the sprinkler (`--sprinkler 1`, or `off`) in the middle of the pattern.
+Fields with routes: Sunflower, Dandelion, Mountain Top. `check-routes` validates every route file in `bss/data/routes/`. `dry-run` runs the whole loop
 (travel, gather, walk back, convert, repeat) in simulated time and prints a timeline.
 
 Routes and detectors say whether they were measured in the game (`measured` / `calibrated`).
