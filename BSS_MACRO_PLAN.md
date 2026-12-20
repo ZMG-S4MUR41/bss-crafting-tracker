@@ -164,7 +164,10 @@ Each task gets a retry limit (Revolution uses 5) and is skipped for the session 
 | Speed | 6.74 tiles/s on the ground at movespeed 27; hive pads are about 9.6 tiles apart. |
 | `wf_sunflower`, `ramp_to_hive` | Walk back with a full bag. A reset empties the bag, so the macro only resets when walking back fails. The return lines up against the field's side wall, the ramp's side and your hive's wall (the "Make Honey" zone is 2.5–6.5 tiles out from it), then steps both ways until "Make Honey" shows. 3 of the last 4 returns in the live loop reached the pad; a failed one resets and goes on. |
 | Live loop | `python -m bss.macro run --field Sunflower --slot 4 --minutes 10` ran reset → walk to Sunflower → snake pattern → walk back → convert, repeatedly, for up to 9 minutes. |
-| Still to do | Converting reads the bag poorly inside the hive (dark background), so it often converts for the fixed 60 s instead. Routes to the other 16 fields, cannon steering, and their sizes. |
+| Converting | Ends when the hive shows "To Make Honey, Collect Pollen From Flower Fields" (the bag is empty), or when the pollen counter reads empty. The counter often can't be read inside the hive, so the banner is the main signal. A 4.18M bag converted in under 3 s. |
+| Disconnects | Roblox's "Disconnected" dialog (e.g. the 20-minute idle kick, error 278) is detected; the macro clicks Reconnect (found by reading the word), or starts the game with a roblox:// link if Roblox closed, waits for the HUD, claims the first free hive ("Claim Hive", E only on that text) and carries on with the new slot. Tested on a real idle kick: reconnected and claimed slot 6. |
+| Hive slot | `--slot` is optional: the macro walks the hive row once and reads "Make Honey" to find your slot. Pad k is about 9.6 x k - 5.6 tiles from the ramp's side. Last live run: 4 of 4 walks back reached the pad. |
+| Still to do | Routes to the other 16 fields (walking and cannon steering) and their sizes. |
 
 
 

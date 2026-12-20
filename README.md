@@ -71,8 +71,9 @@ python -m bss.macro check-routes
 python -m bss.macro dry-run --field Sunflower --minutes 20
 ```
 
-`python -m bss.macro run --field Sunflower --slot 4 --minutes 10` runs it on the real game (Roblox in
-front; click away from Roblox to stop it). `check-routes` validates every route file in `bss/data/routes/`. `dry-run` runs the whole loop
+`python -m bss.macro run --field Sunflower --minutes 10` runs it on the real game (Roblox in front;
+click away from Roblox to stop it). It finds your hive slot itself (or pass `--slot`), and if Roblox
+disconnects it reconnects, claims a free hive and carries on. `check-routes` validates every route file in `bss/data/routes/`. `dry-run` runs the whole loop
 (travel, gather, walk back, convert, repeat) in simulated time and prints a timeline.
 
 Routes and detectors say whether they were measured in the game (`measured` / `calibrated`).
