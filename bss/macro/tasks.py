@@ -111,8 +111,13 @@ class ConvertTask(Task):
             reset_to_hive(ctx)
         # E also answers other prompts (a trade request on someone else's pad): never press it blind.
         # None means the detector can't tell (uncalibrated, or the simulator): go ahead as before.
+        for _ in range(3):  # just after a respawn or a walk the prompt can take a moment to show
+            if ctx.detect.value("hive_prompt") is not False or ctx.detect.value("hive_banner") is True:
+                break
+            c.wait(0.7)
         if ctx.detect.value("hive_prompt") is False:
-            if ctx.detect.value("hive_banner") is True:  # bag already empty: nothing to convert
+            # with an empty bag the pad shows the banner instead of the prompt: nothing to convert
+            if ctx.detect.value("hive_banner") is True:
                 ctx.state["need_convert"] = False
                 note(ctx, "converted", seconds=0, how="already empty")
                 return

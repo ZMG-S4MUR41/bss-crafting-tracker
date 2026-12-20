@@ -15,8 +15,9 @@
       "travel": [
         "walk"
       ],
-      "length": null,
-      "width": null
+      "length": 17,
+      "width": 40,
+      "measured": "2026-12-20: walked across at movespeed 27 (about 40 left-right, 17 front-back from the hive side); about +-2 tiles"
     },
     "Mushroom": {
       "colour": "red",

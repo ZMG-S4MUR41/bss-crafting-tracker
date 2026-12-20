@@ -1,0 +1,32 @@
+{
+  "name": "wf_dandelion",
+  "measured": true,
+  "method": "walk",
+  "note": "Measured 2026-12-20 at movespeed 27. Reverses gtf_dandelion: forward onto the path along Dandelion's far edge (12 covers the middle row plus the pattern's spread), left 53 back to Sunflower's middle, then wf_sunflower, which lines itself up on the walls. Live 2026-12-20: 2 of 6 returns reached the pad; the others overshot forward into the shop and fell back to a reset (which empties the bag). Needs a wall to line up on before the long walk left.",
+  "lands": "hive",
+  "facing": "away_from_hive",
+  "params": [
+    "hive_slot"
+  ],
+  "steps": [
+    {
+      "walk": {
+        "tiles": 12,
+        "keys": [
+          "w"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": 53,
+        "keys": [
+          "a"
+        ]
+      }
+    },
+    {
+      "route": "wf_sunflower"
+    }
+  ]
+}
