@@ -1,0 +1,303 @@
+# BSS Tracker → Farming and Quest Macro: Plan
+
+Status: planning only, no code written yet.
+Sources: an analysis of `bss_tracker.py` and `bss_ocr.ps1`; NatroTeam/NatroMacro (main branch) and the OCR-fix PRs (NatroMacroDev #105, #121); revolutionmacro.com docs; Fuzzy-Team/Fuzzy-Macro's ARCHITECTURE.md.
+
+---
+
+## 1. Verdict
+
+**It's possible, and it can work reliably, but not by stretching the current tracker as it stands.** The tracker already has about 30% of what a macro needs, mostly the hard "reading" part. What's missing is the "acting" part: keyboard input, movement, a state machine and recovery.
+
+| Question | Answer |
+|---|---|
+| Can it be built? | Yes. Natro, Revolution and Fuzzy all use the same approach this would: screen pixels in, simulated keys out, no memory reading. |
+| Will it work correctly? | Yes, as long as you copy Natro's discipline: reset to the hive before every trip, timed paths that adjust for movespeed, strict Roblox and Windows settings, and retries with longer waits each time. Paths that rely only on timing drift; that's the most common failure in every BSS macro. |
+| Will it be efficient? | Only if you split vision into two speeds. Today one OCR call costs seconds: it starts a new PowerShell, makes 3–5 full-screen passes and round-trips PNGs through disk. That's fine for quests and inventory, but far too slow for movement. Real-time checks (backpack %, E prompt, health bar, disconnect, night) must be pixel or colour checks in Python, finishing in a few milliseconds. |
+| Is OCR the right choice? | Yes, and here it's an advantage. In April 2026 a Roblox font change broke Natro's saved-picture text matching. The community "OCR fix" swaps those pictures for the same Windows OCR engine you already use. You'd be building on the approach that survived. |
+| Rules | Onett has reportedly said gathering macros are OK while cheats are not. That comes second-hand via Dot Esports; I found no primary quote. Roblox's ToS bans exploits; input macros are a tolerated grey area. Stay pixels-in, keys-out: no memory reading, no client mods, no bundled FPS unlocker. |
+
+**What makes yours different from Natro and Revolution:** neither one connects farming to crafting goals. Your tracker already knows which Blender or recipe inputs are missing (`plan`, `shopping`), and keeps scan history (`gather_rates`). The macro can choose fields based on that, and then measure real items per hour per field by OCRing the inventory before and after each session.
+
+---
+
+## 2. Reference designs: what to copy
+
+| Idea | From | Use it? |
+|---|---|---|
+| Reset to hive before every task (Esc → R → Enter, confirm by empty health bar, walk to hive slot, confirm by picture) | Natro | **Yes, core.** This is what keeps timed paths from drifting over a long run. |
+| Paths as data: go-to-field (`gtf-*`), walk-from-field (`wf-*`), go-to-quest-giver (`gtq-*`) as timed key holds in stud units | Natro | **Yes.** Store them as JSON or Python data, not code. |
+| Movespeed adjustment: user enters base speed; distance is integrated over time with a high-precision timer; haste stacks are read from the buff bar | Natro `lib/Walk.ahk` | **Yes.** Start with base speed only; add haste stack reading later. |
+| Gather patterns written against abstract directions, with size, width, rotation and invert settings | Natro (12 patterns), Revolution | **Yes.** Start with Snake, Squares and Stationary. |
+| Separate background watcher process (backpack, death, night, disconnect) plus a heartbeat watchdog | Natro | **Yes**, as threads at first. |
+| Reading quests: open the quest log, find the giver, read the title, look up a hardcoded objectives table, sample objective bar colours | Natro (pictures) / OCR fix (OCR) | **Yes, the OCR version.** You already have most of the OCR pipeline. |
+| `quest_planning.py` (objective → action) kept separate from `quests.py` (doing it); recheck progress every N minutes; unreadable progress counts as unfinished | Fuzzy Macro | **Yes.** It's a clean split, and it's Python. |
+| GUI in a separate process from the macro loop, joined by queues | Fuzzy | Optional. Your thread, queue and `after` pattern is enough at first. |
+| Reconnect via deep link `roblox://placeID=1537690962`: private server → backups → public | Natro | **Yes**, in a later phase. |
+| Neural token detection, "AI Gather" token chasing (ONNX, GPU) | Revolution | **No, at least not for now.** Big effort (training data, models, heavy GPU and CPU use). Patterns plus sprinkler drift correction cover most of the benefit. |
+| Discord webhook with hourly honey graph | Natro, Revolution | Optional, later. |
+
+---
+
+## 3. Current tracker: keep or build
+
+**Reuse:**
+- `ScreenDriver`: GDI capture, per-monitor DPI awareness, finding the Roblox window, mouse input (L1306).
+- `HotKey`: global start and stop (L1567).
+- `changed_fraction`: cheap check for whether the screen changed (L1416).
+- `read_honey`: honey gain while converting, and honey per hour (L633).
+- `_ocr_number` / `_ocr_count` / `ALIASES` fuzzy item matching.
+- Inventory auto-scan: before and after drop counts (L1463–1559).
+- `QUESTLINES`: quest names per giver, which become the keys of the objective table (L144).
+- The worker-thread, `queue` and `root.after` UI pattern.
+- `gather_rates` and the history in `bss_progress.json`.
+
+**Missing (needs building):**
+- **Keyboard input.** There is none today. Use `SendInput` with `KEYEVENTF_SCANCODE`, because Roblox ignores many virtual-key events. Key holds need precise timing (`time.perf_counter` plus spin-wait).
+- Camera control (`,` `.` `PgUp` `PgDn` / `I` `O`) and hotbar keys (1–7).
+- Fast pixel and colour checks on `grab()` buffers. Adding `numpy` is strongly recommended.
+- A persistent OCR service: no process start per call, small crops only, one pass by default.
+- Field, hive, cannon and quest-giver path data, and pattern definitions.
+- A quest objective table: quest name → [(Collect, field, colour, amount) | (Kill, mob, n) | (Token/Item, …)].
+- A state machine, a scheduler, and recovery (reset, stuck detection, disconnect, reconnect).
+- A settings check (read Roblox `GlobalBasicSettings_*.xml` the way Natro does).
+
+**Watch out for: the `bss_ocr.ps1` overwrite.** This was checked on 2026-12-20 against every version in this folder.
+- The overwrite code is still there. Every OCR runner compares `bss_ocr.ps1` with the `OCR_PS1` string inside the `.py` and rewrites the file if they differ: `bss_tracker.py` L1083, L1125, L1158. v3, v4 and v5 do the same thing.
+- **In this folder it's currently harmless.** The `.ps1` here matches what's inside v6 exactly, so nothing gets rewritten. The CRLF line endings don't matter.
+- **It still bites in two cases:**
+  1. Any change you make by hand to `bss_ocr.ps1` is reverted the next time OCR runs.
+  2. Running an older version from this folder swaps the script to that version's copy (v5 differs by 1 line, v4 by 80, v3 by 97), and v6 swaps it back next time. `bss_ocr.ps1` is tracked by git, so this also shows up as unexpected changes in git.
+- **Fix, planned for Phase 0:** the `.ps1` becomes the only source of truth and the embedded copy goes. Failing that, write the embedded copy to a temp file named after its hash, never to the shared file. Old versions belong in git history or a separate `old/` folder, not run from the same folder.
+
+---
+
+## 4. Target architecture
+
+Phase 0 built the first part of this: `bss/core`, `bss/tracker` and `bss/ui` exist now. `core/input.py`, `core/vision.py`, `core/calibrate.py`, `data/` and `macro/` come in later phases. The tracker's pure code lives in `bss/tracker/` instead of `tracker/`.
+
+```
+bss/
+  app.py              UI (current App, slimmed down) + Macro page
+  core/
+    capture.py        ScreenDriver (moved), window normalise, region grab
+    input.py          SendInput scancodes, hold/tap, timed walk, camera, hotbar
+    ocr.py            persistent OCR worker client (see below)
+    vision.py         pixel/colour probes: backpack %, health, E prompt, night, disconnect, dialogs
+    calibrate.py      one-time per-PC capture of probe points / reference colours
+  data/
+    items.py recipes.py questlines.py     (moved from the tracker)
+    quests.json       objective table per quest
+    fields.json       field list, colour, size, cannon/walk route ids, sprinkler spot
+    paths/*.json      gtf / wf / gtq routes as [key, studs] sequences
+    patterns/*.json   gather patterns in abstract directions
+  macro/
+    engine.py         state machine + scheduler loop, stop Event, heartbeat
+    nav.py            reset_to_hive, go_to(field|giver), movespeed model
+    gather.py         run pattern, sprinkler, exit on backpack % / time
+    convert.py        go home, press E, wait until bag empty / honey stops rising
+    quests.py         read quest log (OCR), planner: objective -> task, turn in
+    drops.py          before/after inventory OCR -> items/hour per field
+    recover.py        stuck/death/dialog closing, disconnect -> reconnect
+  tracker/            existing parsing/planning functions (pure, testable)
+```
+
+**OCR service options, in order of preference:**
+1. **Call WinRT `Windows.Media.Ocr` straight from Python** with the `winsdk` / `winrt` packages. This means no PowerShell, no disk round-trip, and an in-memory `SoftwareBitmap` built from `grab()` bytes. Expect roughly 30–150 ms per small crop.
+2. **Run a long-lived `bss_ocr.ps1 -Serve`** that reads one JSON request per line from stdin and writes JSON to stdout. You pay the PowerShell and WinRT startup once. This keeps your stdlib-only approach.
+
+Either way: crop first (quest panel, honey strip, dialog area). Make one plain pass by default, and fall back to the threshold masks only when the first read fails or doesn't match a known string.
+
+**Speed budget per loop tick (target ≤ 50 ms):**
+- `grab()` client rect: about 10–30 ms. Grab only the regions you need.
+- About 10 pixel probes with numpy: under 1 ms.
+- OCR runs only on events: opening the quest log, the end of a convert, every N minutes for honey, and before/after drop scans.
+
+---
+
+## 5. Macro loop (state machine)
+
+```
+START -> CHECK_SETTINGS -> RESET_TO_HIVE
+RESET_TO_HIVE -> (scheduler picks next task)
+   task = QUEST_CHECK | GATHER(field) | CONVERT | TURN_IN(giver) | COLLECT(dispenser) | DROP_SCAN
+GATHER: go_to(field) -> place sprinkler -> loop pattern
+        exit when backpack >= X% or time up or night/vicious (optional)
+        -> walk back or reset -> CONVERT
+CONVERT: at hive press E -> wait until backpack empty (pixel) or honey stops rising (OCR)
+ANY STATE: background watcher sets flags -> death / disconnect / dialog / stuck -> RECOVER -> RESET_TO_HIVE
+```
+
+**How the scheduler picks the next task:**
+1. A quest turn-in is ready.
+2. A quest objective is unfinished: collect pollen in field X, kill mob Y, collect item Z.
+3. A user goal from the tracker is short of an item, so farm the best field for that drop. Rank fields by measured items per hour from `drops.py`.
+4. Default honey field.
+
+Each task gets a retry limit (Revolution uses 5) and is skipped for the session after that.
+
+---
+
+## 6. Build phases (each one testable on its own)
+
+| # | Phase | Done when |
+|---|---|---|
+| 0 | ✅ **Done (2026-12-20, branch `phase0/module-split`).** The single file is split into `bss/` (`paths`, `core/{ocr,capture,hotkey}`, `tracker/{data,planning,ocr_parse,inventory_scan}`, `ui/{widgets,app}`) with no change in behaviour. `bss_ocr.ps1` is the only OCR script copy. Old versions are in `old/`. Tests use unittest, so nothing needs installing; your saved scans act as local test files. | Done: 122 of 128 definitions moved unchanged (the other 6 were changed on purpose); 27 saved scans read the same; all 6 pages open; 17 tests pass. |
+| 1 | **Input layer.** SendInput scancodes, key hold with ±5 ms accuracy, focus guard (pause if Roblox loses focus), panic hotkey. | A test walks forward 10 studs, the same distance each time. |
+| 2 | **Vision probes and calibration.** Backpack %, health bar empty, E prompt, disconnect dialog, night tint. A calibration wizard saves probe points for your resolution. | A live overlay or log shows correct readings while you play by hand. |
+| 3 | **Persistent OCR service.** Use `winsdk` or `-Serve`, crop-first. | Quest panel crop reads in under 300 ms; the honey strip reads in under 150 ms. |
+| 4 | **Reset and navigation.** `reset_to_hive` with confirmation and longer waits on each retry; 2–3 field routes (one cannon route, one walking route); movespeed model. | 20 resets in a row succeed, and the character lands in the field 20/20 times. |
+| 5 | **MVP: one-field honey loop.** Pattern, sprinkler, backpack-% exit, convert. | Runs 2 hours unattended with honey per hour logged. |
+| 6 | **Drop farming.** Inventory scan before and after a session; items per hour per field saved to history; the scheduler picks the field from tracker goals (e.g. blueberries). | The tracker's "time to goal" uses measured macro rates. |
+| 7 | **Quests.** OCR quest log reading, objective table for one giver (start with Black Bear: pollen-only, simple), planner, turn-in. Then Brown, Polar (kills need bug runs), Bucko and Riley. | Completes 5 Black Bear quests unattended. |
+| 8 | **Recovery and reconnect.** Stuck detection (unchanged frames during a walk), deep-link rejoin, heartbeat watchdog. | Survives a forced disconnect and an overnight run. |
+| 9 | Optional: haste stack reading, sprinkler-based drift correction, bug runs, dispensers, Discord webhook. | n/a |
+
+Phase 5 is the first point where you get something useful. Phases 0–5 are the bulk of the engineering. Phase 7 is mostly data entry: writing the objective table for every quest, which Natro hardcodes.
+
+---
+
+## 7. Risks and how to handle them
+
+| Risk | Handling |
+|---|---|
+| Drift from timed paths | Reset to the hive before every trip; keep patterns small; get movespeed right; later, re-centre on the sprinkler. |
+| Lag or low FPS breaks timing | Confirm each step on screen (arrived at hive? E prompt visible?) instead of trusting sleeps; retry with longer waits each time. |
+| Roblox or BSS UI updates | Prefer OCR and relative layout over fixed pixels; keep all probe points in a calibration file, not in code. |
+| Display scale / resolution / camera mode | Hard requirements, as in Natro and Revolution: Windows scale 100%, windowed Roblox, Classic camera, keyboard movement, English, lowest graphics. Check them at start-up. |
+| Windows OCR language pack missing | Check at start-up and force en-US, as PR #105 does. |
+| Focus stolen, so keys go to the wrong window | Check that Roblox is in the foreground before every input burst; pause otherwise. |
+| Your own PC use while the macro runs | It needs the Roblox window in front (keyboard input). Use a second account or PC, or run it while you're away. |
+
+---
+
+## 8. Alternatives
+
+- **If the goal is just to farm:** Natro with the OCR fix, or Revolution, already does all of this. Pair one with your tracker for planning.
+- **If the goal is a goal-driven farmer and the learning:** build it with the phases above. A sensible scope is Phases 0–6 first: honey plus targeted drop farming tied to crafting goals. Then decide whether quests are worth it.
+
+---
+
+## 9. Movement: pathing, gather patterns, cannon and glider
+
+All travel is **open-loop dead reckoning**: keys are held for a computed distance, and only a few screen checks act as anchors. This matches what Natro does (NatroTeam/NatroMacro `main`: `lib/Walk.ahk`, `paths/`, `patterns/`, `nm_gotoRamp`, `nm_gotoCannon`, `nm_setSprinkler`, `nm_SetHiveCameraDirection`). The design below keeps Natro's proven structure and adds the checks Natro leaves out.
+
+**Licence:** Natro is GPL-3.0. If you copy or line-by-line port its path or pattern files, your macro must also be GPL-3.0. Write your own routes, measure the timings in-game yourself, and use Natro only to sanity-check them.
+
+### 9.1 Units, timing and the movespeed model
+- **Unit: 1 tile = 4 studs.** Paths are written in tiles.
+- **Walk by distance, not time.** Hold the key until the distance covered (speed × elapsed, sampled with `time.perf_counter()`) reaches the target, the way Natro's `Walk()` does.
+- **Speed model:** `v = (base + 10·coconutHaste + 4·bearMorph) × hastyGuard 1.1 × giftedHasty 1.15 × (1 + 0.1·hasteStacks) × hastePlus 2 × oil 1.2 × smoothie 1.25`.
+  - Start with **base only**: the user enters their unbuffed speed, the way Natro does.
+  - Reading haste stacks from the buff bar comes later. It's UI-dependent; see §10.
+- **Windows timing:** `time.sleep` is only accurate to about 15 ms. Call `timeBeginPeriod(1)` and spin-wait on `perf_counter` for the last few ms of each hold.
+- **Keys:** send scancodes with `SendInput` and `KEYEVENTF_SCANCODE`: W A S D, Space, E, `,` `.` (camera turn), PgUp/PgDn, I/O (zoom), 1–7 (hotbar). The tracker has no keyboard code yet.
+
+### 9.2 Starting state: everything begins from a known pose
+1. Reset with Esc → R → Enter. Confirm the reset by an empty health bar.
+2. Walk from spawn onto your hive pad. The moves for this depend on your hive slot (1–6).
+3. **Point the camera the right way:** turn in steps until the hive is in the lower part of the screen, then turn 4 more presses (a half-turn) and zoom out 5 presses. "Forward" now means away from the hive.
+   - Keep the press counts in config; the angle per press is unverified.
+4. Classic camera mode and keyboard movement are required, and shift-lock is off except while gathering.
+
+### 9.3 Path files (data, not code)
+Each route is a JSON list of steps, for example:
+```json
+{"name": "gtf-blueflower", "method": "cannon", "lands": "center", "facing": "north",
+ "steps": [ {"route": "hive_to_ramp"}, {"route": "ramp_to_cannon"},
+            {"rotate": 0}, {"cannon": {"hold": ["left"], "deploy_after_ms": 650, "glide_ms": 2400, "post_rotate": -2, "land_ms": 1500}},
+            {"confirm": "in_field"} ]}
+```
+- **`hive_to_ramp`** depends on hive slot: forward a few tiles, then sideways by roughly `9.2·slot − 4` tiles. That's the shape Natro uses; measure the constants yourself.
+- **`ramp_to_cannon`:** hop onto the ramp, walk up, then **strafe until the cannon prompt is detected**, correcting if you overshoot. This is the one detection step in the outbound route, and it's exactly what broke in the April 2026 font change. See §10.
+- **`cannon` step:**
+  1. Tap E for about 100 ms.
+  2. Immediately hold the direction key or keys.
+  3. After `deploy_after_ms`, press Space twice to open the parachute or glider.
+  4. Keep holding for `glide_ms`.
+  5. Press Space to close it.
+  6. Apply `post_rotate` camera presses.
+  7. Wait `land_ms`.
+  - These are **fixed milliseconds**, not scaled by movespeed. They depend on FPS, lag and possibly your glider, so they need tuning per PC.
+  - **Unverified:** whether a particular glider item is needed. Natro has no glider setting; it just assumes Space twice opens one.
+- **Which travel method per field**, taken from Natro's 17 go-to-field routes:
+
+  | Method | Fields |
+  |---|---|
+  | Cannon or walk (user choice) | Bamboo, Blue Flower, Cactus, Clover, Pine Tree, Pineapple, Pumpkin, Rose, Spider, Strawberry, Stump |
+  | Cannon, no glide | Mountain Top |
+  | Walk only (close to the hive) | Dandelion, Mushroom, Sunflower |
+  | Walk and jump from the ramp | Coconut, Pepper |
+
+- **Every route lands at the field centre, facing a known direction.** From there the sprinkler is placed at an offset given as a fraction of the field's length and width, and the pattern starts from the sprinkler. Keep a per-field `fields.json` with `length`, `width`, `default_sprinkler`, `rotate_dir` and `rotate_times`.
+- **Coming back:** run the walk-from-field route, then **strafe until the "Make Honey" prompt is detected**, correcting for overshoot. Or reset instead. Use reset whenever the macro is unsure (died, night, inactive honey, disconnect).
+
+### 9.4 Gather patterns
+- **Written in abstract directions** (toward or away from the field centre, on the front–back and left–right axes), not W A S D. "Invert front–back" and "invert left–right" just swap which real key each one maps to, so one pattern works in every field.
+- **Inputs:** `size` (XS 0.25, S 0.5, M 1, L 1.5, XL 2), `reps` (width), and field rotation.
+- **Net displacement must be zero.** For example, Snake: sweep 11×size sideways, step 1 tile toward centre, sweep back, repeat `reps` times, then mirror it away from centre. That's what keeps you inside the field; Natro has no edge detection at all.
+- **Start with:** Snake, Squares, CornerXSnake, Stationary.
+- **One cycle at a time.** The engine runs one pattern cycle, then checks the exit conditions between cycles: backpack % ≥ target, time limit, night, death, disconnect, no honey or pollen gain for 30 s. Turn the camera back by the same amount on exit.
+- **Correcting drift:** with the Supreme Saturator you can find the sprinkler on screen and walk until it's centred again (Natro's `nm_fieldDriftCompensation`). Without it, keep patterns small and rely on resets.
+
+### 9.5 Where this improves on Natro
+| Natro gap | Planned fix |
+|---|---|
+| The cannon landing is never confirmed; a missed landing only shows up 30 s later as "inactive honey" | After `land_ms`, check that the backpack bar starts rising once the pattern begins. If it doesn't within 10 s, reset and retry, or fall back to walking. |
+| Sprinkler offsets use old timing that ignores haste | Use the same distance-based `walk()` everywhere. |
+| Cannon and prompt checks are picture matches, which broke on the font change | Use OCR text plus colour and shape, with more than one detector (§10). |
+| Path timings are hard-coded per release | A **route tuner** that runs one route N times, logs whether each landing was confirmed, and lets you nudge `deploy_after_ms`, `glide_ms` and tile counts in the JSON. |
+
+---
+
+## 10. Surviving the announced BSS UI update
+
+**Key fact: a UI update breaks detection, not movement.** Natro's history shows this:
+- The April 2026 font change broke every picture match: the cannon prompt, hive claiming, Yes/No, and quest titles.
+- Pure walking routes and gather patterns kept working, because they don't look at the UI.
+- Paths break only when the **map** changes. Natro v1.0.0.2 had to fix paths after a map update.
+
+So the plan is to **build movement now and keep everything UI-dependent swappable.**
+
+### 10.1 What's UI-proof and what isn't
+| UI-proof (build now) | UI-dependent (keep behind detectors) |
+|---|---|
+| SendInput, walk-by-distance, movespeed model with base speed | Cannon prompt, "Make Honey" prompt, E prompts |
+| Path JSON, route runner, cannon/glide step sequence | Backpack bar %, health bar (reset confirmation), buff bar (haste stacks) |
+| Gather patterns, sprinkler offsets, field table | Honey counter, quest log, inventory grid and item counts (the tracker) |
+| Scheduler and state machine, retries, stop hotkey | Disconnect dialog, night tint, Yes/No dialogs |
+| Tracker planning maths (`plan`, `shopping`, `gather_rates`, recipes) | Camera setup (needs to see the hive) |
+
+### 10.2 The detector layer
+Every screen question is a named detector with a **list of strategies**, tried in order or combined:
+```
+detectors:
+  cannon_prompt:  [ocr_text(region="prompt", words=["Fire","Cannon"]),  colour_probe("prompt_button"),  timeout_fallback ]
+  backpack_pct:   [bar_fill(region="pollen_bar", colour="bar_fill")]
+  at_hive:        [ocr_text(region="prompt", words=["Make","Honey","Collect","Pollen"]), colour_probe("hive_prompt")]
+  reset_done:     [bar_fill(region="health_bar") == 0,  scene_changed(threshold)]
+```
+- **OCR first.** Windows OCR is a general text recogniser, not a matcher of saved letter pictures, so **a font change alone won't break it**. That's the exact failure that hit Natro. Wording or layout changes still can, which is why keywords and regions live in data.
+- **Find things by their text, not by fixed coordinates.** The tracker already does this: `inventory_layout` works out positions from OCR word boxes, and the only fixed coordinate is `INVENTORY_BUTTON` (L1433). Extend the same idea: find "Pollen" or the honey number first, then measure other regions from those words.
+- **A `ui_profile.json` file holds every region, colour, keyword and threshold**, one per UI version (`ui_profile.pre-2027.json`, then the new one). Code never contains pixel numbers.
+- **A calibration wizard,** a new page in the tracker UI. It tries to find each anchor automatically. If one isn't found, it asks you to drag a box around it on a screenshot, then saves the profile.
+
+### 10.3 Know straight away what broke
+- **Saved test screenshots.** Save labelled screenshots now: the cannon prompt, hive prompt, full and empty backpack, death, a disconnect screen, the quest log, inventory pages. `bss_scans/` already holds inventory shots. Each one gets the expected detector outputs, and pytest runs every detector against them.
+- **The day the update lands:** take the same screenshots again and run the tests. The failing tests list exactly which detectors need a new profile entry. Nothing else needs touching.
+- **Check at start-up:** before moving, the macro runs the detectors on the current screen (honey counter found? backpack bar found?). If anything fails, it refuses to start and opens the calibration wizard instead of walking around blind.
+
+### 10.4 Fail safe while running
+- **If the macro doesn't know where it is, it stops.** It releases all keys, resets to the hive, and retries with longer waits. After N failures it pauses and notifies you (optionally through a Discord webhook). It never keeps walking without confirmation.
+- **Lean on world signals where you can, since they survive UI reskins:** the backpack filling means you're in a field; the honey number rising means converting is working; a large screen change means the reset happened.
+
+### 10.5 What to build before and after the update
+| Before the update (now) | After the update lands |
+|---|---|
+| Phase 0 refactor + fix the `.ps1` overwrite | Re-capture test screenshots, update `ui_profile.json` |
+| Input layer, walk-by-distance, route runner, route tuner | Re-tune any detector the tests show as failing |
+| Paths for 3–4 fields (one walk-only, two cannon routes) + Snake/Squares | Quest log OCR + objective table (the quest panel is the most likely thing to change) |
+| Detector layer + calibration wizard + test screenshots for the current UI | Haste-stack reading from the buff bar |
+| One-field honey loop using only `cannon_prompt`, `at_hive`, `backpack_pct`, `reset_done` | Tracker inventory scan: check `count_spots` geometry against the new grid |
+
+The tracker's planning code (recipes, goals, shopping, time to goal) doesn't touch the UI and needs no changes. Only its **scan** path (honey, item names and counts) depends on the UI. Those parsers move behind the same detector or profile layer, so an update means changing data rather than code.

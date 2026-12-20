@@ -47,12 +47,42 @@ Keyboard: Ctrl+1 to Ctrl+6 switch pages, Ctrl+K jumps to any item, Alt+Left/Righ
 
 | Path | What it is |
 | --- | --- |
-| `bss_tracker.py` | The tracker |
-| `bss_ocr.ps1` | Windows OCR script (the tracker rewrites it next to itself when needed) |
+| `bss_tracker.py` | Starts the tracker |
+| `bss/` | The tracker's code (see Code layout below) |
+| `bss_ocr.ps1` | Windows OCR script. It's the only copy: edit it here, nothing rewrites it |
 | `bss_icons/` | Item pictures, 24, 40 and 80 px |
 | `tools/get_icons.py` | Downloads missing item pictures from the wiki |
+| `tests/` | Tests (`python -m unittest`) |
+| `old/` | Earlier versions, kept for reference. Run them from there, not from the main folder |
+| `BSS_MACRO_PLAN.md` | Plan for the farming and quest macro |
 
 Your own numbers are saved to `bss_progress.json` and scans to `bss_scans/`; both are ignored by git.
+
+## Code layout
+
+| Module | What's in it |
+| --- | --- |
+| `bss/paths.py` | Where files live (project folder, save file, pictures, scans, OCR script) |
+| `bss/tracker/data.py` | Recipes, goals, quests, quest lines, shops, default inventory |
+| `bss/tracker/planning.py` | Crafting maths: plan, shopping, craft order, gather rates, time to goal |
+| `bss/tracker/ocr_parse.py` | Turning OCR text into items and counts; merging the screens of a scan |
+| `bss/tracker/inventory_scan.py` | Opening, scrolling and screenshotting the in-game inventory |
+| `bss/core/ocr.py` | Running `bss_ocr.ps1` through PowerShell |
+| `bss/core/capture.py` | Screen capture, the Roblox window, mouse input |
+| `bss/core/hotkey.py` | The global scan hotkey |
+| `bss/ui/widgets.py` | Colours, fonts and small widgets |
+| `bss/ui/app.py` | The window and its six pages |
+
+## Tests
+
+```powershell
+python -m unittest
+```
+
+The tests cover number parsing, planning, honey and count reading, and the OCR script. If
+`tests/fixtures/local/` holds OCR results from your own scans, they also check those scans still read
+the same way. Record them again with `python -m tests.scan_snapshot` after you change reading on
+purpose. Those fixtures stay out of git because screenshots can show other players' names.
 
 ## History
 

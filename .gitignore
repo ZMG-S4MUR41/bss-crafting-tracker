@@ -2,3 +2,7 @@ bss_progress.json
 bss_scans/
 __pycache__/
 *.pyc
+tests/fixtures/local/
+# files the old versions make if you run them from old/
+old/bss_ocr.ps1
+old/bss_icons/
