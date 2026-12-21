@@ -57,7 +57,7 @@
         "keys": [
           "d"
         ],
-        "detector": "hive_prompt",
+        "detector": "hive_prompt|hive_banner",
         "max_s": 1.5,
         "step_tiles": 1,
         "settle_ms": 120,

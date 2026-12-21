@@ -113,7 +113,8 @@ def prompt_text(ocr, frame):
     return read_text(ocr, frame, PROMPT)
 
 
-def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press=True, log=print):
+def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press=True, log=print,
+               mine_only=False, is_mine=None):
     """Find a hive on the row, claim it if it's free, and return its slot (1 = cannon end) or None.
 
     Starts where you spawn after joining: in front of the hives, camera facing them. Walks into the
@@ -121,6 +122,8 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
     on the hive wall again (the ramp's side pushes the character outward), then steps back along the row one tile at a
     time reading the E prompt (pad k is about 9.6 x k - 5.6 tiles from the ramp). "Claim Hive" is claimed (E pressed only on that text); "Make Honey"
     means the hive is already yours (same server). The slot comes from the distance walked. press=False reads without pressing (for testing).
+    mine_only: look for your own hive only (free hives are passed by); is_mine(), when given, is a second
+    sign of your own pad (the hive's banner, which shows instead of "Make Honey" when the bag is empty).
     """
     toward_hives, away, to_ramp, from_ramp = ("w", "s", "d", "a") if facing_hives else ("s", "w", "a", "d")
     walker.walk(12, toward_hives)
@@ -131,12 +134,12 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
     for tiles in range(int(9.6 * slots + 8)):
         text = prompt_text(ocr, frame_source()).lower()
         slot = max(1, min(slots, round((tiles + PAD_ZONE_EDGE - PAD_OFFSET) / PAD_SPACING)))
-        if "claim hive" in text:
+        if "claim hive" in text and not mine_only:
             if press:
                 tap("e", 0.08)
             log(f"claim_hive: {'claimed' if press else 'found free'} slot {slot} ({tiles} tiles from the ramp)")
             return slot
-        if "make honey" in text:
+        if "make honey" in text or (is_mine is not None and is_mine()):
             log(f"claim_hive: slot {slot} is already yours ({tiles} tiles from the ramp)")
             return slot
         walker.walk(1, from_ramp)

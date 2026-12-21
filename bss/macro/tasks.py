@@ -29,8 +29,13 @@ class GatherTask(Task):
 
     def __init__(self, field, route_to, route_back=None, pattern="snake", size="M", reps=3,
                  until_pct=95, max_minutes=15, sprinkler_key="1", invert_fb=False, invert_lr=False,
-                 field_info=None, click=True):
+                 field_info=None, click=True, home_min_pct=25, realign_route=None, realign_minutes=3):
         self.field = field
+        # Every move is a timed key hold, so small errors add up and the pattern drifts off the field
+        # (2026-12-21: off Sunflower after about 15 minutes). realign_route lines up on the field's fences
+        # and walks back to the pattern's start; it runs every realign_minutes.
+        self.realign_route, self.realign_s = realign_route, realign_minutes * 60
+        self.home_min_pct = home_min_pct  # at the time limit, a bag below this stays out gathering
         self.name = f"gather {field}"
         self.route_to, self.route_back = route_to, route_back
         self.moves = get_pattern(pattern, size, reps)
@@ -65,7 +70,9 @@ class GatherTask(Task):
         ctx.state["where"] = "field"
         if self.sprinkler_key:
             self.place_sprinkler(ctx)
-        start, cycles, reason = clock.now(), 0, "time"
+        deadline = getattr(ctx, "deadline", None)  # the run's end, on the controller's clock
+        start = period = aligned = clock.now()
+        cycles, reason = 0, "time"
         while True:
             if ctx.detect("disconnected") is True:
                 raise TaskFailed("disconnected")
@@ -73,14 +80,30 @@ class GatherTask(Task):
             cycles += 1
             if cycles == 1:
                 self.check_field(ctx)
-            bag = ctx.detect.value("backpack_pct")
+            bag = read_bag(ctx)
             if bag is not None and bag >= self.until_pct:
                 reason = "bag full"
                 break
-            if clock.now() - start >= self.max_s:
+            if deadline is not None and clock.now() >= deadline:
+                reason = "run time"
+                break
+            if self.realign_route and clock.now() - aligned >= self.realign_s:
+                self.realign(ctx)
+                aligned = clock.now()
+            if clock.now() - period >= self.max_s:
+                # A tool that makes honey as it gathers keeps the bag near empty: a walk home would
+                # convert almost nothing (2026-12-21: 0-5% after 15 minutes). Stay while the run goes on.
+                if deadline is not None and bag is not None and bag < self.home_min_pct:
+                    note(ctx, "gathering", task=self.name, message=f"bag only {bag:g}%: staying out", cycles=cycles)
+                    period = clock.now()
+                    self.check_field(ctx)  # still in the right field after the drift of a long stay?
+                    continue
                 break
         note(ctx, "gathered", task=self.name, cycles=cycles, reason=reason, bag=bag,
              seconds=round(clock.now() - start, 1))
+        if reason == "run time" and bag is not None and bag < self.home_min_pct:
+            note(ctx, "home", how="stayed in the field", bag=bag, why="run over, bag nearly empty")
+            return
         self.go_home(ctx, bag)
         ctx.state["need_convert"] = True
 
@@ -96,6 +119,15 @@ class GatherTask(Task):
         if here != self.field:
             ctx.state["field_here"] = here
             raise TaskFailed(f"landed in {here}, not {self.field}")
+
+    def realign(self, ctx):
+        """Line up on the field's fences and walk back to the pattern's start (see realign_route)."""
+        try:
+            ctx.runner.run(self.realign_route)
+        except (RouteFailed, RouteError) as e:
+            note(ctx, "warn", task=self.name, message=f"realign failed ({e}); carrying on")
+            return
+        note(ctx, "realign", task=self.name, route=self.realign_route)
 
     def walk_offset(self, ctx, x, y):
         """Walk x tiles along away_lr and y along away_fb (negative: the other way)."""
@@ -198,13 +230,25 @@ class ConvertTask(Task):
         ctx.state["need_convert"] = False
 
 
+def read_bag(ctx, tries=3, gap=0.3):
+    """The bag's fill in percent from the pollen counter, looking a few times (a single read often
+    misses behind effects); None if it couldn't be read."""
+    for i in range(tries):
+        bag = ctx.detect.value("backpack_pct")
+        if bag is not None:
+            return bag
+        if i < tries - 1:
+            ctx.controller.wait(gap)
+    return None
+
+
 def reset_to_hive(ctx, attempts=3):
     """Run the reset_to_hive route, trying again on failure; afterwards the player is at the hive."""
     last = None
     for attempt in range(1, attempts + 1):
         try:
             ctx.runner.run("reset_to_hive")
-            ctx.state["where"] = "hive"
+            ctx.state.update(where="hive", facing_unknown=False)  # the reset route turns the camera
             return
         except RouteFailed as e:
             last = e
@@ -220,7 +264,7 @@ def walk_home(ctx, bag=None):
     Already on the pad: nothing to do. In a known field (state["field_here"], from the route taken or
     the message feed): that field's walk-home route, which ends by finding "Make Honey" on the row and
     falls back to home_approach (line up on the hive walls and the ramp, look again)."""
-    if ctx.detect("hive_prompt") is True:
+    if ctx.detect("hive_prompt") is True or ctx.detect("hive_banner") is True:  # the banner: bag empty
         ctx.state["where"] = "hive"
         return "already"
     field = ctx.state.get("field_here")
@@ -239,19 +283,32 @@ def walk_home(ctx, bag=None):
         return name
     # Lost (most often somewhere around the hives), or the field's way home failed: line up on the hive
     # walls; then, in case the character is wedged, escape moves and line up once more. Reset only after.
-    tries = (["home_approach"] if not names else []) + ["unstick"]
+    # Those moves need the camera facing away from the hives. When it may face any way (state
+    # "facing_unknown": a fresh start before the first orient), walking blind can end anywhere (on
+    # 2026-12-21 it walked into the Ticket Shop), so reset straight away.
+    # The hive slot can be wrong (a new server gives a new hive: 2026-12-21 slot 6 became 3), so before
+    # escape moves, scan the row for "Make Honey" (read only, E never pressed) and take that slot.
+    tries = [] if ctx.state.get("facing_unknown") else \
+        (["home_approach"] if not names else []) + (["rescan"] if getattr(ctx, "rescan_slot", None) else []) + ["unstick"]
     for how in tries:
         try:
-            if how == "unstick":
-                ctx.runner.run("unstick")
-            ctx.runner.run("home_approach")
+            if how == "rescan":
+                if not ctx.rescan_slot():
+                    note(ctx, "warn", message="hive row scanned: no \"Make Honey\" found")
+                    continue
+            else:
+                if how == "unstick":
+                    ctx.runner.run("unstick")
+                ctx.runner.run("home_approach")
         except (RouteFailed, RouteError) as e:
             note(ctx, "warn", message=f"{how} then home_approach failed ({e})")
             continue
         ctx.state.update(where="hive", field_here=None)
         note(ctx, "home", how=how, bag=bag)
         return how
-    note(ctx, "home", how="reset", bag=bag, why="lost" if not names else "walk home failed")
+    why = "camera direction unknown" if ctx.state.get("facing_unknown") else \
+        "lost" if not names else "walk home failed"
+    note(ctx, "home", how="reset", bag=bag, why=why)
     reset_to_hive(ctx)
     ctx.state["field_here"] = None
     return "reset"

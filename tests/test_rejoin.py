@@ -98,12 +98,24 @@ class Walker:
 
 
 class Claim(unittest.TestCase):
-    def sweep(self, prompt_at, text, press=True):
+    def sweep(self, prompt_at, text, press=True, **kw):
         walker, taps = Walker(), []
         steps = lambda: sum(1 for k, t in walker.moves if k == ("a",) and t == 1)
         ocr = FakeOcr(lambda box: [line(text)] if box == "PROMPT" and steps() >= prompt_at else [])
-        slot = rj.claim_hive(walker, ocr, frame, lambda k, s: taps.append(k), press=press, log=lambda m: None)
+        slot = rj.claim_hive(walker, ocr, frame, lambda k, s: taps.append(k), press=press, log=lambda m: None, **kw)
         return slot, taps, walker
+
+    def test_mine_only_passes_free_hives(self):
+        # looking for your own hive (walking home with the wrong slot): a free hive isn't yours
+        slot, taps, _ = self.sweep(12, "Claim Hive", press=False, mine_only=True)
+        self.assertEqual((slot, taps), (None, []))
+
+    def test_banner_marks_your_own_pad(self):
+        walker, taps = Walker(), []
+        steps = lambda: sum(1 for k, t in walker.moves if k == ("a",) and t == 1)
+        slot = rj.claim_hive(walker, FakeOcr(lambda box: []), frame, lambda k, s: taps.append(k), press=False,
+                             log=lambda m: None, mine_only=True, is_mine=lambda: steps() >= 21)
+        self.assertEqual((slot, taps), (3, []))  # 2026-12-21: slot 3 at 21 tiles
 
     def test_claims_first_free_hive_and_works_out_the_slot(self):
         slot, taps, walker = self.sweep(50, "Claim Hive")  # measured: slot 6 shows at 50 tiles

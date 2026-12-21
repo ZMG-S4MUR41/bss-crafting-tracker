@@ -24,7 +24,7 @@ def route(*steps, name="t", params=None):
     return r
 
 
-MEASURED_ROUTES = {"reset_to_hive", "hive_to_ramp", "ramp_to_cannon", "gtf_sunflower", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "gtf_dandelion", "wf_dandelion", "gtf_mountain_top", "orient_at_hive", "gtf_cactus", "gtf_rose", "gtf_pumpkin", "gtf_stump"}  # checked in the game
+MEASURED_ROUTES = {"reset_to_hive", "hive_to_ramp", "ramp_to_cannon", "gtf_sunflower", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "gtf_dandelion", "wf_dandelion", "gtf_mountain_top", "orient_at_hive", "gtf_cactus", "gtf_rose", "gtf_pumpkin", "gtf_stump", "realign_sunflower"}  # checked in the game
 
 
 class Detector:
@@ -364,6 +364,23 @@ class StepSearch(unittest.TestCase):
         downs, _ = self.run_step([False] * 10 + [True], both_ways=True)
         self.assertEqual(downs.count("d"), 8)
         self.assertEqual(downs.count("a"), 2)
+
+    def test_either_detector_counts(self):
+        # "Make Honey" never shows with a near-empty bag; the hive's banner does (2026-12-21)
+        clock = FakeClock()
+        c = Controller(RecordingBackend(clock), clock)
+        runner = RouteRunner(c, Walker(c, lambda: 27), Detector(prompt=[False], banner=[False, False, True]))
+        self.assertTrue(runner._seen("prompt|banner") is False)
+        self.assertTrue(runner._seen("prompt|banner") is False)
+        self.assertTrue(runner._seen("prompt|banner") is True)
+        none = RouteRunner(c, Walker(c, lambda: 27), Detector(a=[None], b=[None]))
+        self.assertIsNone(none._seen("a|b"))
+
+    def test_row_to_pad_looks_for_the_banner_too(self):
+        import json
+        from bss.macro.routes import ROUTES_DIR
+        steps = json.loads((ROUTES_DIR / "row_to_pad.json").read_text(encoding="utf-8"))["steps"]
+        self.assertEqual(steps[-1]["strafe_until"]["detector"], "hive_prompt|hive_banner")
 
     def test_fails_without_both_ways(self):
         from bss.macro.routes import RouteFailed

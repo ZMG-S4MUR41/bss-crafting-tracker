@@ -217,7 +217,7 @@ def ocr_text(frame, spec, ctx):
 
 
 _RATIO = re.compile(r"(\d[\d,.]*)\s*/\s*(\d[\d,.]*)")
-_NUMBER = re.compile(r"\d[\d,]*")
+_NUMBER = re.compile(r"\d{1,3}(?:[,;'`]\d{3})+|\d+")  # OCR reads some commas as ; ' or `
 
 
 def _ocr_lines(frame, spec, ctx):

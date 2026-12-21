@@ -185,6 +185,18 @@ Each task gets a retry limit (Revolution uses 5) and is skipped for the session 
 | Not checked yet | Claiming a free hive after a disconnect at the new scan line (3 tiles out): all other hives on the server were taken, so only "Make Honey" could be checked there (found at 50 tiles, as before). The facing check at night: the failures noted earlier were all taken while wedged away from the hive, where it can't work in any light; the colour was measured day and night. |
 | Known problems | The message feed rarely names the field within 14 s of gathering, so the field check usually says "can't tell" and carries on. Field sizes for the Natro fields are unmeasured (patterns aren't checked against them). |
 
+**Honey per hour and long gathers (2026-12-21 afternoon, hive slot 3 on a new server, movespeed 27).** Nothing spent or bought.
+
+| What | Result |
+|---|---|
+| Honey per hour | `bss/macro/session.py` reads the honey counter (middle of 3 reads; a reading lower than the last or over 50% higher is a misread) at the start, after each convert, and when a gather ends or stays out. Each run is saved to `bss_macro_runs/run_<time>.json` and ends with a summary line. Sunflower: 987M per hour with a walk home every 15 minutes, **1.96B per hour** staying out (20-minute run). |
+| Staying out | The tool turns pollen into honey as it gathers, so the bag sits at 0-5%. At the 15-minute mark a bag under 25% stays out gathering instead of walking home; at the run's end (`--minutes`) it stops where it is. Before, a gather that started near the end ran 15 minutes past it. |
+| Drift | Timed key holds add up: after about 15 minutes the pattern had drifted off Sunflower sideways. `realign_<field>` routes run every 3 minutes: `realign_sunflower` walks into the left fence and 11 tiles back to the middle (4.7 s). With it, 20 of 21 minute checks read Sunflower (the other read nothing) and screenshots show the middle of the field. Sunflower has no fence front or back: the far side is a shop stall ("Open Shop", needs E, never pressed), the hive side is open. Other fields have no realign route yet. |
+| Shop guard | A blind walk home (camera direction unknown at the start) walked into the Ticket Shop, which opens on contact with a buy button on screen. Nothing was bought. Now: (1) the hive banner also counts as "on the pad" (with a near-empty bag it shows instead of "Make Honey"), (2) until the camera has been turned by the macro (orient or reset) a lost character resets instead of walking blind, (3) `bss/macro/guard.py` reads the E prompt twice a second and on "Leave Shop" lets go of every key and the mouse and ends the run. |
+| Hive slot | A new server gave a new hive (slot 6 became 3), so walks home to slot 6 found no pad. Pads are found by "Make Honey" or the banner; if the walk home still can't find the pad, the macro scans the hive row read-only for your own hive (free hives are passed by, E never pressed) and uses that slot from then on, before escape moves or a reset. |
+| Haste | One look can miss the icon behind field effects (6, 0, 6 within seconds). The speed changes only when two looks in a row agree: 122 changes in 37 minutes became 72 in 25. |
+| Honey reading | The tracker and the macro accept `;` `'` `` ` `` between digit groups (Windows OCR read "4;304'698'956'963"). |
+
 
 
 | # | Phase | Done when |

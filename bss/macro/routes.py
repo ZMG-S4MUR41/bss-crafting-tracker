@@ -14,7 +14,7 @@ Step kinds and their fields (* = required):
   tap           key*, ms, times
   wait          ms*
   route         name*                    run another route file here
-  strafe_until  keys*, detector*, max_s*, overshoot_back_tiles, poll_ms, settle_ms, on_fail,
+  strafe_until  keys*, detector* ("a|b": either one), max_s*, overshoot_back_tiles, poll_ms, settle_ms, on_fail,
                 step_tiles (walk in steps this long and look after each, for small targets),
                 fallback_route (step mode only: if not found, run this route once instead of failing),
                 both_ways (step mode only: if not found ahead, search as far again the other way)
@@ -384,6 +384,13 @@ class RouteRunner:
     def _do_route(self, name, i, step, args):
         self._run(args["name"])
 
+    def _seen(self, detector):
+        """A detector, or several as "a|b" (any of them seen counts): True, False, or None (can't tell)."""
+        results = [self.detect(d) for d in detector.split("|")]
+        if any(r is True for r in results):
+            return True
+        return None if all(r is None for r in results) else False
+
     def _do_strafe_until(self, name, i, step, args):
         c = self.controller
         keys = self._keys(args["keys"])
@@ -408,7 +415,7 @@ class RouteRunner:
         c.down(*keys)
         try:
             while True:
-                if self.detect(detector) is True:
+                if self._seen(detector) is True:
                     found = True
                     break
                 if c.clock.now() >= end:
@@ -419,12 +426,12 @@ class RouteRunner:
         if not found:
             raise RouteFailed(name, i, step, on_fail, f"{detector} not seen within {args['max_s']} s")
         c.wait(args.get("settle_ms", self.SETTLE_MS) / 1000)
-        if self.detect(detector) is True:
+        if self._seen(detector) is True:
             return
         back = args.get("overshoot_back_tiles", self.OVERSHOOT_BACK_TILES)
         self.log.append(f"{detector} lost after stopping; stepping back {back:g} tiles")
         self.walker.walk(back, *(OPPOSITE[k] for k in keys))
-        if self.detect(detector) is not True:
+        if self._seen(detector) is not True:
             raise RouteFailed(name, i, step, on_fail, f"{detector} lost after overshoot correction")
 
     def _step_until(self, name, i, step, args, keys, detector, on_fail):
@@ -439,7 +446,7 @@ class RouteRunner:
             legs.append((tuple(OPPOSITE[k] for k in keys), 2 * steps))
         for leg_keys, n in legs:
             for _ in range(n + 1):
-                if self.detect(detector) is True:
+                if self._seen(detector) is True:
                     return
                 self.walker.walk(size, *leg_keys)
                 self.controller.wait(settle)

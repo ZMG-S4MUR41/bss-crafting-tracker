@@ -141,13 +141,14 @@ class LiveSpeed:
     """speed_fn for the Walker: the model's speed with Haste read off the screen.
 
     refresh() reads the buff bar (at most every min_gap_s); the walker calls it before keys go down,
-    so the time spent reading never goes uncounted.
+    so the time spent reading never goes uncounted. A new stack count is used once two looks agree.
     """
 
     def __init__(self, model, grab, reader, min_gap_s=1.0, now=time.monotonic, log=None):
         self.model, self.grab, self.reader = model, grab, reader
         self.min_gap_s, self.now, self.log = min_gap_s, now, log
         self._last = None
+        self._candidate = None  # the previous look's stacks
 
     def refresh(self):
         t = self.now()
@@ -158,7 +159,10 @@ class LiveSpeed:
             n = self.reader.stacks(self.grab())
         except Exception:
             return
-        if n != self.model.haste_stacks:
+        # One look can miss the icon behind field effects (2026-12-21 on Sunflower: 6, 0, 6 within
+        # seconds, 122 changes in 37 minutes). Change the speed only when two looks in a row agree.
+        candidate, self._candidate = self._candidate, n
+        if n != self.model.haste_stacks and n == candidate:
             if self.log:
                 self.log("haste", stacks=n)
             self.model.haste_stacks = n

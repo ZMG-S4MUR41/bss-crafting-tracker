@@ -1,5 +1,7 @@
 bss_progress.json
 bss_scans/
+bss_macro_runs/
+bss_progress.*.json
 __pycache__/
 *.pyc
 tests/fixtures/local/

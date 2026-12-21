@@ -193,3 +193,73 @@ def load_profile_dict():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LowBag(unittest.TestCase):
+    """A tool that makes honey as it gathers keeps the bag near empty: don't walk home for nothing."""
+
+    def run_gather(self, bag, deadline, max_minutes=1, **kw):
+        ctx = bare_ctx(lambda name: bag if name == "backpack_pct" else None)
+        detect_value = ctx.detect.value
+        ctx.detect = lambda name: None  # never disconnected
+        ctx.detect.value = detect_value
+        ctx.walker = None
+        clock = ctx.controller.clock
+        ctx.deadline = None if deadline is None else clock.now() + deadline
+        events = []
+        ctx.log = lambda e, **i: events.append((e, i))
+        task = GatherTask("Sunflower", "gtf_sunflower", sprinkler_key=None, max_minutes=max_minutes, click=False, **kw)
+        ran = ctx.runner.ran = []
+        ctx.runner.run = ran.append
+        homes = []
+        task.go_home = lambda ctx, bag=None: homes.append(bag)
+        with mock.patch("bss.macro.tasks.run_pattern", lambda *a: clock.sleep(10)), \
+                mock.patch.object(GatherTask, "check_field", lambda self, ctx: None):
+            task.run(ctx)
+        return ctx, events, homes
+
+    def test_low_bag_stays_until_the_run_ends(self):
+        ctx, events, homes = self.run_gather(bag=3.0, deadline=200)
+        gathered = [i for e, i in events if e == "gathered"][0]
+        self.assertEqual(gathered["reason"], "run time")
+        self.assertGreaterEqual(gathered["seconds"], 200)
+        self.assertEqual(homes, [])  # stayed in the field
+        self.assertIn("gathering", [e for e, _ in events])
+        self.assertFalse(ctx.state.get("need_convert"))
+
+    def test_fuller_bag_goes_home_at_the_time_limit(self):
+        ctx, events, homes = self.run_gather(bag=40.0, deadline=1000)
+        self.assertEqual([i for e, i in events if e == "gathered"][0]["reason"], "time")
+        self.assertEqual(homes, [40.0])
+        self.assertTrue(ctx.state["need_convert"])
+
+    def test_without_a_run_end_the_time_limit_still_sends_it_home(self):
+        _ctx, _events, homes = self.run_gather(bag=3.0, deadline=None)
+        self.assertEqual(homes, [3.0])
+
+    def test_realigns_on_the_fences_every_few_minutes(self):
+        ctx, events, _homes = self.run_gather(bag=3.0, deadline=610, realign_route="realign_sunflower",
+                                              realign_minutes=2)
+        # 10 s cycles for about 610 s: a realign after each 2 minutes
+        self.assertEqual(ctx.runner.ran.count("realign_sunflower"), 5)
+        self.assertEqual(ctx.runner.ran[0], "gtf_sunflower")
+        self.assertIn("realign", [e for e, _ in events])
+
+
+class WrongSlot(unittest.TestCase):
+    def test_walk_home_rescans_the_row_before_escape_moves(self):
+        ran = []
+
+        def run(name):
+            ran.append(name)
+            if name == "wf_sunflower":
+                raise RouteFailed(name, 0, {"walk": {}}, "reset", "no Make Honey at slot 6")
+        ctx = types.SimpleNamespace(state={"where": "field", "field_here": "Sunflower"}, log=None,
+                                    runner=types.SimpleNamespace(run=run))
+        ctx.detect = lambda name: False
+        ctx.controller = Controller(RecordingBackend(FakeClock()), FakeClock(), threading.Event())
+        ctx.rescan_slot = lambda: ran.append("rescan") or True
+        with mock.patch("bss.macro.tasks.reset_to_hive") as reset:
+            self.assertEqual(walk_home(ctx), "rescan")
+        reset.assert_not_called()
+        self.assertEqual(ran, ["wf_sunflower", "rescan"])

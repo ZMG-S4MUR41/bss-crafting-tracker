@@ -60,7 +60,9 @@ def build(field="Sunflower", hive_slot=3, speed=28.0, pattern="snake", size="M",
     names = route_names()
     if route_to not in names:
         raise ValueError(f"no route file gtf_{key}.json yet (have: {', '.join(names)})")
+    realign = f"realign_{key}" if f"realign_{key}" in names else None
     gather = GatherTask(field, route_to, route_back if route_back in names else None, pattern=pattern,
+                        realign_route=realign,
                         size=size, reps=reps, until_pct=until_pct, max_minutes=gather_minutes,
                         field_info=fields[field])
     engine = Engine(ctx, [ConvertTask(), gather], recover=recover, log=ctx.log)

@@ -73,17 +73,33 @@ class Live(unittest.TestCase):
 
     def test_refresh_sets_stacks_and_waits_between_looks(self):
         t = [0.0]
-        reader = self.Reader([3, 0])
+        reader = self.Reader([3, 3, 0, 0])
         model = SpeedModel(base=27)
         live = LiveSpeed(model, lambda: None, reader, min_gap_s=1.0, now=lambda: t[0])
         live.refresh()
-        self.assertAlmostEqual(live(), 27 * 1.3)
+        self.assertEqual(model.haste_stacks, 0)  # one look isn't enough
         t[0] = 0.5
         live.refresh()  # too soon: no look
         self.assertEqual(reader.calls, 1)
         t[0] = 1.6
         live.refresh()
+        self.assertAlmostEqual(live(), 27 * 1.3)
+        for k in range(2):
+            t[0] = 3.0 + 1.5 * k
+            live.refresh()
         self.assertEqual(model.haste_stacks, 0)
+
+    def test_a_single_odd_look_is_ignored(self):
+        t = [0.0]
+        reader = self.Reader([6, 6, 0, 6, 6, 2, 6])
+        model = SpeedModel(base=27)
+        live = LiveSpeed(model, lambda: None, reader, min_gap_s=1.0, now=lambda: t[0])
+        seen = []
+        for k in range(7):
+            t[0] = 1.5 * k
+            live.refresh()
+            seen.append(model.haste_stacks)
+        self.assertEqual(seen, [0, 6, 6, 6, 6, 6, 6])
 
     def test_walk_looks_before_keys_go_down(self):
         clock = FakeClock()
