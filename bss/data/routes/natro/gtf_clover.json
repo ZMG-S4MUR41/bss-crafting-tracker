@@ -1,0 +1,66 @@
+{
+ "name": "gtf_clover",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtf-clover.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Not yet checked in game.",
+ "lands": "field",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "walk": {
+    "tiles": 44.75,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 52.5,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.8,
+    "keys": [
+     "w",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 7.7,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 20.5,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.5,
+    "keys": [
+     "s"
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,216 @@
+{
+ "name": "wf_bamboo",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/wf-bamboo.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Ends with hive_from_ramp (along the hive row until 'Make Honey' shows). Not yet checked in game.",
+ "lands": "hive",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "walk": {
+    "tiles": 15.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 25.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 7.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 15.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 17.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 45.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 10.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 4.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "wait": 200
+  },
+  {
+   "interact": {
+    "detector": "portal_prompt",
+    "wait_ms": 0
+   }
+  },
+  {
+   "wait": 50
+  },
+  {
+   "wait": 1500
+  },
+  {
+   "walk": {
+    "tiles": 5.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.0,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 22.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 10.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 10.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 4.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "route": "hive_from_ramp"
+  }
+ ]
+}

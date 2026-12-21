@@ -1,0 +1,33 @@
+{
+ "name": "gtf_blue_flower",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtf-blueflower.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Not yet checked in game.",
+ "lands": "field",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "walk": {
+    "tiles": 86.875,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 28.0,
+    "keys": [
+     "d"
+    ]
+   }
+  }
+ ]
+}

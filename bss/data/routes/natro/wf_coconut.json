@@ -1,0 +1,98 @@
+{
+ "name": "wf_coconut",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/wf-coconut.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Ends with hive_from_ramp (along the hive row until 'Make Honey' shows). Not yet checked in game.",
+ "lands": "hive",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "walk": {
+    "tiles": 20.25,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "w"
+     ],
+     [
+      "tiles",
+      22.5
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      50
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "tiles",
+      31.5
+     ],
+     [
+      "up",
+      "w"
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 33.75,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 13.5,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 1.5,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 10.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.7,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "route": "hive_from_ramp"
+  }
+ ]
+}

@@ -6,7 +6,8 @@ Same engine, tasks and route files as the dry run, but with real keys (SendInput
 guard), real screenshots (PrintWindow) and the OCR service. Click away from Roblox to stop it: the
 focus guard refuses keys when Roblox isn't in front, and the run ends.
 
-It starts with reset_to_hive so it knows where the player is (a reset empties the bag). Without
+It never resets by choice (a reset empties the bag): on the hive pad it only turns the camera the way
+the routes expect; elsewhere it walks home (tasks.walk_home), and resets only when lost. Without
 --slot it finds your hive itself by walking the hive row once.
 
 If Roblox disconnects (the 20-minute idle kick, a lost connection, a server shutdown) it reconnects,
@@ -25,11 +26,12 @@ from bss.core.vision import load_profile
 from bss.macro.detect import Detect
 from bss.macro.dryrun import route_names
 from bss.macro.engine import Engine, load_fields
+from bss.macro.buffs import HasteReader, LiveSpeed
 from bss.macro.movement import SpeedModel, Walker
 from bss.macro.routes import RouteRunner
 from bss.macro.fieldcheck import current_field
 from bss.macro.rejoin import claim_hive, rejoin
-from bss.macro.tasks import ConvertTask, GatherTask, recover, reset_to_hive
+from bss.macro.tasks import ConvertTask, GatherTask, recover, reset_to_hive, walk_home
 
 
 def focus_game(drv):
@@ -58,7 +60,9 @@ def find_slot(ctx, ocr, drv, press):
         raise RuntimeError("couldn't find or claim a hive")
     ctx.runner.hive_slot = slot
     ctx.controller.wait(1.5)
-    reset_to_hive(ctx)  # back on the pad, camera the way the routes expect
+    ctx.runner.run("orient_at_hive")  # standing at the pad already: just face the routes' way
+    if ctx.detect("hive_prompt") is False:
+        walk_home(ctx)
     ctx.state["where"] = "hive"
     return slot
 
@@ -82,7 +86,7 @@ def run(field="Sunflower", hive_slot=None, speed=27.0, minutes=10, pattern="snak
         raise ValueError(f"unknown field {field!r}; choose from {', '.join(fields)}")
     key = field.lower().replace(" ", "_")
     names = route_names()
-    route_to, route_back = f"gtf_{key}", f"wf_{key}"
+    route_to, route_back = f"gtf_{key}", f"wf_{key}"  # own route files first, else bss/data/routes/natro/
     if route_to not in names:
         raise ValueError(f"no route {route_to}.json yet")
     drv = ScreenDriver()
@@ -109,7 +113,7 @@ def run(field="Sunflower", hive_slot=None, speed=27.0, minutes=10, pattern="snak
     ctx.controller = make_controller(stop=stop, armed=True)
     model = SpeedModel.from_entered_speed(speed)
     ctx.speed = model
-    ctx.walker = Walker(ctx.controller, model.speed)
+    ctx.walker = Walker(ctx.controller, LiveSpeed(model, drv.game_frame, HasteReader(), log=log))
     with OcrService() as ocr, high_resolution_timer():
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
         ctx.field_here = lambda: current_field(drv.game_frame(), ocr)
@@ -135,8 +139,12 @@ def run(field="Sunflower", hive_slot=None, speed=27.0, minutes=10, pattern="snak
             if ctx.detect.value("disconnected") is True:
                 back_in_game(ctx, ocr, drv)
             else:
-                log("start", task="reset_to_hive")
-                reset_to_hive(ctx)
+                if ctx.detect("hive_prompt") is True:  # already on the pad: no reset, just face the routes' way
+                    log("start", task="orient_at_hive")
+                    ctx.runner.run("orient_at_hive")
+                else:
+                    log("start", task="walk_home")
+                    walk_home(ctx)
                 ctx.state["where"] = "hive"
                 if hive_slot is None:
                     log("hive", slot=find_slot(ctx, ocr, drv, press=False))

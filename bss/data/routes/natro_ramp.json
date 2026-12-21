@@ -1,0 +1,13 @@
+{
+  "name": "natro_ramp",
+  "measured": false,
+  "method": "walk",
+  "note": "Natro Macro's nm_gotoramp (GPL-3.0), where every converted path to a field starts: from your hive pad, back into the hive wall, then along it toward the cannon end to the ramp's side (Natro's 9.2 x slot - 4 tiles). Camera facing away from the hives.",
+  "lands": "ramp_foot",
+  "facing": "away_from_hive",
+  "params": ["hive_slot"],
+  "steps": [
+    {"walk": {"tiles": 5, "keys": ["s"]}},
+    {"walk": {"tiles": {"per_slot": 9.2, "plus": -4}, "keys": ["a"]}}
+  ]
+}

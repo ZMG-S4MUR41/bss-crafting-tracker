@@ -7,7 +7,7 @@ ctx.detect (screen questions), ctx.state (shared notes such as where the player 
 from bss.macro.engine import Task, TaskFailed
 from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
-from bss.macro.routes import RouteFailed
+from bss.macro.routes import RouteError, RouteFailed
 
 
 def note(ctx, event, **info):
@@ -17,9 +17,7 @@ def note(ctx, event, **info):
 
 class GatherTask(Task):
     """Travel to a field, place the sprinkler, run pattern cycles until the bag is full or time is up,
-    then come back. A reset (respawn at the hive) is the quick, sure way home but drops what's in the
-    bag, so the walk-back route is only used when the bag holds at least walk_above_pct (or can't be
-    read); a nearly empty bag (bees that turn pollen into honey in the field keep it that way) resets.
+    then walk back (walk_home: never a reset unless lost).
 
     The sprinkler goes in the middle of the pattern's area (the pattern starts where the route lands,
     which isn't always its middle): walk there, tap the sprinkler's hotbar key, walk back. With click
@@ -31,7 +29,7 @@ class GatherTask(Task):
 
     def __init__(self, field, route_to, route_back=None, pattern="snake", size="M", reps=3,
                  until_pct=95, max_minutes=15, sprinkler_key="1", invert_fb=False, invert_lr=False,
-                 field_info=None, click=True, walk_above_pct=10):
+                 field_info=None, click=True):
         self.field = field
         self.name = f"gather {field}"
         self.route_to, self.route_back = route_to, route_back
@@ -42,7 +40,6 @@ class GatherTask(Task):
         self.directions = Directions(invert_fb, invert_lr)
         self.field_info = field_info or {}
         self.click = click
-        self.walk_above_pct = walk_above_pct
         x0, y0, x1, y1 = bounding_box(self.moves)
         self.middle = ((x0 + x1) / 2, (y0 + y1) / 2)  # tiles from the pattern's start
 
@@ -89,13 +86,15 @@ class GatherTask(Task):
 
     def check_field(self, ctx):
         """After the first cycle the message feed names the field being gathered in
-        ("+Honey (from Rose Field)"); in the wrong one, fail so the engine resets and tries again."""
+        ("+Honey (from Rose Field)"); in the wrong one, note which (so recover walks home from there)
+        and fail so the engine tries again."""
         reader = getattr(ctx, "field_here", None)
         here = reader() if reader else None
         if here is None:
             return  # nothing in the feed yet (or no reader): can't tell, carry on
         note(ctx, "field", here=here)
         if here != self.field:
+            ctx.state["field_here"] = here
             raise TaskFailed(f"landed in {here}, not {self.field}")
 
     def walk_offset(self, ctx, x, y):
@@ -126,17 +125,8 @@ class GatherTask(Task):
             c.up("lmb")
 
     def go_home(self, ctx, bag=None):
-        if self.route_back and (bag is None or bag >= self.walk_above_pct):
-            ctx.state["where"] = "walking"
-            try:
-                ctx.runner.run(self.route_back)
-                ctx.state["where"] = "hive"
-                return
-            except RouteFailed as e:
-                note(ctx, "warn", task=self.name, message=f"walk back failed ({e}); resetting")
-        else:
-            note(ctx, "home", how="reset", bag=bag)
-        reset_to_hive(ctx)
+        ctx.state["field_here"] = self.field
+        walk_home(ctx, bag=bag)
 
 
 class ConvertTask(Task):
@@ -162,7 +152,7 @@ class ConvertTask(Task):
     def run(self, ctx):
         c = ctx.controller
         if ctx.state.get("where") != "hive":
-            reset_to_hive(ctx)
+            walk_home(ctx)
         # E also answers other prompts (a trade request on someone else's pad): never press it blind.
         # None means the detector can't tell (uncalibrated, or the simulator): go ahead as before.
         for _ in range(3):  # just after a respawn or a walk the prompt can take a moment to show
@@ -223,11 +213,40 @@ def reset_to_hive(ctx, attempts=3):
     raise TaskFailed(f"couldn't reset to the hive: {last}")
 
 
+def walk_home(ctx, bag=None):
+    """Get back to the hive pad by walking. A reset empties the bag and the user doesn't want them,
+    so it's the last resort, only when lost (no known field to walk back from, or every walk failed).
+    Already on the pad: nothing to do. In a known field (state["field_here"], from the route taken or
+    the message feed): that field's walk-home route, which ends by finding "Make Honey" on the row and
+    falls back to home_approach (line up on the hive walls and the ramp, look again)."""
+    if ctx.detect("hive_prompt") is True:
+        ctx.state["where"] = "hive"
+        return "already"
+    field = ctx.state.get("field_here")
+    if field is None and getattr(ctx, "field_here", None):
+        field = ctx.field_here()
+    names = [f"wf_{field.lower().replace(' ', '_')}"] if field else []
+    ctx.state["where"] = "walking"
+    for name in names:
+        try:
+            ctx.runner.run(name)
+        except (RouteFailed, RouteError) as e:
+            note(ctx, "warn", message=f"walk home {name} failed ({e})")
+            continue
+        ctx.state.update(where="hive", field_here=None)
+        note(ctx, "home", how=name, bag=bag)
+        return name
+    note(ctx, "home", how="reset", bag=bag, why="lost" if not names else "walk home failed")
+    reset_to_hive(ctx)
+    ctx.state["field_here"] = None
+    return "reset"
+
+
 def recover(ctx):
-    """Engine hook after any failure: release keys and get back to the hive."""
+    """Engine hook after any failure: release keys and walk back to the hive (walk_home)."""
     ctx.controller.release_all()
     ctx.state["converting"] = False
     try:
-        reset_to_hive(ctx)
+        walk_home(ctx)
     except TaskFailed as e:
         note(ctx, "warn", message=str(e))

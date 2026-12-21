@@ -1,0 +1,13 @@
+{
+  "name": "orient_at_hive",
+  "measured": true,
+  "note": "Measured 2026-12-20. Standing on your hive pad already (no reset): zoom out and turn the camera until it faces away from the hive (the view goes dark inside the hive wall), as the routes expect.",
+  "lands": "hive",
+  "facing": "away_from_hive",
+  "params": [],
+  "steps": [
+    {"zoom": 10},
+    {"wait": 400},
+    {"orient": {"detector": "facing_away_from_hive", "max_turns": 8, "presses": -1, "good": 0.9, "min_score": 0.3, "settle_ms": 350, "on_fail": "retry"}}
+  ]
+}

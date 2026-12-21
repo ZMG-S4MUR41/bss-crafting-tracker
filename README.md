@@ -75,7 +75,7 @@ python -m bss.macro dry-run --field Sunflower --minutes 20
 click away from Roblox to stop it). It finds your hive slot itself (or pass `--slot`), and if Roblox
 disconnects it reconnects, claims a free hive and carries on. While gathering it holds the mouse button
 (`--no-click` to stop that) and puts the sprinkler (`--sprinkler 1`, or `off`) in the middle of the pattern.
-Fields with routes: Sunflower, Dandelion, Mountain Top. `check-routes` validates every route file in `bss/data/routes/`. `dry-run` runs the whole loop
+Every field has a route there and back (most converted from Natro Macro's paths, see below); the ones checked in the game are listed in `BSS_MACRO_PLAN.md`. Walks follow your Haste stacks, read off the buff bar. `check-routes` validates every route file in `bss/data/routes/`. `dry-run` runs the whole loop
 (travel, gather, walk back, convert, repeat) in simulated time and prints a timeline.
 
 Routes and detectors say whether they were measured in the game (`measured` / `calibrated`).
@@ -120,6 +120,13 @@ The commit history keeps each version: v1 (the original two-goal tracker), v3 (r
 OCR scan), v4 (choose your goals, six new items, whole-inventory scan), v5 (ticket shopping,
 quest checklists, honey counter reading) and v6 (scan history, time-to-goal estimates, craft now,
 closer re-reading of unsure counts).
+
+## License and credits
+
+This project is under the GNU General Public License v3.0 (`LICENSE`), because it includes field paths
+from [Natro Macro](https://github.com/NatroTeam/NatroMacro) by NatroTeam (GPL-3.0). They are kept apart in
+`third_party/natro/` and `bss/data/routes/natro/`; `third_party/natro/README.md` says exactly what was taken.
+The plan is to replace them with routes from a recorder of our own.
 
 Recipes and item pictures come from the [Bee Swarm Simulator Wiki](https://bee-swarm-simulator.fandom.com/).
 Bee Swarm Simulator is a Roblox game by Onett; this project isn't affiliated with it.

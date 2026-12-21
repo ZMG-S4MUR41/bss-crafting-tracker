@@ -180,6 +180,23 @@
         }
       ]
     },
+    "portal_prompt": {
+      "calibrated": true,
+      "note": "measured 2026-12-21: inside the blue building on Natro's way home from Blue Flower and Bamboo the E prompt reads 'Enter the Portal' (a free teleport toward the hives). OCR only, so E is never pressed on another prompt.",
+      "combine": "first",
+      "strategies": [
+        {
+          "type": "ocr_text",
+          "region": "prompt",
+          "keywords": [
+            "Enter the Portal"
+          ],
+          "mode": "any",
+          "threshold": 0.8,
+          "anchor_as": "prompt_text"
+        }
+      ]
+    },
     "backpack_pct": {
       "calibrated": true,
       "note": "measured: reads the pollen bar's 'amount/capacity' text with OCR (capacity changes per field, so the text beats the bar colour). Windows OCR sometimes drops this small text: two crops with bright-text passes read 48 of 55 real frames (87%), with misses scattered, and never misread one. A miss is 'can't tell' and the macro polls again.",

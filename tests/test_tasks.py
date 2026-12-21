@@ -33,10 +33,13 @@ class DryRun(unittest.TestCase):
         gathered = [i for _t, e, i in ctx.events if e == "gathered"]
         self.assertTrue(all(g["reason"] == "bag full" for g in gathered))
 
-    def test_field_without_walk_back_resets(self):
+    def test_walk_home_that_fails_ends_in_reset(self):
+        # Blue Flower's way home goes through a portal; the dry run never shows its prompt, so E isn't
+        # pressed, the walk fails, and the reset (the last resort) gets the player home.
         ctx = dryrun.run(minutes=4, field="Blue Flower", hive_slot=6)
+        self.assertIn("route natro_ramp", ctx.runner.log)
+        self.assertIn("route wf_blue_flower", ctx.runner.log)
         self.assertIn("route reset_to_hive", ctx.runner.log)
-        self.assertIn("route ramp_to_cannon", ctx.runner.log)
         self.assertNotIn("fail", [e for _t, e, _i in ctx.events])
 
     def test_every_route_file_is_valid(self):
@@ -46,8 +49,6 @@ class DryRun(unittest.TestCase):
     def test_unknown_field(self):
         with self.assertRaises(ValueError):
             dryrun.build(field="Moon")
-        with self.assertRaises(ValueError):  # a real field with no route file yet
-            dryrun.build(field="Rose")
 
 
 class Tasks(unittest.TestCase):

@@ -1,0 +1,81 @@
+{
+ "name": "wf_spider",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/wf-spider.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Ends with hive_from_ramp (along the hive row until 'Make Honey' shows). Not yet checked in game.",
+ "lands": "hive",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "walk": {
+    "tiles": 22.5,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 27.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 64.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.5,
+    "keys": [
+     "s",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 36.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 1.5,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 35.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.7,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "route": "hive_from_ramp"
+  }
+ ]
+}

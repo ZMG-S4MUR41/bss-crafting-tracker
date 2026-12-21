@@ -1,0 +1,167 @@
+"""Reads the Haste buff off the buff bar so walks follow the real movespeed.
+
+Bees drop Haste tokens while gathering; each stack is +10% movespeed for a while, so a route walked
+at the base speed overshoots by that much. The buff bar is a row of 38-pixel icons from the left
+edge, 58 pixels down (measured at 1920x1009). The Haste icon is a grey running figure on white,
+with "xN" in its bottom-right corner when there is more than one stack. As a buff runs out, its icon
+turns see-through from the top down, so it's matched in 4-row bands, each compared on its own
+(a see-through band is the same shape, only shifted in brightness).
+"""
+
+import json
+import time
+from pathlib import Path
+
+from bss.core.png import load_png
+
+ICON = 38
+BAR_Y = 58
+SLOTS = 14
+BAND = 4
+COUNT_X, COUNT_Y = 14, 20  # the "xN" corner, left out of the shape match
+MATCH = 0.5                # mean band correlation; every icon above it in 2,364 saved frames was Haste
+MAX_STACKS = 10
+ICONS = Path(__file__).resolve().parent.parent / "data" / "icons"
+TEMPLATE = ICONS / "haste.png"
+DIGITS = ICONS / "count_digits.json"
+MIN_TEXT = 20    # dark outline pixels in the count cell for there to be a count at all
+MAX_DIGIT_DIST = 30  # mismatched pixels (of 224) to still take the nearest digit
+
+
+def _grey(frame, x, y):
+    w, b = frame.width, frame.bgra
+    out = []
+    for r in range(y, y + ICON):
+        row = []
+        for c in range(x, x + ICON):
+            i = (r * w + c) * 4
+            row.append((b[i] + b[i + 1] + b[i + 2]) / 3)
+        out.append(row)
+    return out
+
+
+def _chroma(frame, x, y):
+    """Mean colourfulness of an icon's bottom rows (the last part to turn see-through): Haste is grey
+    and white, so a colourful icon is skipped without the shape match."""
+    w, b = frame.width, frame.bgra
+    total = n = 0
+    for r in range(y + ICON - 8, y + ICON, 2):
+        for c in range(x, x + ICON, 2):
+            i = (r * w + c) * 4
+            total += max(b[i:i + 3]) - min(b[i:i + 3])
+            n += 1
+    return total / n
+
+
+def _ncc(a, b):
+    n = len(a)
+    ma, mb = sum(a) / n, sum(b) / n
+    da = [v - ma for v in a]
+    db = [v - mb for v in b]
+    va, vb = sum(v * v for v in da), sum(v * v for v in db)
+    if va < 1e-6 or vb < 1e-6:
+        return None
+    return sum(p * q for p, q in zip(da, db)) / (va * vb) ** 0.5
+
+
+def load_digits(path=DIGITS):
+    d = json.loads(Path(path).read_text(encoding="utf-8"))
+    temps = [(t["digit"], tuple(1 if ch == "#" else 0 for row in t["rows"] for ch in row)) for t in d["templates"]]
+    return tuple(d["cell"]), d["dark_below"], temps
+
+
+class HasteReader:
+    """Finds the Haste icon and reads its stack count from the digit templates (OCR misreads the
+    small outlined "xN" text, e.g. "x3" as "13", and finds nothing once it's enlarged)."""
+
+    def __init__(self, template=None, digits=None):
+        self.cell, self.dark_below, self.digits = digits if digits is not None else load_digits()
+        t = template if template is not None else load_png(TEMPLATE)
+        self.template = _grey(t, 0, 0)
+        self._bands = []
+        for y0 in range(0, ICON, BAND):
+            cells = [(r, c) for r in range(y0, min(ICON, y0 + BAND)) for c in range(ICON)
+                     if not (c >= COUNT_X and r >= COUNT_Y)]
+            tv = [self.template[r][c] for r, c in cells]
+            mean = sum(tv) / len(tv)
+            var = sum((v - mean) ** 2 for v in tv) / len(tv)
+            if var > 25:  # a band with some of the figure in it
+                self._bands.append((cells, tv, var))
+
+    def score(self, frame, slot):
+        x = slot * ICON
+        if x + ICON > frame.width or BAR_Y + ICON > frame.height:
+            return 0.0
+        if _chroma(frame, x, BAR_Y) > 25:
+            return 0.0
+        g = _grey(frame, x, BAR_Y)
+        total = weight = 0.0
+        for cells, tv, var in self._bands:
+            r = _ncc(tv, [g[r][c] for r, c in cells])
+            total += (r if r is not None else 0.0) * var
+            weight += var
+        return total / weight if weight else 0.0
+
+    def find(self, frame):
+        """The slot of the Haste icon, or None."""
+        best, slot = 0.0, None
+        for s in range(SLOTS):
+            v = self.score(frame, s)
+            if v > best:
+                best, slot = v, s
+        return slot if best >= MATCH else None
+
+    def count(self, frame, slot):
+        """The number in an icon's bottom-right corner: None with no text, else 2-10 (0 means 10)."""
+        cx, cy, cw, ch = self.cell
+        x0, y0 = slot * ICON + cx, BAR_Y + cy
+        w, b = frame.width, frame.bgra
+        bits = []
+        for r in range(y0, y0 + ch):
+            for c in range(x0, x0 + cw):
+                i = (r * w + c) * 4
+                bits.append(1 if (b[i] + b[i + 1] + b[i + 2]) / 3 < self.dark_below else 0)
+        if sum(bits) < MIN_TEXT:
+            return None
+        dist, digit = min((sum(p != q for p, q in zip(bits, t)), d) for d, t in self.digits)
+        if dist > MAX_DIGIT_DIST:
+            return None
+        return 10 if digit == "0" else int(digit)
+
+    def stacks(self, frame):
+        """Haste stacks showing: 0 with no icon, 1 with no count, else the count (at most 10)."""
+        slot = self.find(frame)
+        if slot is None:
+            return 0
+        n = self.count(frame, slot)
+        return n if n and 1 <= n <= MAX_STACKS else 1
+
+
+class LiveSpeed:
+    """speed_fn for the Walker: the model's speed with Haste read off the screen.
+
+    refresh() reads the buff bar (at most every min_gap_s); the walker calls it before keys go down,
+    so the time spent reading never goes uncounted.
+    """
+
+    def __init__(self, model, grab, reader, min_gap_s=1.0, now=time.monotonic, log=None):
+        self.model, self.grab, self.reader = model, grab, reader
+        self.min_gap_s, self.now, self.log = min_gap_s, now, log
+        self._last = None
+
+    def refresh(self):
+        t = self.now()
+        if self._last is not None and t - self._last < self.min_gap_s:
+            return
+        self._last = t
+        try:
+            n = self.reader.stacks(self.grab())
+        except Exception:
+            return
+        if n != self.model.haste_stacks:
+            if self.log:
+                self.log("haste", stacks=n)
+            self.model.haste_stacks = n
+
+    def __call__(self):
+        return self.model.speed()

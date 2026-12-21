@@ -1,0 +1,41 @@
+{
+ "name": "gtf_sunflower",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtf-sunflower.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Not yet checked in game.",
+ "lands": "field",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "walk": {
+    "tiles": 9.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 6.75,
+    "keys": [
+     "w",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 29.0,
+    "keys": [
+     "w"
+    ]
+   }
+  }
+ ]
+}

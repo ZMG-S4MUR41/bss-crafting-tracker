@@ -1,0 +1,54 @@
+{
+  "name": "row_to_pad",
+  "measured": false,
+  "method": "walk",
+  "note": "From against the ramp's side in front of the hive row: right to a tile short of your pad (pad k shows 'Make Honey' from about 9.6 x k - 6.6 tiles from the ramp's side), back into the hive wall (pushing on the ramp can drift the character outward, so this squares it up again), out 4.5 tiles into the prompt zone (2.5 to 6.5 tiles from the wall), then a tile at a time until 'Make Honey' shows, searching back the other way if missed; if still not found, home_approach once. E is never pressed here.",
+  "lands": "hive",
+  "facing": "away_from_hive",
+  "params": [
+    "hive_slot"
+  ],
+  "steps": [
+    {
+      "walk": {
+        "tiles": {
+          "per_slot": 9.6,
+          "plus": -9.6
+        },
+        "keys": [
+          "d"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": 8,
+        "keys": [
+          "s"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": 4.5,
+        "keys": [
+          "w"
+        ]
+      }
+    },
+    {
+      "strafe_until": {
+        "keys": [
+          "d"
+        ],
+        "detector": "hive_prompt",
+        "max_s": 1.5,
+        "step_tiles": 1,
+        "settle_ms": 120,
+        "both_ways": true,
+        "fallback_route": "home_approach",
+        "on_fail": "reset"
+      }
+    }
+  ]
+}

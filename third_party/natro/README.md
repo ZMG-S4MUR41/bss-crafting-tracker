@@ -1,0 +1,22 @@
+# Natro Macro field paths (GPL-3.0)
+
+The `.ahk` files in `paths/` are copied unchanged from
+[Natro Macro](https://github.com/NatroTeam/NatroMacro) by NatroTeam, at commit
+`094f9c7b97e27f05e23f04beebecb7396bff5fd9`, under the GNU General Public License v3.0
+(`LICENSE.md` here is Natro's own copy of it).
+
+What comes from Natro:
+
+- `paths/gtf-*.ahk`, `paths/wf-*.ahk`: the walk to and from each field, unchanged.
+- `bss/data/routes/natro/`: those paths converted into this project's route files by
+  `tools/natro_convert.py` (our camera faces away from the hives, so the directions are rewritten;
+  distances and timings are Natro's).
+- `bss/data/routes/natro_ramp.json` and `natro_cannon.json`: Natro's `nm_gotoRamp` and
+  `nm_gotoCannon` (from `submacros/natro_macro.ahk` at the same commit) written as routes.
+
+Because of this, the project as a whole is distributed under GPL-3.0 (see `LICENSE` at the top).
+This is meant to be temporary: a route recorder of our own can replace everything above, after
+which this folder and the converted routes can be deleted.
+
+Changes made here: none to the `.ahk` files. The converted routes press E only after the game's
+prompt is read on screen ("Fire the Red Cannon", "Enter the Portal"), never blind as the originals do.

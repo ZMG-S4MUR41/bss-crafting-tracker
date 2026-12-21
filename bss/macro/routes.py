@@ -22,6 +22,12 @@ Step kinds and their fields (* = required):
   fly           actions*, land_ms         fire the Red Cannon (only on a confirmed "Fire the Red Cannon"
                 prompt) and steer: actions is a list of [keys, start_s, hold_s], times counted from
                 firing; keys is "space" or move keys joined by "+" ("w+a"); hold_s 0 is a tap
+  keys          ops*                     a timed key sequence, for moves that change keys part way (a
+                jump in the middle of a walk). ops is a list run in order: ["down", k], ["up", k],
+                ["tap", k, times], ["tiles", n] (wait while the held keys carry the player n tiles),
+                ["ms", n]; k is "space" or move keys joined by "+" ("w+a"). Held keys are let go at the end
+  interact      detector*, on_fail, wait_ms
+                press E only if the detector confirms the prompt on screen (never blind), then wait
   confirm       detector*, timeout_s*, on_fail, poll_ms
   orient        detector*, max_turns, presses, good, min_score, settle_ms, on_fail
                 turn the camera step by step and stop on the direction where the detector's score
@@ -57,6 +63,8 @@ STEP_FIELDS = {
                       "fallback_route", "both_ways")),
     "cannon": (("hold", "deploy_after_ms", "glide_ms"), ("post_rotate", "land_ms")),
     "fly": (("actions",), ("land_ms",)),
+    "keys": (("ops",), ()),
+    "interact": (("detector",), ("on_fail", "wait_ms")),
     "confirm": (("detector", "timeout_s"), ("on_fail", "poll_ms")),
     "orient": (("detector",), ("max_turns", "presses", "good", "min_score", "settle_ms", "on_fail")),
 }
@@ -138,6 +146,32 @@ def _check_number(args, field, minimum=None, integer=False):
         raise RouteError(f"{field} must be at least {minimum}, got {v}")
 
 
+def _check_key_names(k, field):
+    if k == "space":
+        return
+    if not isinstance(k, str):
+        raise RouteError(f"{field}: keys must be text, got {k!r}")
+    _check_move_keys(k.split("+"), field)
+
+
+def _check_ops(ops):
+    if not isinstance(ops, list) or not ops:
+        raise RouteError("keys: ops must be a non-empty list")
+    for op in ops:
+        if not isinstance(op, list) or not op or op[0] not in ("down", "up", "tap", "tiles", "ms"):
+            raise RouteError(f"keys: bad op {op!r}; use down, up, tap, tiles or ms")
+        if op[0] in ("down", "up"):
+            if len(op) != 2:
+                raise RouteError(f"keys: {op[0]} takes one key name, got {op!r}")
+            _check_key_names(op[1], "keys")
+        elif op[0] == "tap":
+            if len(op) != 3 or not (_is_number(op[2]) and op[2] >= 1 and int(op[2]) == op[2]):
+                raise RouteError(f"keys: tap takes a key and a count, got {op!r}")
+            _check_key_names(op[1], "keys")
+        elif len(op) != 2 or not _is_number(op[1]) or op[1] < 0:
+            raise RouteError(f"keys: {op[0]} takes one number, got {op!r}")
+
+
 def _check_step(kind, args):
     """Returns True if the step needs hive_slot."""
     required, optional = STEP_FIELDS[kind]
@@ -183,6 +217,10 @@ def _check_step(kind, args):
             if a[0] != "space":
                 _check_move_keys(a[0].split("+"), "actions")
         _check_number(args, "land_ms", minimum=0)
+    elif kind == "keys":
+        _check_ops(args["ops"])
+    elif kind == "interact":
+        _check_number(args, "wait_ms", minimum=0)
     elif kind == "confirm":
         _check_number(args, "timeout_s", minimum=0)
         _check_number(args, "poll_ms", minimum=1)
@@ -194,7 +232,7 @@ def _check_step(kind, args):
         _check_number(args, "settle_ms", minimum=0)
         for f in ("good", "min_score"):
             _check_number(args, f, minimum=0)
-    if kind in ("strafe_until", "confirm", "orient"):
+    if kind in ("strafe_until", "confirm", "orient", "interact"):
         if not isinstance(args["detector"], str) or not args["detector"]:
             raise RouteError(f"{kind}: detector must be a name, got {args['detector']!r}")
         if args.get("on_fail", "reset") not in ON_FAIL:
@@ -228,9 +266,23 @@ def validate(route):
     return route
 
 
+CONVERTED = "natro"  # subfolder of route files converted from Natro Macro's paths (GPL-3.0)
+
+
+def route_path(name, folder=ROUTES_DIR):
+    """folder/<name>.json, or the converted copy in folder/natro/ when there is no own one."""
+    own = folder / f"{name}.json"
+    other = folder / CONVERTED / f"{name}.json"
+    return other if not own.exists() and other.exists() else own
+
+
+def all_route_names(folder=ROUTES_DIR):
+    return sorted({p.stem for p in folder.glob("*.json")} | {p.stem for p in (folder / CONVERTED).glob("*.json")})
+
+
 def load_route(name, folder=ROUTES_DIR):
-    """Read and validate folder/<name>.json."""
-    path = folder / f"{name}.json"
+    """Read and validate folder/<name>.json (or folder/natro/<name>.json if there's no own one)."""
+    path = route_path(name, folder)
     try:
         with open(path, encoding="utf-8") as f:
             route = json.load(f)
@@ -431,6 +483,37 @@ class RouteRunner:
             c.release_all()
         c.wait(args.get("land_ms", 3000) / 1000)
 
+    def _press_names(self, k):
+        return ("space",) if k == "space" else self._keys(k.split("+"))
+
+    def _do_keys(self, name, i, step, args):
+        c = self.controller
+        if any(op[0] == "tiles" for op in args["ops"]):
+            self.walker.refresh_speed()  # before any key is down; a timed-only sequence (a cannon
+            # flight right after E) doesn't use the speed, and must not wait for the look
+        try:
+            for op in args["ops"]:
+                if op[0] == "down":
+                    c.down(*self._press_names(op[1]))
+                elif op[0] == "up":
+                    c.up(*self._press_names(op[1]))
+                elif op[0] == "tap":
+                    c.tap(self._press_names(op[1])[0], 0.05, times=op[2], gap=0.05)
+                elif op[0] == "tiles":
+                    self.walker.cover(op[1])
+                else:
+                    c.wait(op[1] / 1000)
+        finally:
+            c.release_all()
+
+    def _do_interact(self, name, i, step, args):
+        # E answers whatever prompt is up (a trade request, a shop): only on a confirmed one
+        if self.detect(args["detector"]) is not True:
+            raise RouteFailed(name, i, step, args.get("on_fail", "reset"),
+                              f"{args['detector']} not confirmed; E not pressed")
+        self.controller.tap("e", 0.1)
+        self.controller.wait(args.get("wait_ms", 1500) / 1000)
+
     def _do_orient(self, name, i, step, args):
         c = self.controller
         detector = args["detector"]
@@ -455,12 +538,14 @@ class RouteRunner:
             if v >= good:
                 return
         best = max(range(len(scores)), key=scores.__getitem__)
-        if scores[best] < floor:
-            raise RouteFailed(name, i, step, args.get("on_fail", "retry"),
-                              f"{detector} best score {scores[best]:.2f} below {floor}")
+        if scores[best] < floor:  # nothing convincing: leave the camera the way it started
+            best = 0
         back = best - (len(scores) - 1)  # we're on the last direction tried
         self.walker.rotate(press * back)
         c.wait(settle)
+        if scores[best] < floor:
+            raise RouteFailed(name, i, step, args.get("on_fail", "retry"),
+                              f"{detector} best score {scores[best]:.2f} below {floor}")
 
     def _do_confirm(self, name, i, step, args):
         c = self.controller

@@ -24,7 +24,7 @@ def route(*steps, name="t", params=None):
     return r
 
 
-MEASURED_ROUTES = {"reset_to_hive", "hive_to_ramp", "ramp_to_cannon", "gtf_sunflower", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "gtf_dandelion", "wf_dandelion", "gtf_mountain_top"}  # checked in the game
+MEASURED_ROUTES = {"reset_to_hive", "hive_to_ramp", "ramp_to_cannon", "gtf_sunflower", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "gtf_dandelion", "wf_dandelion", "gtf_mountain_top", "orient_at_hive", "gtf_cactus", "gtf_rose"}  # checked in the game
 
 
 class Detector:
@@ -255,16 +255,20 @@ class Running(unittest.TestCase):
         rig.run()
         self.assertEqual(rig.downs(), ["esc", "r", "r", "period", "i", "pageup", "space"])
 
-    def test_shipped_blue_flower_dry_run(self):
+    def test_shipped_cactus_goes_by_cannon(self):
         clock = FakeClock()
         sim = SimBackend(clock, lambda: 28)
         c = Controller(sim, clock)
-        runner = RouteRunner(c, Walker(c, lambda: 28), Detector(), hive_slot=3)
-        runner.run("gtf_blue_flower")
-        self.assertEqual(runner.log[:3], ["route gtf_blue_flower", "route hive_to_ramp", "route ramp_to_cannon"])
+        det = Detector(cannon_prompt=[True])
+        runner = RouteRunner(c, Walker(c, lambda: 28), det, hive_slot=3)
+        runner.run("gtf_cactus")
+        self.assertEqual(runner.log[:4], ["route gtf_cactus", "route gtf_cactus_cannon", "route natro_ramp",
+                                          "route natro_cannon"])
         self.assertEqual(c.held, set())
-        self.assertEqual(sim.yaw, 90)  # post_rotate 2 presses
-        self.assertGreater(len(sim.path), 4)
+        keys = [k for _t, k in sim.presses]
+        self.assertEqual(keys.count("e"), 1)  # once, on the confirmed cannon prompt
+        self.assertNotIn("period", keys)       # Natro's camera turns only change which keys steer
+        self.assertNotIn("comma", keys)
 
     def test_shipped_reset_dry_run(self):
         clock = FakeClock()

@@ -51,16 +51,17 @@ class Gather(unittest.TestCase):
     def task(self, **kw):
         return GatherTask("Rose", "gtf_rose", "wf_rose", max_minutes=0.01, sprinkler_key=None, click=False, **kw)
 
-    def test_wrong_field_fails_so_the_engine_resets(self):
+    def test_wrong_field_fails_and_notes_where_it_is(self):
         ctx, _ = ctx_for(lambda: "Clover", bag=0)
         with self.assertRaises(TaskFailed):
             self.task().run(ctx)
+        self.assertEqual(ctx.state["field_here"], "Clover")
 
-    def test_nearly_empty_bag_resets_instead_of_walking(self):
+    def test_nearly_empty_bag_still_walks_back(self):
         ctx, ran = ctx_for(lambda: "Rose", bag=1)
         self.task().run(ctx)
-        self.assertNotIn("wf_rose", ran)
-        self.assertIn(("home", {"how": "reset", "bag": 1}), ctx.events)
+        self.assertIn("wf_rose", ran)
+        self.assertNotIn("reset_to_hive", ran)
 
     def test_full_bag_walks_back(self):
         ctx, ran = ctx_for(lambda: None, bag=97)

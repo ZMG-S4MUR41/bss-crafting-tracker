@@ -1,0 +1,126 @@
+import json
+import unittest
+
+from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
+from bss.core.png import load_png
+from bss.macro.buffs import BAR_Y, DIGITS, ICON, TEMPLATE, HasteReader, LiveSpeed
+from bss.macro.movement import SpeedModel, Walker
+from bss.macro.routes import RouteRunner, validate
+
+W, H = 1920, 1009
+
+
+def blank(rgb=(40, 90, 60)):
+    px = bytes((rgb[2], rgb[1], rgb[0], 255))
+    return bytearray(px * (W * H))
+
+
+def paste(buf, icon, slot):
+    for y in range(icon.height):
+        row = icon.bgra[y * icon.width * 4:(y + 1) * icon.width * 4]
+        o = ((BAR_Y + y) * W + slot * ICON) * 4
+        buf[o:o + len(row)] = row
+
+
+def draw_digit(buf, slot, digit):
+    d = json.loads(DIGITS.read_text(encoding="utf-8"))
+    cx, cy, _, _ = d["cell"]
+    rows = next(t["rows"] for t in d["templates"] if t["digit"] == digit)
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            if ch == "#":
+                o = ((BAR_Y + cy + y) * W + slot * ICON + cx + x) * 4
+                buf[o:o + 4] = b"\x10\x10\x10\xff"
+
+
+class Haste(unittest.TestCase):
+    def setUp(self):
+        self.icon = load_png(TEMPLATE)
+        self.reader = HasteReader()
+
+    def test_no_icon_no_haste(self):
+        self.assertEqual(self.reader.stacks(Frame(W, H, bytes(blank()))), 0)
+
+    def test_icon_found_in_its_slot_one_stack(self):
+        buf = blank()
+        paste(buf, self.icon, 5)
+        f = Frame(W, H, bytes(buf))
+        self.assertEqual(self.reader.find(f), 5)
+        self.assertEqual(self.reader.stacks(f), 1)
+
+    def test_count_read_from_digit(self):
+        for digit, want in (("3", 3), ("6", 6), ("0", 10)):
+            buf = blank()
+            paste(buf, self.icon, 2)
+            draw_digit(buf, 2, digit)
+            self.assertEqual(self.reader.stacks(Frame(W, H, bytes(buf))), want, digit)
+
+    def test_colourful_icon_is_not_haste(self):
+        buf = blank()
+        red = Frame(ICON, ICON, bytes((30, 30, 220, 255)) * (ICON * ICON))
+        paste(buf, red, 4)
+        self.assertEqual(self.reader.stacks(Frame(W, H, bytes(buf))), 0)
+
+
+class Live(unittest.TestCase):
+    class Reader:
+        def __init__(self, answers):
+            self.answers, self.calls = list(answers), 0
+
+        def stacks(self, frame):
+            self.calls += 1
+            return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+    def test_refresh_sets_stacks_and_waits_between_looks(self):
+        t = [0.0]
+        reader = self.Reader([3, 0])
+        model = SpeedModel(base=27)
+        live = LiveSpeed(model, lambda: None, reader, min_gap_s=1.0, now=lambda: t[0])
+        live.refresh()
+        self.assertAlmostEqual(live(), 27 * 1.3)
+        t[0] = 0.5
+        live.refresh()  # too soon: no look
+        self.assertEqual(reader.calls, 1)
+        t[0] = 1.6
+        live.refresh()
+        self.assertEqual(model.haste_stacks, 0)
+
+    def test_walk_looks_before_keys_go_down(self):
+        clock = FakeClock()
+        backend = RecordingBackend(clock)
+        c = Controller(backend, clock)
+        order = []
+
+        class Speed:
+            def refresh(self):
+                order.append(("refresh", len(backend.events)))
+
+            def __call__(self):
+                return 27.0
+        Walker(c, Speed()).walk(2, "w")
+        self.assertEqual(order, [("refresh", 0)])
+
+    def test_timed_key_sequence_does_not_look(self):
+        clock = FakeClock()
+        c = Controller(RecordingBackend(clock), clock)
+        looks = []
+
+        class Speed:
+            def refresh(self):
+                looks.append(1)
+
+            def __call__(self):
+                return 27.0
+        r = RouteRunner(c, Walker(c, Speed()), lambda n: None)
+        r._cache["t"] = validate({"name": "t", "measured": True,
+                                  "steps": [{"keys": {"ops": [["down", "w"], ["ms", 100], ["up", "w"]]}}]})
+        r.run("t")
+        self.assertEqual(looks, [])  # a cannon flight's steering can't wait for a look
+        r._cache["u"] = validate({"name": "u", "measured": True,
+                                  "steps": [{"keys": {"ops": [["down", "w"], ["tiles", 1], ["up", "w"]]}}]})
+        r.run("u")
+        self.assertEqual(looks, [1])
+
+
+if __name__ == "__main__":
+    unittest.main()

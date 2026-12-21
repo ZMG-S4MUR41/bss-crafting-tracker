@@ -17,13 +17,13 @@ from bss.core.contracts import Controller, FakeClock
 from bss.macro.detect import SimDetect
 from bss.macro.engine import Engine, load_fields
 from bss.macro.movement import SpeedModel, Walker
-from bss.macro.routes import ROUTES_DIR, RouteError, RouteRunner, load_route
+from bss.macro.routes import ROUTES_DIR, RouteError, RouteRunner, all_route_names, load_route
 from bss.macro.sim import SimBackend
 from bss.macro.tasks import ConvertTask, GatherTask, recover
 
 
 def route_names():
-    return sorted(p.stem for p in ROUTES_DIR.glob("*.json"))
+    return all_route_names(ROUTES_DIR)
 
 
 def check_routes():

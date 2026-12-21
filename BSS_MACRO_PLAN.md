@@ -173,6 +173,18 @@ Each task gets a retry limit (Revolution uses 5) and is skipped for the session 
 | Fields done | Sunflower (walk), Dandelion (walk; walk-back lines up on its end wall), Mountain Top (Red Cannon, glide at 0.5 s; steering only moves the landing within the field). All three checked live with the field read from the feed. |
 | Still to do | Walking routes out to the other 14 fields and their sizes. |
 
+**Natro paths and walking home (2026-12-21, hive slot 6, movespeed 27).** No resets on the way home; nothing spent.
+
+| What | Result |
+|---|---|
+| License | The project is GPL-3.0 for now so it can use Natro Macro's field paths (`third_party/natro/`, credited there). A route recorder of our own is the planned replacement. |
+| Converted paths | `tools/natro_convert.py` turns Natro's 34 gtf/wf paths into `bss/data/routes/natro/`, plus 12 cannon versions (`gtf_<field>_cannon`). Own route files of the same name win. E is pressed only on a read prompt ("Fire the Red Cannon", "Enter the Portal"). |
+| Walking home | Every field's way back ends with `hive_from_ramp` → `row_to_pad`: square up on the ramp's side, along the row, back into the hive wall, out 4.5 tiles, then step until "Make Honey" shows; if not found, `home_approach` once. A reset only when that fails too. |
+| Haste | `bss/macro/buffs.py` finds the Haste icon on the buff bar (every match above the cutoff in 2,364 saved frames was Haste) and reads its "xN" from digit templates (60 of 60 test icons right; OCR misread them). Walks look before each move; a cannon flight's timed steering doesn't wait for a look. |
+| Checked both ways | Sunflower, Dandelion, Mushroom, Blue Flower (home through the portal), Clover, Strawberry, Spider, Bamboo, Pineapple, Pine Tree (walking), Stump (1 of 2 arrived), Cactus and Rose (by cannon, own `gtf_cactus`/`gtf_rose`). Mountain Top as before. |
+| Not reliable yet | Pumpkin: the walk lines up on a fence south of Spider and missed 2 of 2; the cannon glide lands on the slope above the patch 2 of 2. Coconut and Pepper (bee gates) untested. |
+| Known problems | `orient_at_hive` can't tell the direction at night (scores 0 everywhere; it now leaves the camera as it was). A walk can get the character wedged between the ladder tree north of the hives and the hedge; only a reset got out of that. The message feed rarely names the field within 14 s of gathering. |
+
 
 
 | # | Phase | Done when |

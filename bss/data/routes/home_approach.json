@@ -1,0 +1,43 @@
+{
+  "name": "home_approach",
+  "measured": false,
+  "method": "walk",
+  "note": "From anywhere in front of the hive row with the camera facing away from the hives: back into the hive walls (stops the character, lining it up front-back), out 4.5 tiles, left into the ramp's side at the cannon end (stops there, lining it up sideways), then row_to_pad. No reset.",
+  "lands": "hive",
+  "facing": "away_from_hive",
+  "params": [
+    "hive_slot"
+  ],
+  "steps": [
+    {
+      "zoom": 10
+    },
+    {
+      "walk": {
+        "tiles": 45,
+        "keys": [
+          "s"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": 4.5,
+        "keys": [
+          "w"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": 75,
+        "keys": [
+          "a"
+        ]
+      }
+    },
+    {
+      "route": "row_to_pad"
+    }
+  ]
+}

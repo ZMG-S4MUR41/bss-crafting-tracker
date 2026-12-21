@@ -1,0 +1,64 @@
+{
+  "name": "natro_cannon",
+  "measured": false,
+  "method": "walk",
+  "note": "Natro Macro's nm_gotoCannon (submacros/natro_macro.ahk, GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) in our keys: from where natro_ramp stops (pressed into the hive wall, against the ramp's side), jump onto the ramp holding toward the cannon end, 2 tiles, add 1.5 tiles toward the hives, then keep on toward the cannon end until 'Fire the Red Cannon' shows; if it's gone after stopping, step back 1.5 tiles. Never presses E.",
+  "lands": "cannon",
+  "facing": "away_from_hive",
+  "steps": [
+    {
+      "keys": {
+        "ops": [
+          [
+            "down",
+            "space"
+          ],
+          [
+            "down",
+            "a"
+          ],
+          [
+            "ms",
+            100
+          ],
+          [
+            "up",
+            "space"
+          ],
+          [
+            "tiles",
+            2
+          ],
+          [
+            "down",
+            "s"
+          ],
+          [
+            "tiles",
+            1.5
+          ],
+          [
+            "up",
+            "s"
+          ],
+          [
+            "up",
+            "a"
+          ]
+        ]
+      }
+    },
+    {
+      "strafe_until": {
+        "keys": [
+          "a"
+        ],
+        "detector": "cannon_prompt",
+        "max_s": 10,
+        "settle_ms": 500,
+        "overshoot_back_tiles": 1.5,
+        "on_fail": "reset"
+      }
+    }
+  ]
+}

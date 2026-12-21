@@ -1,0 +1,33 @@
+{
+ "name": "gtf_dandelion",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtf-dandelion.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Not yet checked in game.",
+ "lands": "field",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "walk": {
+    "tiles": 39.0,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 14.0,
+    "keys": [
+     "d"
+    ]
+   }
+  }
+ ]
+}

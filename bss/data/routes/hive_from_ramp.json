@@ -1,0 +1,24 @@
+{
+  "name": "hive_from_ramp",
+  "measured": false,
+  "method": "walk",
+  "note": "The end of every converted walk home: Natro's return paths finish about 4 tiles out from the hive walls near the ramp. Left into the ramp's side to square up (they can stop a few tiles short), then row_to_pad. No reset.",
+  "lands": "hive",
+  "facing": "away_from_hive",
+  "params": [
+    "hive_slot"
+  ],
+  "steps": [
+    {
+      "walk": {
+        "tiles": 40,
+        "keys": [
+          "a"
+        ]
+      }
+    },
+    {
+      "route": "row_to_pad"
+    }
+  ]
+}
