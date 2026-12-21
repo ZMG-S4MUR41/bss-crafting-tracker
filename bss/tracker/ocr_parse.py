@@ -33,7 +33,7 @@ _NUM_RE = re.compile(r"\d{1,3}(?:[,.]\d{3})+|\d+")
 
 def _ocr_number(text):
     t = text.strip().lstrip("xX\u00d7*:").rstrip(".,:;")
-    t = re.sub(r"(?<=[\dlI])[rRi'](?=\d{3}(?!\d))", ",", t)  # a comma read as r, i or '
+    t = re.sub(r"(?<=[\dlI])[rRi';`](?=\d{3}(?!\d))", ",", t)  # a comma read as r, i, ', ; or `
     t = t.translate(str.maketrans({"O": "0", "o": "0", "D": "0", "l": "1", "I": "1", "i": "1", "|": "1", "S": "5"}))
     if _NUM_RE.fullmatch(t):
         return int(re.sub(r"[,.]", "", t))
@@ -113,7 +113,7 @@ def read_honey(ocr):
                     continue  # overlaps the previous word
                 if parts and nxt["x"] - (parts[-1]["x"] + parts[-1]["w"]) > max(nxt["h"], 8) * 1.5:
                     break
-                if not re.fullmatch(r"[\dOolIi,.:'rR]+", t):
+                if not re.fullmatch(r"[\dOolIi,.:;'`rR]+", t):  # commas may be read as ; ' or `
                     if parts:
                         break
                     continue

@@ -22,6 +22,14 @@ class Honey(unittest.TestCase):
         self.assertEqual(got["value"], 2_378_764_222_550)
         self.assertEqual(got["source"], "lines")
 
+    def test_commas_read_as_semicolon_and_apostrophes(self):
+        # How Windows OCR read the counter on 21 December: the whole-screen pass missed it entirely
+        words = [dict(HONEY_WORDS[0]), dict(HONEY_WORDS[1], t="4;304'698'956'963")]
+        got = read_honey(ocr(top=[{"text": "Honey 4;304'698'956'963", "words": words}]))
+        self.assertEqual(got["value"], 4_304_698_956_963)
+        self.assertEqual(got["confidence"], "high")
+        self.assertEqual(_ocr_number("4`304,698"), 4_304_698)
+
 
 class Counts(unittest.TestCase):
     def test_count_fixes(self):

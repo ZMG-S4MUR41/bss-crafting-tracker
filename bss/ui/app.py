@@ -1519,6 +1519,8 @@ class App:
         e.pack(side="left")
         e.bind("<Return>", lambda ev: self.set_count(giver, e.get()))
         e.bind("<FocusOut>", lambda ev: self.set_count(giver, e.get()))
+        # Keep each number as it is typed: clicking another giver or closing the window doesn't fire FocusOut
+        e.bind("<KeyRelease>", lambda ev: self.set_count(giver, e.get(), typing=True))
         for step in (1, 10):
             Btn(row, f"+{step}", lambda s=step: self.set_count(giver, self.quest_counts.get(giver, 0) + s),
                 "secondary", BG, H(12), padx=14, pady=6).pack(side="left", padx=(12, 0))
@@ -1555,17 +1557,25 @@ class App:
                 if m == nxt:
                     self.label(line, f"{m - n:,} to go", B(9, "bold"), HONEY).pack(side="left", padx=(12, 0))
 
-    def set_count(self, giver, value):
+    def set_count(self, giver, value, typing=False):
+        """Store a giver's completed-quest count. typing=True: saved while the box is still being typed in,
+        so the page isn't redrawn under the cursor and a half-typed number is left alone."""
+        if typing and not str(value).strip():
+            return  # cleared to type a new number: keep the old one until something is typed
         try:
             value = value if isinstance(value, int) else parse_number(str(value))
         except ValueError:
-            self.set_status(f"\u201c{value}\u201d isn't a number of quests.")
+            if not typing:
+                self.set_status(f"\u201c{value}\u201d isn't a number of quests.")
             return
+        value = max(0, int(value))
         if self.quest_counts.get(giver, 0) == value:
             return
         self.quest_counts[giver] = value
         self.schedule_save()
         self.refresh_sidebar()
+        if typing:
+            return
         self.root.after(10, lambda: (self.render_quest_list(), self.render_quest_detail())
                         if self.current == "Quests" else None)
 
@@ -2203,6 +2213,12 @@ class App:
         self.set_status(f"Saved at {time.strftime('%H:%M')}")
 
     def on_close(self):
+        try:
+            focused = self.root.focus_get()
+            if focused is not None:
+                focused.event_generate("<FocusOut>")  # a number still being typed counts
+        except (tk.TclError, KeyError):
+            pass
         if self.save_job:
             self.save()
         self.hotkey.stop()
