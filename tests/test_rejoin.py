@@ -109,7 +109,8 @@ class Claim(unittest.TestCase):
         slot, taps, walker = self.sweep(50, "Claim Hive")  # measured: slot 6 shows at 50 tiles
         self.assertEqual(slot, 6)
         self.assertEqual(taps, ["e"])
-        self.assertEqual(walker.moves[:2], [(("w",), 12), (("s",), 4.5)])
+        self.assertEqual(walker.moves[:5], [(("w",), 12), (("s",), 3), (("d",), 9.6 * 6 + 12), (("w",), 8),
+                                            (("s",), 3)])  # squared up again after the ramp
 
     def test_own_hive_is_not_pressed(self):
         slot, taps, _ = self.sweep(31, "Make Honey")

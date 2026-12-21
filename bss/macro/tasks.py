@@ -215,7 +215,8 @@ def reset_to_hive(ctx, attempts=3):
 
 def walk_home(ctx, bag=None):
     """Get back to the hive pad by walking. A reset empties the bag and the user doesn't want them,
-    so it's the last resort, only when lost (no known field to walk back from, or every walk failed).
+    so it's the last resort: lost (no known field to walk back from) tries home_approach first; if that
+    or the field's walk fails, escape moves (unstick) and home_approach again; a reset only after that.
     Already on the pad: nothing to do. In a known field (state["field_here"], from the route taken or
     the message feed): that field's walk-home route, which ends by finding "Make Honey" on the row and
     falls back to home_approach (line up on the hive walls and the ramp, look again)."""
@@ -236,6 +237,20 @@ def walk_home(ctx, bag=None):
         ctx.state.update(where="hive", field_here=None)
         note(ctx, "home", how=name, bag=bag)
         return name
+    # Lost (most often somewhere around the hives), or the field's way home failed: line up on the hive
+    # walls; then, in case the character is wedged, escape moves and line up once more. Reset only after.
+    tries = (["home_approach"] if not names else []) + ["unstick"]
+    for how in tries:
+        try:
+            if how == "unstick":
+                ctx.runner.run("unstick")
+            ctx.runner.run("home_approach")
+        except (RouteFailed, RouteError) as e:
+            note(ctx, "warn", message=f"{how} then home_approach failed ({e})")
+            continue
+        ctx.state.update(where="hive", field_here=None)
+        note(ctx, "home", how=how, bag=bag)
+        return how
     note(ctx, "home", how="reset", bag=bag, why="lost" if not names else "walk home failed")
     reset_to_hive(ctx)
     ctx.state["field_here"] = None

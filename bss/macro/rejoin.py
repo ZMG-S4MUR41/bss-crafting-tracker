@@ -27,6 +27,8 @@ HUD = (0.33, 0.015, 0.35, 0.045)   # honey and pollen counters
 # Hive row, measured 2026-12-20: pad k (1 = cannon end) is centred about 9.6 x k - 5.6 tiles from the
 # ramp's side, and its prompt shows from about 2 tiles before the centre.
 PAD_SPACING, PAD_OFFSET, PAD_ZONE_EDGE = 9.6, -5.6, 2
+SCAN_OUT = 3  # tiles out from the hive wall: "Make Honey" shows 1.5-5.5 out, "Claim Hive" only on the
+              # white pads nearer the wall (missed at 4.5 after the ramp drift, 2026-12-21)
 
 
 def _crop(frame, box):
@@ -115,15 +117,17 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
     """Find a hive on the row, claim it if it's free, and return its slot (1 = cannon end) or None.
 
     Starts where you spawn after joining: in front of the hives, camera facing them. Walks into the
-    hive wall and back out 4.5 tiles (the pads' prompt zone is 2.5 to 6.5 tiles from the wall),
-    runs right into the ramp's side at the cannon end, then steps back along the row one tile at a
+    hive wall and back out SCAN_OUT tiles, runs right into the ramp's side at the cannon end, squares up
+    on the hive wall again (the ramp's side pushes the character outward), then steps back along the row one tile at a
     time reading the E prompt (pad k is about 9.6 x k - 5.6 tiles from the ramp). "Claim Hive" is claimed (E pressed only on that text); "Make Honey"
     means the hive is already yours (same server). The slot comes from the distance walked. press=False reads without pressing (for testing).
     """
     toward_hives, away, to_ramp, from_ramp = ("w", "s", "d", "a") if facing_hives else ("s", "w", "a", "d")
     walker.walk(12, toward_hives)
-    walker.walk(4.5, away)
+    walker.walk(SCAN_OUT, away)
     walker.walk(9.6 * slots + 12, to_ramp)
+    walker.walk(8, toward_hives)  # pushing along the ramp's side drifts the character outward: square up again
+    walker.walk(SCAN_OUT, away)
     for tiles in range(int(9.6 * slots + 8)):
         text = prompt_text(ocr, frame_source()).lower()
         slot = max(1, min(slots, round((tiles + PAD_ZONE_EDGE - PAD_OFFSET) / PAD_SPACING)))

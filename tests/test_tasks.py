@@ -3,13 +3,15 @@ import json
 import threading
 import types
 import unittest
+from unittest import mock
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
 from bss.core.vision import DEFAULT_PROFILE, profile_from_dict
 from bss.macro import dryrun
 from bss.macro.detect import Detect
 from bss.macro.engine import TaskFailed
-from bss.macro.tasks import ConvertTask, GatherTask
+from bss.macro.routes import RouteFailed
+from bss.macro.tasks import ConvertTask, GatherTask, walk_home
 
 
 def bare_ctx(detect_value):
@@ -33,13 +35,15 @@ class DryRun(unittest.TestCase):
         gathered = [i for _t, e, i in ctx.events if e == "gathered"]
         self.assertTrue(all(g["reason"] == "bag full" for g in gathered))
 
-    def test_walk_home_that_fails_ends_in_reset(self):
+    def test_walk_home_that_fails_escapes_instead_of_resetting(self):
         # Blue Flower's way home goes through a portal; the dry run never shows its prompt, so E isn't
-        # pressed, the walk fails, and the reset (the last resort) gets the player home.
+        # pressed and the walk fails. Escape moves and lining up on the hive walls get home: no reset.
         ctx = dryrun.run(minutes=4, field="Blue Flower", hive_slot=6)
-        self.assertIn("route natro_ramp", ctx.runner.log)
-        self.assertIn("route wf_blue_flower", ctx.runner.log)
-        self.assertIn("route reset_to_hive", ctx.runner.log)
+        log = ctx.runner.log
+        self.assertIn("route wf_blue_flower", log)
+        i = log.index("route wf_blue_flower")
+        self.assertEqual(log[i + 1:i + 3], ["route unstick", "route home_approach"])
+        self.assertNotIn("route reset_to_hive", log)
         self.assertNotIn("fail", [e for _t, e, _i in ctx.events])
 
     def test_every_route_file_is_valid(self):
@@ -49,6 +53,46 @@ class DryRun(unittest.TestCase):
     def test_unknown_field(self):
         with self.assertRaises(ValueError):
             dryrun.build(field="Moon")
+
+
+class WalkHome(unittest.TestCase):
+    def ctx(self, fail=()):
+        ran = []
+
+        def run(name):
+            ran.append(name)
+            if name in fail:
+                raise RouteFailed(name, 0, {"walk": {}}, "reset", "test")
+        ctx = types.SimpleNamespace(state={"where": "unknown"}, log=None, runner=types.SimpleNamespace(run=run))
+        ctx.detect = lambda name: False
+        ctx.controller = Controller(RecordingBackend(FakeClock()), FakeClock(), threading.Event())
+        return ctx, ran
+
+    def test_lost_lines_up_on_the_hives_before_any_reset(self):
+        ctx, ran = self.ctx()
+        self.assertEqual(walk_home(ctx), "home_approach")
+        self.assertEqual(ran, ["home_approach"])
+
+    def test_lost_and_home_approach_failed_resets(self):
+        ctx, ran = self.ctx(fail=("home_approach",))
+        with mock.patch("bss.macro.tasks.reset_to_hive") as reset:
+            self.assertEqual(walk_home(ctx), "reset")
+        reset.assert_called_once()
+        self.assertEqual(ran, ["home_approach", "unstick", "home_approach"])
+
+    def test_wedged_escapes_before_resetting(self):
+        ctx, ran = self.ctx(fail=("wf_pine_tree",))
+        ctx.state["field_here"] = "Pine Tree"
+        with mock.patch("bss.macro.tasks.reset_to_hive") as reset:
+            self.assertEqual(walk_home(ctx), "unstick")
+        reset.assert_not_called()
+        self.assertEqual(ran, ["wf_pine_tree", "unstick", "home_approach"])
+
+    def test_known_field_uses_its_walk_home(self):
+        ctx, ran = self.ctx()
+        ctx.state["field_here"] = "Pine Tree"
+        self.assertEqual(walk_home(ctx), "wf_pine_tree")
+        self.assertEqual(ran, ["wf_pine_tree"])
 
 
 class Tasks(unittest.TestCase):
