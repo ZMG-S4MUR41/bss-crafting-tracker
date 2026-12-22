@@ -1,0 +1,124 @@
+{
+ "name": "gtc_blueberry_cannon",
+ "measured": false,
+ "method": "cannon",
+ "note": "Natro Macro's paths/gtc-blueberrydis.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7; the converted copy is natro/gtc_blueberry_cannon.json) with one change: 18 tiles instead of 10 to the wall it lines up on after landing. In the game on 2026-12-22 one flight of two came down so far back that 10 tiles didn't reach that wall, and the way ended outside the Blue HQ. Against the wall the extra steps change nothing.",
+ "lands": "dispenser",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "route": "natro_cannon"
+  },
+  {
+   "interact": {
+    "detector": "cannon_prompt",
+    "wait_ms": 0
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "d"
+     ],
+     [
+      "ms",
+      700
+     ],
+     [
+      "tap",
+      "space",
+      2
+     ],
+     [
+      "ms",
+      4450
+     ],
+     [
+      "up",
+      "d"
+     ],
+     [
+      "tap",
+      "space",
+      1
+     ],
+     [
+      "ms",
+      1000
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 18.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 10.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "wait": 100
+  },
+  {
+   "walk": {
+    "tiles": 1.6,
+    "keys": [
+     "s",
+     "d"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      300
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "tap",
+      "space",
+      1
+     ],
+     [
+      "ms",
+      1300
+     ]
+    ]
+   }
+  }
+ ]
+}

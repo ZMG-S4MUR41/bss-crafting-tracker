@@ -50,6 +50,30 @@ class Driver:
         self.clicks.append((x, y))
 
 
+class PromptBox(unittest.TestCase):
+    def test_only_the_box_itself_is_read(self):
+        """Measured at 1920x1009: x 780-1136, y 58-124. The "Shop" sign beside it (x 662-735) stays out."""
+        seen = []
+
+        class F(Frame):
+            def crop(self, x, y, w, h):
+                seen.append((x, y, w, h))
+                return super().crop(x, y, w, h)
+        for width in (1920, 1280, 300):
+            f = F(width, 1009, Frame.solid(width, 1009, (0, 0, 0)).bgra)
+            self.assertEqual(rj.prompt_box_text(lambda crop, masks: {"lines": [line("Talk to"), line("Brown Bear")] * 2}, f),
+                             "Talk to | Brown Bear")
+        x, y, w, h = seen[0]
+        self.assertTrue(735 < x <= 780 and x + w >= 1136 and y <= 58 and y + h >= 124, seen[0])
+        self.assertEqual(seen[1][0] + 192, 1280 // 2 - 2)  # as far from the middle in a smaller window
+        self.assertTrue(seen[2][0] == 0 and seen[2][2] <= 300)
+
+    def test_an_error_is_no_prompt(self):
+        def broken(crop, masks):
+            raise OSError
+        self.assertEqual(rj.prompt_box_text(broken, frame()), "")
+
+
 class Rejoin(unittest.TestCase):
     def test_reads_the_dialog_and_finds_the_button(self):
         ocr = FakeOcr(lambda box: DIALOG_LINES if box == "DIALOG" else [])

@@ -30,7 +30,7 @@ READY = {
     "blueberry": "Use the Blueberry Dispenser", "strawberry": "Use the Strawberry Dispenser",
     "glue": "Use the Glue Dispenser", "ant_pass": "Use the Free Ant Pass Dispenser",
     "ant_challenge": "Spend an Ant Pass to Play the Ant Challenge", "booster:blue": "Use the Blue Field Booster",
-    "booster:red": "Use the Red Field Booster", "booster:mountain": "Use the Mountain Top Field Booster",
+    "booster:red": "Use the Red Field Booster", "booster:mountain": "Use the Field Booster",
 }
 OTHERS = ["Make Honey", "Stop Making Honey", "Claim Hive", "Fire the Red Cannon", "Send Trade Request to Bucko123",
           "Send Trade Request to TalkToBlackBear", "Open Shop", "Leave Shop", "Enter the Portal",
@@ -76,9 +76,11 @@ class Keyboard(RecordingBackend):
 
 class Rig:
     """A little world. prompts: {route the character came by: text, or the texts of one look after another (the
-    last one stays)}. fail: routes that don't arrive. dialogs: the lines each E opens, one a click."""
+    last one stays; one that E is for stays until E)}. fail: routes that don't arrive. dialogs: the lines each E
+    opens, one a click. off: {route: the steps from where it ends to where the prompt shows, e.g. "as"}."""
 
-    def __init__(self, prompts=(), settings=None, fail=(), dialogs=(), rows=None, state=None, errands_state=None):
+    def __init__(self, prompts=(), settings=None, fail=(), dialogs=(), rows=None, state=None, errands_state=None, off=None):
+        self.off, self.steps, self.feed = off or {}, "", ["The Gumm Bee wants Gumdrops"]
         self.clock = FakeClock()
         self.keys = Keyboard(self.clock, self)
         self.stop = threading.Event()
@@ -109,14 +111,20 @@ class Rig:
         self.ctx = types.SimpleNamespace(
             settings={"move": "cannon", "hive_bees": 25, "sprinkler_key": "1", "ant_quests": False, "auto_quests": [],
                       "dispensers": {}, **(settings or {})},
-            state={"where": "hive", **(state or {})}, controller=c, detect=Detect(), walker=None,
+            state={"where": "hive", **(state or {})}, controller=c, detect=Detect(),
+            walker=types.SimpleNamespace(walk=self.walk),
             runner=types.SimpleNamespace(run=self.run, folder=folder), errands=self.errands,
             log=lambda e, **i: self.events.append((e, i)), prompt=self.prompt, frame=lambda: self.frames(),
             ocr=self.ocr, click=self.click, drag=lambda *a: self.drags.append(a),
             wheel=self.wheel, now=lambda: NOW + self.clock.now(), aim_mouse=lambda: None)
 
     # -- the game
+    def walk(self, tiles, *keys):
+        self.steps += "".join(keys)
+        self.clock.sleep(tiles / 6.75)
+
     def run(self, name):
+        self.steps = ""
         if name == "pad_square_up":
             self.squared.append(len(self.trips))
             return
@@ -132,9 +140,10 @@ class Rig:
 
     def prompt(self):
         self.on_prompt()
-        texts = self.prompts.get(self.at, "")
+        texts = self.prompts.get(self.at, "") if self.steps == self.off.get(self.at, self.steps) else ""
         if not isinstance(texts, str):
-            texts = texts.pop(0) if len(texts) > 1 else texts[0]
+            stays = texts[0] in READY.values() and self.at != "ant_stand"  # nobody presses E in the challenge
+            texts = texts.pop(0) if len(texts) > 1 and not stays else texts[0]
         self.read = (texts, self.clock.now())
         return texts
 
@@ -144,6 +153,9 @@ class Rig:
             raise AssertionError(f"E pressed after reading {text!r}, {self.clock.now() - at:.1f} s ago")
         self.presses.append(text)
         self.read = None
+        texts = self.prompts.get(self.at)
+        if isinstance(texts, list) and len(texts) > 1:
+            texts.pop(0)
         if self.dialogs:
             self.open = self.dialogs.pop(0)
             self.frames = lambda: dialog_frame() if self.open else Frame.solid(W, H, GRASS)
@@ -163,7 +175,9 @@ class Rig:
 
     def ocr(self, crop):
         lines = []
-        if crop.width == 306 and self.menu:
+        if crop.width == int(W * 0.236):
+            lines = [line(t) for t in self.feed] if self.at == "gtc_glue" else []
+        elif crop.width == 306 and self.menu:
             shown = self.rows() if callable(self.rows) else self.rows
             shown = {t: y - 30 * self.scrolled for t, y in shown.items()}
             lines = [line(t, 120, y) for t, y in shown.items() if 0 <= y < 320]
@@ -252,14 +266,40 @@ class Prompts(unittest.TestCase):
         self.assertEqual(judge("blueberry", "Blueberry Dispenser is on cooldown"), ("cooldown", None))
         self.assertEqual(judge("ant_challenge", READY["ant_challenge"] + " (3)"), ("ready", None))  # passes left
 
+    def test_as_our_reader_read_them_in_the_game(self):
+        for name, text, state in (
+                ("blueberry", "Use the Blueberry | Dis enser", "ready"),
+                ("strawberry", "Use the Strawberry I | Dis enser", "ready"),
+                ("ant_pass", "You Already Have IO or More | Ant Passes", "full"),
+                ("ant_challenge", "Spend IAnt Pass to | Play$e Ant Challenge", "ready"),
+                ("ant_challenge", "Spend IAnt Pass to | Play the Ant Challenge", "ready"),
+                ("ant_challenge", "Spend 1 Ant Pass to | Play#he Ant Challenge", "ready"),
+                ("ant_challenge", "A challenge is in progress", "busy"),
+                ("strawberry", "Usethe S raw erry | Dis enser", "other"),  # the plain reading alone
+                ("strawberry", "Usethe S raw erry | Dis enser | Use the Strawberry | Dispenser", "ready"),
+                ("booster:red", "Use the Bed Field | Booster | Use the Red Field", "ready"),
+                ("giver:Bucko Bee", "Talkt0Gifted Buc 0 | Bee | Talk to Gifted Bucko", "ready"),
+                ("ant_pass", "Use the Free Ant Pass | Spend 10 T1ckets to Use the Ant Pass Dispenser", "refused"),
+                ("ant_pass", "A challenge is in progress", "other"),
+                ("giver:Bucko Bee", "Talk to Gifted Bucko | Bee", "ready"),
+                ("booster:red", "Use the Red Field | Booster", "ready"),
+                ("booster:mountain", "Use the Field Booster", "ready"),
+                ("giver:Brown Bear", "Talk to Brown Bear", "ready"),
+                ("giver:Brown Bear", "Talk to Brown Bear | Shop", "refused"),  # never with a shop in it
+                ("giver:Brown Bear", "Bhop", "refused")):
+            self.assertEqual(judge(name, text)[0], state, text)
+
     def test_full_and_none(self):
         self.assertEqual(judge("ant_pass", "You already have 10 Ant Passes!")[0], "full")
         self.assertEqual(judge("ant_challenge", "You need an Ant Pass to Play")[0], "none")
 
     def test_the_words_can_be_corrected_in_one_place(self):
         for name, place in errands.places().items():
-            self.assertIs(place["seen"], False, name)
             self.assertTrue(place["expect"] and place["sources"])
+            if place["seen"]:  # what the game said on 2026-12-22 (it had 10 Ant Passes already)
+                self.assertEqual(judge(name, place["seen"])[0], "full" if name == "ant_pass" else "ready", name)
+            else:
+                self.assertEqual(name, "glue")
             text = re.split("[;]", place["expect"])[0]
             self.assertEqual(judge(name, text)[0], "ready", name)
 
@@ -369,7 +409,8 @@ class Dispensers(Case):
         self.assertAlmostEqual(self.left(rig, "blueberry"), 14398, delta=3)
         self.assertEqual(rig.ctx.state["where"], "hive")
         self.assertFalse(rig.ctx.state["facing_unknown"])
-        self.assertEqual([i["text"] for i in rig.said("prompt")], [READY["blueberry"], "Blueberry Dispenser (3:59:58)"])
+        self.assertEqual([i["text"] for i in rig.said("prompt")],
+                         [READY["blueberry"]] * 2 + ["Blueberry Dispenser (3:59:58)"])  # read twice before E
 
     def test_the_usual_time_when_the_prompt_says_nothing_after(self):
         rig = self.rig({"gtc_blueberry_cannon": [READY["blueberry"], ""]})
@@ -397,10 +438,32 @@ class Dispensers(Case):
             self.assertEqual({i["text"] for i in rig.said("prompt")}, {text})
 
     def test_found_on_the_second_trip(self):
-        rig = self.rig({"gtc_blueberry_cannon": [""] * 4 + [READY["blueberry"], "Blueberry Dispenser (3:59:58)"]})
+        rig = self.rig({"gtc_blueberry_cannon": [""] * (5 + 8) + [READY["blueberry"], "Blueberry Dispenser (3:59:58)"]})
         self.assertEqual(collect(rig.ctx, "blueberry"), "collected")
         self.assertEqual(rig.trips.count("gtc_blueberry_cannon"), 2)
         self.assertAlmostEqual(self.left(rig, "blueberry"), 14398, delta=3)
+
+    def test_a_few_steps_beside_it(self):
+        """Carried a bit too far by a Haste token: found by stepping round the place, without a second trip."""
+        for off in ("a", "asd", "asddwwaa"):
+            rig = self.rig({"gtc_blueberry_cannon": [READY["blueberry"], "Blueberry Dispenser (3:59:58)"]},
+                           off={"gtc_blueberry_cannon": off})
+            self.assertEqual(collect(rig.ctx, "blueberry"), "collected", off)
+            self.assertEqual(rig.trips.count("gtc_blueberry_cannon"), 1)
+            self.assertEqual(len(rig.presses), 1)
+
+    def test_a_prompt_that_was_only_passed(self):
+        """Still shown for a moment after walking past: E isn't pressed on one reading."""
+        rig = self.rig({"gtc_blueberry_cannon": ""})
+        shown = iter([READY["blueberry"]])
+        rig.ctx.prompt = lambda: next(shown, "")
+        self.assertEqual(collect(rig.ctx, "blueberry"), "missed")
+        self.assertEqual(rig.presses, [])
+
+    def test_searching_passes_the_paid_machine(self):
+        rig = self.rig({"gtc_ant_pass": "Spend 10 Tickets to Use the Ant Pass Dispenser"})
+        self.assertEqual(collect(rig.ctx, "ant_pass"), "missed")
+        self.assertEqual((rig.presses, rig.clicks), ([], []))
 
     def test_both_kinds_of_cooldown(self):
         rig = self.rig({"gtc_blueberry_cannon": "Use the Blueberry Dispenser (1:02:03)"})
@@ -712,6 +775,13 @@ class Glue(Case):
         rig = self.rig({"gtc_glue": "The Gummy Bee wants Gumdrops", **self.INSIDE}, **self.ON)
         self.assertEqual(collect(rig.ctx, "glue"), "collected")
 
+    def test_no_gumdrop_unless_the_gummy_bee_asks(self):
+        for feed in ([], ["+18,237 Honey (from Dandelion Field)"], ["noam1127 has planted a Sprout..."]):
+            rig = self.rig(self.INSIDE, **self.ON)
+            rig.feed = feed
+            self.assertEqual(collect(rig.ctx, "glue"), "missed")
+            self.assertEqual((rig.drags, rig.clicks), ([], []))
+
     def test_whatever_happens_during_the_drag_it_was_noted_first(self):
         """Stopped, focus lost or Roblox gone in that moment: the next run must not use another Gumdrop."""
         for trouble in (StopRequested(), RuntimeError("Roblox isn't open"), OSError("click")):
@@ -847,6 +917,24 @@ class Ants(Case):
         self.assertEqual(rig.said("ants")[0]["ended"], "back at the hive")
         self.assertLess(rig.clock.now(), 90)
         self.assertEqual(rig.trips[-1], "orient_at_hive")
+
+    def test_another_player_is_in_it(self):
+        """Seen in the game: "A challenge is in progress". Wait there for a while, then come back later."""
+        busy = "A challenge is in progress"
+        rig = self.rig({**self.READY, "ant_to_challenge": [busy] * 9 + [READY["ant_challenge"]]}, **self.ON)
+        self.choice(rig)
+        self.assertTrue(ant_challenge(rig.ctx))
+        self.assertEqual(rig.presses.count(READY["ant_challenge"]), 1)
+        rig = self.rig({**self.READY, "ant_to_challenge": busy}, **self.ON)
+        self.assertFalse(ant_challenge(rig.ctx))
+        self.assertNotIn(READY["ant_challenge"], rig.presses)
+        self.assertEqual(rig.trips.count("ant_to_challenge"), 1)  # it was the right place: no second trip
+        self.assertLess(rig.clock.now(), 300)
+        self.assertGreater(self.left(rig, "ant_challenge"), 120)
+        rig = self.rig({**self.READY, "ant_to_challenge": busy}, **self.ON)
+        rig.ctx.deadline = rig.clock.now() + 200
+        self.assertFalse(ant_challenge(rig.ctx))
+        self.assertLess(rig.clock.now(), 60)  # no time left to wait for it
 
     def test_the_start_prompt_back_again(self):
         rig = self.rig({**self.READY, "ant_stand": [READY["ant_challenge"], "", "", READY["ant_challenge"]]}, **self.ON)

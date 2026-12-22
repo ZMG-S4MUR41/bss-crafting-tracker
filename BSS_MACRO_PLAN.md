@@ -219,7 +219,7 @@ Each task gets a retry limit (Revolution uses 5) and is skipped for the session 
 | Black Bear's alcove | Sliding past the ramp's end lands beside Black Bear, where the way back to the hives is blocked by the ramp: `leave_alcove` (right 22 tiles, line up). Got home twice without a reset. |
 | Macro page | The tracker has a page for all of this: field or quests, quest order, patterns, start. |
 
-**Auto-quests, dispensers, Ant Field, gather times (2026-12-22, offline only).** The user asked not to use the game for this yet: everything here is checked against Natro's code, by simulation and with a made-up game, and **nothing has been seen in the real one**.
+**Auto-quests, dispensers, Ant Field, gather times (2026-12-22).** Built against Natro's code, by simulation and with a made-up game; then every way was walked in the real game with E off, only reading the prompts. **Collecting, talking to a giver, a Gumdrop and the Ant Challenge itself have not been tried yet.**
 
 | What | State |
 |---|---|
@@ -231,7 +231,17 @@ Each task gets a retry limit (Revolution uses 5) and is skipped for the session 
 | Gather times | Each field's own minutes, for quests too; several fields in turn (`rotation`), as Natro's field slots. |
 
 First looks in game, in this order (nothing is spent before step 5):
-1. Every new route once, with E off: does it end within reach of the prompt? Read and note each prompt; correct `errands.json` and set `seen`.
+1. ✅ **Done 2026-12-22**, by cannon where there is one, 50 bees: 45 trips; every way ends at its prompt (the glue one on the pad where the feed says "The Gummy Bee wants Gumdrops"). With the final code, the last trips to every place all found it (blueberry 5 of 5, strawberry 3 of 3, Brown Bear 5 of 5). The texts are in `errands.json` under `seen`. What it changed:
+   - Only the prompt's own box is read (384 pixels round the middle): the "Shop" sign beside "Talk to Brown Bear" made it a refused prompt.
+   - A Haste token on the way can carry the character 2 to 3 tiles too far (once each at the Ant Pass dispenser and Brown Bear): `find()` then steps round the place, only reading, before going the whole way again.
+   - A prompt stays on the screen for a moment after it was walked past: E only after the same prompt was read twice.
+   - Prompts are read plain and once more with only the white letters left ("Usethe S raw erry" became "Use the Strawberry"): 55 of 55 visible prompts in the saved pictures instead of 52.
+   - Blueberry has its own route file: after a flight that came down too far back, Natro's 10 tiles didn't reach the wall it lines up on, so 18.
+   - A Gumdrop only where the Gummy Bee asks for one.
+   - "A challenge is in progress" (another player is in the arena): wait there up to 3 minutes, then come back later.
+   - At the start, with a camera direction nobody can tell (the player had left it tilted), honey is made before the reset.
+   - Still open: 3 of about 44 resets needed a second or third try to tell the camera's direction (it then faced right; the bag was empty each time).
+   - With 10 Ant Passes the dispenser says "You Already Have 10 or More Ant Passes"; its text when one is free, and every text on cooldown, are still to be read.
 2. Blueberry and strawberry dispensers, then the free ant pass.
 3. One giver with a finished quest (the user's choice): the dialog's colours, whether two rounds hand in and take the next.
 4. The blue field booster.

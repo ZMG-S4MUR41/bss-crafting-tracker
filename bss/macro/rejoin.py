@@ -117,6 +117,25 @@ def prompt_text(ocr, frame):
     return read_text(ocr, frame, PROMPT)
 
 
+# The prompt's own box in pixels, from the window's middle and top (measured 2026-12-22 on 13 different prompts:
+# x 780-1136 of 1920, y 58-124; Natro counts from the middle too). PROMPT is wider, and what stands behind it is
+# read as well: "Talk to Brown Bear | Shop", from the sign on a building.
+PROMPT_BOX = (-194, 50, 384, 81)
+CLEARER = 0.35  # only what is this white: found letters the plain picture lost ("Usethe S raw erry", 2026-12-22)
+
+
+def prompt_box_text(ocr, frame):
+    """What the E prompt says, without what is beside it. Read twice, plain and with only the white letters left;
+    both readings are returned when they differ, so a word against pressing E counts in either."""
+    dx, y, w, h = PROMPT_BOX
+    x = max(0, frame.width // 2 + dx)
+    try:
+        result = ocr(frame.crop(x, y, min(w, frame.width - x), min(h, frame.height - y)), masks=[CLEARER])
+    except Exception:
+        return ""
+    return " | ".join(dict.fromkeys(line.get("text", "") for line in (result or {}).get("lines", [])))
+
+
 def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press=True, log=print,
                mine_only=False, is_mine=None):
     """Find a hive on the row, claim it if it's free, and return its slot (1 = cannon end) or None.

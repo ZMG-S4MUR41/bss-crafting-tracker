@@ -26,12 +26,12 @@ from bss.core.vision import load_profile
 from bss.macro.detect import Detect
 from bss.macro.session import HoneyMeter, read_honey, save_run, short
 from bss.macro.dryrun import route_names
-from bss.macro.engine import Engine, load_fields
+from bss.macro.engine import Engine, TaskFailed, load_fields
 from bss.macro.buffs import HasteReader, LiveSpeed
 from bss.macro.movement import SpeedModel, Walker
 from bss.macro.routes import RouteFailed, RouteRunner
 from bss.macro.fieldcheck import current_field, feed_lines, fields_here, sprinkler_refusal
-from bss.macro.rejoin import claim_hive, natro_claim, prompt_text, rejoin
+from bss.macro.rejoin import claim_hive, natro_claim, prompt_box_text, prompt_text, rejoin
 from bss.macro.guard import ShopGuard
 from bss.macro.sprinkler import SprinklerSight
 from bss.core.contracts import StopRequested
@@ -88,6 +88,23 @@ def on_pad(ctx, looks=3):
         if i < looks - 1:
             ctx.controller.wait(0.7)
     return False
+
+
+def face_the_routes_way(ctx):
+    """On the pad at the start: turn the camera the way the routes expect. When that can't be told (2026-12-22: the
+    player had left it tilted and zoomed in), a reset puts it right, after making honey of what is in the bag."""
+    ctx.log("start", task="orient_at_hive")
+    try:
+        return orient_at_hive(ctx)
+    except RouteFailed as e:
+        ctx.log("warn", message=f"camera: {e}; resetting")
+    ctx.walker.walk(6, "w")  # orient_at_hive ends a step nearer to where it thought the wall is
+    try:
+        if on_pad(ctx):
+            ConvertTask().run(ctx)
+    except TaskFailed as e:
+        ctx.log("warn", message=f"not converted before the reset: {e}")
+    reset_to_hive(ctx)
 
 
 def back_in_game(ctx, ocr, drv):
@@ -187,7 +204,7 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True):
     return tasks
 
 
-def wire_errands(ctx, settings, drv, ocr, read_prompt):
+def wire_errands(ctx, settings, drv, ocr):
     """What errands.py needs of the real game. Every click first checks that Roblox is in front and the run
     isn't stopped, like every key."""
     from bss.macro import errands
@@ -199,7 +216,11 @@ def wire_errands(ctx, settings, drv, ocr, read_prompt):
             raise RuntimeError("Roblox isn't open")
         return gw[1] + x, gw[2] + y
     ctx.settings, ctx.errands = settings, errands.ErrandState()
-    ctx.prompt, ctx.frame, ctx.ocr, ctx.now = read_prompt, drv.game_frame, ocr, time.time
+
+    def prompt():
+        frame = drv.game_frame()
+        return prompt_box_text(ocr, frame) if frame is not None else ""
+    ctx.prompt, ctx.frame, ctx.ocr, ctx.now = prompt, drv.game_frame, ocr, time.time
     ctx.click = lambda x, y: drv.click(*at(x, y))
     ctx.drag = lambda x1, y1, x2, y2: drv.drag(*at(x1, y1), *at(x2, y2))
     ctx.wheel = lambda x, y, notches: drv.wheel(*(int(v) for v in at(x, y)), notches)
@@ -292,7 +313,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
                 back_in_game(ctx, ocr, drv)
             else:
                 recover(ctx)
-        wire_errands(ctx, settings, drv, ocr, read_prompt)
+        wire_errands(ctx, settings, drv, ocr)
         menu = questlog.QuestMenu(drv, ocr, ctx.controller.wait, always_close=True)
         engine = Engine(ctx, make_tasks(ctx, settings, gather, names, fields, menu.read, click),
                         recover=recover_or_rejoin, log=log)
@@ -314,12 +335,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
                 back_in_game(ctx, ocr, drv)
             else:
                 if on_pad(ctx):  # already on the pad: no reset, just face the routes' way
-                    log("start", task="orient_at_hive")
-                    try:
-                        orient_at_hive(ctx)
-                    except RouteFailed as e:
-                        log("warn", message=f"camera: {e}; resetting")
-                        reset_to_hive(ctx)
+                    face_the_routes_way(ctx)
                 else:
                     log("start", task="walk_home")
                     walk_home(ctx)

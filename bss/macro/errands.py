@@ -27,6 +27,7 @@ from pathlib import Path
 
 from bss.core.contracts import StopRequested
 from bss.macro.engine import Task, TaskFailed
+from bss.macro.fieldcheck import feed_lines
 from bss.macro.quests import giver_name
 from bss.macro.routes import ROUTES_DIR, RouteError, RouteFailed, all_route_names, load_route
 from bss.macro.tasks import ConvertTask, at_hive, note, orient_at_hive, read_bag, reset_to_hive, walk_home
@@ -200,7 +201,7 @@ def _vocabulary():
     d = data()
     words = set(d["never"]) | set(d["neutral"]) | set(d["waiting"])
     for p in d["places"].values():
-        for groups in (p["words"], p.get("full", ()), p.get("none", ())):
+        for groups in (p["words"], p.get("full", ()), p.get("none", ()), p.get("busy", ())):
             words.update(w for group in groups for w in group)
     return {**{w: w for w in words}, **d["alias"]}
 
@@ -271,7 +272,7 @@ def said(text):
 @functools.lru_cache(maxsize=None)
 def _rivals(name):
     """What other places' prompts are known by: any of these in a prompt, and it isn't this place's."""
-    own = {w for groups in ("words", "full", "none") for group in places()[name].get(groups, ()) for w in group}
+    own = {w for groups in ("words", "full", "none", "busy") for group in places()[name].get(groups, ()) for w in group}
     return frozenset(w for p in places().values() for group in p["words"] for w in group) - own
 
 
@@ -313,6 +314,7 @@ def judge(name, text):
     ready     it names this very thing and nothing speaks against pressing E
     cooldown  this thing, not ready yet          full   nothing more fits in the inventory
     none      no Ant Pass to use                 refused  it asks a price or is another kind of prompt
+    busy      another player is in the challenge
     other     legible, but not this place        unread"""
     place = places()[name]
     sure, maybe = said(text)
@@ -322,6 +324,8 @@ def judge(name, text):
         return "none", None
     if _has(sure, place.get("full")):
         return "full", None
+    if _has(sure, place.get("busy")):
+        return "busy", None
     if maybe & set(data()["never"]) or _PRICE.search(text.lower()):
         return "refused", None
     if not _has(sure, place["words"]) or maybe & _rivals(name):
@@ -347,19 +351,48 @@ def read(ctx, name):
     return state, wait
 
 
-def look(ctx, name, looks=4, gap=0.7):
-    """Read the prompt, a few times if it isn't (yet) the one expected. After "ready" E can be pressed at once:
-    nothing happens in between."""
-    best = "unread", None
+SURE = ("ready", "full", "none", "busy")
+
+
+def look(ctx, name, looks=5, gap=0.6):
+    """Read the prompt until it has said the same thing twice: just after a walk the game can still show the one
+    of a spot that was only passed (seen 2026-12-22 at the Ant Pass dispenser: there, and gone a second later).
+    After "ready" E can be pressed at once: nothing happens in between."""
+    best, before = ("unread", None), set()
     for i in range(looks):
         if i:
             ctx.controller.wait(gap)
         state, wait = read(ctx, name)
-        if state in ("ready", "full", "none") or wait is not None:
+        if wait is not None or state in before:
             return state, wait
-        if best[0] != "cooldown":
+        if state in SURE:
+            before.add(state)
+        elif best[0] != "cooldown":
             best = state, wait
     return best
+
+
+# Round the spot where a way ended, RING tiles at a time. A Haste token picked up on the way can carry the
+# character 2 to 3 tiles too far (2026-12-22: the Ant Pass dispenser once in three trips, Brown Bear once in two).
+RING, RING_TILES = "asddwwaa", 2.5
+
+
+def find(ctx, name):
+    """look(), and when the prompt isn't there, a few steps round the place, only reading: quicker than going the
+    whole way again."""
+    here = (*SURE, "cooldown")
+    state, wait = look(ctx, name)
+    if state in here:
+        return state, wait
+    note(ctx, "searching", at=name)
+    for key in RING:
+        ctx.walker.walk(RING_TILES, key)
+        ctx.controller.wait(0.6)
+        if read(ctx, name)[0] in here:
+            state, wait = look(ctx, name)
+            if state in here:
+                break
+    return state, wait
 
 
 def press_e(ctx, name):
@@ -520,7 +553,7 @@ def collect(ctx, name):
         raise ValueError(f"no dispenser called {name!r}")
     if name == "glue":
         return _glue(ctx)
-    return trip(ctx, name, lambda: settle(ctx, name, *look(ctx, name))) or "missed"
+    return trip(ctx, name, lambda: settle(ctx, name, *find(ctx, name))) or "missed"
 
 
 def boost(ctx, colour):
@@ -528,7 +561,7 @@ def boost(ctx, colour):
     name = f"booster:{colour}"
     if name not in places():
         raise ValueError(f"no field booster called {colour!r}")
-    return trip(ctx, name, lambda: settle(ctx, name, *look(ctx, name))) or "missed"
+    return trip(ctx, name, lambda: settle(ctx, name, *find(ctx, name))) or "missed"
 
 
 def _glue(ctx):
@@ -538,7 +571,7 @@ def _glue(ctx):
         return "missed"
 
     def act():
-        if elsewhere(ctx):
+        if elsewhere(ctx) or not gummy_bee_asks(ctx):
             return None
         how = use_gumdrop(ctx)
         if how == "closed":
@@ -554,12 +587,27 @@ def _glue(ctx):
         except (RouteFailed, RouteError) as e:
             note(ctx, "warn", message=f"glue: {e}")
             return "missed"
-        result = settle(ctx, "glue", *look(ctx, "glue"))
+        result = settle(ctx, "glue", *find(ctx, "glue"))
         if result is None:
             note(ctx, "warn", message="glue: a Gumdrop was used, but the dispenser's prompt wasn't recognised; "
                                       "not going again until its usual time (see the prompt in this log)")
         return result or "missed"
     return trip(ctx, "glue", act) or "missed"
+
+
+def gummy_bee_asks(ctx, looks=5):
+    """Whether the message feed says "The Gummy Bee wants Gumdrops", as it does on the pad outside the gummy lair
+    (seen 2026-12-22). Anywhere else a Gumdrop would be wasted."""
+    lines = []
+    for i in range(looks):
+        if i:
+            ctx.controller.wait(0.7)
+        frame = ctx.frame()
+        lines = feed_lines(frame, ctx.ocr) if frame is not None else []
+        if any("wantsgumdrop" in re.sub("[^a-z]", "", text.lower()) for text in lines):
+            return True
+    note(ctx, "warn", message="glue: the Gummy Bee doesn't ask for Gumdrops here, so none is used", feed=lines[-3:])
+    return False
 
 
 def elsewhere(ctx):
@@ -789,7 +837,7 @@ def talk(ctx, giver):
         return False
 
     def act():
-        state, wait = look(ctx, name)
+        state, wait = find(ctx, name)
         if state == "cooldown":
             ctx.errands.mark(name, ctx.now(), wait=RETRY_S if wait is None else wait)
             return False
@@ -799,7 +847,7 @@ def talk(ctx, giver):
         for again in (False, True):
             if again:
                 ctx.controller.wait(0.5)
-                if look(ctx, name, looks=2)[0] != "ready":
+                if look(ctx, name, looks=3)[0] != "ready":
                     break
             press_e(ctx, name)
             ctx.controller.wait(2.0)
@@ -814,6 +862,9 @@ def talk(ctx, giver):
 
 # ------------------------------------------------------------------ the Ant Challenge
 
+BUSY_S = 180  # a challenge lasts 5 minutes at most: this long there, then the same again at home
+
+
 def ant_challenge(ctx):
     """A free Ant Pass from the dispenser if it's ready, then the Ant Challenge beside it, and home. True if it
     was fought. Uses up one Ant Pass, never buys one."""
@@ -823,10 +874,18 @@ def ant_challenge(ctx):
     here = places()["ant_challenge"]
 
     def act():
-        if settle(ctx, "ant_pass", *look(ctx, "ant_pass")) is None:
+        if settle(ctx, "ant_pass", *find(ctx, "ant_pass")) is None:
             return None  # not at the dispenser, so the next steps would lead anywhere
         ctx.runner.run(here["onward"])
-        state, _wait = look(ctx, "ant_challenge")
+        state, _wait = find(ctx, "ant_challenge")
+        since = ctx.controller.clock.now()
+        while state == "busy" and ctx.controller.clock.now() - since < BUSY_S and time_left(ctx) > ANT_TRIP_S:
+            ctx.controller.wait(5)
+            state, _wait = look(ctx, "ant_challenge")
+        if state == "busy":
+            ctx.errands.mark("ant_challenge", ctx.now(), wait=BUSY_S)
+            note(ctx, "warn", message="ant challenge: another player is in it; trying again later")
+            return False
         if state == "none":
             wait = max(60.0, ctx.errands.wait_left("ant_pass", ctx.now()))
             ctx.errands.mark("ant_challenge", ctx.now(), wait=wait)

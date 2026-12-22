@@ -135,5 +135,29 @@ class WholeRound(Case):
                                  "ant_stand"])
 
 
+class Start(Case):
+    """The run's start on the pad, with a camera nobody can tell the direction of."""
+
+    def begin(self, prompt, pad=True):
+        rig, done = self.rig(), []
+        rig.ctx.detect = lambda name: name == prompt and pad
+        fail = live.RouteFailed("orient_at_hive", 2, {"orient": {}}, "retry", "not clear")
+        with mock.patch.object(live, "orient_at_hive", side_effect=fail), \
+                mock.patch.object(live, "reset_to_hive", lambda ctx: done.append("reset")), \
+                mock.patch.object(live.ConvertTask, "run", lambda self, ctx: done.append("convert")):
+            live.face_the_routes_way(rig.ctx)
+        return done
+
+    def test_honey_is_made_before_the_reset(self):
+        self.assertEqual(self.begin("hive_prompt"), ["convert", "reset"])
+        self.assertEqual(self.begin("hive_prompt", pad=False), ["reset"])  # not on the pad any more
+
+    def test_no_reset_when_the_camera_is_clear(self):
+        rig = self.rig()
+        with mock.patch.object(live, "orient_at_hive"), mock.patch.object(live, "reset_to_hive") as reset:
+            live.face_the_routes_way(rig.ctx)
+        reset.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
