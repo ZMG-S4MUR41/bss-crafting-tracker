@@ -95,7 +95,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   puts those first and `--only-listed` leaves the rest alone. In between it gathers in `--field`.
 - **Gather times**: every field has its own minutes. `--fields "Pine Tree:45, Rose:10"` gathers in several fields in
   turn; quests use the field's own time unless `--quest-minutes` says otherwise.
-- **Auto-quests** (the ways there are checked in the game, the talking isn't yet): `--auto-quests "Bucko Bee, Riley Bee"` walks to those givers when
+- **Auto-quests** (done once in the game, with Bucko Bee: gathered, turned in, next quest taken): `--auto-quests "Bucko Bee, Riley Bee"` walks to those givers when
   their quest is done, turns it in and takes the next one. Black, Brown and Polar Bear and Honey Bee work the same.
   Quests that need feeding, crafting or planters stay for you, and it says so.
 - **Dispensers** (blueberry and strawberry checked in the game; glue and ant pass only the way there): `--dispensers "blueberry, strawberry, ant pass"` collects them when they

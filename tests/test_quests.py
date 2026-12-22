@@ -615,5 +615,43 @@ class Camera(unittest.TestCase):
         self.assertEqual(len(turns), 3)
 
 
+class SeamInTheBar(unittest.TestCase):
+    """2026-12-22, Bucko's Goo quest: the green part of the box ended in the middle of the number."""
+
+    def test_the_seam_goes_the_letters_stay(self):
+        green, red, dark = (110, 255, 100), (245, 110, 90), (27, 42, 53)
+        f = Frame.solid(100, 40, green).with_rect(50, 0, 50, 40, red).with_rect(45, 10, 10, 10, dark)
+        g = q.without_colours(f)
+        self.assertEqual((g.width, g.height, len(g.bgra)), (100, 40, len(f.bgra)))
+        self.assertTrue(min(g.pixel(10, 5)) > 240 and min(g.pixel(90, 5)) > 240)
+        self.assertLess(max(g.pixel(47, 15)), 60)
+        self.assertLess(max(g.pixel(53, 15)), 60)
+
+    def test_a_progress_line_that_was_passed_over_is_looked_at_again(self):
+        """Bucko's next quest: "0/1,410,000,000" was only read on its own and larger."""
+        heads = {"lines": [{"text": t, "words": [{"t": t, "x": 20, "y": y, "w": 90, "h": 12}]} for y, t in (
+            (18, "Bucko Bee: Pollen"), (56, "Collect 1.410.OOO.OOO Blue Pollen."),
+            (118, "Brown Bear: Solo"), (156, "Collect 150.000.000 Blue Pollen."), (172, "Complete!"))]}
+        looks = []
+
+        def ocr(crop):
+            if crop.width == 306:
+                return {**heads, "width": 306}
+            looks.append(crop.width // 288)
+            return {"lines": [{"text": "0/1.410.OOO.OOO"}] if crop.width == 2 * 288 else []}
+        driver = types.SimpleNamespace(game_frame=lambda: Frame.solid(1920, 1009, (200, 220, 240)))
+        lines = q.QuestMenu(driver, ocr, None).lines()
+        self.assertEqual(looks, [1, 2])  # once small, once larger; the finished one wasn't looked at again
+        quests = q.merge([q.parse_page(lines)])
+        self.assertEqual([(x.title, x.objectives[0].have, x.objectives[0].done) for x in quests],
+                         [("Bucko Bee: Pollen", 0, False), ("Brown Bear: Solo", None, True)])
+
+    def test_a_digit_too_many_is_not_a_finished_quest(self):
+        o = q.parse_objective("Collect 350.000.000 Goo from Blue Flowers. 1384309117/350.OOO.OOO")
+        self.assertEqual((o.kind, o.have, o.done), ("goo", None, False))
+        o = q.parse_objective("Collect 350,000.000 Goo from Blue Flowers. 138.430.117/350.000.000")
+        self.assertEqual((o.have, o.need, o.done), (138430117, 350000000, False))
+
+
 if __name__ == "__main__":
     unittest.main()

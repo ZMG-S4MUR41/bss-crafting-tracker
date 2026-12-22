@@ -14,6 +14,7 @@ from dataclasses import dataclass, field as dc_field
 from functools import lru_cache
 from pathlib import Path
 
+from bss.core.contracts import Frame
 from bss.macro.fieldcheck import GAME_NAMES
 from bss.tracker.data import QUESTLINES
 
@@ -220,6 +221,8 @@ def parse_objective(text):
     task = _task(text)
     if m:
         o.have, o.need = _int(m[1]), _int(m[2])
+        if o.have is not None and o.need and o.have > 1.5 * o.need:  # a digit too many, not a finished quest
+            o.have = None
         # The game says "Complete!" at the end, not "8/8": more than needed is a digit lost, unless it's all there
         if o.have is not None and o.need and o.have >= o.need and _amount(task) in (None, o.need):
             o.done = True
@@ -407,6 +410,24 @@ def _same(a, b):
     return _close(a_shape, b_shape, 2) or cut_off and b_shape.startswith(a_shape)
 
 
+def without_colours(frame):
+    """The menu's dark letters on white: each pixel's brightest channel. The boxes fill up from red to green, and at
+    the seam the reader lost or made up letters ("138,430,117/350,000,000" with the seam in it was left out, or read
+    as 1384309117: more than enough). It also passes over a line of digits alone less often this way."""
+    b = frame.bgra
+    v = bytes(map(max, b[0::4], b[1::4], b[2::4]))
+    out = bytearray(b"\xff") * len(b)
+    out[0::4] = out[1::4] = out[2::4] = v
+    return Frame(frame.width, frame.height, bytes(out))
+
+
+def larger(frame, k):
+    """The frame k times as large, each pixel repeated."""
+    w, b = frame.width * 4, frame.bgra
+    rows = (b"".join(b[i:i + 4] * k for i in range(y * w, (y + 1) * w, 4)) * k for y in range(frame.height))
+    return Frame(frame.width * k, frame.height * k, b"".join(rows)) if k > 1 else frame
+
+
 class QuestMenu:
     """Opens the quest menu, reads all of it and closes it again."""
 
@@ -422,7 +443,8 @@ class QuestMenu:
             return []
         x, y, w, h = PANEL
         h = min(h, frame.height - y - 115)
-        result = self.ocr(frame.crop(x, y, w, h)) or {}
+        panel = without_colours(frame.crop(x, y, w, h))
+        result = self.ocr(panel) or {}
         k = w / (result.get("width") or w)
         out = []
         for line in result.get("lines", []):
@@ -431,7 +453,25 @@ class QuestMenu:
                 top, tall = words[0]["y"] * k, words[0]["h"] * k
                 if top > 4 and top + tall < h - 6:  # a line cut off by the menu's edge shows on the next screen
                     out.append((top, line["text"]))
-        return out
+        return out + self._second_lines(panel, sorted(out))
+
+    def _second_lines(self, panel, lines):
+        """The lines like "0/1,410,000,000" that were passed over: under a box's only line, looked at again on
+        their own and larger."""
+        found = []
+        for i, (top, text) in enumerate(lines):
+            alone = (i == 0 or top - lines[i - 1][0] > BOX_GAP) and \
+                (i + 1 == len(lines) or lines[i + 1][0] - top > BOX_GAP)
+            y = int(top) + 11  # the lines are 16 apart
+            if not (alone and VERB.match(text) and text.rstrip().endswith(".") and y + 20 < panel.height):
+                continue
+            strip = panel.crop(16, y, min(288, panel.width - 16), 20)
+            for size in (1, 2, 3):
+                again = " ".join(line["text"] for line in (self.ocr(larger(strip, size)) or {}).get("lines", []))
+                if "/" in again or "omplete" in again:
+                    found.append((top + 16, again))
+                    break
+        return found
 
     @staticmethod
     def is_open(lines):

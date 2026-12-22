@@ -219,7 +219,7 @@ Each task gets a retry limit (Revolution uses 5) and is skipped for the session 
 | Black Bear's alcove | Sliding past the ramp's end lands beside Black Bear, where the way back to the hives is blocked by the ramp: `leave_alcove` (right 22 tiles, line up). Got home twice without a reset. |
 | Macro page | The tracker has a page for all of this: field or quests, quest order, patterns, start. |
 
-**Auto-quests, dispensers, Ant Field, gather times (2026-12-22).** Built against Natro's code, by simulation and with a made-up game; then every way was walked in the real game with E off, only reading the prompts. The blueberry and strawberry dispensers were then collected from, once each. **Talking to a giver, a Gumdrop, a field booster and the Ant Challenge itself have not been tried yet.**
+**Auto-quests, dispensers, Ant Field, gather times (2026-12-22).** Built against Natro's code, by simulation and with a made-up game; then every way was walked in the real game with E off, only reading the prompts. The blueberry and strawberry dispensers were then collected from, once each. Then a whole auto-quest was done with Bucko Bee. **A Gumdrop, a field booster and the Ant Challenge itself have not been tried yet.**
 
 | What | State |
 |---|---|
@@ -243,7 +243,9 @@ First looks in game, in this order (nothing is spent before step 5):
    - Still open: 3 of about 44 resets needed a second or third try to tell the camera's direction (it then faced right; the bag was empty each time).
    - With 10 Ant Passes the dispenser says "You Already Have 10 or More Ant Passes"; its text when one is free, and every text on cooldown, are still to be read.
 2. ✅ **Blueberry and strawberry done 2026-12-22**: one E each, "+29 Blueberries" and "+5 Strawberries" in the feed (also honey, Haste and a colour boost). After it the box is red, without the E key, and has the time: "Use the Blueberry Dispenser (3:59:56)". Windows' reader mostly passes over that time, so it first looked ready again. Now E also needs the E key showing and no red box, and the time is read apart (`prompt_signs`, `prompt_time` in `rejoin.py`). The free ant pass: still open (there were 10 already).
-3. One giver with a finished quest (the user's choice): the dialog's colours, whether two rounds hand in and take the next.
+3. ✅ **Done 2026-12-22 with Bucko Bee**, 10 minutes from start to end: Goo from 138 to 350 million in one 6-minute stay in Pine Tree (no Gumdrops: the bees make it), honey made, talked twice (6 and 10 clicks, the dialog's colours are as in Natro), reward "Blue Extract", new quest "Pollen" (1.41 billion blue). What it changed:
+   - The menu is read without its colours: where a box turns from green to red, "138,430,117/350,000,000" was left out or read as 1384309117, which counted as finished. Far more than needed is now a misread, never "finished".
+   - A progress line that was passed over ("0/1,410,000,000") is looked at again on its own. The user's whole menu then read right: 11 quests, 58 objectives.
 4. The blue field booster.
 5. Only if the user switches them on: one Ant Challenge, one Gumdrop.
 
