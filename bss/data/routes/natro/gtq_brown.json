@@ -1,0 +1,73 @@
+{
+ "name": "gtq_brown",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtq-brown.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Not yet checked in game.",
+ "lands": "quest_giver",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "walk": {
+    "tiles": 44.75,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 42.5,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.5,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 22.5,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 40.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 1.2,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 15.0,
+    "keys": [
+     "s"
+    ]
+   }
+  }
+ ]
+}

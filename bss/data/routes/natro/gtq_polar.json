@@ -1,0 +1,129 @@
+{
+ "name": "gtq_polar",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtq-polar.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Not yet checked in game.",
+ "lands": "quest_giver",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "walk": {
+    "tiles": 67.5,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 31.5,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 9.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 9.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 58.5,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 49.5,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.375,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 36.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 60.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 60.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 9.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 9.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "d"
+    ]
+   }
+  }
+ ]
+}

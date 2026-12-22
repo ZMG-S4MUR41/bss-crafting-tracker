@@ -20,6 +20,7 @@ FILE = HERE / "bss_macro_settings.json"
 PATTERN_DIR = HERE / "bss_patterns"
 NATRO_FIELDS = Path(__file__).resolve().parent.parent / "data" / "natro_fields.json"
 SPOTS = ("Center", "Upper Left", "Upper", "Upper Right", "Right", "Lower Right", "Lower", "Lower Left", "Left")
+GIVERS = ("Black Bear", "Brown Bear", "Bucko Bee", "Honey Bee", "Polar Bear", "Riley Bee")  # quests without end
 MS_TO_TILES = 18 / 4 / 1000  # Natro's sprinkler distances are walking times at movespeed 18
 
 DEFAULTS = {
@@ -35,6 +36,13 @@ DEFAULTS = {
     "minutes": 60,
     "sprinkler_key": "1",
     "fields": {},
+    "rotation": [],           # mode field: these fields in turn, each for its own setup's minutes; [] = only "field"
+    "quest_minutes": None,    # longest stay in a field for a quest; None: the field's own minutes
+    "auto_quests": [],        # givers to walk to when their quest is done: turn it in and take the next one
+    "dispensers": {"blueberry": False, "strawberry": False, "glue": False, "ant_pass": False},
+                              # collect when ready; glue also uses up one Gumdrop from the inventory
+    "ant_quests": False,      # quests that need ants: use an Ant Pass for the Ant Challenge
+    "hive_bees": 25,          # Natro has a shorter way to some places with more than 25 bees
 }
 
 
@@ -61,6 +69,11 @@ class FieldSetup:
             raise ValueError(f"unknown size {out.size!r}")
         if out.sprinkler not in SPOTS:
             raise ValueError(f"unknown sprinkler spot {out.sprinkler!r}")
+        for f in dataclass_fields(cls):  # a damaged file: "minutes": "x"
+            v, plain = getattr(out, f.name), f.default
+            if isinstance(v, bool) != isinstance(plain, bool) or not isinstance(
+                    v, (int, float) if isinstance(plain, (int, float)) else str):
+                raise ValueError(f"{f.name} can't be {v!r}")
         return out
 
 
@@ -77,14 +90,19 @@ def load(path=None):
                 continue
             if k == "colour_fields":
                 s[k].update({c: f for c, f in v.items() if f is None or isinstance(f, str)})
+            elif k == "dispensers":
+                s[k].update({d: on for d, on in v.items() if d in s[k] and isinstance(on, bool)})
             else:
                 s[k] = v
-    s["quests"] = [q for q in s["quests"] if isinstance(q, str)]
+    for k in ("quests", "rotation", "auto_quests"):
+        s[k] = [x for x in s[k] if isinstance(x, str)]
     s["sprinkler_key"] = safe_sprinkler_key(s["sprinkler_key"])
     return s
 
 
 def _fits(value, default, key):
+    if key == "quest_minutes":
+        return value is None or isinstance(value, (int, float)) and not isinstance(value, bool)
     if key in ("hive_slot", "sprinkler_key"):
         return value is None or isinstance(value, int if key == "hive_slot" else str)
     if isinstance(default, bool) or isinstance(value, bool):
@@ -271,6 +289,9 @@ def import_natro(root, settings, folder=None):
     text = text.decode("utf-16" if text[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace").replace("\0", "")
     active = dict(re.findall(r"(?m)^(Field(?:Name|Pattern|PatternSize|PatternReps|PatternInvertFB|PatternInvertLR|"
                              r"RotateDirection|RotateTimes|SprinklerLoc|SprinklerDist|UntilMins|UntilPack)[123])=([^\r\n]*)", text))  # nothing else in that file is looked at
+    bees = re.search(r"(?m)^HiveBees=(\d+)", text)
+    if bees:
+        settings["hive_bees"] = int(bees[1])
     for n in "321":
         get = lambda key, default="0": active.get(f"Field{key}{n}", default)  # noqa: E731
         field, block = get("Name", "").title(), {

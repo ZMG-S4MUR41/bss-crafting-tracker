@@ -1642,6 +1642,7 @@ class App(MacroPage):
                              width=8, style="Hive.TCombobox", font=B(11))
         combo.pack(side="left", padx=10)
         combo.bind("<<ComboboxSelected>>", lambda e: self.apply_hotkey())
+        combo.bind("<MouseWheel>", lambda e: self.on_wheel(e) or "break")  # scroll the page, not the choice
         self.label(keyrow, "to", B(11)).pack(side="left")
         for value, text in (("whole", "scan my whole inventory"), ("one", "scan one screen")):
             tk.Radiobutton(keyrow, text=text, value=value, variable=self.mode_var, command=self.on_mode, bg=BG,

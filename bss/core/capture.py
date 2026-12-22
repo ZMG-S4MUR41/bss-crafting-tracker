@@ -162,6 +162,22 @@ class ScreenDriver:
         self.u.mouse_event(0x0004, 0, 0, 0, 0)  # left button up
         time.sleep(0.1)
 
+    def drag(self, x1, y1, x2, y2, steps=12):
+        """Press at the first point, move to the second in small steps, let go. Always lets go."""
+        self.move(x1, y1)
+        self.u.mouse_event(0x0002, 0, 0, 0, 0)
+        try:
+            time.sleep(0.12)
+            for i in range(1, steps + 1):
+                self.u.SetCursorPos(int(x1 + (x2 - x1) * i / steps), int(y1 + (y2 - y1) * i / steps))
+                self.u.mouse_event(0x0001, 1, 0, 0, 0)
+                self.u.mouse_event(0x0001, 0xFFFFFFFF, 0, 0, 0)
+                time.sleep(0.02)
+            time.sleep(0.12)
+        finally:
+            self.u.mouse_event(0x0004, 0, 0, 0, 0)
+        time.sleep(0.1)
+
     def wheel(self, x, y, notches):
         """Scroll at (x, y): positive notches scroll up, negative scroll down."""
         self.u.SetCursorPos(x, y)

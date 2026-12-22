@@ -1,0 +1,76 @@
+{
+ "note": "What the E prompt says at each place errands.py walks to. Nobody has read these prompts with our own OCR yet: \"seen\" turns true once a run's log showed the text (event \"prompt\"). words: every group needs one of its words in the prompt (compared by letters, with room for an OCR slip); a word another place is known by means it isn't this one; full / none: groups that mean there is nothing to collect / no Ant Pass to use. wait: the usual seconds until the next time. sources: what the expected text rests on.",
+ "never": ["trade", "request", "send", "shop", "buy", "purchase", "robux", "ticket", "cost", "price", "pay", "donate", "hive", "make", "making", "cannon", "portal", "robo", "memory"],
+ "alias": {"tickets": "ticket", "passes": "pass", "gumdrop": "gumdrops"},
+ "neutral": ["the", "your", "you", "with", "from", "have", "has", "cannot", "can", "this", "that", "bear", "bee", "gifted", "field", "top", "fire", "enter", "start", "stop", "open", "leave", "claim", "honey", "spend", "inside", "enough", "ready", "next", "use", "dispenser"],
+ "waiting": ["cooldown", "wait", "available", "later"],
+ "places": {
+  "giver:Black Bear": {
+   "route": "gtq_black", "home": "leave_alcove", "expect": "Talk to Black Bear", "words": [["talk"], ["black"]],
+   "wait": 3600, "seen": false,
+   "sources": "Existance and Fuzzy Macro look for 'talk' and the giver's name in the prompt; our own quest menu readings say 'Talk to Gifted Bucko Bee'. Wait: Natro, LastBlackQuest 3600 s"
+  },
+  "giver:Brown Bear": {
+   "route": "gtq_brown", "expect": "Talk to Brown Bear", "words": [["talk"], ["brown"]],
+   "wait": 3600, "seen": false, "sources": "as Black Bear. Wait: Natro, LastBrownQuest 3600 s"
+  },
+  "giver:Bucko Bee": {
+   "route": "gtq_bucko", "expect": "Talk to Bucko Bee", "words": [["talk"], ["bucko"]],
+   "wait": 300, "seen": false,
+   "sources": "as Black Bear. Natro has no wait for this giver; 5 minutes is ours, so a misread quest menu can't send it back and forth"
+  },
+  "giver:Honey Bee": {
+   "route": "gtq_honey", "expect": "Talk to Honey Bee", "words": [["talk"], ["honey"]],
+   "wait": 300, "seen": false, "sources": "as Bucko Bee"
+  },
+  "giver:Polar Bear": {
+   "route": "gtq_polar", "expect": "Talk to Polar Bear", "words": [["talk"], ["polar"]],
+   "wait": 300, "seen": false, "sources": "as Bucko Bee"
+  },
+  "giver:Riley Bee": {
+   "route": "gtq_riley", "expect": "Talk to Riley Bee", "words": [["talk"], ["riley"]],
+   "wait": 300, "seen": false, "sources": "as Bucko Bee"
+  },
+  "blueberry": {
+   "route": "gtc_blueberry", "expect": "Use the Blueberry Dispenser; on cooldown with (3:12:05) behind it",
+   "words": [["blueberry"]], "wait": 14400, "seen": false,
+   "sources": "Existance and Fuzzy Macro look for 'use' or 'dispenser' and read the time between brackets. Wait: Natro, 4 h"
+  },
+  "strawberry": {
+   "route": "gtc_strawberry", "expect": "Use the Strawberry Dispenser; on cooldown with (3:12:05) behind it",
+   "words": [["strawberry"]], "wait": 14400, "seen": false, "sources": "as blueberry. Wait: Natro, 4 h"
+  },
+  "glue": {
+   "route": "gtc_glue", "inside": "glue_inside", "expect": "Use the Glue Dispenser; on cooldown with (21:12:05) behind it",
+   "words": [["glue"]], "wait": 79200, "seen": false,
+   "sources": "Existance and Fuzzy Macro look for 'use' or 'glue'. Wait: Natro, 22 h"
+  },
+  "ant_pass": {
+   "route": "gtc_ant_pass", "expect": "Use the Free Ant Pass Dispenser; on cooldown with (1:12:05) behind it; with 10 passes a text beginning 'Already'",
+   "words": [["free"], ["ant", "pass"]], "full": [["already", "max", "maximum", "more"], ["ant", "pass"]],
+   "wait": 7200, "seen": false,
+   "sources": "Existance and Fuzzy Macro look for 'use' or 'free'. Natro's pictures passcooldown and passfull show the letters 'Fre' and 'Alr'. The paid one next to it says 'Spend 10 Tickets to Use the Ant Pass Dispenser' (a comment in Fuzzy Macro): refused. Wait: Natro, 2 h"
+  },
+  "ant_challenge": {
+   "route": "gtc_ant_pass", "onward": "ant_to_challenge", "stand": "ant_stand",
+   "expect": "Spend an Ant Pass to Play the Ant Challenge; without a pass a text with 'need'",
+   "words": [["play", "challenge"], ["ant", "pass"]], "none": [["need"], ["ant", "pass", "challenge"]],
+   "wait": 0, "seen": false,
+   "sources": "Existance and Fuzzy Macro press E on 'spen' or 'play', never on 'need'; 'the Ant Challenge' is a guess. Natro's picture passnone shows the letters 'nee'"
+  },
+  "booster:blue": {
+   "route": "gtb_blue", "expect": "Use the Blue Field Booster; on cooldown with (32:05) behind it",
+   "words": [["blue"], ["booster"]], "wait": 2700, "seen": false,
+   "sources": "Existance and Fuzzy Macro look for 'use' or 'booster'; the colour in the prompt is a guess from the booster's name. Wait: Natro, 45 min"
+  },
+  "booster:red": {
+   "route": "gtb_red", "expect": "Use the Red Field Booster; on cooldown with (32:05) behind it",
+   "words": [["red"], ["booster"]], "wait": 2700, "seen": false, "sources": "as booster:blue"
+  },
+  "booster:mountain": {
+   "route": "gtb_mountain", "expect": "Use the Mountain Top Field Booster; on cooldown with (32:05) behind it",
+   "words": [["booster"]], "wait": 2700, "seen": false,
+   "sources": "as booster:blue; it may just be called 'Field Booster', so its own name isn't asked for"
+  }
+ }
+}

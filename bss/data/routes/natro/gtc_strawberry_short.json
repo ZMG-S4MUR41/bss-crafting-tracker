@@ -1,0 +1,160 @@
+{
+ "name": "gtc_strawberry_short",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtc-strawberrydis.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Natro takes this shorter way with more than 25 bees. Not yet checked in game.",
+ "lands": "dispenser",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "tiles",
+      2.0
+     ],
+     [
+      "down",
+      "s"
+     ],
+     [
+      "tiles",
+      1.8
+     ],
+     [
+      "up",
+      "s"
+     ],
+     [
+      "tiles",
+      30.0
+     ],
+     [
+      "up",
+      "a"
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      300
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "tiles",
+      6.0
+     ],
+     [
+      "up",
+      "a"
+     ],
+     [
+      "ms",
+      500
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "tiles",
+      3.0
+     ],
+     [
+      "up",
+      "a"
+     ],
+     [
+      "ms",
+      1000
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "down",
+      "w"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "ms",
+      300
+     ],
+     [
+      "up",
+      "w"
+     ],
+     [
+      "tap",
+      "space",
+      1
+     ],
+     [
+      "ms",
+      1000
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 7.5,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  }
+ ]
+}

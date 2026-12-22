@@ -38,6 +38,12 @@ def main(argv=None):
     r = sub.add_parser("run", help="run the macro on the real game (click away from Roblox to stop)")
     r.add_argument("--mode", choices=("field", "quests"), help="gather in one field, or work through quests")
     r.add_argument("--field", help="the field to gather in (with --mode quests: in between quests)")
+    r.add_argument("--fields", help='gather in these in turn, each with its own minutes, e.g. '
+                                    '"Pine Tree:45, Rose:10" (saved nowhere)')
+    r.add_argument("--auto-quests", help='turn finished quests in and take the next from these givers, e.g. "Bucko Bee"')
+    r.add_argument("--dispensers", help="collect these when ready: blueberry, strawberry, glue (uses a Gumdrop), ant_pass")
+    r.add_argument("--ant-quests", action="store_true", help="use an Ant Pass for quests that need ants")
+    r.add_argument("--quest-minutes", type=float, help="longest stay in a field for a quest (default: the field's own)")
     r.add_argument("--quests", help='work on these first, e.g. "Brown Bear, Riley Bee: Extraction"')
     r.add_argument("--only-listed", action="store_true", help="leave quests not named in --quests alone")
     r.add_argument("--bloom-field", help="where to go for a quest that takes any petals")
@@ -71,6 +77,19 @@ def main(argv=None):
             if value is not None:
                 settings[key] = value
         settings["only_listed"] = args.only_listed or settings["only_listed"]
+        settings["ant_quests"] = args.ant_quests or settings["ant_quests"]
+        if args.quest_minutes:
+            settings["quest_minutes"] = args.quest_minutes
+        for key, text, known in (("auto_quests", args.auto_quests, st.GIVERS), ("dispensers", args.dispensers,
+                                                                             settings["dispensers"])):
+            if text is None:
+                continue
+            chosen = names_from(text, known)
+            settings[key] = chosen if key == "auto_quests" else {d: d in chosen for d in known}
+        if args.fields:
+            fields_in_turn(settings, args.fields)
+        elif args.field:
+            settings["rotation"] = []
         if args.sprinkler:
             settings["sprinkler_key"] = st.safe_sprinkler_key(args.sprinkler)
         from bss.macro import live
@@ -106,6 +125,36 @@ def main(argv=None):
     return 0
 
 
+def names_from(text, known):
+    """The known names in a comma-separated list, however they are spelled; anything else is an error."""
+    plain = {k.lower().replace(" ", "").replace("_", ""): k for k in known}
+    out = []
+    for word in filter(None, (w.strip() for w in text.split(","))):
+        name = plain.get(word.lower().replace(" ", "").replace("_", ""))
+        if name is None:
+            raise SystemExit(f"unknown name {word!r}; choose from {', '.join(known)}")
+        out.append(name)
+    return out
+
+
+def fields_in_turn(settings, text):
+    """"Pine Tree:45, Rose" -> settings["rotation"], and that field's minutes where given."""
+    from dataclasses import asdict
+
+    from bss.macro.engine import load_fields
+    from bss.macro.settings import FieldSetup, setup_for
+    turns = []
+    for part in filter(None, (p.strip() for p in text.split(","))):
+        name, _, minutes = part.partition(":")
+        field = names_from(name, load_fields())[0]
+        turns.append(field)
+        if minutes.strip():
+            setup = setup_for(settings, field) or FieldSetup()
+            setup.minutes = float(minutes)
+            settings["fields"][field] = asdict(setup)
+    settings["field"], settings["rotation"] = turns[0], turns if len(turns) > 1 else []
+
+
 def show_import(results):
     for name, why in results:
         print(f"  {name:<32} {'ok' if why is None else 'not imported: ' + why}")
@@ -131,10 +180,14 @@ def show_quests(settings):
     for q in quests.rank(found, settings["quests"], settings["only_listed"]):
         print(q.title + ("  (finished: turn it in)" if q.done else ""))
         for o in q.objectives:
-            where = "done" if o.done else "/".join(quests.fields_for(o, settings, quests.load_data())) or "not something it can do"
+            trip = {"ant": "Ant Challenge", "booster": f"{o.colour} field booster"}.get(o.kind)
+            where = "done" if o.done else trip or "/".join(quests.fields_for(o, settings, quests.load_data())) \
+                or "not something it can do"
             print(f"    {o.text}  -> {where}")
-    plan = quests.choose(found, settings)
-    print("Next:", f"{plan.field} ({plan.why})" if plan else f"no quest to work on; gathering in {settings['field']}")
+    from bss.macro.errands import ErrandState
+    plan = quests.choose(found, settings, errands=ErrandState(), wall=time.time())
+    what = plan and (plan.field or f"{plan.action.replace('_', ' ')} {plan.giver or plan.colour or ''}".strip())
+    print("Next:", f"{what} ({plan.why})" if plan else f"no quest to work on; gathering in {settings['field']}")
     return 0
 
 

@@ -1,0 +1,64 @@
+{
+ "name": "gtc_blueberry",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtc-blueberrydis.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Not yet checked in game.",
+ "lands": "dispenser",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "walk": {
+    "tiles": 88.875,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 27.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "wait": 50
+  },
+  {
+   "wait": 50
+  },
+  {
+   "walk": {
+    "tiles": 30.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 11.5,
+    "keys": [
+     "s",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "s"
+    ]
+   }
+  }
+ ]
+}

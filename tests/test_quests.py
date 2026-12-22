@@ -20,6 +20,32 @@ PAGE = [(18, "Polar Bear: Strawberry Skewers"), (56, "Collect 120.000 Pollen fro
         (600, "coii8R30.ooo.ooo Red Pollen from the"), (622, "Cactus Field. 3.954.207/30.OOO.OOO")]
 
 
+# Two screens of it, one below the other (2026-12-21, read from saved pictures): the second starts with a box
+# of Brown Bear's, though the first ends with a Spirit Bear quest
+SCREENS = [
+    [(18, "Bucko Bee: Abilities"), (56, "Collect 3.055 Blue Ability Tokens."), (72, "2.570/3.055"),
+     (118, "Polar Bear: Strawberry Skewers"), (156, "Collect 120.000 Pollen from the Strawberry"),
+     (172, "Field. Complete!"), (206, "Collect 90.000 Pollen from the Bamboo Field."), (222, "Complete!"),
+     (256, "Defeat 8 Scorpions."), (318, "Brown Bear: Mush-Clove"), (356, "Collect 89.000.000 Pollen from the Clover"),
+     (372, "Field. Complete!"), (400, "Coii8\u00e554.OOO.OOO Pollen from the Mushroom"),
+     (422, "Field. 2.670.254/54.OOO.OOO"), (468, "Riley Bee: Extraction"),
+     (506, "Collect 30.OOO.OOO Red Pollen from the"), (522, "Clover Field. Complete!"),
+     (556, "Collect 30.000.000 Red Pollen from the"), (572, "Cactus Field. 15.804251/30.000.OOO"),
+     (606, "Collect 30.000.000 Red Pollen from the"), (622, "Pumpkin Patch. Complete!"),
+     (668, "The Sky Over The Stump"), (706, "Collect 1.300.OOO.OOO White Pollen.")],
+    [(6, "Collect 54.000.000 Pollen from the Mushroom"), (22, "Field. 2.670.254/54.OOO.OOO"),
+     (68, "Riley Bee: Extraction"), (106, "Collect 30.000.000 Red Pollen from the"), (122, "Clover Field. Complete!"),
+     (156, "Collect 30.000.000 Red Pollen from the"), (172, "Cactus Field. 15.804251/30.000.OOO"),
+     (206, "Collect 30.000.000 Red Pollen from the"), (222, "Pumpkin Patch. Complete!"),
+     (268, "The Sky Over The Stump"), (306, "Collect 1.300.OOO.OOO White Pollen."), (322, "Complete!"),
+     (350, "collecil.ooo.ooo.ooo Pollen from the Rose"), (372, "Field."),
+     (406, "Collect 700.600.000 Pollen from the stump"), (422, "Field. 211,773.588/700.OOO.OOO"),
+     (456, "Collect 200.000.000 Goo from White Flowers."), (472, "Complete!"), (506, "Collect 50 Gumdrops Tokens."),
+     (522, "Complete!"), (556, "Collect 1 Glue Token."), (572, "Complete!"), (606, "Cloud Vials."),
+     (656, "Donate 3 Cloud Vials to the Wind Shrine"), (672, "Complete!"), (718, "Honey Bee's Honey Hunt"),
+     (756, "Collect 3.000 Honey Tokens."), (772, "Complete! Talk to Honey Bee.")]]
+
+
 def menu():
     return q.merge([q.parse_page(PAGE)])
 
@@ -69,6 +95,124 @@ class Reading(unittest.TestCase):
             self.assertEqual((o.kind, o.colour, o.mob, o.field), want, text)
 
 
+def shown(*quests, progress="0/50"):
+    """Quests as the menu shows them (heading, then a box every 50 pixels), read again. Each: (heading, text, ...);
+    None is a box the OCR missed, and a text that says "Complete" has its progress already."""
+    lines, y = [], 18
+    for heading, *texts in quests:
+        lines.append((y, heading))
+        for i, text in enumerate(texts):
+            if text is not None:
+                top = y + 38 + 50 * i
+                lines += [(top, text)] + ([] if "Complete" in text or "/" in text else [(top + 16, progress)])
+        y += 50 + 50 * len(texts)
+    return q.merge([q.parse_page(lines)])
+
+
+class Slips(unittest.TestCase):
+    """What the kinds of objectives look like, also with letters misread."""
+
+    def kinds(self, wanted):
+        for text, want in wanted.items():
+            o = q.parse_objective(text)
+            self.assertEqual((o.kind, o.colour, o.mob, o.field), want, text)
+
+    def test_ants(self):
+        self.kinds(dict.fromkeys((
+            "Defeat 20 Ants. 0/20", "Defeat 1 Ant.", "Defeat 10 Army Ants. 3/10", "Defeat 25 Fire Ants.",
+            "Defeat 30 Flying Ants.", "Defeat 10 Giant Ants. Complete!", "Collect 2,500,000 Pollen from the Ant Field.",
+            "Get a Score of 50 in the Ant Challenge.", "Earn a Diamond Amulet in the Ant Challenge.",
+            "Defeat 20 Anls. 0/20", "Defeat 2O Anfs.", "Defeai IO Army Ants. O/10", "Defeat 25 Flre Antz.",
+            "Coii8R2.500.000 Pollen from the Anf Field. 12/2.500.000", "Collect 2,500,000 Pollen from the Ant Fleld",
+            "Collect 2,500,000 Pollen from the Ant", "Get a Score of 50 in the Ant Chailenge."),
+            ("ant", None, None, None)))
+
+    def test_not_ants(self):
+        self.kinds({
+            "Defeat 4 Mantises.": ("mob", None, "mantis", None),
+            "Use 3 Ant Passes.": ("other", None, None, None),
+            "Complete the Robo Bear Challenge 1 Time.": ("other", None, None, None),
+            "Collect 5,000 Pollen from the Plants.": ("pollen", None, None, None),
+            "Collect 100 Pollen from the Coconut Field.": ("pollen", None, None, "Coconut")})
+        # the lower half of a box that the menu's edge cut off
+        got = shown(("Polar Bear: Pie", "Ant Field. 5/2.500.000", "Defeat 2 Spiders."))
+        self.assertEqual([o.mob for o in got[0].objectives], ["spider"])
+
+    def test_tokens(self):
+        self.kinds({
+            "Collect 3,055 Blue Ability Tokens.": ("tokens", "blue", None, None),
+            "Collect 1.150 Biue Boosl Tokens. 3/1.150": ("tokens", "blue", None, None),
+            "Collect 500 Red Abiiity Tokens.": ("tokens", "red", None, None),
+            "Collect 3.000 Honey Tokens.": ("tokens", None, None, None),
+            "Collect 905 8omb Tokens.": ("tokens", None, None, None),
+            "Collect 512 Melody Tokens.": ("tokens", None, None, None),
+            "Collect 90 Blueberry Tokens.": ("tokens", "blue", None, None),
+            "Collect 90 Strawberries Tokens.": ("tokens", None, None, "Strawberry"),
+            "Collect 512 Rage Tokens.": ("mob", None, q.ANY_MOB, None),
+            # things, not something gathering brings
+            "Collect 1 Glue Token.": ("other", None, None, None),
+            "Collect 50 Gumdrops Tokens.": ("other", None, None, None),
+            "Collect 25 Treats Tokens.": ("other", None, None, None),
+            "Collect 100 Sprout Tokens.": ("other", None, None, None),
+            "Collect 30 Tokens from Blue Clay Planters.": ("other", None, None, None),
+            "Collect 100 Blueberries from Planters. 64/100": ("other", None, None, None),
+            "Feed 25 Blueberries to your Bees.": ("other", None, None, None)})
+
+    def test_goo_and_boosters(self):
+        self.kinds({
+            "Collect 200.000.000 Goo from White Flowers.": ("goo", "white", None, None),
+            "Collect 2.500.000 G00 from Biue Flowers.": ("goo", "blue", None, None),
+            "Collect 250.000 Goo from the Blue Flower Field.": ("goo", None, None, "Blue Flower"),
+            "Collect 10,000 Goo.": ("goo", None, None, None),
+            "Use the Blue Field Booster 1 Time.": ("booster", "blue", None, None),
+            "Use the Red Fieid 8ooster 1 Time. O/1": ("booster", "red", None, None),
+            "Use the Mountain Top Field Booster 1 Time.": ("booster", "mountain", None, None),
+            "Use the Field Booster 1 Time.": ("booster", "mountain", None, None),
+            "Use 3 Blue Extracts.": ("other", None, None, None)})
+
+    def test_fields_mobs_and_colours(self):
+        self.kinds({
+            "Collect 5 Pollen from the Sirawberry Fieid.": ("pollen", None, None, "Strawberry"),
+            "Collect 5 Pollen from the Pine Tree Foresl.": ("pollen", None, None, "Pine Tree"),
+            "Collect 5 Pollen from the Strawberry": ("pollen", None, None, "Strawberry"),  # second line missing
+            "Collect 5 Biue Polien from the Cioverfield": ("pollen", "blue", None, "Clover"),
+            "Defeat 5 Rhino Beefles.": ("mob", None, "rhino beetle", None),
+            "Defeat 2 Werewolfs.": ("mob", None, "werewolf", None),
+            "Defeat 1 King Beetle.": ("other", None, None, None)})
+
+    def test_givers(self):
+        for name in ("Bucko Bee", "Gifted Bucko Bee", "8ucko 8ee", "BuckoBee", "Buck0 Bec", "Giffed Bvcko Bee"):
+            self.assertEqual(q.giver_name(name), "Bucko Bee", name)
+        self.assertIsNone(q.giver_name("Bubble Bee Man"))
+        self.assertIsNone(q.giver_name("Stick Bug"))
+        self.assertEqual(q.giver_of("The Sky 0ver The 5tump"), "Spirit Bear")
+
+    def test_two_screens_of_the_real_menu(self):
+        got = {x.title: x for x in q.merge([q.parse_page(p) for p in SCREENS])}
+        self.assertEqual({t: (len(x.objectives), x.boxes) for t, x in got.items()}, {
+            "Bucko Bee: Abilities": (1, 1), "Polar Bear: Strawberry Skewers": (3, 3), "Brown Bear: Mush-Clove": (2, 2),
+            "Riley Bee: Extraction": (3, 3), "Spirit Bear: The Sky Over The Stump": (7, 8),
+            "Honey Bee's Honey Hunt": (1, None)})
+        self.assertEqual([x.title for x in got.values() if x.done], ["Honey Bee's Honey Hunt"])
+        self.assertEqual([x.turn_in_to for x in got.values()], ["Bucko Bee", "Polar Bear", "Brown Bear", "Riley Bee",
+                                                                "Spirit Bear", "Honey Bee"])
+
+    def test_alike_boxes_of_one_quest_stay_apart(self):
+        got = shown(("Bucko Bee: Petals", "Catch 570 Blue Bloom Petals.",
+                     "Catch 40 Blue Bloom Petals in the Clover Field.",
+                     "Catch 1 Blue Bloom Petal in the Pineapple Patch."))[0]
+        self.assertEqual([(o.kind, o.field) for o in got.objectives],
+                         [("petals", None), ("petals", "Clover"), ("petals", "Pineapple")])
+
+    def test_a_letter_read_as_a_digit_finishes_nothing(self):
+        self.assertFalse(q.parse_objective("Defeat 8 Ladybug5. 0/50").done)
+        self.assertFalse(q.parse_objective("Collect 30.000.000 Red Pollen. 15.804251/30").done)  # the end is missing
+        self.assertTrue(q.parse_objective("Defeat 8 Ladybugs. 8/8").done)
+
+    def test_the_bee_menu_is_not_the_quest_menu(self):
+        self.assertFalse(q.QuestMenu.is_open([(20, "Honey Bee Level 12"), (80, "Collects 10 pollen in 4 secs")]))
+
+
 class Choosing(unittest.TestCase):
     def go(self, quests=None, **kw):
         settings = dict(DEFAULTS, **{k: kw.pop(k) for k in list(kw) if k in DEFAULTS})
@@ -104,6 +248,269 @@ class Choosing(unittest.TestCase):
 
     def test_a_field_that_keeps_failing_is_left_out(self):
         self.assertEqual(self.go(self.one("Collect 20 Blue Petals."), blocked={"Pine Tree"}).field, "Stump")
+
+
+def due(*waiting):
+    """An ErrandState for which everything is possible now but these."""
+    return types.SimpleNamespace(due=lambda name, now: name not in waiting)
+
+
+class Trips(unittest.TestCase):
+    """Turning in, getting a quest, ants and boosters."""
+
+    FINISHED = "Collect 5 Goo from Blue Flowers. Complete! Talk to Gifted Bucko Bee."
+    ROSE = ("Black Bear: Test", "Collect 5 Pollen from the Rose Field.")
+
+    def go(self, found, *waiting, **settings):
+        p = q.choose(found, dict(DEFAULTS, **settings), errands=due(*waiting), wall=1000.0)
+        return p and (p.action, p.giver or p.colour or p.field)
+
+    def test_turning_in_comes_first(self):
+        self.assertEqual(self.go(menu(), auto_quests=["Bucko Bee"], quests=["Brown Bear"], only_listed=True),
+                         ("turn_in", "Bucko Bee"))
+        self.assertEqual(self.go(menu(), "giver:Bucko Bee", auto_quests=["Bucko Bee"]), ("gather", "Rose"))
+        self.assertEqual(self.go(menu()), ("gather", "Rose"))  # nobody switched on
+        p = q.choose(menu(), dict(DEFAULTS, auto_quests=["Bucko Bee"]), errands=due(), wall=0.0)
+        self.assertEqual((p.quest.title, p.field), ("Bucko Bee: Booster", None))
+
+    def test_a_giver_without_a_quest(self):
+        self.assertEqual(self.go(menu(), auto_quests=["Honey Bee"]), ("turn_in", "Honey Bee"))
+        self.assertEqual(self.go(menu(), auto_quests=["Honey Bee", "Bucko Bee"]), ("turn_in", "Bucko Bee"))
+        self.assertEqual(self.go(menu(), "giver:Honey Bee", auto_quests=["Honey Bee"]), ("gather", "Rose"))
+        self.assertEqual(self.go(menu(), auto_quests=["Polar Bear", "Riley Bee"]), ("gather", "Rose"))
+        # a seasonal quest is not the one that keeps coming
+        snow = shown(self.ROSE, ("Bucko Bee's Snow Machine", "Use 250 Snowflakes."))
+        self.assertEqual(self.go(snow, auto_quests=["Bucko Bee"]), ("turn_in", "Bucko Bee"))
+
+    def test_a_menu_that_was_not_read_well_sends_nobody(self):
+        self.assertIsNone(self.go([], auto_quests=["Bucko Bee"]))
+        self.assertIsNone(self.go(shown(("Some Seasonal Thing", "Use 3 Snowflakes.")), auto_quests=["Bucko Bee"]))
+        self.assertIsNone(self.go(shown(("Riley Bee: Tour", None, "Use 3 Snowflakes."), ("Some Thing", "Use 1 Oil.")),
+                                  auto_quests=["Bucko Bee"]))
+
+    def test_a_misread_name_sends_nobody(self):
+        for heading in ("8ucko Bee: Goo", "Bucko 8ee: Goo", "Gifted Bucko Bee: Goo", "BuckoBee: Goo", "Bucko Bee Goo",
+                        "Buck0 Bee; Goo", "Bucko Bec: Goo", "Eucko Bee:Goo", "Bucko Bee.Goo", "Rucko Rce: Goo",
+                        "8uc o Be Goo"):
+            quests = shown(self.ROSE, (heading, "Collect 5 Goo from Blue Flowers."))
+            self.assertEqual(self.go(quests, auto_quests=["Bucko Bee"]), ("gather", "Rose"), heading)
+
+    def test_finished_boxes_say_whose_they_are(self):
+        for heading in ("Bucko Bee: Goo", "Rucko Rce: Goo", "~~~~ Goo"):
+            self.assertEqual(self.go(shown(self.ROSE, (heading, self.FINISHED)), auto_quests=["Bucko Bee"]),
+                             ("turn_in", "Bucko Bee"), heading)
+        # no heading at all: the box is right below another giver's
+        quests = q.merge([[("quest", "Black Bear", "Test"), ("objective", self.ROSE[1]),
+                           ("objective", self.FINISHED)]])
+        self.assertEqual([(x.turn_in_to, x.done) for x in quests], [("Black Bear", False), ("Bucko Bee", True)])
+
+    def test_with_a_box_that_was_not_read_it_is_not_finished(self):
+        quests = shown(("Bucko Bee: Tour", "Collect 5 Pollen from the Bamboo Field. Complete!", None), self.ROSE)
+        self.assertEqual((quests[0].boxes, quests[0].unread, quests[0].done), (2, 1, False))
+        self.assertEqual(self.go(quests, auto_quests=["Bucko Bee"]), ("gather", "Rose"))
+        self.assertEqual([t for t, _text in q.stuck(quests, DEFAULTS)], ["Bucko Bee: Tour"])
+
+    def test_ants(self):
+        quests = shown(("Riley Bee: Picnic", "Collect 5 Pollen from the Mushroom Field.", "Defeat 5 Fire Ants."),
+                       self.ROSE)
+        self.assertEqual(self.go(quests, ant_quests=True), ("ant", None))
+        self.assertEqual(self.go(quests, "ant_challenge", ant_quests=True), ("gather", "Mushroom"))
+        self.assertEqual(self.go(quests, ant_quests=False), ("gather", "Mushroom"))
+        quests[0].objectives[0].done = True
+        self.assertEqual(self.go(quests), ("gather", "Rose"))
+        self.assertEqual(q.stuck(quests, DEFAULTS), [("Riley Bee: Picnic", "Defeat 5 Fire Ants. 0/50")])
+        self.assertEqual(q.stuck(quests, dict(DEFAULTS, ant_quests=True)), [])
+
+    def test_boosters(self):
+        quests = shown(("Bucko Bee: Booster", "Collect 5 Blue Boost Tokens.", "Use the Blue Field Booster 1 Time."))
+        self.assertEqual(self.go(quests), ("booster", "blue"))
+        self.assertEqual(self.go(quests, "booster:blue"), ("gather", "Pine Tree"))
+
+    def test_what_it_cannot_do_does_not_block_the_rest(self):
+        quests = shown(("Bucko Bee: Picnic", "Feed 25 Blueberries to your Bees."), self.ROSE)
+        self.assertEqual(self.go(quests, quests=["Bucko Bee"]), ("gather", "Rose"))
+        self.assertEqual(q.stuck(quests, DEFAULTS), [("Bucko Bee: Picnic", "Feed 25 Blueberries to your Bees. 0/50")])
+        self.assertEqual(q.stuck(quests, dict(DEFAULTS, quests=["Black Bear"], only_listed=True)), [])
+
+    def test_any_field_will_do_for_tokens(self):
+        o = q.parse_objective("Collect 5 Blue Ability Tokens.")
+        self.assertEqual(q.fields_for(o, dict(DEFAULTS, field="Clover"), q.load_data()), ["Pine Tree", "Clover"])
+
+    def test_without_errands_nothing_new(self):
+        s = dict(DEFAULTS, auto_quests=["Bucko Bee", "Honey Bee"], ant_quests=True)
+        self.assertEqual(q.choose(menu(), s).field, "Rose")
+        for text in ("Defeat 5 Ants.", "Use the Blue Field Booster 1 Time.", "Collect 5 Honey Tokens.",
+                     "Collect 5 Goo.", "Collect 5 Rage Tokens."):
+            self.assertIsNone(q.choose(shown(("Bucko Bee: Test", text)), s), text)
+
+
+# Every repeating quest of the six, as in Natro's tables (natro_macro.ahk, PolarBear ... RileyBee), in the order of
+# their bars. A field, a colour or "Any": collect there. Mobs: kill. Ant, Boost: get. Feed: feed.
+NATRO = {
+    "Polar Bear": {
+        "Aromatic Pie": "Rose, Pine Tree, Mantis, Ladybugs",
+        "Beetle Brew": "Pineapple, Dandelion, Ladybugs, RhinoBeetles",
+        "Candied Beetles": "Strawberry, Blue Flower, RhinoBeetles", "Exotic Salad": "Cactus, Rose, Blue Flower, Clover",
+        "Extreme Stir-Fry": "Cactus, Bamboo, Dandelion, Spiders, Scorpions, Werewolf",
+        "High Protein": "Sunflower, Mantis, Scorpions, Spiders", "Ladybug Poppers": "Blue Flower, Ladybugs",
+        "Mantis Meatballs": "Pine Tree, Mantis", "Prickly Pears": "Cactus", "Pumpkin Pie": "Pumpkin, Sunflower, Mantis",
+        "Scorpion Salad": "Rose, Scorpions", "Spiced Kebab": "Clover, Bamboo, Werewolf",
+        "Spider Pot-Pie": "Mushroom, Spiders", "Spooky Stew": "Spider, Mushroom, Spiders, Werewolf",
+        "Strawberry Skewers": "Strawberry, Bamboo, Scorpions", "Teriyaki Jerky": "Pineapple, Spider, Werewolf",
+        "Thick Smoothie": "Strawberry, Pumpkin", "Trail Mix": "Sunflower, Pineapple",
+        "Petal Tabbouleh": "Pineapple, Strawberry, RhinoBeetles", "Mashed Blooms": "Pumpkin, Spider, Bamboo, Spiders"},
+    "Black Bear": {
+        "Just White": "White", "Just Red": "Red", "Just Blue": "Blue", "A Bit Of Both": "Red, Blue",
+        "Any Pollen": "Any", "The Whole Lot": "Red, Blue, White", "Between The Bamboo": "Blue, Bamboo",
+        "Play In The Pumpkins": "White, Pumpkin",
+        "Plundering Pineapples": "Any, Pineapple", "Stroll In The Strawberries": "Red, Strawberry",
+        "Mid-Level Mission": "Spider, Strawberry, Bamboo", "Blue Flower Bliss": "Blue Flower",
+        "Delve Into Dandelions": "Dandelion", "Fun In The Sunflowers": "Sunflower", "Mission For Mushrooms": "Mushroom",
+        "Leisurely Lowlands": "Sunflower, Dandelion, Mushroom, Blue Flower",
+        "Triple Trek": "Mountain Top, Pepper, Coconut", "Pepper Patrol": "Pepper"},
+    "Bucko Bee": {
+        "Abilities": "Any", "Bamboo": "Bamboo", "Bombard": "Any, RhinoBeetles, Ant, Ant", "Booster": "Any, BlueBoost",
+        "Clean-Up": "Blue Flower, Bamboo, Pine Tree", "Extraction": "Clover, Cactus, Pumpkin",
+        "Flowers": "Blue Flower",
+        "Goo": "Blue", "Medley": "Any, Bamboo, Pine Tree", "Picnic": "Blue Flower, Blue, Feed, Ant, Ant",
+        "Pine Trees": "Pine Tree", "Pollen": "Blue", "Scavenge": "Blue, Any, Blue",
+        "Skirmish": "Blue Flower, RhinoBeetles",
+        "Tango": "Blue, Any, Mantis", "Tour": "Blue Flower, Bamboo, Pine Tree, RhinoBeetles, Mantis",
+        "Petals": "Pine Tree, Clover, Pineapple"},
+    "Riley Bee": {
+        "Abilities": "Any", "Booster": "Any, RedBoost", "Clean-Up": "Mushroom, Strawberry, Rose",
+        "Extraction": "Clover, Cactus, Pumpkin", "Goo": "Red", "Medley": "Any, Strawberry, Rose",
+        "Mushrooms": "Mushroom",
+        "Picnic": "Mushroom, Strawberry, Feed, Ant", "Pollen": "Red", "Rampage": "All, Ladybugs, Ant", "Roses": "Rose",
+        "Scavenge": "Red, Any, Strawberry", "Skirmish": "Mushroom, Ladybugs", "Strawberries": "Strawberry",
+        "Tango": "Red, Any, Scorpions", "Tour": "Mushroom, Strawberry, Rose, Ladybugs, Scorpions",
+        "Petals": "Strawberry, Clover, Spider"},
+    # Brown Bear's are put together from fields and colours, and named after them (the wiki lists these 41)
+    "Brown Bear": dict.fromkeys((
+        "Sun-Dand Mush-Clove Bluf-Clove White-Mush White-Bluf Solo-Clove Straw-Spide Bamb-Spide White-Bamb-Mush "
+        "Red-Straw-Sun Blue-Clove-Spide Solo-Spide Solo-Straw Solo-Bamb Blue-Pinap-Clove Red-Pinap-Dand Pinap-Bamb "
+        "Pinap-Straw Solo-Cact White-Cact-Sun Blue-Pump-Bluf Red-Cact-Rose Blue-Pine-Mush White-Pine-Straw "
+        "White-Rose-Bamb Red-Pump-Dand Red-Mount-Mush Blue-Mount-Bluf Solo-Mount Mount-Spide-Rose-Pinap "
+        "Mount-Bamb-Pump-Sun Blue-Coco-Bluf Red-Coco-Mush White-Pepp-Pinap White-Pepp-Bamb Coco-Pepp-Clove-Pine "
+        "Coco-Mount-Cact-Rose Solo-Coco Solo-Stump Red-Stump-Mush Blue-Stump-Rose").split())}
+BROWN = {"Sun": "Sunflower", "Dand": "Dandelion", "Mush": "Mushroom", "Clove": "Clover", "Bluf": "Blue Flower",
+         "Straw": "Strawberry", "Spide": "Spider", "Bamb": "Bamboo", "Pinap": "Pineapple", "Cact": "Cactus",
+         "Pump": "Pumpkin", "Mount": "Mountain Top", "Coco": "Coconut", "Pepp": "Pepper", "Pine": "Pine Tree"}
+MOBS = {"Mantis": "Mantises", "Ladybugs": "Ladybugs", "RhinoBeetles": "Rhino Beetles", "Spiders": "Spiders",
+        "Scorpions": "Scorpions", "Werewolf": "Werewolves"}
+# Where the game asks for something else than pollen or mobs: its words (wiki, December 2026); None: as usual
+WORDS = {
+    ("Polar Bear", "Petal Tabbouleh"): ["Catch 50 Green Bloom Petals.", "Catch 10 Pink Bloom Petals.", None],
+    ("Polar Bear", "Mashed Blooms"): [None, "Catch 100 White Bloom Petals.", "Catch 10 Cyan Bloom Petals.", None],
+    ("Bucko Bee", "Abilities"): ["Collect 3,055 Blue Ability Tokens."],
+    ("Bucko Bee", "Bombard"): ["Collect 1,055 Bomb Tokens.", None, "Defeat 45 Ants.", "Defeat 35 Army Ants."],
+    ("Bucko Bee", "Booster"): ["Collect 1,150 Blue Boost Tokens.", "Use the Blue Field Booster 1 Time."],
+    ("Bucko Bee", "Clean-Up"): [f"Collect 33,000,000 Goo from the {f}." for f in (
+        "Blue Flower Field", "Bamboo Field", "Pine Tree Forest")],
+    ("Bucko Bee", "Extraction"): [f"Collect 132,000,000 Blue Pollen from the {f}." for f in (
+        "Clover Field", "Cactus Field", "Pumpkin Patch")],
+    ("Bucko Bee", "Goo"): ["Collect 330,000,000 Goo from Blue Flowers."],
+    ("Bucko Bee", "Medley"): ["Collect 905 Blue Ability Tokens.", "Collect 66,000,000 Goo from the Bamboo Field.",
+                              None],
+    ("Bucko Bee", "Picnic"): [None, "Collect 90 Blueberry Tokens.", "Feed 35 Blueberries to your Bees.",
+                              "Defeat 75 Ants.", "Defeat 70 Army Ants."],
+    ("Bucko Bee", "Scavenge"): [None, "Collect 1,155 Blue Ability Tokens.", "Collect 155 Blueberry Tokens."],
+    ("Bucko Bee", "Tango"): [None, "Collect 1,155 Blue Ability Tokens.", None],
+    ("Bucko Bee", "Petals"): ["Catch 570 Blue Bloom Petals.", "Catch 40 Blue Bloom Petals in the Clover Field.",
+                              "Catch 1 Blue Bloom Petal in the Pineapple Patch."],
+    ("Riley Bee", "Abilities"): ["Collect 1,450 Red Ability Tokens."],
+    ("Riley Bee", "Booster"): ["Collect 650 Red Boost Tokens.", "Use the Red Field Booster 1 Time."],
+    ("Riley Bee", "Clean-Up"): [f"Collect 7,500,000 Goo from the {f} Field." for f in (
+        "Mushroom", "Strawberry", "Rose")],
+    ("Riley Bee", "Extraction"): [f"Collect 30,000,000 Red Pollen from the {f}." for f in (
+        "Clover Field", "Cactus Field", "Pumpkin Patch")],
+    ("Riley Bee", "Goo"): ["Collect 75,000,000 Goo from Red Flowers."],
+    ("Riley Bee", "Medley"): ["Collect 400 Red Ability Tokens.", "Collect 15,000,000 Goo from the Strawberry Field.",
+                              None],
+    ("Riley Bee", "Picnic"): [None, "Collect 40 Strawberry Tokens.", "Feed 25 Strawberries to your Bees.",
+                              "Defeat 35 Fire Ants."],
+    ("Riley Bee", "Rampage"): ["Collect 55 Rage Tokens.", None, "Defeat 30 Fire Ants."],
+    ("Riley Bee", "Scavenge"): [None, "Collect 650 Red Ability Tokens.", "Collect 55 Strawberry Tokens."],
+    ("Riley Bee", "Tango"): [None, "Collect 650 Red Ability Tokens.", None],
+    ("Riley Bee", "Petals"): ["Catch 320 Red Bloom Petals.", "Catch 15 Red Bloom Petals in the Clover Field.",
+                              "Catch 10 Red Bloom Petals in the Spider Field."]}
+# For petals of a colour Natro has one fixed field (marked "TODO: PETALDETECT"); here it is the field where blooms
+# have that colour most often, by the wiki's chart
+PETALS_IN = {"Green": "Clover", "Pink": "Strawberry", "White": "Dandelion", "Cyan": "Pineapple", "Red": "Rose",
+             "Blue": "Pine Tree"}
+
+
+def natro_quests():
+    """(giver, heading, [(the menu's text, what Natro does)])"""
+    names = {v: k for k, v in q.GAME_NAMES.items()}
+    for giver, quests in NATRO.items():
+        for quest, bars in quests.items():
+            if giver == "Brown Bear":
+                bars = ", ".join(BROWN.get(x, x) for x in quest.split("-") if x != "Solo")
+            bars = bars.split(", ")
+            words = WORDS.get((giver, quest)) or [None] * len(bars)
+            yield giver, f"{giver}: {quest}", [(text or (
+                f"Defeat 8 {MOBS[what]}." if what in MOBS else
+                "Collect 250,000,000 Pollen." if what == "Any" else
+                f"Collect 75,000,000 {what} Pollen." if what in ("Red", "Blue", "White") else
+                f"Collect 75,000,000 Pollen from the {names[what]}."), what)
+                for text, what in zip(words, bars, strict=True)]
+    yield "Honey Bee", "Honey Bee's Honey Hunt", [("Collect 3,000 Honey Tokens.", "Any")]
+
+
+class AsNatro(unittest.TestCase):
+    """Every repeating quest: the same place as Natro's, objective by objective, until only feeding is left."""
+
+    SETTINGS = dict(DEFAULTS, field="Coconut", ant_quests=True)  # Coconut: in none of them for "any"
+
+    def play(self, heading, texts):
+        """(the quest as read, {number of the objective: its Plan}), ticking off what was planned"""
+        got = shown((heading, *texts), ("Mother Bear: Test", "Use 1 Oil."))[0]
+        plans = {}
+        while (p := q.choose([got], self.SETTINGS, errands=due(), wall=0.0)) is not None:
+            plans[got.objectives.index(p.objective)] = p
+            p.objective.done = True
+        return got, plans
+
+    def test_every_quest(self):
+        mobs, seen = q.load_data()["mobs"], 0
+        for giver, heading, bars in natro_quests():
+            got, plans = self.play(heading, [text for text, _what in bars])
+            self.assertEqual((got.turn_in_to, got.title, len(got.objectives), got.unread),
+                             (giver, heading, len(bars), 0))
+            for i, (text, what) in enumerate(bars):
+                with self.subTest(heading, text=text):
+                    seen += 1
+                    p, o = plans.get(i), got.objectives[i]
+                    colour = self.SETTINGS["colour_fields"].get(what.lower() if what != "Any" else next(
+                        (c for c in ("red", "blue") if f" {c} " in text.lower()), None))
+                    if what == "Feed":
+                        self.assertEqual((p, o.kind), (None, "other"))
+                    elif what == "Ant":
+                        self.assertEqual((p.action, o.kind), ("ant", "ant"))
+                    elif what.endswith("Boost"):
+                        self.assertEqual((p.action, p.colour), ("booster", what[:-5].lower()))
+                    elif what in MOBS:
+                        self.assertEqual((o.kind, p.field), ("mob", mobs[o.mob]["fields"][0]))
+                        self.assertIn(o.mob.replace(" ", ""), what.lower())
+                    elif what == "All":  # Rage tokens: anything that fights back
+                        self.assertIn(p.field, {f for m in mobs.values() for f in m["fields"]})
+                    elif "Bloom" in text and " in the " not in text:
+                        self.assertEqual(p.field, PETALS_IN[text.split()[2]])
+                    elif what == "Any":  # wherever it gathers; here the best field of a colour that's named
+                        self.assertEqual(p.field, colour or "Coconut")
+                    else:
+                        self.assertEqual(p.field, colour or what)
+            self.assertEqual(q.stuck([got], self.SETTINGS),
+                             [(heading, f"{text} 0/50") for text, what in bars if what == "Feed"])
+        self.assertEqual(seen, 278)
+
+    def test_finished_ones_are_turned_in(self):
+        for giver, heading, bars in natro_quests():
+            to = giver if giver not in ("Bucko Bee", "Riley Bee") else f"Gifted {giver}"
+            quests = shown((heading, *(f"{text} Complete! Talk to {to}." for text, _what in bars)))
+            p = q.choose(quests, dict(DEFAULTS, auto_quests=[giver]), errands=due(), wall=0.0)
+            self.assertEqual((p.action, p.giver, p.quest), ("turn_in", giver, quests[0]), heading)
 
 
 class Menu(unittest.TestCase):

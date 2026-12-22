@@ -1,0 +1,21 @@
+{
+ "name": "glue_inside",
+ "measured": false,
+ "method": "walk",
+ "note": "Written by hand from Natro Macro's nm_GlueDis (submacros/natro_macro.ahk, GPL-3.0, NatroTeam/NatroMacro commit 094f9c7): from outside the gummy lair, where gtc_glue and gtc_glue_cannon end, to the Glue Dispenser inside, once a Gumdrop has let you in; then the 500 ms Natro waits before it looks for the prompt. Natro's camera faces the hives at that point (gtc-gluedis, both ways, ends as it began), so its Fwd is our s and its Right our a. Never presses E. Not yet checked in game.",
+ "lands": "dispenser",
+ "facing": "away_from_hive",
+ "steps": [
+  {
+   "walk": {
+    "tiles": 6.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "wait": 500
+  }
+ ]
+}

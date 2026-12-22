@@ -70,8 +70,10 @@ python -m bss.macro run --mode quests --minutes 60
 ```
 
 Roblox must be in front; bringing any other window forward lets go of every key and ends the run. Close or
-pause Natro first. It never spends anything, never presses an item's hotbar slot (only slot 1, the
-sprinkler), presses E only on a prompt it has just read, and never accepts or turns in quests.
+pause Natro first. It never spends honey or tickets. It uses up items only if you switch that on (a Gumdrop for
+the Glue Dispenser, an Ant Pass for ant quests), and turns in and accepts quests only for the givers you switch
+on. It never presses an item's hotbar slot (only slot 1, the sprinkler), and presses E only on a prompt it has
+just read.
 
 - **Travel** is Natro Macro's: its walking paths, and its cannon and parachute flights where it has them
   (`--move walk` to walk). After a disconnect it rejoins and claims a hive Natro's way.
@@ -91,6 +93,14 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
 - **Quests or a field**: `--mode field --field Rose` stays in one field. `--mode quests` reads the game's quest
   menu and goes where the next unfinished objective can be done; `--quests "Brown Bear, Riley Bee: Extraction"`
   puts those first and `--only-listed` leaves the rest alone. In between it gathers in `--field`.
+- **Gather times**: every field has its own minutes. `--fields "Pine Tree:45, Rose:10"` gathers in several fields in
+  turn; quests use the field's own time unless `--quest-minutes` says otherwise.
+- **Auto-quests** (not tried in the game yet): `--auto-quests "Bucko Bee, Riley Bee"` walks to those givers when
+  their quest is done, turns it in and takes the next one. Black, Brown and Polar Bear and Honey Bee work the same.
+  Quests that need feeding, crafting or planters stay for you, and it says so.
+- **Dispensers** (not tried in the game yet): `--dispensers "blueberry, strawberry, ant pass"` collects them when they
+  are ready; `glue` uses up a Gumdrop each time. `--ant-quests` uses an Ant Pass for quests that need ants, and always
+  keeps your amulet.
 - **Mobs and blooms**: a mob quest goes to a field that mob guards, then to its other fields or another quest
   until it respawns. Petals of one colour go to the field where blooms have that colour most often (wiki). There
   are no published spawn rates per field, so "any petals" goes to `--bloom-field`.

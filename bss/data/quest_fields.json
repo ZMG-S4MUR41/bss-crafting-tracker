@@ -1,12 +1,13 @@
 {
- "note": "Where to go for a quest. mobs: fields a mob guards, most of that mob first, and its respawn time in minutes (wiki Mobs page, December 2026). petals: fields by how often a bloom there has that petal colour, best first (wiki Bloom page: field table and Petal_field_chart.png). The wiki has no spawn rate of blooms as such, so a quest for any petal uses the bloom_field setting.",
+ "note": "Where to go for a quest. mobs: fields a mob guards, most of that mob first, and its respawn time in minutes (wiki Mobs page, December 2026). petals: fields by how often a bloom there has that petal colour, best first (wiki Bloom page: field table and Petal_field_chart.png). The wiki has no spawn rate of blooms as such, so a quest for any petal uses the bloom_field setting. any mob: for Rage tokens, which only come while fighting (wiki Ability Tokens page): the fields with more than one mob, and an hour of peace after each so that other quests get their turn.",
  "mobs": {
   "ladybug": {"fields": ["Strawberry", "Mushroom", "Clover"], "respawn": 5},
   "rhino beetle": {"fields": ["Bamboo", "Blue Flower", "Clover", "Pineapple"], "respawn": 5},
   "spider": {"fields": ["Spider"], "respawn": 30},
   "mantis": {"fields": ["Pine Tree", "Pineapple"], "respawn": 20},
   "scorpion": {"fields": ["Rose"], "respawn": 20},
-  "werewolf": {"fields": ["Cactus", "Pumpkin", "Pine Tree"], "respawn": 60}
+  "werewolf": {"fields": ["Cactus", "Pumpkin", "Pine Tree"], "respawn": 60},
+  "any mob": {"fields": ["Clover", "Pineapple", "Pine Tree", "Rose", "Spider", "Cactus"], "respawn": 60}
  },
  "petals": {
   "red": ["Rose", "Mushroom", "Strawberry", "Mountain Top", "Pepper"],

@@ -1,0 +1,306 @@
+{
+ "name": "gtc_glue",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtc-gluedis.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Not yet checked in game.",
+ "lands": "dispenser",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "walk": {
+    "tiles": 3.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 52.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "s"
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      300
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "tiles",
+      5.0
+     ],
+     [
+      "up",
+      "a"
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      300
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "up",
+      "s"
+     ],
+     [
+      "ms",
+      500
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 15.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 6.0,
+    "keys": [
+     "s",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 7.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.0,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 23.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 12.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "s",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 10.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 25.0,
+    "keys": [
+     "s",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 50.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 40.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 55.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 10.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.79,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 50.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      300
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "w"
+     ],
+     [
+      "tiles",
+      6.0
+     ],
+     [
+      "up",
+      "w"
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "w"
+     ],
+     [
+      "down",
+      "d"
+     ],
+     [
+      "tiles",
+      4.0
+     ],
+     [
+      "up",
+      "w"
+     ],
+     [
+      "up",
+      "d"
+     ],
+     [
+      "ms",
+      1500
+     ]
+    ]
+   }
+  }
+ ]
+}

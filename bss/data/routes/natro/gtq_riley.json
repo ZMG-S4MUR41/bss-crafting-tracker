@@ -1,0 +1,297 @@
+{
+ "name": "gtq_riley",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtq-riley.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Not yet checked in game.",
+ "lands": "quest_giver",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "tiles",
+      2.0
+     ],
+     [
+      "up",
+      "a"
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 1.8,
+    "keys": [
+     "s",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 32.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      300
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "tiles",
+      2.0
+     ],
+     [
+      "up",
+      "a"
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 6.0,
+    "keys": [
+     "s",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "wait": 100
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "a"
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      300
+     ],
+     [
+      "up",
+      "a"
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "tiles",
+      2.0
+     ],
+     [
+      "up",
+      "a"
+     ],
+     [
+      "ms",
+      1000
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "down",
+      "w"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "w"
+     ],
+     [
+      "tap",
+      "space",
+      1
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "ms",
+      1000
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 20.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 12.0,
+    "keys": [
+     "w",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 10.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 6.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "wait": 100
+  },
+  {
+   "walk": {
+    "tiles": 5.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "wait": 100
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      300
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "w"
+     ],
+     [
+      "tiles",
+      6.0
+     ],
+     [
+      "up",
+      "w"
+     ],
+     [
+      "ms",
+      300
+     ]
+    ]
+   }
+  }
+ ]
+}

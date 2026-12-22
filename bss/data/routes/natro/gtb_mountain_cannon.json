@@ -1,0 +1,36 @@
+{
+ "name": "gtb_mountain_cannon",
+ "measured": false,
+ "method": "cannon",
+ "note": "Converted from Natro Macro paths/gtb-mountain.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). The cannon way: E only on a confirmed 'Fire the Red Cannon' prompt. Not yet checked in game.",
+ "lands": "booster",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "route": "natro_cannon"
+  },
+  {
+   "interact": {
+    "detector": "cannon_prompt",
+    "wait_ms": 0
+   }
+  },
+  {
+   "wait": 3000
+  },
+  {
+   "walk": {
+    "tiles": 40.5,
+    "keys": [
+     "a"
+    ]
+   }
+  }
+ ]
+}

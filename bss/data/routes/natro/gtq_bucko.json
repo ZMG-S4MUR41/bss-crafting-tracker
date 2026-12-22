@@ -1,0 +1,175 @@
+{
+ "name": "gtq_bucko",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtq-bucko.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Not yet checked in game.",
+ "lands": "quest_giver",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "walk": {
+    "tiles": 88.875,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 27.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "wait": 50
+  },
+  {
+   "wait": 50
+  },
+  {
+   "walk": {
+    "tiles": 50.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "d"
+     ],
+     [
+      "tiles",
+      6.0
+     ],
+     [
+      "up",
+      "d"
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 9.0,
+    "keys": [
+     "s",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 4.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 28.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 1.75,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 9.5,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 6.5,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "wait": 100
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      300
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "d"
+     ],
+     [
+      "tiles",
+      5.0
+     ],
+     [
+      "up",
+      "d"
+     ]
+    ]
+   }
+  }
+ ]
+}

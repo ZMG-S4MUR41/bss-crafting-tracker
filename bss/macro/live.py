@@ -37,7 +37,7 @@ from bss.macro.sprinkler import SprinklerSight
 from bss.core.contracts import StopRequested
 from bss.macro import quests as questlog
 from bss.macro import settings as macro_settings
-from bss.macro.tasks import ConvertTask, GatherTask, QuestTask, at_hive, orient_at_hive, recover, reset_to_hive, walk_home
+from bss.macro.tasks import ConvertTask, GatherTask, QuestTask, RotationTask, at_hive, orient_at_hive, recover, reset_to_hive, walk_home
 
 
 def focus_game(drv):
@@ -113,7 +113,7 @@ def field_route(field, move, names):
 
 
 def gather_task(settings, field, names, fields, pattern=None, size=None, reps=None, minutes=None, until_pct=None,
-                click=True, check=None):
+                click=True, check=None, stay=None):
     """A GatherTask for a field from the settings: its own setup, or the built-in pattern."""
     key = field.lower().replace(" ", "_")
     route_to = field_route(field, settings["move"], names)
@@ -138,7 +138,71 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
     return GatherTask(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
                       size=size or setup.size, reps=reps or setup.reps, until_pct=until_pct or setup.until_pct,
                       max_minutes=minutes or setup.minutes, sprinkler_key=settings["sprinkler_key"],
-                      field_info=fields[field], click=click, check=check, **extra)
+                      field_info=fields[field], click=click, check=check, stay=stay, **extra)
+
+
+def trips_for(ctx):
+    """What QuestTask does for a plan that isn't gathering (errands.py)."""
+    from bss.macro import errands
+    return {"turn_in": lambda ctx, plan: errands.talk(ctx, plan.giver),
+            "ant": lambda ctx, plan: errands.ant_challenge(ctx),
+            "booster": lambda ctx, plan: errands.boost(ctx, plan.colour) == "collected"}
+
+
+def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True):
+    """The tasks for these settings: always converting, then what was chosen on the Macro page. gather is the
+    task for settings["field"]; read_quests(only=None) reads the quest menu."""
+    from bss.macro import errands
+    tasks = [ConvertTask()]
+    wanted = [name for name, on in settings["dispensers"].items() if on]
+    if wanted:
+        tasks.append(errands.DispenserTask())
+
+    def dispenser_ready(ctx):
+        ready = [name for name in wanted if ctx.errands.due(name, ctx.now())]
+        return f"{ready[0].replace('_', ' ')} dispenser is ready" if ready else None
+
+    def plan(quests, ctx):
+        left = errands.time_left(ctx)  # near the run's end no trip is started that would go on past it
+        now = settings if left > errands.ANT_TRIP_S else {**settings, "ant_quests": False}
+        return questlog.choose(quests, now, ctx.controller.clock.now(), ctx.state.get("mob_visits"),
+                               blocked=ctx.state.get("quest_blocked", ()),
+                               errands=ctx.errands if left > errands.TRIP_S else None, wall=ctx.now())
+
+    if settings["mode"] == "quests":
+        tasks.append(QuestTask(
+            read=lambda ctx, only=None: read_quests(only), plan=plan,
+            make_gather=lambda f, mins, check: gather_task(settings, f, names, fields, minutes=mins, click=click,
+                                                           check=check),
+            fallback=settings["field"], minutes=settings["quest_minutes"], trips=trips_for(ctx),
+            auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings)))
+        return tasks
+    turns = [f for f in settings["rotation"] if f in fields]
+    if len(turns) > 1:
+        tasks.append(RotationTask([gather_task(settings, f, names, fields, click=click, stay=False) for f in turns]))
+        return tasks
+    if wanted:  # one field for the whole run, but home when a dispenser is ready
+        gather.check, gather.stay, gather.check_s = dispenser_ready, True, 600
+    tasks.append(gather)
+    return tasks
+
+
+def wire_errands(ctx, settings, drv, ocr, read_prompt):
+    """What errands.py needs of the real game. Every click first checks that Roblox is in front and the run
+    isn't stopped, like every key."""
+    from bss.macro import errands
+
+    def at(x, y):
+        ctx.controller.check_stop()
+        gw = drv.game_window()
+        if gw is None:
+            raise RuntimeError("Roblox isn't open")
+        return gw[1] + x, gw[2] + y
+    ctx.settings, ctx.errands = settings, errands.ErrandState()
+    ctx.prompt, ctx.frame, ctx.ocr, ctx.now = read_prompt, drv.game_frame, ocr, time.time
+    ctx.click = lambda x, y: drv.click(*at(x, y))
+    ctx.drag = lambda x1, y1, x2, y2: drv.drag(*at(x1, y1), *at(x2, y2))
+    ctx.wheel = lambda x, y, notches: drv.wheel(*(int(v) for v in at(x, y)), notches)
 
 
 def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gather_minutes=None, click=True,
@@ -148,8 +212,9 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     field, hive_slot = settings["field"], settings["hive_slot"]
     speed, minutes = settings["speed"], settings["minutes"]
     fields = load_fields()
-    if field not in fields:
-        raise ValueError(f"unknown field {field!r}; choose from {', '.join(fields)}")
+    for f in [field, *settings["rotation"]]:
+        if f not in fields:
+            raise ValueError(f"unknown field {f!r}; choose from {', '.join(fields)}")
     names = route_names()
     gather = gather_task(settings, field, names, fields, pattern, size, reps, gather_minutes, until_pct, click)
     drv = ScreenDriver()
@@ -227,22 +292,18 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
                 back_in_game(ctx, ocr, drv)
             else:
                 recover(ctx)
-        work = gather
-        if settings["mode"] == "quests":
-            menu = questlog.QuestMenu(drv, ocr, ctx.controller.wait, always_close=True)
-            work = QuestTask(
-                read=lambda ctx, only=None: menu.read(only),
-                plan=lambda quests, ctx: questlog.choose(quests, settings, ctx.controller.clock.now(),
-                                                         ctx.state.get("mob_visits"),
-                                                         blocked=ctx.state.get("quest_blocked", ())),
-                make_gather=lambda f, mins, check: gather_task(settings, f, names, fields, minutes=mins, click=click,
-                                                               check=check),
-                fallback=field)
-        engine = Engine(ctx, [ConvertTask(), work], recover=recover_or_rejoin, log=log)
+        wire_errands(ctx, settings, drv, ocr, read_prompt)
+        menu = questlog.QuestMenu(drv, ocr, ctx.controller.wait, always_close=True)
+        engine = Engine(ctx, make_tasks(ctx, settings, gather, names, fields, menu.read, click),
+                        recover=recover_or_rejoin, log=log)
         limit = minutes * 60
         ctx.deadline = ctx.controller.clock.now() + limit - (time.perf_counter() - start)  # gathering stops here
         real_pick = engine.pick
         def pick():  # out of time: end the run instead of idling
+            if ctx.state.get("needs_you"):  # something only the player can answer is open on the screen
+                log("needs_you", message=ctx.state["needs_you"])
+                stop.set()
+                return None
             if time.perf_counter() - start >= limit:
                 stop.set()
                 return None
@@ -272,13 +333,16 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             log("end", reason="stopped")
         finally:
             ctx.controller.release_all()
-            ctx.summary = run_summary(ctx, meter, field if settings["mode"] == "field" else "Quests", time.perf_counter() - start)
+            what = "Quests" if settings["mode"] == "quests" else " + ".join(settings["rotation"]) or field
+            ctx.summary = run_summary(ctx, meter, what, time.perf_counter() - start)
             try:
                 path = save_run(ctx.summary)
                 print_fn(f"Run saved to {path}")
             except OSError as e:
                 print_fn(f"Run summary not saved: {e}")
             print_fn(summary_text(ctx.summary))
+            if ctx.state.get("needs_you"):
+                print_fn(ctx.state["needs_you"])
     return ctx
 
 

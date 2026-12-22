@@ -1,0 +1,208 @@
+{
+ "name": "gtb_red_cannon",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtb-red.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). What Natro does when set to Cannon, but it's all on foot: past the cannon without firing it. Not yet checked in game.",
+ "lands": "booster",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "tiles",
+      2.0
+     ],
+     [
+      "down",
+      "s"
+     ],
+     [
+      "tiles",
+      1.8
+     ],
+     [
+      "up",
+      "s"
+     ],
+     [
+      "tiles",
+      30.0
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      300
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "s"
+     ],
+     [
+      "tiles",
+      4.0
+     ],
+     [
+      "up",
+      "s"
+     ],
+     [
+      "tiles",
+      3.0
+     ],
+     [
+      "up",
+      "a"
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "tiles",
+      3.0
+     ],
+     [
+      "up",
+      "a"
+     ],
+     [
+      "ms",
+      1000
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "down",
+      "w"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "ms",
+      300
+     ],
+     [
+      "up",
+      "w"
+     ],
+     [
+      "tap",
+      "space",
+      1
+     ],
+     [
+      "ms",
+      1000
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "w",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 1.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 6.75,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "wait": 1000
+  },
+  {
+   "wait": 100
+  },
+  {
+   "walk": {
+    "tiles": 9.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.0,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.0,
+    "keys": [
+     "s",
+     "d"
+    ]
+   }
+  }
+ ]
+}

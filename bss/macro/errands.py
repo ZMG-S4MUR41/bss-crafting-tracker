@@ -1,0 +1,981 @@
+"""Errands: walk somewhere, do one thing there, walk home. Quest givers, dispensers, field boosters and the
+Ant Challenge.
+
+The ways and what to do there are Natro Macro's (submacros/natro_macro.ahk, GPL-3.0, NatroTeam/NatroMacro
+commit 094f9c7: nm_gotoQuestgiver, nm_BlueberryDis, nm_GlueDis, nm_toBooster, nm_Ant). Natro presses E as soon
+as it sees an E button; here the prompt's text is read first and E is pressed only when it names the very thing
+that was walked to (bss/data/errands.json has the words). Every prompt read is logged as it was read, so the
+words can be put right after a first look in the game.
+
+Nothing is ever bought: a prompt or dialog that asks for tickets, honey or Robux is left alone. Two things use
+up an item, each behind its own setting: the Glue Dispenser (one Gumdrop) and the Ant Challenge (one Ant Pass).
+
+A trip starts on the hive pad with an empty bag and may end in a reset, which would empty the bag. ctx is the
+macro's (see live.py) with settings, errands, prompt(), frame(), ocr(frame), click, drag, wheel and now().
+"""
+
+import functools
+import json
+import math
+import os
+import re
+import tempfile
+import time
+import zlib
+from contextlib import contextmanager
+from pathlib import Path
+
+from bss.core.contracts import StopRequested
+from bss.macro.engine import Task, TaskFailed
+from bss.macro.quests import giver_name
+from bss.macro.routes import ROUTES_DIR, RouteError, RouteFailed, all_route_names, load_route
+from bss.macro.tasks import ConvertTask, at_hive, note, orient_at_hive, read_bag, reset_to_hive, walk_home
+from bss.paths import HERE
+from bss.tracker.inventory_scan import INVENTORY_BUTTON, inventory_layout
+from bss.tracker.ocr_parse import _names_and_numbers
+
+try:
+    import msvcrt
+except ImportError:  # not Windows: no lock between processes
+    msvcrt = None
+
+DATA = Path(__file__).resolve().parent.parent / "data" / "errands.json"
+STATE_FILE = HERE / "bss_macro_state.json"
+RETRY_S = 600         # after a trip that didn't work out
+MOST_RETRY_S = 4 * 3600  # it doubles with every trip in a row that didn't, up to this
+NO_GUMDROP_S = 3600   # none in the inventory: no need to look again soon
+MAX_WAIT_S = 24 * 3600  # no errand waits longer than 22 h
+SHORT_WAY_BEES = 25   # Natro's HiveBees > 25 ways
+DISPENSERS = ("ant_pass", "blueberry", "strawberry", "glue")
+
+
+# ------------------------------------------------------------------ when each errand is due
+
+class ErrandState:
+    """When each errand was last done and is next due, in bss_macro_state.json (seconds since 1970).
+
+    Survives a damaged file (its unusable parts count as never done), a file that can't be written (this
+    process still knows) and a clock that was set back (the wait then starts again, instead of lasting until
+    the clock has caught up). Two processes can use the file at once: each entry is written on its own over
+    what the file holds at that moment, under a lock, and the file is replaced in one step."""
+
+    SLACK = 120  # seconds a time may lie in the future before the clock is taken to have been set back
+
+    def __init__(self, path=None):
+        self.path = Path(path or STATE_FILE)
+        self.mine = {}  # name -> (done, next) as this process wrote it
+
+    def due(self, name, now):
+        return self.wait_left(name, now) <= 0
+
+    def wait_left(self, name, now):
+        entry = self._entry(name, now)
+        return max(0.0, entry[1] - now) if entry else 0.0
+
+    def mark(self, name, now, wait=None):
+        """Done (or tried) now; due again after wait seconds (None: its usual time)."""
+        wait = usual_wait(name) if wait is None else wait
+        self._keep(name, now, min(MAX_WAIT_S, max(0.0, float(wait))))
+
+    # -- the file
+    def _entry(self, name, now):
+        try:
+            saved = self._entries(self._load()).get(name)
+        except OSError:
+            saved = None
+        found = [e for e in (self.mine.get(name), saved) if e]
+        past = [e for e in found if e[0] <= now + self.SLACK]
+        if past:
+            return max(past, key=lambda e: e[0])
+        if not found:
+            return None
+        self._keep(name, now, min(e[1] - e[0] for e in found))  # the clock was set back: start its wait again
+        return self.mine[name]
+
+    def _load(self):
+        """The file's contents as a dict ({} if there is none or it is damaged). OSError: it can't be read now."""
+        for again in range(10):
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else {}
+            except FileNotFoundError:
+                return {}
+            except (ValueError, RecursionError):
+                return {}
+            except OSError:  # being replaced by the other process at this very moment
+                if again == 9:
+                    raise
+                time.sleep(0.02)
+
+    @staticmethod
+    def _entries(data):
+        out = {}
+        errands = data.get("errands")
+        for name, e in errands.items() if isinstance(errands, dict) else ():
+            pair = (e.get("done"), e.get("next")) if isinstance(e, dict) else (None, None)
+            if all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in pair) \
+                    and 0 <= pair[0] <= pair[1] <= pair[0] + MAX_WAIT_S:
+                out[name] = pair
+        return out
+
+    def _keep(self, name, now, wait):
+        self.mine[name] = (float(now), float(now) + wait)
+        tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
+        try:
+            with _locked(self.path):
+                data = self._load()  # what the other process wrote meanwhile stays
+                errands = {k: {"done": d, "next": n} for k, (d, n) in self._entries(data).items()}
+                errands[name] = dict(zip(("done", "next"), self.mine[name]))
+                tmp.write_text(json.dumps({**data, "errands": errands}, indent=1), encoding="utf-8")
+                self._replace(tmp)
+        except OSError:  # can't be written: this run still knows it, the next one goes and looks
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _replace(self, tmp):
+        for again in range(25):
+            try:
+                os.replace(tmp, self.path)
+                return
+            except PermissionError:  # Windows won't replace a file somebody is just reading
+                if again == 24:
+                    raise
+                time.sleep(0.02)
+
+
+@contextmanager
+def _locked(path):
+    """Only one process at a time. Windows lets go of the lock when a process dies; after 2 seconds go on
+    without it, a stuck process mustn't hold up a run."""
+    if msvcrt is None:
+        yield
+        return
+    name = zlib.crc32(str(path.resolve()).lower().encode("utf-8"))
+    try:
+        f = open(Path(tempfile.gettempdir()) / f"bss_macro_state_{name:08x}.lock", "a+b")
+    except OSError:
+        f = None
+    if f is None:
+        yield
+        return
+    with f:
+        have = False
+        for _ in range(100):
+            try:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                have = True
+                break
+            except OSError:
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            if have:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+# ------------------------------------------------------------------ what a prompt says
+
+@functools.lru_cache(maxsize=1)
+def data():
+    return json.loads(DATA.read_text(encoding="utf-8"))
+
+
+def places():
+    return data()["places"]
+
+
+def usual_wait(name):
+    place = places().get(name)
+    return place["wait"] if place else RETRY_S
+
+
+@functools.lru_cache(maxsize=1)
+def _vocabulary():
+    """Every word that matters or could be taken for one that does, and what it counts as."""
+    d = data()
+    words = set(d["never"]) | set(d["neutral"]) | set(d["waiting"])
+    for p in d["places"].values():
+        for groups in (p["words"], p.get("full", ()), p.get("none", ())):
+            words.update(w for group in groups for w in group)
+    return {**{w: w for w in words}, **d["alias"]}
+
+
+def _distance(a, b, most):
+    """Letters to change, add or drop to get from a to b (more than most: just most + 1)."""
+    if abs(len(a) - len(b)) > most:
+        return most + 1
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        last, row[0] = row[0], i
+        for j, y in enumerate(b, 1):
+            last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + (x != y))
+    return min(row[-1], most + 1)
+
+
+@functools.lru_cache(maxsize=4096)
+def _nearest(token):
+    """The known words a token was most likely meant to be. Two that fit equally well are both returned: "blue"
+    is one letter from "glue", so a word only counts for a place when it is the only one."""
+    known = _vocabulary()
+    if token in known:
+        return frozenset({known[token]})
+    best, found = 9, set()
+    for word, meaning in known.items():
+        room = 0 if len(word) <= 3 else 1 if len(word) <= 5 else 2
+        d = _distance(token, word, room)
+        if d <= room and d <= best:
+            found = {meaning} if d < best else found | {meaning}
+            best = d
+    return frozenset(found)
+
+
+_LOOKALIKE = str.maketrans("01|!5$8", "ollissb")
+
+
+def _spellings(raw):
+    """A token as letters: with digits read as the letters they look like, and with those round it dropped."""
+    bare = re.sub(r"^[^a-z]+|[^a-z]+$", "", raw)
+    return {re.sub(r"[^a-z]", "", v.translate(_LOOKALIKE)) for v in (raw, bare)} - {""} if bare else set()
+
+
+def said(text):
+    """(words surely in the text, words perhaps in it), from the ones errands.json knows. Compared by letters,
+    with one or two of them wrong; OCR also runs words together and splits them."""
+    tokens = [s for s in map(_spellings, re.split(r"[^0-9a-z|!$]+", (text or "").lower())) if s]
+    sure, maybe = set(), set()
+    i = 0
+    while i < len(tokens):
+        near = [_nearest(t) for t in tokens[i]]
+        if i + 1 < len(tokens):  # "Blue berry": one word, and then not also "blue"
+            joined = {w for a in tokens[i] for b in tokens[i + 1] if len(a + b) >= 6 for w in _nearest(a + b)
+                      if len(w) >= 6 and w not in {n for each in near for n in each}}
+            if joined:
+                near = [joined]
+                i += 1
+        if not any(near):  # "TalktoBlackBear"
+            near = [{meaning} for word, meaning in _vocabulary().items() if len(word) >= 4 and any(
+                t.startswith(word) or t.endswith(word) or len(word) >= 5 and word in t for t in tokens[i])]
+        for words in near:
+            maybe |= words
+            if len(words) == 1:
+                sure |= words
+        i += 1
+    return sure, maybe
+
+
+@functools.lru_cache(maxsize=None)
+def _rivals(name):
+    """What other places' prompts are known by: any of these in a prompt, and it isn't this place's."""
+    own = {w for groups in ("words", "full", "none") for group in places()[name].get(groups, ()) for w in group}
+    return frozenset(w for p in places().values() for group in p["words"] for w in group) - own
+
+
+# "1.68B Honey", "Spend 10 ...", "for 25 ...": a price, even with the word after the number misread. One is fine
+# ("Spend 1 Ant Pass").
+_PRICE = re.compile(r"\d[\d,. ]*\s*[kmbtq]?\s*h[o0]ney|\b(?:sp\w{1,4}|for|costs?|pay)\s+(?!1\s)\d")
+_CLOCK = r"([0-9oil|sb]{1,2})\s?[%s]\s?([0-9oil|sb]{2})(?:\s?[%s]\s?([0-9oil|sb]{2}))?(?![0-9a-z])"
+_IN_BRACKETS = re.compile(r"(?<![0-9a-z])" + _CLOCK % (":;.,", ":;.,"))
+_ANYWHERE = re.compile(r"(?<![0-9a-z])" + _CLOCK % (":;", ":;"))
+_UNITS = re.compile(r"(\d+)\s*(d|h|m|s)(?:ays?|ours?|rs?|in(?:ute)?s?|ec(?:ond)?s?)?(?![a-z])")
+_DIGITS = str.maketrans("oil|sb", "011158")
+
+
+def read_wait(text, most=MAX_WAIT_S):
+    """Seconds until ready, from "(3:12:05)", "(45:10)", "in 45m" or "1h 20m". None: no time in it, or one that
+    can't be right (more than `most`: a digit misread)."""
+    low = (text or "").lower()
+    bracket = low.split("(", 1)[1] if "(" in low else ""
+    found = _IN_BRACKETS.search(bracket) or _ANYWHERE.search(low)
+    if found and re.search(r"\d", found.group()):
+        parts = [int(p.translate(_DIGITS)) for p in found.groups() if p]
+        if any(p > 59 for p in parts[1:]) or len(parts) == 2 and parts[0] > 59:
+            return None
+        seconds = functools.reduce(lambda total, p: total * 60 + p, parts, 0)
+    else:
+        units = _UNITS.findall(low)
+        if not units:
+            return None
+        seconds = sum(int(n) * {"d": 86400, "h": 3600, "m": 60, "s": 1}[u] for n, u in units)
+    return float(seconds) if seconds <= most else None
+
+
+def _has(words, groups):
+    return bool(groups) and all(any(w in words for w in group) for group in groups)
+
+
+def judge(name, text):
+    """What the prompt means for this place: (state, seconds until ready or None). States:
+    ready     it names this very thing and nothing speaks against pressing E
+    cooldown  this thing, not ready yet          full   nothing more fits in the inventory
+    none      no Ant Pass to use                 refused  it asks a price or is another kind of prompt
+    other     legible, but not this place        unread"""
+    place = places()[name]
+    sure, maybe = said(text)
+    if len(re.sub(r"[^a-z]", "", (text or "").lower())) < 3:
+        return "unread", None
+    if _has(maybe, place.get("none")):
+        return "none", None
+    if _has(sure, place.get("full")):
+        return "full", None
+    if maybe & set(data()["never"]) or _PRICE.search(text.lower()):
+        return "refused", None
+    if not _has(sure, place["words"]) or maybe & _rivals(name):
+        return "other", None
+    wait = read_wait(text, most=place["wait"] * 1.02 + 60)
+    timed = re.search(r"\d\s?[:;]|[:;]\s?\d|\([^)]*\d\D?\d\D?\d", text)  # a time, even if it can't be made out
+    if wait is not None or timed or maybe & set(data()["waiting"]):
+        return "cooldown", wait
+    return "ready", None
+
+
+def read(ctx, name):
+    """Read the prompt once and log exactly what it said. (state, wait)"""
+    try:
+        text = ctx.prompt() or ""
+    except StopRequested:
+        raise
+    except Exception as e:  # not readable just now
+        text = ""
+        note(ctx, "warn", message=f"prompt not read ({type(e).__name__}: {e})")
+    state, wait = judge(name, text)
+    note(ctx, "prompt", at=name, text=text, taken_as=state, **({"wait": wait} if wait is not None else {}))
+    return state, wait
+
+
+def look(ctx, name, looks=4, gap=0.7):
+    """Read the prompt, a few times if it isn't (yet) the one expected. After "ready" E can be pressed at once:
+    nothing happens in between."""
+    best = "unread", None
+    for i in range(looks):
+        if i:
+            ctx.controller.wait(gap)
+        state, wait = read(ctx, name)
+        if state in ("ready", "full", "none") or wait is not None:
+            return state, wait
+        if best[0] != "cooldown":
+            best = state, wait
+    return best
+
+
+def press_e(ctx, name):
+    note(ctx, "press", key="e", at=name)
+    ctx.controller.tap("e", 0.1)
+
+
+# ------------------------------------------------------------------ there and home
+
+def route_for(ctx, name):
+    """The route's name for these settings: Natro's shorter way with enough bees, by cannon where there is one."""
+    route, s = places()[name]["route"], ctx.settings
+    names = set(all_route_names(getattr(ctx.runner, "folder", ROUTES_DIR)))
+    if (s.get("hive_bees") or 0) > SHORT_WAY_BEES and f"{route}_short" in names:
+        route += "_short"
+    if s.get("move") == "cannon" and f"{route}_cannon" in names:
+        route += "_cannon"
+    return route
+
+
+TRIP_S = 180  # there, back and what is done there; the Ant Challenge takes longer
+ANT_TRIP_S = 540
+
+
+def time_left(ctx):
+    """Seconds until the run's end; for ever without one."""
+    end = getattr(ctx, "deadline", None)
+    return math.inf if end is None else end - ctx.controller.clock.now()
+
+
+def square_up(ctx, route):
+    """Most of Natro's ways start with nm_gotoramp, which lines up on the hive wall. The others count on standing
+    at the spawn point; a walk home can end anywhere on the pad, so line up there first."""
+    first = load_route(route, getattr(ctx.runner, "folder", ROUTES_DIR))["steps"][0]
+    if first != {"route": "natro_ramp"}:
+        ctx.runner.run("pad_square_up")
+
+
+def ready_to_leave(ctx, empty_pct=2):
+    """On the hive pad with an empty bag: the trip may end in a reset, and that empties the bag."""
+    if ctx.state.get("where") != "hive":
+        walk_home(ctx)
+    for i in range(3):
+        if ctx.detect("hive_banner") is True:  # the pad shows it only with an empty bag
+            ctx.state["need_convert"] = False
+            return
+        if i < 2:
+            ctx.controller.wait(0.7)
+    if not ctx.state.get("need_convert") and at_hive(ctx.detect):
+        bag = read_bag(ctx)
+        if bag is not None and bag <= empty_pct:
+            return
+    ConvertTask().run(ctx)  # fails when this isn't the pad
+
+
+def go_home(ctx, name, arrived):
+    """Back to the pad. The bag was emptied before leaving, so a reset costs nothing; a walk home from places
+    nobody has walked back from could end in a shop. arrived: it was surely there (its prompt was read);
+    without that even a known walk home could start from anywhere."""
+    if ctx.detect("disconnected") is True:
+        raise TaskFailed("disconnected")
+    walk = places()[name].get("home")
+    if at_hive(ctx.detect):  # defeated by a mob, or never left: only the camera needs turning
+        how, go = "there already", lambda: orient_at_hive(ctx)
+    elif walk and arrived:
+        how, go = walk, lambda: ctx.runner.run(walk)
+    else:
+        how, go = "errand", lambda: reset_to_hive(ctx)
+    try:
+        go()
+    except (RouteFailed, RouteError) as e:
+        note(ctx, "warn", message=f"{how} failed ({e}); resetting")
+        how = "errand"
+        reset_to_hive(ctx)
+    ctx.state.update(where="hive", facing_unknown=False, turned=0, field_here=None)
+    note(ctx, "home", how=how, back_from=name)
+
+
+def trip(ctx, name, act, tries=2):
+    """From the hive to a place, act() there, and home. act returns its result, or None when it wasn't there:
+    then the whole way once more, and after that not again for ten minutes. Returns None if it never worked."""
+    route = route_for(ctx, name)
+    result = None
+    if ctx.state.get("needs_you"):
+        note(ctx, "warn", message=f"{name}: not going, something is still open that needs you")
+        ctx.errands.mark(name, ctx.now(), wait=RETRY_S)
+        return None
+    try:
+        for attempt in range(1, tries + 1):
+            ready_to_leave(ctx)
+            note(ctx, "errand", to=name, route=route, attempt=attempt)
+            # The routes turn the camera, so after any failure on the way only a reset is safe (see walk_home)
+            ctx.state.update(where="errand", facing_unknown=True, field_here=None)
+            try:
+                square_up(ctx, route)
+                ctx.runner.run(route)
+                result = act()
+            except (RouteFailed, RouteError) as e:
+                note(ctx, "warn", message=f"{name}: {e}")
+            if ctx.state.get("needs_you"):  # something is open that only the player can answer: stay
+                return result
+            if result is None and attempt == tries:
+                give_up(ctx, name)
+            go_home(ctx, name, arrived=result is not None)
+            if result is not None:
+                ctx.state.get("errand_misses", {}).pop(name, None)
+                break
+    except StopRequested:
+        raise
+    except Exception:
+        if result is None and ctx.errands.due(name, ctx.now()):  # not over a time set on the way
+            ctx.errands.mark(name, ctx.now(), wait=RETRY_S)
+        raise
+    return result
+
+
+def give_up(ctx, name):
+    """Not found: again later, and later still each time, or a prompt nobody can read would keep the macro
+    walking instead of gathering."""
+    misses = ctx.state.setdefault("errand_misses", {})
+    misses[name] = misses.get(name, 0) + 1
+    wait = min(MOST_RETRY_S, RETRY_S * 2 ** (misses[name] - 1))
+    ctx.errands.mark(name, ctx.now(), wait=wait)
+    note(ctx, "warn", message=f"{name}: didn't find its prompt; trying again in {wait // 60} minutes")
+
+
+# ------------------------------------------------------------------ dispensers and boosters
+
+def settle(ctx, name, state, wait):
+    """Collect if it's ready, and remember when it is next. "collected", "cooldown", "full", or None when
+    this isn't the place."""
+    if state == "ready":
+        for _ in range(3):  # a press can get lost; it is only repeated on the same prompt, read again
+            press_e(ctx, name)
+            ctx.errands.mark(name, ctx.now())
+            ctx.controller.wait(1.0)
+            state, wait = read(ctx, name)
+            if state == "cooldown" and wait is not None:  # it now says exactly when
+                ctx.errands.mark(name, ctx.now(), wait=wait)
+            if state != "ready":
+                break
+        else:
+            note(ctx, "warn", message=f"{name}: pressed E, but the prompt still says the same")
+        note(ctx, "collected", what=name)
+        return "collected"
+    if state == "cooldown":
+        ctx.errands.mark(name, ctx.now(), wait=RETRY_S if wait is None else wait)
+        return "cooldown"
+    if state == "full":
+        ctx.errands.mark(name, ctx.now())
+        return "full"
+    return None
+
+
+def collect(ctx, name):
+    """A dispenser, there and home: "collected", "cooldown", "full" or "missed"."""
+    if name not in DISPENSERS:
+        raise ValueError(f"no dispenser called {name!r}")
+    if name == "glue":
+        return _glue(ctx)
+    return trip(ctx, name, lambda: settle(ctx, name, *look(ctx, name))) or "missed"
+
+
+def boost(ctx, colour):
+    """A field booster (blue, red, mountain), there and home. It boosts a field of its own choice."""
+    name = f"booster:{colour}"
+    if name not in places():
+        raise ValueError(f"no field booster called {colour!r}")
+    return trip(ctx, name, lambda: settle(ctx, name, *look(ctx, name))) or "missed"
+
+
+def _glue(ctx):
+    """The Glue Dispenser is inside the gummy lair, which lets you in for one Gumdrop."""
+    if (ctx.settings.get("dispensers") or {}).get("glue") is not True:
+        note(ctx, "warn", message="glue: switched off (it uses up a Gumdrop)")
+        return "missed"
+
+    def act():
+        if elsewhere(ctx):
+            return None
+        how = use_gumdrop(ctx)
+        if how == "closed":
+            return None
+        if how == "none":
+            ctx.errands.mark("glue", ctx.now(), wait=NO_GUMDROP_S)
+            return "missed"
+        # From here on one Gumdrop is spent, and use_gumdrop noted the full wait before it was: whatever
+        # happens now, no other one for this visit
+        try:
+            ctx.controller.wait(0.5)
+            ctx.runner.run(places()["glue"]["inside"])
+        except (RouteFailed, RouteError) as e:
+            note(ctx, "warn", message=f"glue: {e}")
+            return "missed"
+        result = settle(ctx, "glue", *look(ctx, "glue"))
+        if result is None:
+            note(ctx, "warn", message="glue: a Gumdrop was used, but the dispenser's prompt wasn't recognised; "
+                                      "not going again until its usual time (see the prompt in this log)")
+        return result or "missed"
+    return trip(ctx, "glue", act) or "missed"
+
+
+def elsewhere(ctx):
+    """Outside the gummy lair no E prompt is expected (the wiki has "The Gummy Bee wants Gumdrops"). One that
+    belongs to something else means the way there went wrong: no Gumdrop then."""
+    try:
+        text = ctx.prompt() or ""
+    except StopRequested:
+        raise
+    except Exception:
+        text = ""
+    sure, maybe = said(text)
+    wrong = maybe & set(data()["never"]) or sure & _rivals("glue")
+    note(ctx, "prompt", at="outside the gummy lair", text=text, taken_as="another place" if wrong else "fine")
+    return bool(wrong)
+
+
+# The open item menu is drawn in pixels from the left edge, whatever the window's size: titles down the middle
+# of a 306 wide column, each item's picture at x 30, 35 below its title's top (Natro's nm_InventorySearch;
+# checked on our own scans at 1920x1009).
+LIST = (0, 150, 306)
+PICTURE = (30, 35)
+
+
+def item_rows(ctx):
+    """{item: y of its title in the window} in the open item menu, or None when it isn't open."""
+    frame = ctx.frame()
+    if frame is None:
+        return None
+    x, y, w = LIST
+    crop = frame.crop(x, y, w, frame.height - y - 115)  # above the bottom edge, where rows are cut off
+    result = _ocr(ctx, crop)
+    # Open: known titles, or further down among things errands don't know, at least the lines describing them
+    sentences = sum(len(line.get("words", [])) >= 3 for line in result.get("lines", []))
+    if inventory_layout({**result, "width": 10 ** 5}) is None and sentences < 6:
+        return None
+    k = crop.width / (result.get("width") or crop.width)  # OCR may have read an enlarged copy
+    return {n["item"]: y + n["box"]["y"] * k for n in _names_and_numbers(result)[0]}
+
+
+def use_gumdrop(ctx, item="Gumdrops", pages=30):
+    """Drag one Gumdrop from the item menu onto the screen's middle, where a click there would drop it. Dragged
+    once, from a row that was just read twice as Gumdrops at the same place. "used", "none" (no such row),
+    or "closed" (the menu couldn't be opened or read)."""
+    rows = item_rows(ctx)
+    for _ in range(3):
+        if rows is not None:
+            break
+        ctx.click(*INVENTORY_BUTTON)
+        ctx.controller.wait(1.2)
+        rows = item_rows(ctx)
+    if rows is None:
+        note(ctx, "warn", message="item menu: couldn't open it")
+        return "closed"
+    over = (LIST[2] // 2, 400)
+    ctx.wheel(*over, 100)
+    ctx.controller.wait(0.6)
+    how, last = "none", None
+    for _ in range(pages):
+        rows, frame = item_rows(ctx) or {}, ctx.frame()
+        lowest = frame.height - 115 - 80 if frame is not None else 0  # its picture must be in view too
+        if item in rows and rows[item] <= lowest:
+            ctx.controller.wait(0.3)  # the list may still be sliding
+            again = item_rows(ctx) or {}
+            if abs(again.get(item, -99) - rows[item]) <= 4:
+                ctx.errands.mark("glue", ctx.now())  # before the drag: a stop during it mustn't cost another one
+                ctx.drag(PICTURE[0], int(again[item]) + PICTURE[1], frame.width // 2, frame.height // 2)
+                how = "used"
+                note(ctx, "item", used=item, row=int(again[item]))
+                break
+            continue
+        at = {i: round(y / 8) for i, y in rows.items()}
+        if at and at == last:
+            break  # the end of the list
+        last = at
+        ctx.wheel(*over, -3)
+        ctx.controller.wait(0.5)
+    if how == "none":
+        note(ctx, "warn", message=f"item menu: no {item} found")
+        ctx.wheel(*over, 100)  # it opens again where it was left
+    for _ in range(3):  # an open menu hides the left of the view
+        ctx.controller.wait(0.4)
+        if item_rows(ctx) is None:
+            break
+        ctx.click(*INVENTORY_BUTTON)
+    return how
+
+
+# ------------------------------------------------------------------ talking
+
+DIALOG_DARK, DIALOG_BRIGHT = (0x22, 0x57, 0xA8), (0x32, 0x83, 0xFF)
+DIALOG_BOX = (0.22, 0.6, 0.56, 0.4)  # where the dialog's text is (shares of the window)
+KEEP_RED, REPLACE_GREEN = (0xC9, 0x27, 0x1C), (0x1B, 0x77, 0x2B)
+
+
+def _near(b, i, rgb, tol):
+    return abs(b[i] - rgb[2]) <= tol and abs(b[i + 1] - rgb[1]) <= tol and abs(b[i + 2] - rgb[0]) <= tol
+
+
+def find_dialog(frame, tol=10, size=20):
+    """Natro's search for an open dialog. Its picture (dialog.png, 20 x 20) is the edge where 10 rows of the
+    dialog's dark blue meet 10 rows of its bright blue; it is looked for in the middle 100 pixels of the lowest
+    third of the window, from the bottom up, each colour within 10. Returns the y of the picture's top or None."""
+    W, b = frame.width, frame.bgra
+    left, top, bottom, half = max(0, W // 2 - 50), 2 * frame.height // 3, frame.height, size // 2
+    right = min(W, left + 100)
+
+    def fits(x, edge):
+        return all(_near(b, (y * W + x) * 4, DIALOG_DARK if y < edge else DIALOG_BRIGHT, tol)
+                   for y in range(edge - half, edge + half))
+    # A run of 20 columns holds one of these; so only they need looking at until an edge turns up
+    posts = range(left + size - 1, right, size)
+    for edge in range(bottom - half, top + half - 1, -1):
+        for x in posts:
+            at = (edge * W + x) * 4
+            if _near(b, at, DIALOG_BRIGHT, tol) and _near(b, at - W * 4, DIALOG_DARK, tol):
+                run = 0
+                for col in range(max(left, x - size + 1), min(right, x + size)):
+                    run = run + 1 if fits(col, edge) else 0
+                    if run == size:
+                        return edge - half
+    return None
+
+
+def choice_open(frame, step=5, tol=3, wide=4):
+    """Whether a red and a green button stand side by side in the middle: an amulet's Keep and Replace, or Yes
+    and No (Natro's colours for them). Only used to keep hands off, never to say where to click."""
+    W, H, b = frame.width, frame.height, frame.bgra
+    left, right = max(0, W // 2 - 250), min(W, W // 2 + 250) - step
+
+    def spots(y, rgb):
+        return sum(_near(b, (y * W + x) * 4, rgb, tol) and _near(b, (y * W + x + step) * 4, rgb, tol)
+                   and _near(b, ((y + step) * W + x) * 4, rgb, tol) for x in range(left, right, step))
+    return any(spots(y, KEEP_RED) >= wide and spots(y, REPLACE_GREEN) >= wide for y in range(0, H - step, step))
+
+
+def _ocr(ctx, frame):
+    try:
+        result = ctx.ocr(frame)
+    except StopRequested:
+        raise
+    except Exception:
+        return {}
+    return result if isinstance(result, dict) else {}
+
+
+def _lines(ctx, frame, x, y, w, h):
+    """[(text, [(word, left, top, width, height)])] read in a part of the frame, in the frame's own pixels."""
+    crop = frame.crop(x, y, w, h)
+    result = _ocr(ctx, crop)
+    k = crop.width / (result.get("width") or crop.width or 1)
+    return [(line.get("text", ""), [(i.get("t", ""), x + i["x"] * k, y + i["y"] * k, i["w"] * k, i["h"] * k)
+                                    for i in line.get("words", [])]) for line in result.get("lines", [])]
+
+
+_SUM = r"\d[\d,.]*\s*[kmbtq]?\s*(?:tickets?|honey|robux)\b"
+_OFFER = re.compile(
+    r"robux|r\$|\b(?:buy|purchase)\b.{0,60}(?:tickets?|honey|\d)"
+    r"|\bfor\s+(?:only\s+|just\s+)?" + _SUM
+    + r"|\b(?:costs?|price|spend|pay(?!\s+you)|charge)\b[^.!?]{0,25}?" + _SUM
+    + r"|\b(?:would you like|do you want|wanna|want to|donate|exchange)\b.{0,60}?" + _SUM)
+
+
+def offers(text):
+    """Whether a dialog's text asks for tickets, honey or Robux. Rewards ("Here are 5 Tickets!") don't count."""
+    low = re.sub(r"(?<=[a-z])[1|!](?=[a-z])", "i", (text or "").lower())
+    return bool(_OFFER.search(re.sub(r"(?<=[a-z])0(?=[a-z])", "o", low)))
+
+
+def see_dialog(ctx):
+    """(where to click it, or None; its text; whether it must be left alone)"""
+    frame = ctx.frame()
+    if frame is None:
+        return None, "", False
+    x, y, w, h = DIALOG_BOX
+    lines = _lines(ctx, frame, int(frame.width * x), int(frame.height * y), int(frame.width * w), int(frame.height * h))
+    text = " ".join(t for t, _w in lines)
+    top, spot = find_dialog(frame), None
+    if top is not None:
+        spot = frame.width // 2, top - 15  # Natro's point: above the edge, inside the box
+    else:  # its colours have changed: go by its last line, "Click to continue"
+        for line, words in lines:
+            letters = re.sub(r"[^a-z]", "", line.lower())
+            if words and "click" in letters and "continue" in letters:
+                (_t, x0, y0, _w, tall), (_t, x1, _y, wide, _h) = words[0], words[-1]
+                spot = int((x0 + x1 + wide) / 2), int(y0 + tall / 2)
+    return spot, text, spot is not None and (offers(text) or choice_open(frame))
+
+
+def converse(ctx, name, most_clicks=150, most_s=90):
+    """Click through an open dialog, reading it before every click. "talked", "nothing" (no dialog), "offer"
+    (it asks a price: left as it is) or "open" (it wouldn't close)."""
+    clock = ctx.controller.clock
+    end = clock.now() + most_s
+    clicks = gone = 0
+    text = ""
+    while clicks < most_clicks and clock.now() < end:
+        spot, now_says, hands_off = see_dialog(ctx)
+        text = now_says or text
+        if hands_off:
+            note(ctx, "warn", message=f"{name}: the dialog asks for something; not clicked", text=now_says)
+            return "offer"
+        if spot is None:
+            gone += 1
+            if gone >= 3:  # between two lines it can be gone for a moment
+                note(ctx, "dialog", at=name, clicks=clicks, last=text[:200])
+                return "talked" if clicks else "nothing"
+            ctx.controller.wait(0.25)
+            continue
+        gone = 0
+        ctx.click(*spot)
+        clicks += 1
+        ctx.controller.wait(0.15)
+    note(ctx, "warn", message=f"{name}: the dialog won't close after {clicks} clicks", text=text[:200])
+    return "open"
+
+
+def talk(ctx, giver):
+    """Go to a quest giver, hand in the finished quest and take the next one (Natro: E and through the dialog,
+    twice over), and come home. True if there was a conversation. Only for the givers in settings["auto_quests"]."""
+    name = f"giver:{giver}"
+    listed = {giver_name(str(g)) for g in ctx.settings.get("auto_quests") or ()}
+    if giver not in listed or name not in places():
+        why = "no way there" if giver in listed else "not in your list of quests to turn in"
+        note(ctx, "warn", message=f"{giver}: {why}; not going")
+        ctx.errands.mark(name, ctx.now(), wait=RETRY_S)  # or the planner would send it again at once
+        return False
+
+    def act():
+        state, wait = look(ctx, name)
+        if state == "cooldown":
+            ctx.errands.mark(name, ctx.now(), wait=RETRY_S if wait is None else wait)
+            return False
+        if state != "ready":
+            return None
+        heard = set()
+        for again in (False, True):
+            if again:
+                ctx.controller.wait(0.5)
+                if look(ctx, name, looks=2)[0] != "ready":
+                    break
+            press_e(ctx, name)
+            ctx.controller.wait(2.0)
+            heard.add(converse(ctx, name))
+            if heard & {"offer", "open"}:
+                break
+        talked = bool(heard & {"talked", "open"})
+        ctx.errands.mark(name, ctx.now(), wait=None if talked and not heard & {"offer", "open"} else RETRY_S)
+        return talked
+    return bool(trip(ctx, name, act))
+
+
+# ------------------------------------------------------------------ the Ant Challenge
+
+def ant_challenge(ctx):
+    """A free Ant Pass from the dispenser if it's ready, then the Ant Challenge beside it, and home. True if it
+    was fought. Uses up one Ant Pass, never buys one."""
+    if ctx.settings.get("ant_quests") is not True:
+        note(ctx, "warn", message="ant challenge: switched off (it uses up an Ant Pass)")
+        return False
+    here = places()["ant_challenge"]
+
+    def act():
+        if settle(ctx, "ant_pass", *look(ctx, "ant_pass")) is None:
+            return None  # not at the dispenser, so the next steps would lead anywhere
+        ctx.runner.run(here["onward"])
+        state, _wait = look(ctx, "ant_challenge")
+        if state == "none":
+            wait = max(60.0, ctx.errands.wait_left("ant_pass", ctx.now()))
+            ctx.errands.mark("ant_challenge", ctx.now(), wait=wait)
+            note(ctx, "warn", message=f"ant challenge: no Ant Pass; the next free one in {wait / 60:.0f} minutes")
+            return False
+        if state != "ready":
+            return None
+        press_e(ctx, "ant_challenge")  # once: a second press could use a second pass
+        # Defeated or no result: a while until the next one, or it goes through all passes in a row
+        won = fight(ctx, here["stand"]) == "amulet"
+        ctx.errands.mark("ant_challenge", ctx.now(), wait=None if won else RETRY_S)
+        return True
+    return bool(trip(ctx, "ant_challenge", act))
+
+
+def fight(ctx, stand, hold_s=300, after_s=60):
+    """Swing the tool at the ants until the challenge is over: 5 minutes at most, then up to a minute more for
+    the amulet choice to show. Returns how it ended (see _Watch.over; None: nothing said so)."""
+    c = ctx.controller
+    c.wait(0.5)
+    if ctx.settings.get("sprinkler_key") == "1":  # slot 1 or nothing: the other slots hold items
+        c.tap("1", 0.05)
+    try:
+        ctx.runner.run(stand)
+    except (RouteFailed, RouteError) as e:
+        note(ctx, "warn", message=f"ant challenge: {e}; fighting from here")
+    if getattr(ctx, "aim_mouse", None):
+        ctx.aim_mouse()
+    watch = _Watch(ctx)
+    start = c.clock.now()
+    over = None
+    c.down("lmb")
+    try:
+        while over is None and c.clock.now() - start < hold_s:
+            c.wait(1.0)
+            over = watch.over()
+    finally:
+        c.up("lmb")
+    while over is None and c.clock.now() - start < hold_s + after_s:
+        c.wait(1.0)
+        over = watch.over()
+    note(ctx, "ants", seconds=round(c.clock.now() - start), ended=over or "time")
+    if over == "amulet":
+        keep_amulet(ctx)
+    return over
+
+
+class _Watch:
+    """Looks for the end of the challenge about once a second."""
+
+    def __init__(self, ctx):
+        self.ctx, self.looks, self.text, self.left = ctx, 0, None, False
+
+    def over(self):
+        """"amulet", "back at the hive", "prompt", or None while it goes on."""
+        ctx = self.ctx
+        self.looks += 1
+        frame = ctx.frame()
+        if frame is not None and (choice_open(frame) or self.looks % 3 == 0 and see_amulet(ctx, frame)[0]):
+            return "amulet"
+        if self.looks % 3 != 1:  # reading takes a moment: not every second
+            return None
+        if at_hive(ctx.detect):  # defeated
+            return "back at the hive"
+        try:
+            text = ctx.prompt() or ""
+        except StopRequested:
+            raise
+        except Exception:
+            text = ""
+        state, _wait = judge("ant_challenge", text)
+        if text != self.text:
+            self.text = text
+            note(ctx, "prompt", at="in the challenge", text=text, taken_as=state)
+        # The start prompt is back, after it had gone
+        back = state in ("ready", "none")
+        self.left = self.left or not back
+        return "prompt" if back and self.left else None
+
+
+def see_amulet(ctx, frame):
+    """(whether an amulet choice shows, the middle of its Keep button or None, what was read). Only a word read
+    exactly as "Keep" ("Keep Old") counts, in a line with nothing but the buttons' own words."""
+    W = frame.width
+    left = max(0, W // 2 - 250)  # Natro's strip
+    lines = _lines(ctx, frame, left, 0, min(500, W), frame.height)
+    key = lambda t: re.sub(r"[^a-z]", "", t.lower())  # noqa: E731
+    keeps, replace = [], False
+    for _text, words in lines:
+        names = [key(w[0]) for w in words]
+        replace = replace or any("replace" in n for n in names)
+        if any(n not in ("", "keep", "keepold", "old", "replace", "new", "amulet") for n in names):
+            continue  # a sentence, not a button
+        keeps += [w for w, n in zip(words, names) if n in ("keep", "keepold")]
+    spot = None
+    if keeps:
+        _t, x, y, w, h = max(keeps, key=lambda k: k[2])  # buttons are at the bottom
+        spot = int(x + w / 2), int(y + h / 2)
+    return bool(keeps or replace), spot, " | ".join(t for t, _w in lines)
+
+
+def keep_amulet(ctx, looks=10):
+    """Click Keep, reading it anew before every click, until the choice is gone. If it can't be read nothing is
+    clicked: the choice stays open for the player (state "needs_you")."""
+    unread = clicks = 0
+    text = ""
+    for _ in range(looks):
+        frame = ctx.frame()
+        if frame is None:
+            ctx.controller.wait(0.7)
+            continue
+        shows, spot, text = see_amulet(ctx, frame)
+        if not shows and not choice_open(frame):
+            note(ctx, "amulet", kept=clicks > 0, clicks=clicks)
+            return True
+        if spot is None:
+            unread += 1
+            if unread >= 5:
+                break
+        else:
+            note(ctx, "amulet", message="clicking Keep", read=text[:200])
+            ctx.click(*spot)
+            clicks += 1
+        ctx.controller.wait(1.0)
+    ctx.state["needs_you"] = ("The Ant Challenge is over and an amulet choice is open that I couldn't answer. "
+                              "Choose Keep or Replace yourself, then start the macro again.")
+    note(ctx, "warn", message=ctx.state["needs_you"], read=text[:200])
+    return False
+
+
+# ------------------------------------------------------------------ the engine's task
+
+class DispenserTask(Task):
+    """Collect from the switched-on dispensers whenever one is ready, one a run, starting from the hive."""
+
+    name = "dispensers"
+    priority = 5
+    cooldown_s = 300  # with several ready, gather in between
+
+    @staticmethod
+    def next(ctx):
+        wanted, now = ctx.settings.get("dispensers") or {}, ctx.now()
+        return next((d for d in DISPENSERS if wanted.get(d) is True and ctx.errands.due(d, now)), None)
+
+    def ready(self, ctx):
+        return ctx.state.get("where") == "hive" and not ctx.state.get("need_convert") \
+            and not ctx.state.get("needs_you") and time_left(ctx) > TRIP_S and self.next(ctx) is not None
+
+    def run(self, ctx):
+        name = self.next(ctx)
+        if name:
+            note(ctx, "dispenser", what=name, result=collect(ctx, name))

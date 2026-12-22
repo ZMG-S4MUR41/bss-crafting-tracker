@@ -1,7 +1,8 @@
-"""Convert Natro Macro's field paths (third_party/natro/paths/*.ahk, GPL-3.0) into route files.
+"""Convert Natro Macro's paths (third_party/natro/paths/*.ahk, GPL-3.0) into route files.
 
-    python tools/natro_convert.py            writes bss/data/routes/natro/{gtf,wf}_<field>.json
-                                             and gtf_<field>_cannon.json where Natro has a cannon way
+    python tools/natro_convert.py            writes to bss/data/routes/natro/: {gtf,wf}_<field>.json,
+                                             gtq_<giver>, gtc_<dispenser> and gtb_<booster>.json, and
+                                             <name>_cannon.json where Natro has a way for "Cannon"
 
 Natro's paths are AutoHotkey: nm_Walk(tiles, key[, key]) moves, camera turns with RotLeft/RotRight,
 and a few raw key sequences (a jump part way through a walk). A Natro tile is 4 studs, the same as
@@ -15,12 +16,22 @@ Choices made where a path branches:
                                  E only on a confirmed "Fire the Red Cannon" prompt and Natro's own
                                  millisecond timings for the flight)
   if (HiveBees < 12 / < 25)   -> the walking branch (bee gates only set a minimum, so it's open)
+  if (HiveBees > 25)           -> both: the else branch as <name>, the other as <name>_short
   switch HiveSlot              -> the default branch (walk to the ramp), then our own hive_from_ramp
   nm_gotoramp()                -> our natro_ramp route (Natro's own numbers)
   E on a portal                -> an interact step that presses E only if the portal's prompt is read
+  send "{FwdKey down}"         -> nothing: the variable's name inside the quotes is no key, and AutoHotkey
+                                 skips names it doesn't know (a slip in gtc-blueberrydis.ahk)
 
 Every walk-from-field path ends with hive_from_ramp: along the hive row to your pad and on until
-"Make Honey" shows (no reset).
+"Make Honey" shows (no reset). The other paths (quest givers, dispensers, boosters) only go one way,
+and are converted "tight": a walk that starts in the air right after a jump joins the jump's keys step
+(a walk step first looks at the screen for Haste, which takes a moment), and in one Send the taps go
+last (ours take 30 ms, Natro's none, and a key let go in that Send shouldn't wait for them). The field
+paths are converted without this, so their routes stay exactly as they were.
+
+ant_to_challenge, ant_stand and glue_inside in the same folder are written by hand, from nm_Ant and
+nm_GlueDis in Natro's submacros/natro_macro.ahk; this script doesn't touch them.
 """
 
 import json
@@ -38,6 +49,16 @@ FIELDS = {"bamboo": "bamboo", "blueflower": "blue_flower", "cactus": "cactus", "
           "mushroom": "mushroom", "pepper": "pepper", "pineapple": "pineapple",
           "pinetree": "pine_tree", "pumpkin": "pumpkin", "rose": "rose", "spider": "spider",
           "strawberry": "strawberry", "stump": "stump", "sunflower": "sunflower"}
+
+# the other paths: Natro's file -> (our route, where it ends)
+OTHERS = {"gtq-black": ("gtq_black", "quest_giver"), "gtq-brown": ("gtq_brown", "quest_giver"),
+          "gtq-bucko": ("gtq_bucko", "quest_giver"), "gtq-honey": ("gtq_honey", "quest_giver"),
+          "gtq-polar": ("gtq_polar", "quest_giver"), "gtq-riley": ("gtq_riley", "quest_giver"),
+          "gtc-antpass": ("gtc_ant_pass", "dispenser"), "gtc-gluedis": ("gtc_glue", "dispenser"),
+          "gtc-blueberrydis": ("gtc_blueberry", "dispenser"),
+          "gtc-strawberrydis": ("gtc_strawberry", "dispenser"),
+          "gtb-blue": ("gtb_blue", "booster"), "gtb-red": ("gtb_red", "booster"),
+          "gtb-mountain": ("gtb_mountain", "booster")}
 
 # Natro key -> degrees clockwise from the camera's facing
 KEY_OFFSET = {"FWD": 0, "RIGHT": 90, "BACK": 180, "LEFT": 270}
@@ -65,8 +86,22 @@ def tokens(text):
         for p in parts:
             p = p.strip()
             if p:
-                out.append(p)
+                out += split_calls(p)
     return out
+
+
+def split_calls(line):
+    """'f(1, 2), g(3)' -> ["f(1, 2)", "g(3)"]: only a comma after a finished call starts a new statement."""
+    out, depth, quoted, start = [], 0, False, 0
+    for i, c in enumerate(line):
+        if c == '"':
+            quoted = not quoted
+        elif not quoted:
+            depth += (c == "(") - (c == ")")
+            if c == "," and depth == 0 and re.fullmatch(r"\w+\(.*\)", line[start:i].strip()):
+                out.append(line[start:i].strip())
+                start = i + 1
+    return out + [line[start:].strip()]
 
 
 def parse(toks, i=0, closing=False):
@@ -124,33 +159,45 @@ def _block(toks, i):
     return parse(toks, i + 1, closing=True)
 
 
-def take_if(cond, cannon=False):
+def take_if(cond, cannon=False, short=False):
     c = cond.replace(" ", "").lower()
     if 'movemethod="cannon"' in c:
         return cannon
-    if "hivebees<" in c or 'movemethod="walk"' in c:
+    if "hivebees<" in c:
         return True
+    if "hivebees>" in c:
+        return short
+    if 'movemethod="walk"' in c:
+        return not cannon
     raise ConvertError(f"don't know which way to take: if {cond}")
 
 
+def _branches_on(nodes, *conditions):
+    return any(n[0] == "if" and any(c in n[1].replace(" ", "").lower() for c in conditions) for n in nodes)
+
+
 def has_cannon(nodes):
-    return any(n[0] == "if" and 'movemethod="cannon"' in n[1].replace(" ", "").lower() for n in nodes)
+    return _branches_on(nodes, 'movemethod="cannon"', 'movemethod="walk"')
 
 
-def flatten(nodes, cannon=False):
+def has_short(nodes):
+    return _branches_on(nodes, "hivebees>")
+
+
+def flatten(nodes, cannon=False, short=False):
     """Choose branches, unroll loops -> flat list of statement strings."""
     out = []
     for n in nodes:
         if n[0] == "stmt":
             out.append(n[1])
         elif n[0] == "if":
-            out += flatten(n[2] if take_if(n[1], cannon) else n[3], cannon)
+            out += flatten(n[2] if take_if(n[1], cannon, short) else n[3], cannon, short)
         elif n[0] == "loop":
-            out += flatten(n[2], cannon) * n[1]
+            out += flatten(n[2], cannon, short) * n[1]
         elif n[0] == "switch":
             if "default" not in n[1]:
                 raise ConvertError("switch HiveSlot without default")
-            out += flatten(n[1]["default"], cannon)
+            out += flatten(n[1]["default"], cannon, short)
     return out
 
 
@@ -168,6 +215,8 @@ def send_items(arg):
     for body in re.findall(r"\{([^}]*)\}", s):
         parts = body.split()
         name = parts[0] if parts[0] in KEY_OFFSET or parts[0] in ("ROTL", "ROTR") else parts[0].lower()
+        if name in VARS:  # the variable's name was inside the quotes: no key is called that, so none is sent
+            continue
         what = parts[1].lower() if len(parts) > 1 else "1"
         items.append((name, what))
     if not items:
@@ -178,19 +227,21 @@ def send_items(arg):
 # -- conversion: statements -> our steps
 
 class Converter:
-    def __init__(self, heading, cannon=False):
+    def __init__(self, heading, cannon=False, tight=False):
         self.heading = heading
         self.cannon = cannon
+        self.tight = tight  # see the top of the file
         self.steps = []
         self.ops = []     # the key sequence being built
         self.held = {}    # Natro key -> our keys pressed for it
+        self.jumping = False  # space is down
 
     def ours(self, natro_key):
         return OURS[(self.heading + KEY_OFFSET[natro_key]) % 360]
 
     def flush(self):
-        if self.held:
-            raise ConvertError(f"keys still held at the end of a sequence: {sorted(self.held)}")
+        if self.held or self.jumping:
+            raise ConvertError(f"keys still held at the end of a sequence: {sorted(self.held) or 'space'}")
         if self.ops:
             self.steps.append({"keys": {"ops": self.ops}})
             self.ops = []
@@ -202,15 +253,25 @@ class Converter:
             if new != old:
                 self.ops += [["up", old], ["down", new]]
                 self.held[k] = new
-        if self.held:
-            mine = [c for v in self.held.values() for c in v.split("+")]
-            if len(mine) != len(set(mine)):
-                raise ConvertError("two held keys map onto the same key of ours")
+        self.check_held()
+
+    def check_held(self):
+        mine = [c for v in self.held.values() for c in v.split("+")]
+        if len(mine) != len(set(mine)):
+            raise ConvertError("two held keys map onto the same key of ours")
 
     def statement(self, st):
         low = st.lower()
         m = re.match(r"nm_walk\(\s*([\d.]+)\s*,\s*(\w+)\s*(?:,\s*(\w+)\s*)?\)$", low)
         if m:
+            if self.held or self.tight and self.ops[-1:] == [["up", "space"]]:  # part of what's going on
+                keys = [VARS[k] for k in m.groups()[1:] if k]
+                for what in ("down", "up"):
+                    for k in keys:
+                        self.send(k, what)
+                    if what == "down":
+                        self.ops.append(["tiles", float(m.group(1))])
+                return
             self.flush()
             dirs = sorted({(self.heading + KEY_OFFSET[VARS[k]]) % 360 for k in m.groups()[1:] if k})
             if len(dirs) == 2:  # two keys: the diagonal between them
@@ -246,7 +307,10 @@ class Converter:
             return
         m = re.match(r"(?i)send(?:input)?\s*\(?\s*(.*?)\s*\)?$", st)
         if m:
-            for name, what in send_items(m.group(1)):
+            items = send_items(m.group(1))
+            if self.tight:
+                items.sort(key=lambda item: item[0] == "space" and item[1] not in ("down", "up"))
+            for name, what in items:
                 self.send(name, what)
             return
         raise ConvertError(f"can't convert: {st}")
@@ -257,19 +321,23 @@ class Converter:
         elif name == "e":
             if what == "down":
                 self.flush()
-                at_cannon = self.steps[-1:] == [{"route": "natro_cannon"}]
+                before = [s for s in self.steps if "wait" not in s]  # Polar turns the camera first and waits
+                at_cannon = before[-1:] == [{"route": "natro_cannon"}]
                 self.steps.append({"interact": {"detector": "cannon_prompt" if at_cannon else "portal_prompt",
                                                 "wait_ms": 0}})
             elif what != "up":
                 raise ConvertError("E tapped without a down/up pair")
         elif name == "space":
             if what in ("down", "up"):
-                self.ops.append([what, "space"])
+                if what == "down" or self.jumping:  # Riley lets go of a space that is already up
+                    self.ops.append([what, "space"])
+                self.jumping = what == "down"
             else:
                 self.ops.append(["tap", "space", int(what)])
         elif name in KEY_OFFSET:
             if what == "down":
                 self.held[name] = self.ours(name)
+                self.check_held()
                 self.ops.append(["down", self.held[name]])
             elif what == "up":
                 if name in self.held:
@@ -302,13 +370,14 @@ def fix_launch(steps):
     return out
 
 
-def convert(path, heading=START_HEADING, cannon=False):
-    """-> (steps, camera heading at the end). With cannon, None when the path has no cannon way."""
+def convert(path, heading=START_HEADING, cannon=False, short=False, tight=False):
+    """-> (steps, camera heading at the end). With cannon (or short), None when the path has no cannon
+    way (or no shorter one for hives with many bees)."""
     nodes = parse(tokens(path.read_text(encoding="utf-8-sig")))[0]
-    if cannon and not has_cannon(nodes):
+    if cannon and not has_cannon(nodes) or short and not has_short(nodes):
         return None, heading
-    stmts = flatten(nodes, cannon)
-    conv = Converter(heading, cannon)
+    stmts = flatten(nodes, cannon, short)
+    conv = Converter(heading, cannon, tight)
     for st in stmts:
         conv.statement(st)
     conv.flush()
@@ -321,6 +390,32 @@ def route(name, steps, src, lands, extra="", method="walk"):
                      f"{COMMIT[:7]}) by tools/natro_convert.py; directions turned into our camera's "
                      f"(facing away from the hives).{extra} Not yet checked in game."),
             "lands": lands, "facing": "away_from_hive", "params": ["hive_slot"], "steps": steps}
+
+
+CANNON_NOTE = " The cannon way: E only on a confirmed 'Fire the Red Cannon' prompt."
+NOTES = {  # what's special about some of the OTHERS
+    "gtc_strawberry": " Natro's way with 25 bees or fewer.",
+    "gtc_strawberry_short": " Natro takes this shorter way with more than 25 bees.",
+    "gtc_blueberry_cannon": CANNON_NOTE + ' At the end Natro sends "{FwdKey down}{space down}", with the variable\'s '
+                            "name inside the quotes; AutoHotkey presses no key for that, so what's left is a jump on "
+                            "the spot and the glider, as here.",
+    "gtb_red_cannon": " What Natro does when set to Cannon, but it's all on foot: past the cannon without firing it."}
+
+
+def convert_other(natro):
+    """Every way of one of the OTHERS: [(route, camera heading at the end)]."""
+    base, lands = OTHERS[natro]
+    src = SRC / f"{natro}.ahk"
+    out = []
+    for suffix, way in (("", {}), ("_short", {"short": True}), ("_cannon", {"cannon": True})):
+        steps, heading = convert(src, tight=True, **way)
+        if steps is None:
+            continue
+        name = base + suffix
+        fires = {"route": "natro_cannon"} in steps
+        out.append((route(name, steps, src.name, lands, NOTES.get(name, CANNON_NOTE if fires else ""),
+                          "cannon" if fires else "walk"), heading))
+    return out
 
 
 def main():
@@ -339,11 +434,16 @@ def main():
             if cheading != heading:  # wf_<field> starts from the walking way's camera heading
                 raise ConvertError(f"gtf-{natro}: the cannon way ends facing another way")
             out.append(route(f"gtf_{ours}_cannon", csteps, f"gtf-{natro}.ahk", "field",
-                             " The cannon way: E only on a confirmed 'Fire the Red Cannon' prompt.", "cannon"))
+                             CANNON_NOTE, "cannon"))
         for r in out:
             (OUT / f"{r['name']}.json").write_text(json.dumps(r, indent=1) + "\n", encoding="utf-8")
         done.append(ours)
         n += len(out)
+    for natro in OTHERS:
+        for r, _heading in convert_other(natro):
+            (OUT / f"{r['name']}.json").write_text(json.dumps(r, indent=1) + "\n", encoding="utf-8")
+            done.append(r["name"])
+            n += 1
     print(f"wrote {n} routes to {OUT.relative_to(ROOT)}: {', '.join(done)}")
 
 

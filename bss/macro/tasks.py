@@ -5,6 +5,8 @@ ctx.detect (screen questions), ctx.state (shared notes such as where the player 
 """
 
 import math
+import re
+from dataclasses import replace
 
 from bss.core.contracts import StopRequested
 from bss.macro.ahk import Hands
@@ -36,7 +38,7 @@ class GatherTask(Task):
     def __init__(self, field, route_to, route_back=None, pattern="snake", size="M", reps=3,
                  until_pct=95, max_minutes=15, sprinkler_key="1", invert_fb=False, invert_lr=False,
                  field_info=None, click=True, home_min_pct=25, realign_route=None, realign_minutes=1,
-                 setup=None, ahk=None, view=0, spot=(0.0, 0.0), leave_from=(0.0, 0.0), check=None, check_minutes=3):
+                 setup=None, ahk=None, view=0, spot=(0.0, 0.0), leave_from=(0.0, 0.0), check=None, check_minutes=3, stay=None):
         self.field = field
         # An imported pattern (ahk) runs the way Natro runs it: turn the camera to how Natro arrives (view,
         # presses to the right), walk to the sprinkler spot (tiles right and forward in that view), place
@@ -49,6 +51,9 @@ class GatherTask(Task):
         self.elsewhere = 0  # rounds in a row the feed named only other fields
         # check(ctx), every check_minutes: a reason to leave the field (a quest objective is done), or None
         self.check, self.check_s = check, check_minutes * 60
+        # stay: with a near-empty bag, go on gathering here after max_minutes (one field for the whole run).
+        # False: its time is its time (fields in turn, a quest); then home and on to the next thing.
+        self.stay = check is None if stay is None else stay
         # Every move is a timed key hold, so small errors add up and the pattern drifts off the field
         # (2026-12-21: off Sunflower after about 15 minutes). Every realign_minutes the character lines up
         # on its own sprinkler (ctx.sprinkler, see sprinkler.py; any field), or when that can't be seen, on
@@ -132,7 +137,7 @@ class GatherTask(Task):
             if clock.now() - period >= self.max_s:
                 # A tool that makes honey as it gathers keeps the bag near empty: a walk home would
                 # convert almost nothing (2026-12-21: 0-5% after 15 minutes). Stay while the run goes on.
-                if not self.check and deadline is not None and bag is not None and bag < self.home_min_pct:
+                if self.stay and deadline is not None and bag is not None and bag < self.home_min_pct:
                     note(ctx, "gathering", task=self.name, message=f"bag only {bag:g}%: staying out", cycles=cycles)
                     period = clock.now()
                     self.check_field(ctx)  # still in the right field after the drift of a long stay?
@@ -437,22 +442,51 @@ def turn_back(ctx):
     ctx.state["turned"] = 0
 
 
+class RotationTask(Task):
+    """Several fields in turn, each for its own gather time, home in between (Natro's field slots). A field
+    that fails is tried again on its next turn; the others carry on meanwhile."""
+
+    name = "fields in turn"
+    priority = 1
+    max_failures = 12
+
+    def __init__(self, gathers):
+        self.gathers, self.at = list(gathers), 0
+
+    def ready(self, ctx):
+        return not ctx.state.get("need_convert")
+
+    def run(self, ctx):
+        gather = self.gathers[self.at % len(self.gathers)]
+        self.at += 1
+        note(ctx, "turn", field=gather.field, minutes=gather.max_s / 60)
+        gather.run(ctx)
+
+
 class QuestTask(Task):
     """Work on quests: read the menu at the hive, go to the best field for the next one, and look again.
 
     With nothing to do for a quest (all done, or their mobs aren't back yet) it gathers in the chosen field
-    for a while. read(ctx, only=None) gives the quests (None: couldn't read; only: stop after that title), plan(quests, ctx) the next quests.Plan or
-    None, make_gather(field, minutes, check) a GatherTask."""
+    for a while. read(ctx, only=None) gives the quests (None: couldn't read; only: stop after that title),
+    plan(quests, ctx) the next quests.Plan or None, make_gather(field, minutes, check) a GatherTask (minutes
+    None: the field's own gather time).
+
+    trips: {"turn_in" | "ant" | "booster": trip(ctx, plan) -> True if it worked}, for plans that aren't
+    gathering (errands.py). Without them those plans don't come up. auto: the givers whose finished quests
+    are turned in here; the others' are reported and left to the player."""
 
     name = "quests"
     priority = 1
     max_failures = 12  # one field's trouble shouldn't end quest work; the field itself is left out after 2
     FORGIVE_S = 600
 
-    def __init__(self, read, plan, make_gather, fallback, minutes=10, mob_minutes=3):
+    def __init__(self, read, plan, make_gather, fallback, minutes=10, mob_minutes=3, trips=None, auto=(),
+                 stuck=None):
         self.read, self.plan, self.make_gather = read, plan, make_gather
+        self.trips, self.auto, self.stuck = trips or {}, set(auto), stuck
         self.fallback, self.minutes, self.mob_minutes = fallback, minutes, mob_minutes
         self.quests, self.told = [], set()
+        self.stays = {}  # (quest, objective) -> [how far it was at the last start, starts without progress, aside until]
         self.field_failures = {}  # field -> [failures in a row, time of the last]
 
     def ready(self, ctx):
@@ -467,17 +501,78 @@ class QuestTask(Task):
         for q in quests:
             if q.done and q.title not in self.told:
                 self.told.add(q.title)
-                note(ctx, "quest", done=q.title, message="finished: turn it in yourself")
+                note(ctx, "quest", done=q.title, message="finished" if q.turn_in_to in self.auto else
+                     "finished: turn it in yourself")
+        for title, text in self.stuck(quests) if self.stuck else []:
+            if (title, text) not in self.told:
+                self.told.add((title, text))
+                note(ctx, "quest", needs_you=title, objective=text)
         return True
+
+    @staticmethod
+    def _key(quest, objective):
+        return quest.title, re.sub(r"[^a-z]", "", re.split(r"\d[\d.,]*\s*/", objective.text.lower())[0])
+
+    def getting_nowhere(self, ctx, plan):
+        """Before a stay for an objective: did the last two for it bring anything? Some depend on the player's
+        bees (goo, Rage tokens). If not it is set aside for an hour, so that the other quests get their turn."""
+        have, key = plan.objective.have, self._key(plan.quest, plan.objective)
+        if have is None or plan.objective.kind == "mob":  # not read, or the mob simply wasn't there
+            return False
+        before, still, _until = self.stays.get(key, (None, 0, 0.0))
+        still = still + 1 if before == have else 0
+        aside = still >= 2
+        self.stays[key] = [have, 0 if aside else still, ctx.controller.clock.now() + 3600 if aside else 0.0]
+        if aside:
+            note(ctx, "quest", quest=plan.quest.title, objective=plan.objective.text,
+                 message="no progress in two stays; set aside for an hour")
+        return aside
+
+    def without_stalled(self, now):
+        """The quests, less the objectives set aside. boxes keeps the full number: a quest that lacks one isn't
+        finished."""
+        out = []
+        for q in self.quests:
+            left = [o for o in q.objectives if now >= self.stays.get(self._key(q, o), (0, 0, 0.0))[2]]
+            out.append(q if len(left) == len(q.objectives) else
+                       replace(q, objectives=left, boxes=max(q.boxes or 0, len(q.objectives))))
+        return out
+
+    def trip(self, ctx, plan):
+        """Turn a quest in and take the next, fight ants, use a booster. There and home again."""
+        note(ctx, "quest", quest=plan.quest.title if plan.quest else None, action=plan.action,
+             giver=plan.giver, colour=plan.colour)
+        worked = self.trips[plan.action](ctx, plan)
+        note(ctx, "trip", action=plan.action, giver=plan.giver, colour=plan.colour, worked=bool(worked))
+        if plan.action != "turn_in" or not worked:
+            return
+        before = plan.quest.title if plan.quest else None
+        if not self.look(ctx):
+            self.quests = []  # the finished quest is gone from the menu: don't go by the old list
+            return
+        theirs = [q for q in self.quests if q.turn_in_to == plan.giver]
+        if theirs and not any(q.title == before and q.done for q in theirs):
+            for q in theirs:
+                self.told.discard(q.title)  # the same quest can come round again
+            note(ctx, "quest", new=", ".join(q.title for q in theirs))
+            return
+        # Talked, and still nothing new (or the menu misread): not straight back there
+        note(ctx, "warn", task=self.name, message=f"talked to {plan.giver}, but the quest menu shows no new quest")
+        ctx.errands.mark(f"giver:{plan.giver}", ctx.now(), wait=600)
 
     def run(self, ctx):
         self.look(ctx)
         now = ctx.controller.clock.now()
         ctx.state["quest_blocked"] = {f for f, (n, t) in self.field_failures.items() if n >= 2 and now - t < self.FORGIVE_S}
-        plan = self.plan(self.quests, ctx)
+        plan = self.plan(self.without_stalled(now), ctx)
+        while plan is not None and getattr(plan, "action", "gather") == "gather" and self.getting_nowhere(ctx, plan):
+            plan = self.plan(self.without_stalled(now), ctx)
         if plan is None:
             note(ctx, "quest", message="nothing to do for a quest right now", field=self.fallback)
             field, minutes = self.fallback, self.minutes
+        elif getattr(plan, "action", "gather") != "gather":
+            self.trip(ctx, plan)
+            return
         else:
             note(ctx, "quest", quest=plan.quest.title, field=plan.field, objective=plan.objective.text)
             field = plan.field
@@ -496,6 +591,8 @@ class QuestTask(Task):
             raise
         except Exception:  # whatever went wrong, a field that keeps failing is left alone for a while
             self.field_failures[field] = [self.field_failures.get(field, (0, 0))[0] + 1, ctx.controller.clock.now()]
+            if plan is not None:
+                self.stays.pop(self._key(plan.quest, plan.objective), None)  # that was no stay
             raise
         self.field_failures.pop(field, None)
         if plan is not None and plan.objective.kind == "mob":  # fought: not back there before it respawns

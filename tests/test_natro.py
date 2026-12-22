@@ -7,12 +7,18 @@ from pathlib import Path
 
 from bss.core.contracts import Controller, FakeClock, RecordingBackend
 from bss.macro.movement import Walker
-from bss.macro.routes import ROUTES_DIR, RouteError, RouteFailed, RouteRunner, all_route_names, validate
+from bss.macro.routes import ROUTES_DIR, RouteError, RouteFailed, RouteRunner, all_route_names, load_route, validate
+from bss.macro.sim import SimBackend
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import natro_convert as nc  # noqa: E402
 
 FIELDS = list(nc.FIELDS.values())
+CANNON = ("gtq_brown", "gtq_bucko", "gtq_honey", "gtq_polar", "gtc_blueberry", "gtc_glue", "gtb_blue",
+          "gtb_red", "gtb_mountain")  # the other trips Natro has a way for "Cannon" for
+OTHERS = sorted([name for name, _lands in nc.OTHERS.values()] + ["gtc_strawberry_short"]
+                + [f"{name}_cannon" for name in CANNON])
+BY_HAND = ["ant_stand", "ant_to_challenge", "glue_inside"]
 
 
 class Convert(unittest.TestCase):
@@ -121,6 +127,164 @@ class Convert(unittest.TestCase):
         for f in FIELDS:
             runner.check(f"gtf_{f}")
             runner.check(f"wf_{f}")
+
+
+class OtherSyntax(unittest.TestCase):
+    """What the paths to quest givers, dispensers and boosters use that the field paths don't."""
+
+    def run_text(self, text, cannon=False, short=False, tight=True):
+        conv = nc.Converter(nc.START_HEADING, cannon, tight)
+        for st in nc.flatten(nc.parse(nc.tokens(text))[0], cannon, short):
+            conv.statement(st)
+        conv.flush()
+        return nc.fix_launch(conv.steps)
+
+    def test_several_statements_on_a_line(self):
+        self.assertEqual(nc.tokens('send("{" SC_Space " up}"),HyperSleep(100), nm_Walk(2, FwdKey, LeftKey) ; x\n'
+                                   'send "{" FwdKey " down}{space down}"'),
+                         ['send("{" SC_Space " up}")', "HyperSleep(100)", "nm_Walk(2, FwdKey, LeftKey)",
+                          'send "{" FwdKey " down}{space down}"'])
+
+    def test_else_of_walk_is_the_cannon_way(self):
+        text = 'if (MoveMethod = "walk"){\nnm_Walk(1, FwdKey)\n}else{\nnm_Walk(2, FwdKey)\n}\nnm_Walk(3, FwdKey)'
+        self.assertTrue(nc.has_cannon(nc.parse(nc.tokens(text))[0]))
+        for cannon, tiles in ((False, [1, 3]), (True, [2, 3])):
+            self.assertEqual([s["walk"]["tiles"] for s in self.run_text(text, cannon)], tiles)
+
+    def test_many_bees_take_the_short_way(self):
+        text = "if (HiveBees > 25) {\n nm_Walk(1, FwdKey)\n}\nelse {\n nm_Walk(2, FwdKey)\n}"
+        self.assertEqual(self.run_text(text), [{"walk": {"tiles": 2.0, "keys": ["s"]}}])
+        self.assertEqual(self.run_text(text, short=True), [{"walk": {"tiles": 1.0, "keys": ["s"]}}])
+
+    def test_name_inside_the_quotes_presses_nothing(self):
+        steps = self.run_text('send "{FwdKey down}{space down}"\nHyperSleep(300)\nsend "{space up}"')
+        self.assertEqual(steps, [{"keys": {"ops": [["down", "space"], ["ms", 300], ["up", "space"]]}}])
+
+    def test_walk_while_a_key_is_held(self):
+        steps = self.run_text('send "{" FwdKey " down}{space down}"\nHyperSleep(300)\nsend "{space up}"\n'
+                              'nm_Walk(5, RightKey)\nsend "{" FwdKey " up}"')
+        self.assertEqual(steps, [{"keys": {"ops": [["down", "s"], ["down", "space"], ["ms", 300], ["up", "space"],
+                                                   ["down", "a"], ["tiles", 5.0], ["up", "a"], ["up", "s"]]}}])
+
+    def test_walk_out_of_a_jump_stays_in_the_sequence(self):
+        text = 'send "{space down}"\nHyperSleep(300)\nsend "{space up}"\nnm_Walk(6, FwdKey)\nnm_Walk(2, LeftKey)'
+        self.assertEqual([next(iter(s)) for s in self.run_text(text)], ["keys", "walk"])
+        self.assertEqual([next(iter(s)) for s in self.run_text(text, tight=False)], ["keys", "walk", "walk"])
+
+    def test_key_let_go_with_a_tap_goes_first(self):
+        text = 'send "{" FwdKey " down}"\nHyperSleep(9)\nsend "{space 2}{" FwdKey " up}"'
+        self.assertEqual(self.run_text(text)[0]["keys"]["ops"][-2:], [["up", "s"], ["tap", "space", 2]])
+
+    def test_camera_turned_before_firing(self):
+        steps = self.run_text('nm_gotoramp()\nnm_gotocannon()\nsend "{" RotLeft " 4}"\nsleep 100\nsend "{e down}"\n'
+                              'HyperSleep(100)\nsend "{e up}{" FwdKey " down}"\nHyperSleep(800)\n'
+                              'send "{" FwdKey " up}{space 2}"', cannon=True)
+        self.assertEqual(steps[2:], [{"wait": 100}, {"interact": {"detector": "cannon_prompt", "wait_ms": 0}},
+                                     {"keys": {"ops": [["down", "w"], ["ms", 800], ["up", "w"], ["tap", "space", 2]]}}])
+
+    def test_space_left_down_is_an_error(self):
+        with self.assertRaises(nc.ConvertError):
+            self.run_text('send "{space down}"\nHyperSleep(300)')
+
+
+class Others(unittest.TestCase):
+    """The shipped routes to quest givers, dispensers and boosters, and the three written by hand."""
+
+    def rig(self, slot=3, speed=27.0, sim=False, detect=lambda name: True):
+        clock = FakeClock()
+        backend = SimBackend(clock, lambda: speed) if sim else RecordingBackend(clock)
+        c = Controller(backend, clock, threading.Event())
+        return RouteRunner(c, Walker(c, lambda: speed), detect, hive_slot=slot), backend, c
+
+    def test_shipped_conversions_are_current(self):
+        made = {}
+        for natro in nc.OTHERS:
+            made.update({r["name"]: r for r, _heading in nc.convert_other(natro)})
+        self.assertEqual(sorted(made), OTHERS)
+        for name, r in made.items():
+            shipped = json.loads((ROUTES_DIR / "natro" / f"{name}.json").read_text(encoding="utf-8"))
+            self.assertEqual(shipped, r, f"{name}: rerun tools/natro_convert.py")
+
+    def test_by_hand_ones_go_natros_way(self):
+        """nm_Ant and nm_GlueDis, from the camera heading the path before them ends with."""
+        texts = {"ant_to_challenge": ("gtc-antpass", "nm_Walk(12, FwdKey, RightKey)\nnm_Walk(4, FwdKey)\nSleep 500"),
+                 "ant_stand": ("gtc-antpass", "nm_Walk(9, BackKey)\nnm_Walk(3, RightKey, FwdKey)\nnm_Walk(1, FwdKey)"),
+                 "glue_inside": ("gtc-gluedis", "nm_Walk(6, FwdKey)\nSleep 500")}
+        self.assertEqual(sorted(texts), BY_HAND)
+        for name, (before, text) in texts.items():
+            for r, heading in nc.convert_other(before):  # walking and by cannon
+                conv = nc.Converter(heading)
+                for st in nc.tokens(text):
+                    conv.statement(st)
+                self.assertEqual(load_route(name)["steps"], conv.steps, f"{name} after {r['name']}")
+
+    def test_every_route_runs_and_lets_go_of_every_key(self):
+        for name in OTHERS + BY_HAND:
+            for step in load_route(name)["steps"]:  # the runner lets go at the end of a sequence whatever happens
+                held = set()
+                for op in step.get("keys", {}).get("ops", ()):
+                    if op[0] == "down":
+                        self.assertNotIn(op[1], held, name)
+                        held.add(op[1])
+                    elif op[0] == "up":
+                        held.remove(op[1])
+                self.assertEqual(held, set(), name)
+            for slot in (1, 3, 6):
+                with self.subTest(route=name, slot=slot):
+                    runner, backend, c = self.rig(slot, sim=True)
+                    runner.run(name)
+                    self.assertEqual((c.held, backend.held), (set(), set()))
+                    self.assertGreater(len(backend.path), 1)
+                    self.assertLess(c.clock.now(), 120)  # Natro gives a path 120 s
+
+    def test_e_only_to_fire_the_cannon_and_only_when_it_is_seen(self):
+        for name in OTHERS + BY_HAND:
+            runner, backend, _c = self.rig()
+            runner.run(name)
+            presses = [k for _t, k, what in backend.events if what == "down" and k not in ("w", "a", "s", "d", "space")]
+            fires = name.endswith("_cannon") and name != "gtb_red_cannon"  # Red's goes past the cannon on foot
+            self.assertEqual(presses, ["e"] if fires else [], name)
+            self.assertEqual(load_route(name)["method"], "cannon" if fires else "walk", name)
+            if fires:
+                asked = []
+                runner, backend, _c = self.rig(detect=lambda n: asked.append(n) or len(asked) < 3)
+                with self.assertRaises(RouteFailed):  # there on arrival, gone when it's time to fire
+                    runner.run(name)
+                self.assertNotIn("e", [k for _t, k, _what in backend.events], name)
+
+    # ms from E going down, read off Natro's files: when each Space goes down after firing, and when the
+    # first key that steers goes down and up again
+    FLIGHTS = {"gtq_brown_cannon": ([1600], (100, 9600)), "gtq_bucko_cannon": ([800, 5250], (100, 5250)),
+               "gtq_honey_cannon": ([1250], (100, 6300)), "gtq_polar_cannon": ([900, 3000], (100, 900)),
+               "gtc_glue_cannon": ([1270], (100, 1270)), "gtc_blueberry_cannon": ([800, 5250], (100, 5250)),
+               "gtb_blue_cannon": ([800, 5250], (100, 5250)), "gtb_mountain_cannon": ([], (3100, 9100))}
+
+    def test_flights_keep_natros_times(self):
+        self.assertEqual(sorted(self.FLIGHTS), sorted(f"{n}_cannon" for n in CANNON if n != "gtb_red"))
+        for name, (spaces, steer) in self.FLIGHTS.items():
+            runner, backend, _c = self.rig()
+            runner.run(name)
+            t0 = next(t for t, k, _w in backend.events if k == "e")
+            after = [((t - t0) * 1000, k, what) for t, k, what in backend.events if t >= t0 and k != "e"]
+            downs = [t for t, k, what in after if k == "space" and what == "down"]
+            opens = [t for i, t in enumerate(downs) if not i or t - downs[i - 1] > 60]  # a double tap counts once
+            self.assertGreaterEqual(len(opens), len(spaces), name)
+            for got, natro in zip(opens, spaces):  # Bucko and the like jump again later on
+                self.assertAlmostEqual(got, natro, delta=5, msg=name)
+            first = next((t, k) for t, k, what in after if k != "space")
+            self.assertAlmostEqual(first[0], steer[0], delta=5, msg=name)
+            gone = next(t for t, k, what in after if (k, what) == (first[1], "up"))
+            self.assertAlmostEqual(gone, steer[1], delta=5, msg=name)
+
+    def test_nothing_looks_at_the_screen_in_flight(self):
+        """The Haste look before walking takes a moment: not between E and landing, and not in a jump."""
+        for name in OTHERS:
+            steps = load_route(name)["steps"]
+            for before, step in zip(steps, steps[1:]):
+                if "interact" in before:
+                    self.assertNotIn("tiles", [op[0] for op in step.get("keys", {}).get("ops", ())], name)
+                if "keys" in before:
+                    self.assertNotEqual(before["keys"]["ops"][-1], ["up", "space"], name)
 
 
 class Steps(unittest.TestCase):

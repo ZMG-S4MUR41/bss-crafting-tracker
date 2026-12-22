@@ -1,0 +1,35 @@
+{
+ "name": "ant_stand",
+ "measured": false,
+ "method": "walk",
+ "note": "Written by hand from Natro Macro's nm_Ant (submacros/natro_macro.ahk, GPL-3.0, NatroTeam/NatroMacro commit 094f9c7): where to stand and swing during the Ant Challenge, from where ant_to_challenge ends. Natro walks it 500 ms after E on the challenge's prompt, right after putting down a sprinkler. Natro's camera faces the hives at that point (gtc-antpass ends as it began), so its Fwd is our s and its Right our a. Not yet checked in game.",
+ "lands": "ant_challenge",
+ "facing": "away_from_hive",
+ "steps": [
+  {
+   "walk": {
+    "tiles": 9.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.0,
+    "keys": [
+     "s",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 1.0,
+    "keys": [
+     "s"
+    ]
+   }
+  }
+ ]
+}

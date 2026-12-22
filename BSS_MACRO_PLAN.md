@@ -219,6 +219,24 @@ Each task gets a retry limit (Revolution uses 5) and is skipped for the session 
 | Black Bear's alcove | Sliding past the ramp's end lands beside Black Bear, where the way back to the hives is blocked by the ramp: `leave_alcove` (right 22 tiles, line up). Got home twice without a reset. |
 | Macro page | The tracker has a page for all of this: field or quests, quest order, patterns, start. |
 
+**Auto-quests, dispensers, Ant Field, gather times (2026-12-22, offline only).** The user asked not to use the game for this yet: everything here is checked against Natro's code, by simulation and with a made-up game, and **nothing has been seen in the real one**.
+
+| What | State |
+|---|---|
+| Paths | Natro's ways to the six quest givers, the blueberry, strawberry, glue and ant pass dispensers and the three field boosters (`gtq_*`, `gtc_*`, `gtb_*`), converted like the field paths. Simulated against the `.ahk` files: same directions, distances and jump times. Ways that start straight from the pad line up on the hive wall first (`pad_square_up`). |
+| Way home | Natro has none from these places: it resets. So does the macro, with the bag emptied first; only Black Bear has a walk (`leave_alcove`). Walks home from Bucko and the blueberry dispenser may be possible through the blue building's portal: to be measured in game. |
+| Talking | `errands.py`: E only on "Talk to <that giver>", then through the dialog as Natro does, read before every click; a dialog asking for tickets, honey or Robux isn't clicked. Twice over: hand in, take the next. Then the quest menu is read again; no new quest there means 10 minutes' wait. |
+| Quests | `quests.py` also knows ants, tokens, goo and boosters, and when a quest is finished. Of 114 repeating quests (Natro's lists, Brown Bear's from the wiki) only Bucko's and Riley's Picnic stop, at "Feed 25 Blueberries": left to the player and said so. An objective without progress in two stays is set aside for an hour. |
+| Items | Used up only behind their own switch: a Gumdrop for the glue dispenser (dragged once, only from a row read as Gumdrops), an Ant Pass for the Ant Challenge (one press, never bought). The amulet choice: only a button read as "Keep"; unreadable, the run ends and says so. |
+| Gather times | Each field's own minutes, for quests too; several fields in turn (`rotation`), as Natro's field slots. |
+
+First looks in game, in this order (nothing is spent before step 5):
+1. Every new route once, with E off: does it end within reach of the prompt? Read and note each prompt; correct `errands.json` and set `seen`.
+2. Blueberry and strawberry dispensers, then the free ant pass.
+3. One giver with a finished quest (the user's choice): the dialog's colours, whether two rounds hand in and take the next.
+4. The blue field booster.
+5. Only if the user switches them on: one Ant Challenge, one Gumdrop.
+
 
 
 | # | Phase | Done when |

@@ -1,0 +1,13 @@
+{
+  "name": "pad_square_up",
+  "measured": false,
+  "method": "walk",
+  "note": "Before Natro paths that start straight from the hive pad (ant pass, walking to the glue dispenser): a walk home can end anywhere on the pad, Natro starts from the spawn point. Back into the hive wall, then out to about the spawn point's depth (the prompt zone is 2.5 to 6.5 tiles from the wall).",
+  "lands": "hive",
+  "facing": "away_from_hive",
+  "params": [],
+  "steps": [
+    {"walk": {"tiles": 10, "keys": ["s"]}},
+    {"walk": {"tiles": 4.5, "keys": ["w"]}}
+  ]
+}

@@ -1,4 +1,4 @@
-# Natro Macro field paths (GPL-3.0)
+# Natro Macro paths (GPL-3.0)
 
 The `.ahk` files in `paths/` are copied unchanged from
 [Natro Macro](https://github.com/NatroTeam/NatroMacro) by NatroTeam, at commit
@@ -8,9 +8,14 @@ The `.ahk` files in `paths/` are copied unchanged from
 What comes from Natro:
 
 - `paths/gtf-*.ahk`, `paths/wf-*.ahk`: the walk to and from each field, unchanged.
+- `paths/gtq-*.ahk`: the way to the quest givers Black Bear, Brown Bear, Bucko Bee, Honey Bee, Polar Bear and
+  Riley Bee, unchanged.
+- `paths/gtc-*.ahk`: the way to the Ant Pass, Glue, Blueberry and Strawberry dispensers, unchanged.
+- `paths/gtb-*.ahk`: the way to the blue, red and Mountain Top field boosters, unchanged.
 - `bss/data/routes/natro/`: those paths converted into this project's route files by
   `tools/natro_convert.py` (our camera faces away from the hives, so the directions are rewritten;
-  distances and timings are Natro's).
+  distances and timings are Natro's). `ant_to_challenge`, `ant_stand` and `glue_inside` there are the
+  short walks inside `nm_Ant` and `nm_GlueDis` (`submacros/natro_macro.ahk`), written as routes by hand.
 - `bss/data/routes/natro_ramp.json` and `natro_cannon.json`: Natro's `nm_gotoRamp` and
   `nm_gotoCannon` (from `submacros/natro_macro.ahk` at the same commit) written as routes.
 
