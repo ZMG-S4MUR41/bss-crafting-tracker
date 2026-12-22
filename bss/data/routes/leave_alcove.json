@@ -1,0 +1,13 @@
+{
+  "name": "leave_alcove",
+  "measured": true,
+  "method": "walk",
+  "note": "In Black Bear's alcove, left of the ramp's far end, the ramp is behind the character: backing up for the hive walls only presses into it and home_approach fails (2026-12-21). Right 22 tiles clears the ramp's end; then home_approach. Camera facing away from the hives. Checked in game: on the pad first try. E is never pressed.",
+  "lands": "hive",
+  "facing": "away_from_hive",
+  "params": ["hive_slot"],
+  "steps": [
+    {"walk": {"tiles": 22, "keys": ["d"]}},
+    {"route": "home_approach"}
+  ]
+}

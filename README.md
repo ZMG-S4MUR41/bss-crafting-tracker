@@ -38,10 +38,12 @@ double-click shortcut, point a Windows shortcut at `pythonw.exe` with `bss_track
   it isn't sure of are read again more closely; the review lists the values to check first, then
   what changed. Press F8 (or another key you choose) in the game to scan without switching windows.
   Scan history shows what changed between the scans you saved.
+- **Macro**: choose whether the macro gathers in one field or works on your quests first, put quests in
+  order, import gather patterns, and start it (see below).
 
 Scrolling works with a mouse wheel or a two-finger trackpad swipe.
 
-Keyboard: Ctrl+1 to Ctrl+6 switch pages, Ctrl+K jumps to any item, Alt+Left/Right go back and forward.
+Keyboard: Ctrl+1 to Ctrl+7 switch pages, Ctrl+K jumps to any item, Alt+Left/Right go back and forward.
 
 ## Files
 
@@ -58,30 +60,50 @@ Keyboard: Ctrl+1 to Ctrl+6 switch pages, Ctrl+K jumps to any item, Alt+Left/Righ
 
 Your own numbers are saved to `bss_progress.json` and scans to `bss_scans/`; both are ignored by git.
 
-## Macro (in progress, simulator only)
+## Macro
 
-The farming macro is being built in `bss/macro/` (plan: `BSS_MACRO_PLAN.md`). So far it only runs
-against a simulator, never the game:
+The macro (`bss/macro/`, plan and test results: `BSS_MACRO_PLAN.md`) walks to a field, gathers, comes back
+to make honey, and repeats. Start it on the tracker's **Macro** page, or:
 
 ```powershell
-python -m bss.macro check-routes
+python -m bss.macro run --mode quests --minutes 60
+```
+
+Roblox must be in front; bringing any other window forward lets go of every key and ends the run. Close or
+pause Natro first. It never spends anything, never presses an item's hotbar slot (only slot 1, the
+sprinkler), presses E only on a prompt it has just read, and never accepts or turns in quests.
+
+- **Travel** is Natro Macro's: its walking paths, and its cannon and parachute flights where it has them
+  (`--move walk` to walk). After a disconnect it rejoins and claims a hive Natro's way.
+- **Your own patterns**: Natro gather patterns (`.ahk`) work as they are. They are read by a small
+  interpreter (`bss/macro/ahk.py`) that allows only moving, jumping, camera, zoom and the sprinkler key; a file
+  that wants anything else isn't imported.
+
+```powershell
+python -m bss.macro import-pattern "C:\path\to\MyPattern.ahk"
 ```
 
 ```powershell
-python -m bss.macro dry-run --field Sunflower --minutes 20
+python -m bss.macro import-natro "C:\path\to\NatroMacro"
 ```
 
-`python -m bss.macro run --field Sunflower --minutes 10` runs it on the real game (Roblox in front;
-click away from Roblox to stop it). It finds your hive slot itself (or pass `--slot`), and if Roblox
-disconnects it reconnects, claims a free hive and carries on. While gathering it holds the mouse button
-(`--no-click` to stop that) and puts the sprinkler (`--sprinkler 1`, or `off`) in the middle of the pattern.
-Every field has a route there and back (most converted from Natro Macro's paths, see below); the ones checked in the game are listed in `BSS_MACRO_PLAN.md`. Walks follow your Haste stacks, read off the buff bar. `check-routes` validates every route file in `bss/data/routes/`. `dry-run` runs the whole loop
-(travel, gather, walk back, convert, repeat) in simulated time and prints a timeline.
+  The second takes every pattern plus each field's setup (pattern, size, camera turns, sprinkler spot).
+- **Quests or a field**: `--mode field --field Rose` stays in one field. `--mode quests` reads the game's quest
+  menu and goes where the next unfinished objective can be done; `--quests "Brown Bear, Riley Bee: Extraction"`
+  puts those first and `--only-listed` leaves the rest alone. In between it gathers in `--field`.
+- **Mobs and blooms**: a mob quest goes to a field that mob guards, then to its other fields or another quest
+  until it respawns. Petals of one colour go to the field where blooms have that colour most often (wiki). There
+  are no published spawn rates per field, so "any petals" goes to `--bloom-field`.
 
-Routes and detectors say whether they were measured in the game (`measured` / `calibrated`).
-Measured so far, on a 1920x1009 window at movespeed 27: `reset_to_hive`, `hive_to_ramp`,
-`ramp_to_cannon`, `gtf_sunflower`, `wf_sunflower`, `ramp_to_hive`, the Sunflower field size, and the pollen, honey, hive-banner,
-facing, cannon-prompt and hive-prompt detectors. The rest are still placeholders.
+See what it reads and would do next, without moving:
+
+```powershell
+python -m bss.macro quests
+```
+
+Settings are kept in `bss_macro_settings.json`, patterns in `bss_patterns/`, runs in `bss_macro_runs/`; none
+of them go into git. `check-routes` validates the route files and `dry-run` runs the loop in simulated time.
+Screen positions were measured on a 1920x1009 window.
 
 ## Code layout
 
@@ -96,7 +118,8 @@ facing, cannon-prompt and hive-prompt detectors. The rest are still placeholders
 | `bss/core/capture.py` | Screen capture, the Roblox window, mouse input |
 | `bss/core/hotkey.py` | The global scan hotkey |
 | `bss/ui/widgets.py` | Colours, fonts and small widgets |
-| `bss/ui/app.py` | The window and its six pages |
+| `bss/ui/app.py` | The window and its pages |
+| `bss/ui/macro_page.py` | The Macro page |
 | `bss/core/contracts.py` | Macro basics: key names, clocks, the key controller with stop, frames |
 | `bss/core/input.py` | Real keyboard input (SendInput scancodes); only sends once armed, stops if Roblox loses focus |
 | `bss/core/vision.py`, `bss/core/png.py` | Screen checks driven by `bss/data/ui_profile.json`; PNG reader |

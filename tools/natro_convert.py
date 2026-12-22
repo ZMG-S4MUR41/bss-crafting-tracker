@@ -280,6 +280,28 @@ class Converter:
             raise ConvertError(f"can't send {name} {what}")
 
 
+def fix_launch(steps):
+    """The interact step holds E for 100 ms itself, so Natro's "{e down} HyperSleep(100) {e up}" is already
+    waited there: take that first 100 ms out, and let a key Natro presses together with E go down with it."""
+    out = []
+    for step in steps:
+        prev = out[-1] if out else {}
+        launched = "interact" in prev and not prev.get("_done")
+        if launched and step == {"wait": 100}:
+            prev["_done"] = True
+            continue
+        if launched and "keys" in step:
+            ops = list(step["keys"]["ops"])
+            if ops[0][0] == "down" and ops[1:2] == [["ms", 100]]:
+                prev["interact"]["hold"] = ops[0][1]
+                ops[:2] = []
+                step = {"keys": {"ops": ops}}
+        out.append(step)
+    for step in out:
+        step.pop("_done", None)
+    return out
+
+
 def convert(path, heading=START_HEADING, cannon=False):
     """-> (steps, camera heading at the end). With cannon, None when the path has no cannon way."""
     nodes = parse(tokens(path.read_text(encoding="utf-8-sig")))[0]
@@ -290,7 +312,7 @@ def convert(path, heading=START_HEADING, cannon=False):
     for st in stmts:
         conv.statement(st)
     conv.flush()
-    return conv.steps, conv.heading
+    return fix_launch(conv.steps), conv.heading
 
 
 def route(name, steps, src, lands, extra="", method="walk"):

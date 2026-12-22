@@ -11,7 +11,7 @@ from bss.macro import dryrun
 from bss.macro.detect import Detect
 from bss.macro.engine import TaskFailed
 from bss.macro.routes import RouteFailed
-from bss.macro.tasks import ConvertTask, GatherTask, walk_home
+from bss.macro.tasks import ConvertTask, GatherTask, orient_at_hive, walk_home
 
 
 def bare_ctx(detect_value):
@@ -37,12 +37,12 @@ class DryRun(unittest.TestCase):
 
     def test_walk_home_that_fails_escapes_instead_of_resetting(self):
         # Blue Flower's way home goes through a portal; the dry run never shows its prompt, so E isn't
-        # pressed and the walk fails. Escape moves and lining up on the hive walls get home: no reset.
+        # pressed and the walk fails. Lining up on the hive walls again gets home: no reset.
         ctx = dryrun.run(minutes=4, field="Blue Flower", hive_slot=6)
         log = ctx.runner.log
         self.assertIn("route wf_blue_flower", log)
         i = log.index("route wf_blue_flower")
-        self.assertEqual(log[i + 1:i + 3], ["route unstick", "route home_approach"])
+        self.assertEqual(log[i + 1:i + 3], ["route leave_alcove", "route home_approach"])
         self.assertNotIn("route reset_to_hive", log)
         self.assertNotIn("fail", [e for _t, e, _i in ctx.events])
 
@@ -74,25 +74,58 @@ class WalkHome(unittest.TestCase):
         self.assertEqual(ran, ["home_approach"])
 
     def test_lost_and_home_approach_failed_resets(self):
-        ctx, ran = self.ctx(fail=("home_approach",))
+        ctx, ran = self.ctx(fail=("home_approach", "leave_alcove"))
         with mock.patch("bss.macro.tasks.reset_to_hive") as reset:
             self.assertEqual(walk_home(ctx), "reset")
         reset.assert_called_once()
-        self.assertEqual(ran, ["home_approach", "unstick", "home_approach"])
+        self.assertEqual(ran, ["home_approach", "leave_alcove", "unstick", "home_approach"])
 
     def test_wedged_escapes_before_resetting(self):
-        ctx, ran = self.ctx(fail=("wf_pine_tree",))
+        ctx, ran = self.ctx(fail=("wf_pine_tree", "leave_alcove"))
         ctx.state["field_here"] = "Pine Tree"
         with mock.patch("bss.macro.tasks.reset_to_hive") as reset:
             self.assertEqual(walk_home(ctx), "unstick")
         reset.assert_not_called()
-        self.assertEqual(ran, ["wf_pine_tree", "unstick", "home_approach"])
+        self.assertEqual(ran, ["wf_pine_tree", "leave_alcove", "unstick", "home_approach"])
 
     def test_known_field_uses_its_walk_home(self):
         ctx, ran = self.ctx()
         ctx.state["field_here"] = "Pine Tree"
         self.assertEqual(walk_home(ctx), "wf_pine_tree")
         self.assertEqual(ran, ["wf_pine_tree"])
+
+
+class Orient(unittest.TestCase):
+    def go(self, *scores):
+        """scores: what the check gives after each try (None: the route itself failed)."""
+        did, scores = [], list(scores)
+        now = []
+
+        def run(name):
+            now[:] = [scores.pop(0)]
+            if now[0] is None:
+                raise RouteFailed(name, 2, {"orient": {}}, "retry", "best score 0.03")
+        ctx = types.SimpleNamespace(state={"facing_unknown": True}, runner=types.SimpleNamespace(run=run),
+                                    detect=types.SimpleNamespace(value=lambda n: now[0]),
+                                    controller=types.SimpleNamespace(wait=lambda s: None),
+                                    walker=types.SimpleNamespace(walk=lambda t, k: did.append(k),
+                                                                 rotate=lambda n: did.append(n)))
+        orient_at_hive(ctx)
+        self.assertFalse(ctx.state["facing_unknown"])
+        return did
+
+    def test_sure_at_once(self):
+        self.assertEqual(self.go(0.99), [])
+
+    def test_steps_up_to_the_wall_from_the_edge_of_the_pad(self):
+        self.assertEqual(self.go(None, 0.99), ["s"])
+
+    def test_a_doubtful_score_is_not_believed(self):
+        self.assertEqual(self.go(0.4, 0.5, 0.99), ["s", "w", 2, "s"])
+
+    def test_gives_up_after_all_four_directions(self):
+        with self.assertRaises(RouteFailed):
+            self.go(0.4, 0.5, None, 0.7, 0.8)
 
 
 class Tasks(unittest.TestCase):
@@ -107,7 +140,7 @@ class Tasks(unittest.TestCase):
         self.assertIsNone(GatherTask("Sunflower", "gtf_sunflower", field_info={"length": None}).check_fits())
 
     def test_convert_without_bag_reading_waits_fixed_time(self):
-        ctx = bare_ctx(lambda name: None)
+        ctx = bare_ctx(lambda name: True if name == "hive_prompt" else None)
         ctx.state.update(where="hive", need_convert=True)
         ConvertTask(fallback_s=30).run(ctx)
         self.assertAlmostEqual(ctx.controller.clock.now(), 30.05, delta=1.1)
@@ -115,12 +148,13 @@ class Tasks(unittest.TestCase):
         self.assertFalse(ctx.state["converting"])
 
     def test_convert_never_presses_e_off_the_pad(self):
-        ctx = bare_ctx(lambda name: False if name == "hive_prompt" else 50.0)
-        ctx.state.update(where="hive", need_convert=True)
-        with self.assertRaisesRegex(TaskFailed, "E not pressed"):
-            ConvertTask().run(ctx)
-        self.assertNotIn("e", [k for k, *_ in getattr(ctx.controller.backend, "presses", [])])
-        self.assertTrue(ctx.state["need_convert"])
+        for prompt in (False, None):  # another prompt, or one that couldn't be read
+            ctx = bare_ctx(lambda name: prompt if name == "hive_prompt" else 50.0)
+            ctx.state.update(where="hive", need_convert=True)
+            with self.assertRaisesRegex(TaskFailed, "E not pressed"):
+                ConvertTask().run(ctx)
+            self.assertNotIn("'e'", str(ctx.controller.backend.events))
+            self.assertTrue(ctx.state["need_convert"])
 
     def test_convert_ends_on_the_empty_bag_banner(self):
         calls = []
@@ -143,7 +177,7 @@ class Tasks(unittest.TestCase):
         self.assertFalse(ctx.state["need_convert"])
 
     def test_convert_stalls(self):
-        ctx = bare_ctx(lambda name: 50.0)
+        ctx = bare_ctx(lambda name: True if name == "hive_prompt" else 50.0)
         ctx.state.update(where="hive", need_convert=True)
         with self.assertRaisesRegex(TaskFailed, "stopped emptying"):
             ConvertTask(stall_s=10).run(ctx)

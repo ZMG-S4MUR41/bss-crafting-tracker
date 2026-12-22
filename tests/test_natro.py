@@ -54,6 +54,29 @@ class Convert(unittest.TestCase):
         self.assertEqual(conv.steps[3]["keys"]["ops"][0], ["down", "w+a"])  # Fwd after 3 right turns
         self.assertEqual(conv.heading, nc.START_HEADING)
 
+    def test_flights_keep_natros_times(self):
+        """From E going down: Natro's Rose holds the key with E, two spaces at 680 ms, glides 3050 ms."""
+        clock = FakeClock()
+        backend = RecordingBackend(clock)
+        c = Controller(backend, clock, threading.Event())
+        runner = RouteRunner(c, Walker(c, lambda: 27), lambda name: True, hive_slot=3)
+        for name, first, last in (("rose", 680, 3730), ("bamboo", 1350, 3550)):
+            steps, _ = nc.convert(nc.SRC / f"gtf-{name}.ahk", cannon=True)
+            runner._cache["flight"] = validate({"name": "flight", "measured": False, "steps": steps[2:]})
+            start = clock.now()
+            log = []
+            real = c.down
+            c.down = lambda *keys: (log.append((round((clock.now() - start) * 1000), keys)), real(*keys))
+            try:
+                runner.run("flight")
+            finally:
+                c.down = real
+            spaces = [t for t, k in log if "space" in k]
+            self.assertAlmostEqual(spaces[0], first, delta=5)
+            self.assertAlmostEqual(spaces[-1], last, delta=5)
+            self.assertLess(spaces[1] - spaces[0], 60)
+            self.assertEqual(c.held, set())
+
     def test_shipped_cannon_conversions_are_current(self):
         for natro, f in nc.FIELDS.items():
             steps, _ = nc.convert(nc.SRC / f"gtf-{natro}.ahk", cannon=True)

@@ -1,0 +1,144 @@
+"""The macro's settings, importing patterns, and taking over a Natro folder."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from bss.macro import settings as st
+from bss.macro.dryrun import route_names
+from bss.macro.engine import load_fields
+from bss.macro.live import field_route, gather_task
+
+FIELD_INI = """[Rose]
+camera=Left
+distance=10
+drift=1
+gathertime=12
+invertFB=0
+invertLR=1
+pattern=mine
+percent=90
+size=L
+sprinkler=Lower Right
+turns=2
+width=4
+
+[Stump]
+pattern=not there
+"""
+
+
+class Folder(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.mine = self.root / "mine"
+
+    def natro(self, config=None):
+        n = self.root / "natro"
+        (n / "patterns").mkdir(parents=True)
+        (n / "settings").mkdir()
+        (n / "patterns" / "Mine.ahk").write_text("\ufeffloop reps {\nnm_Walk(2, FwdKey)\n}", encoding="utf-8")
+        (n / "patterns" / "Bad.ahk").write_text('Run "x.exe"', encoding="utf-8")
+        (n / "settings" / "field_config.ini").write_text(FIELD_INI, encoding="utf-16")
+        if config:
+            (n / "settings" / "nm_config.ini").write_text(config, encoding="utf-16")
+        return n
+
+
+class Import(Folder):
+    def test_a_natro_folder(self):
+        s = st.load(self.root / "none.json")
+        results, done = st.import_natro(self.natro(), s, self.mine)
+        self.assertEqual(dict(results)["Mine"], None)
+        self.assertIn("Run", dict(results)["Bad"])
+        self.assertFalse((self.mine / "Bad.ahk").exists())
+        self.assertEqual(done, ["Rose"])
+        setup = st.setup_for(s, "Rose")
+        self.assertEqual((setup.pattern, setup.turns, setup.size, setup.reps, setup.invert_lr),
+                         ("Mine", -2, "L", 4, True))
+        right, fwd = st.sprinkler_walk("Rose", setup)
+        self.assertGreater(right, 0)
+        self.assertLess(fwd, 0)
+
+    def test_the_fields_picked_in_natro_win(self):
+        s = st.load(self.root / "none.json")
+        _r, done = st.import_natro(self.natro("[Gather]\nFieldName1=Rose\nFieldPattern1=Mine\nFieldPatternSize1=S\n"
+                                              "FieldSprinklerLoc1=Upper\nWebhook=secret\n"), s, self.mine)
+        self.assertEqual(done, ["Rose"])
+        self.assertEqual((s["fields"]["Rose"]["size"], s["fields"]["Rose"]["sprinkler"]), ("S", "Upper"))
+        self.assertNotIn("secret", str(s))
+
+    def test_only_ahk_files(self):
+        f = self.root / "x.txt"
+        f.write_text("hi")
+        self.assertIsNotNone(st.import_patterns([f], self.mine)[0][1])
+
+
+class Fitted(unittest.TestCase):
+    def test_a_round_stays_inside_the_field(self):
+        from bss.macro.ahk import AhkPattern
+        lap = AhkPattern("nm_Walk(10, RightKey)\nnm_Walk(12, FwdKey)\nnm_Walk(10, LeftKey)\nnm_Walk(12, BackKey)")
+        corner = st.FieldSetup(pattern="x", sprinkler="Upper Right", distance=10)
+        right, fwd = st.fitted_spot("Mushroom", corner, lap)
+        _t, length, width = st.natro_field("Mushroom")
+        self.assertLessEqual(right + 5, width * st.EDGE - st.MARGIN + 1e-6)
+        self.assertLessEqual(fwd + 6, length * st.EDGE - st.MARGIN + 1e-6)
+        corner.turns = 2  # run with the camera a quarter round: the round's sides swap
+        right2, fwd2 = st.fitted_spot("Mushroom", corner, lap)
+        self.assertLessEqual(right2 + 6, width * st.EDGE - st.MARGIN + 1e-6)
+        self.assertGreater(fwd2, fwd)
+
+    def test_a_pattern_that_needs_its_wall_keeps_its_spot(self):
+        from bss.macro.ahk import AhkPattern
+        s = st.FieldSetup(pattern="x", sprinkler="Upper Right", distance=10)
+        self.assertEqual(st.fitted_spot("Mushroom", s, AhkPattern("nm_Walk(40, RightKey)")),
+                         st.sprinkler_walk("Mushroom", s))
+
+
+class Saved(Folder):
+    def test_round_trip_and_damage(self):
+        f = self.root / "s.json"
+        s = st.load(f)
+        s["mode"] = "quests"
+        s["quests"] = ["Brown Bear"]
+        st.save(s, f)
+        self.assertEqual(st.load(f)["quests"], ["Brown Bear"])
+        f.write_text("{broken")
+        self.assertEqual(st.load(f)["mode"], "field")
+
+    def test_wrong_kinds_of_values_are_dropped(self):
+        f = self.root / "s.json"
+        f.write_text('{"fields": null, "quests": "x", "colour_fields": [], "minutes": "1", "speed": 30, '
+                     '"only_listed": 1, "sprinkler_key": "3"}')
+        s = st.load(f)
+        self.assertEqual((s["fields"], s["quests"], s["minutes"], s["speed"], s["only_listed"]), ({}, [], 60, 30, False))
+        self.assertEqual(s["sprinkler_key"], "1")  # slots 2-7 hold items
+        self.assertIsNone(st.setup_for({"fields": {"Rose": {"size": "huge"}}}, "Rose"))
+
+    def test_defaults_are_not_shared(self):
+        st.load(self.root / "a.json")["fields"]["Rose"] = {}
+        self.assertEqual(st.load(self.root / "a.json")["fields"], {})
+
+
+class Travel(unittest.TestCase):
+    def test_every_field_has_natros_way_there_and_back(self):
+        names = route_names()
+        for f in load_fields():
+            for move in ("cannon", "walk"):
+                self.assertIn(field_route(f, move, names), names)
+            self.assertIn(f"wf_{f.lower().replace(' ', '_')}", names)
+            self.assertIn(st.natro_field(f)[0], range(8))
+        self.assertEqual(field_route("Rose", "cannon", names), "gtf_rose_cannon")
+        self.assertEqual(field_route("Sunflower", "cannon", names), "gtf_sunflower")
+
+    def test_built_in_pattern_without_a_setup(self):
+        s = st.load(Path("nowhere.json"))
+        task = gather_task(s, "Rose", route_names(), load_fields())
+        self.assertIsNone(task.ahk)
+        self.assertEqual(task.pattern, "snake")
+
+
+if __name__ == "__main__":
+    unittest.main()

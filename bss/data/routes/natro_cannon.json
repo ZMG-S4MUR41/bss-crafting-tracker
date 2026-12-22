@@ -57,6 +57,7 @@
         "max_s": 10,
         "settle_ms": 500,
         "overshoot_back_tiles": 1.5,
+        "back_tries": 9,
         "on_fail": "reset"
       }
     }

@@ -69,5 +69,39 @@ class Gather(unittest.TestCase):
         self.assertIn("wf_rose", ran)
 
 
+class Refusals(unittest.TestCase):
+    def test_the_games_own_words(self):
+        from bss.macro.fieldcheck import sprinkler_refusal
+        self.assertEqual(sprinkler_refusal(["You must be standing in a field to build a Sprinkler,"]), "field")
+        self.assertEqual(sprinkler_refusal(["Cannot place sprinklers this close to eachother."]), "close")
+        self.assertIsNone(sprinkler_refusal(["+553 Honey (from Mushroom Field)"]))
+
+
+class NextDoor(unittest.TestCase):
+    """Cactus and Pumpkin lie side by side: bees bring pollen from both."""
+
+    def check(self, *rounds):
+        rounds = iter(rounds)
+        ctx = types.SimpleNamespace(state={}, log=None, fields_here=lambda: next(rounds))
+        task = GatherTask("Cactus", "gtf_cactus")
+        task.check_field(ctx)
+        return task, ctx
+
+    def test_this_field_anywhere_in_the_feed_is_fine(self):
+        self.check(["Pumpkin", "Cactus"])
+
+    def test_only_the_other_one_on_arrival_fails(self):
+        with self.assertRaises(TaskFailed):
+            self.check(["Pumpkin"])
+
+    def test_later_it_takes_two_rounds(self):
+        task, ctx = self.check(["Cactus"], ["Pumpkin"], ["Cactus"], ["Pumpkin"], ["Pumpkin"])
+        for _ in range(3):
+            task.check_field(ctx, quiet=True)
+        with self.assertRaises(TaskFailed):
+            task.check_field(ctx, quiet=True)
+        self.assertEqual(ctx.state["field_here"], "Pumpkin")
+
+
 if __name__ == "__main__":
     unittest.main()

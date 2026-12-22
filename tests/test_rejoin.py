@@ -1,3 +1,4 @@
+import types
 import unittest
 
 from bss.core.contracts import Frame
@@ -135,6 +136,44 @@ class Claim(unittest.TestCase):
     def test_read_only(self):
         slot, taps, _ = self.sweep(12, "Claim Hive", press=False)
         self.assertEqual((slot, taps), (2, []))
+
+
+class NatroClaim(unittest.TestCase):
+    """Natro's way: see a free slot from the spawn point, walk its path, claim only on the prompt."""
+
+    def claim(self, free, prompt="Claim Hive", prefer=None):
+        from bss.core.contracts import Frame
+        from bss.macro import rejoin
+        W, H = 1920, 1009
+        buf = bytearray(b"\x40\x80\x40\xff" * (W * H))
+        for slot in free:
+            x = int(W / 2 - H * 0.4 + H * 0.8 * rejoin.SLOT_X[slot - 1])
+            y = int(H * 0.25 + H * 0.1 * rejoin.SLOT_Y[slot - 1])
+            buf[(y * W + x) * 4:(y * W + x) * 4 + 3] = b"\x30\x30\x60"
+        frame = Frame(W, H, bytes(buf))
+        self.walks, self.taps, self.turns = [], [], []
+        walker = types.SimpleNamespace(tilt=lambda n: None, zoom=lambda n: None, rotate=self.turns.append,
+                                       walk=lambda t, *k: self.walks.append((t, *k)))
+        return rejoin.natro_claim(walker, lambda crop: {"lines": [{"text": prompt}]}, lambda: frame,
+                                  lambda *a: self.taps.append(a[0]), prefer=prefer, log=lambda m: None,
+                                  wait=lambda s: None)
+
+    def test_goes_to_the_first_free_slot(self):
+        self.assertEqual(self.claim([3, 5]), 3)
+        self.assertEqual(self.walks, [(20, "w"), (4, "s")])
+        self.assertEqual(self.taps, ["e"])
+
+    def test_prefers_the_old_slot(self):
+        self.assertEqual(self.claim([3, 5], prefer=5), 5)
+
+    def test_presses_nothing_on_another_prompt(self):
+        self.assertIsNone(self.claim([6], prompt="Send Trade Request to someone"))
+        self.assertEqual(self.taps, [])
+
+    def test_no_free_slot(self):
+        self.assertIsNone(self.claim([]))
+        self.assertEqual(self.walks, [])
+        self.assertEqual(sum(self.turns) % 8, 0)  # facing the hives again, as the row scan after it expects
 
 
 if __name__ == "__main__":

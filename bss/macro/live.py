@@ -29,12 +29,15 @@ from bss.macro.dryrun import route_names
 from bss.macro.engine import Engine, load_fields
 from bss.macro.buffs import HasteReader, LiveSpeed
 from bss.macro.movement import SpeedModel, Walker
-from bss.macro.routes import RouteRunner
-from bss.macro.fieldcheck import current_field
-from bss.macro.rejoin import claim_hive, prompt_text, rejoin
+from bss.macro.routes import RouteFailed, RouteRunner
+from bss.macro.fieldcheck import current_field, feed_lines, fields_here, sprinkler_refusal
+from bss.macro.rejoin import claim_hive, natro_claim, prompt_text, rejoin
 from bss.macro.guard import ShopGuard
+from bss.macro.sprinkler import SprinklerSight
 from bss.core.contracts import StopRequested
-from bss.macro.tasks import ConvertTask, GatherTask, recover, reset_to_hive, walk_home
+from bss.macro import quests as questlog
+from bss.macro import settings as macro_settings
+from bss.macro.tasks import ConvertTask, GatherTask, QuestTask, orient_at_hive, recover, reset_to_hive, walk_home
 
 
 def focus_game(drv):
@@ -57,14 +60,18 @@ def find_slot(ctx, ocr, drv, press):
     """From a fresh spawn (press=True: claim a free hive) or from your own pad (press=False): the slot."""
     if not press:
         ctx.walker.rotate(4)  # reset_to_hive leaves the camera facing away from the hives
-    slot = claim_hive(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, press=press,
-                      log=lambda m: ctx.log("hive", message=m))
+    say = lambda m: ctx.log("hive", message=m)  # noqa: E731
+    slot = None
+    if press:
+        slot = natro_claim(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, prefer=ctx.runner.hive_slot,
+                           log=say, wait=ctx.controller.wait)
+    if slot is None:
+        slot = claim_hive(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, press=press, log=say)
     if slot is None:
         raise RuntimeError("couldn't find or claim a hive")
     ctx.runner.hive_slot = slot
     ctx.controller.wait(1.5)
-    ctx.runner.run("orient_at_hive")  # standing at the pad already: just face the routes' way
-    ctx.state["facing_unknown"] = False
+    orient_at_hive(ctx)  # standing at the pad already: just face the routes' way
     if ctx.detect("hive_prompt") is False:
         walk_home(ctx)
     ctx.state["where"] = "hive"
@@ -86,7 +93,7 @@ def on_pad(ctx, looks=3):
 def back_in_game(ctx, ocr, drv):
     """After a disconnect: reconnect, claim a hive, and carry on from it."""
     ctx.log("disconnected")
-    ctx.state["facing_unknown"] = True  # a new server starts the camera any way round
+    ctx.state.update(facing_unknown=True, turned=0, field_here=None)  # a new server starts the camera any way round
     if not rejoin(drv, ocr, log=lambda m: ctx.log("rejoin", message=m)):
         raise RuntimeError("couldn't get back into the game")
     focus_game(drv)
@@ -96,20 +103,58 @@ def back_in_game(ctx, ocr, drv):
     ctx.state.update(need_convert=True)  # the bag is kept across servers
 
 
-def run(field="Sunflower", hive_slot=None, speed=27.0, minutes=10, pattern="snake", size="M", reps=3,
-        until_pct=95, gather_minutes=15, sprinkler_key="1", click=True, print_fn=print):
+def field_route(field, move, names):
+    """Natro's way to a field: by cannon and parachute where it has one (move "cannon"), else walking.
+    Pumpkin's flight lands just above the patch, so gtf_pumpkin adds the last steps down."""
+    key = field.lower().replace(" ", "_")
+    if move == "cannon" and f"gtf_{key}_cannon" in names:
+        return "gtf_pumpkin" if key == "pumpkin" else f"gtf_{key}_cannon"
+    return f"gtf_{key}"
+
+
+def gather_task(settings, field, names, fields, pattern=None, size=None, reps=None, minutes=None, until_pct=None,
+                click=True, check=None):
+    """A GatherTask for a field from the settings: its own setup, or the built-in pattern."""
+    key = field.lower().replace(" ", "_")
+    route_to = field_route(field, settings["move"], names)
+    if route_to not in names:
+        raise ValueError(f"no route {route_to}.json yet")
+    setup = macro_settings.setup_for(settings, field)
+    if pattern:  # asked for this one: keep the rest of the field's setup
+        base = setup or macro_settings.FieldSetup()
+        hint = None
+        if pattern not in macro_settings.PATTERNS:
+            macro_settings.load_pattern(pattern)
+            hint = macro_settings.suggested_setup(pattern)
+        setup = hint[1] if hint and hint[0] == field else base
+        setup.pattern = pattern
+    setup = setup or macro_settings.FieldSetup()
+    ahk = macro_settings.load_pattern(setup.pattern)
+    extra = {}
+    if ahk:
+        extra = {"setup": setup, "ahk": ahk, "view": macro_settings.natro_field(field)[0],
+                 "spot": macro_settings.fitted_spot(field, setup, ahk)}
+    return GatherTask(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
+                      size=size or setup.size, reps=reps or setup.reps, until_pct=until_pct or setup.until_pct,
+                      max_minutes=minutes or setup.minutes, sprinkler_key=settings["sprinkler_key"],
+                      field_info=fields[field], click=click, check=check, **extra)
+
+
+def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gather_minutes=None, click=True,
+        print_fn=print, stop=None):
+    """Run with the given settings (see settings.py; default: the saved ones) until the time is up."""
+    settings = settings or macro_settings.load()
+    field, hive_slot = settings["field"], settings["hive_slot"]
+    speed, minutes = settings["speed"], settings["minutes"]
     fields = load_fields()
     if field not in fields:
         raise ValueError(f"unknown field {field!r}; choose from {', '.join(fields)}")
-    key = field.lower().replace(" ", "_")
     names = route_names()
-    route_to, route_back = f"gtf_{key}", f"wf_{key}"  # own route files first, else bss/data/routes/natro/
-    if route_to not in names:
-        raise ValueError(f"no route {route_to}.json yet")
+    gather = gather_task(settings, field, names, fields, pattern, size, reps, gather_minutes, until_pct, click)
     drv = ScreenDriver()
     if not focus_game(drv):
         raise RuntimeError("Roblox isn't open")
-    stop = threading.Event()
+    stop = stop or threading.Event()
     start = time.perf_counter()
     # Until the first orient or reset the camera may face any way: no blind walking (see walk_home)
     ctx = types.SimpleNamespace(state={"where": "unknown", "facing_unknown": True}, events=[])
@@ -157,13 +202,11 @@ def run(field="Sunflower", hive_slot=None, speed=27.0, minutes=10, pattern="snak
     with OcrService() as ocr, high_resolution_timer(), ShopGuard(read_prompt, stop, log=log) as guard:
         ctx.guard = guard
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
+        ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
         ctx.field_here = lambda: current_field(drv.game_frame(), ocr)
+        ctx.fields_here = lambda: fields_here(drv.game_frame(), ocr)
+        ctx.sprinkler_refused = lambda: sprinkler_refusal(feed_lines(drv.game_frame(), ocr))
         ctx.runner = RouteRunner(ctx.controller, ctx.walker, ctx.detect, hive_slot=hive_slot or 1)
-        realign = f"realign_{key}" if f"realign_{key}" in names else None
-        gather = GatherTask(field, route_to, route_back if route_back in names else None, pattern=pattern,
-                            realign_route=realign,
-                            size=size, reps=reps, until_pct=until_pct, max_minutes=gather_minutes,
-                            sprinkler_key=sprinkler_key, field_info=fields[field], click=click)
         def rescan_slot():
             """Walk the hive row reading the E prompt (never pressing it); on "Make Honey" that slot is
             yours: use it from now on. The character ends on the pad."""
@@ -183,7 +226,18 @@ def run(field="Sunflower", hive_slot=None, speed=27.0, minutes=10, pattern="snak
                 back_in_game(ctx, ocr, drv)
             else:
                 recover(ctx)
-        engine = Engine(ctx, [ConvertTask(), gather], recover=recover_or_rejoin, log=log)
+        work = gather
+        if settings["mode"] == "quests":
+            menu = questlog.QuestMenu(drv, ocr, ctx.controller.wait, always_close=True)
+            work = QuestTask(
+                read=lambda ctx, only=None: menu.read(only),
+                plan=lambda quests, ctx: questlog.choose(quests, settings, ctx.controller.clock.now(),
+                                                         ctx.state.get("mob_visits"),
+                                                         blocked=ctx.state.get("quest_blocked", ())),
+                make_gather=lambda f, mins, check: gather_task(settings, f, names, fields, minutes=mins, click=click,
+                                                               check=check),
+                fallback=field)
+        engine = Engine(ctx, [ConvertTask(), work], recover=recover_or_rejoin, log=log)
         limit = minutes * 60
         ctx.deadline = ctx.controller.clock.now() + limit - (time.perf_counter() - start)  # gathering stops here
         real_pick = engine.pick
@@ -199,8 +253,11 @@ def run(field="Sunflower", hive_slot=None, speed=27.0, minutes=10, pattern="snak
             else:
                 if on_pad(ctx):  # already on the pad: no reset, just face the routes' way
                     log("start", task="orient_at_hive")
-                    ctx.runner.run("orient_at_hive")
-                    ctx.state["facing_unknown"] = False
+                    try:
+                        orient_at_hive(ctx)
+                    except RouteFailed as e:
+                        log("warn", message=f"camera: {e}; resetting")
+                        reset_to_hive(ctx)
                 else:
                     log("start", task="walk_home")
                     walk_home(ctx)
@@ -214,7 +271,7 @@ def run(field="Sunflower", hive_slot=None, speed=27.0, minutes=10, pattern="snak
             log("end", reason="stopped")
         finally:
             ctx.controller.release_all()
-            ctx.summary = run_summary(ctx, meter, field, time.perf_counter() - start)
+            ctx.summary = run_summary(ctx, meter, field if settings["mode"] == "field" else "Quests", time.perf_counter() - start)
             try:
                 path = save_run(ctx.summary)
                 print_fn(f"Run saved to {path}")

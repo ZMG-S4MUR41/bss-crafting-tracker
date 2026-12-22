@@ -1,6 +1,8 @@
 bss_progress.json
 bss_scans/
 bss_macro_runs/
+bss_macro_settings.json
+bss_patterns/
 bss_progress.*.json
 __pycache__/
 *.pyc

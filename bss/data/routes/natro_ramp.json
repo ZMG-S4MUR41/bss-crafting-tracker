@@ -2,12 +2,39 @@
   "name": "natro_ramp",
   "measured": false,
   "method": "walk",
-  "note": "Natro Macro's nm_gotoramp (GPL-3.0), where every converted path to a field starts: from your hive pad, back into the hive wall, then along it toward the cannon end to the ramp's side (Natro's 9.2 x slot - 4 tiles). Camera facing away from the hives.",
+  "note": "Natro Macro's nm_gotoramp (GPL-3.0), where every converted path to a field starts: from your hive pad, back into the hive wall, then along it toward the cannon end to the ramp's side (Natro's 9.2 x slot - 4 tiles). Camera facing away from the hives. Natro backs up 5 tiles from the spawn point; here 10, because a walk home can end on the pad's outer edge: from there 5 didn't reach the wall, and the character slid past the ramp's end and missed Mushroom (2026-12-22). It also walks 4 tiles further into the ramp's side (which stops it), then back into the wall: from the far edge of the pad Natro's distance fell short of the ramp and the jump onto it missed the cannon (2026-12-22).",
   "lands": "ramp_foot",
   "facing": "away_from_hive",
-  "params": ["hive_slot"],
+  "params": [
+    "hive_slot"
+  ],
   "steps": [
-    {"walk": {"tiles": 5, "keys": ["s"]}},
-    {"walk": {"tiles": {"per_slot": 9.2, "plus": -4}, "keys": ["a"]}}
+    {
+      "walk": {
+        "tiles": 10,
+        "keys": [
+          "s"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": {
+          "per_slot": 9.2,
+          "plus": 0
+        },
+        "keys": [
+          "a"
+        ]
+      }
+    },
+    {
+      "walk": {
+        "tiles": 5,
+        "keys": [
+          "s"
+        ]
+      }
+    }
   ]
 }

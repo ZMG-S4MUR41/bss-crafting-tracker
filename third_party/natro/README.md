@@ -14,6 +14,15 @@ What comes from Natro:
 - `bss/data/routes/natro_ramp.json` and `natro_cannon.json`: Natro's `nm_gotoRamp` and
   `nm_gotoCannon` (from `submacros/natro_macro.ahk` at the same commit) written as routes.
 
+- `bss/data/natro_fields.json`: the camera heading each path ends with, and the sprinkler distances of
+  `nm_setSprinkler`.
+- `natro_claim`, `free_slots` and their tables in `bss/macro/rejoin.py`: `nm_claimHiveSlot`,
+  `nm_detectHiveSlots` and `slotMove`, rewritten in Python.
+- The idea of lining up on the Supreme Saturator (`nm_fieldDriftCompensation`); `bss/macro/sprinkler.py` is
+  our own code.
+
+Gather patterns you import (`bss_patterns/`) stay on your PC and aren't part of this repository.
+
 Because of this, the project as a whole is distributed under GPL-3.0 (see `LICENSE` at the top).
 This is meant to be temporary: a route recorder of our own can replace everything above, after
 which this folder and the converted routes can be deleted.

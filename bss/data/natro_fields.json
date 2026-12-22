@@ -1,0 +1,90 @@
+{
+ "note": "From Natro Macro (GPL-3.0, commit 094f9c7). heading: which way Natro's camera faces when its path reaches the field, in degrees clockwise from facing away from the hives (tools/natro_convert.py). length_ms, width_ms: how far nm_setSprinkler walks toward the front or side for a sprinkler distance of 10, in ms at movespeed 18 (1 ms = 0.0045 tiles).",
+ "fields": {
+  "Sunflower": {
+   "heading": 270,
+   "length_ms": 1250,
+   "width_ms": 2000
+  },
+  "Dandelion": {
+   "heading": 90,
+   "length_ms": 2500,
+   "width_ms": 1000
+  },
+  "Mushroom": {
+   "heading": 0,
+   "length_ms": 1250,
+   "width_ms": 1750
+  },
+  "Blue Flower": {
+   "heading": 90,
+   "length_ms": 2750,
+   "width_ms": 750
+  },
+  "Clover": {
+   "heading": 180,
+   "length_ms": 2000,
+   "width_ms": 1500
+  },
+  "Strawberry": {
+   "heading": 270,
+   "length_ms": 1500,
+   "width_ms": 2000
+  },
+  "Spider": {
+   "heading": 0,
+   "length_ms": 2000,
+   "width_ms": 2000
+  },
+  "Bamboo": {
+   "heading": 90,
+   "length_ms": 3000,
+   "width_ms": 1250
+  },
+  "Pineapple": {
+   "heading": 0,
+   "length_ms": 1750,
+   "width_ms": 3000
+  },
+  "Stump": {
+   "heading": 90,
+   "length_ms": 1500,
+   "width_ms": 1500
+  },
+  "Cactus": {
+   "heading": 180,
+   "length_ms": 1500,
+   "width_ms": 2500
+  },
+  "Pumpkin": {
+   "heading": 0,
+   "length_ms": 1500,
+   "width_ms": 2500
+  },
+  "Pine Tree": {
+   "heading": 0,
+   "length_ms": 2500,
+   "width_ms": 1750
+  },
+  "Rose": {
+   "heading": 270,
+   "length_ms": 2500,
+   "width_ms": 1500
+  },
+  "Mountain Top": {
+   "heading": 180,
+   "length_ms": 2250,
+   "width_ms": 1500
+  },
+  "Coconut": {
+   "heading": 180,
+   "length_ms": 1500,
+   "width_ms": 2250
+  },
+  "Pepper": {
+   "heading": 270,
+   "length_ms": 1500,
+   "width_ms": 2250
+  }
+ }
+}

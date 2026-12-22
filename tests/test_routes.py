@@ -24,7 +24,7 @@ def route(*steps, name="t", params=None):
     return r
 
 
-MEASURED_ROUTES = {"reset_to_hive", "hive_to_ramp", "ramp_to_cannon", "gtf_sunflower", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "gtf_dandelion", "wf_dandelion", "gtf_mountain_top", "orient_at_hive", "gtf_cactus", "gtf_rose", "gtf_pumpkin", "gtf_stump", "realign_sunflower"}  # checked in the game
+MEASURED_ROUTES = {"reset_to_hive", "hive_to_ramp", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "wf_dandelion", "orient_at_hive", "gtf_pumpkin", "leave_alcove"}  # checked in the game
 
 
 class Detector:
@@ -261,9 +261,8 @@ class Running(unittest.TestCase):
         c = Controller(sim, clock)
         det = Detector(cannon_prompt=[True])
         runner = RouteRunner(c, Walker(c, lambda: 28), det, hive_slot=3)
-        runner.run("gtf_cactus")
-        self.assertEqual(runner.log[:4], ["route gtf_cactus", "route gtf_cactus_cannon", "route natro_ramp",
-                                          "route natro_cannon"])
+        runner.run("gtf_cactus_cannon")
+        self.assertEqual(runner.log[:3], ["route gtf_cactus_cannon", "route natro_ramp", "route natro_cannon"])
         self.assertEqual(c.held, set())
         keys = [k for _t, k in sim.presses]
         self.assertEqual(keys.count("e"), 1)  # once, on the confirmed cannon prompt

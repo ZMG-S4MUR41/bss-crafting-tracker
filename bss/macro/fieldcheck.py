@@ -43,8 +43,8 @@ def lines_field(lines):
     return None
 
 
-def current_field(frame, ocr):
-    """Read the feed in a game frame; the field name (as in fields.json) or None when no line names one."""
+def feed_lines(frame, ocr):
+    """The text lines of the message feed, top to bottom (a line can show more than once: two colour masks)."""
     x, y, w, h = FEED
     left, top = int(frame.width * x), int(frame.height * y)
     crop = frame.crop(left, top, min(int(frame.width * w), frame.width - left), min(int(frame.height * h), frame.height - top))
@@ -52,4 +52,28 @@ def current_field(frame, ocr):
         result = ocr(crop, masks=[0.22, 0.5])
     except TypeError:
         result = ocr(crop)
-    return lines_field([line["text"] for line in result.get("lines", [])])
+    return [line["text"] for line in (result or {}).get("lines", [])]
+
+
+def current_field(frame, ocr):
+    """Read the feed in a game frame; the field name (as in fields.json) or None when no line names one."""
+    return lines_field(feed_lines(frame, ocr))
+
+
+def fields_here(frame, ocr):
+    """Every field the feed names, newest first."""
+    out = []
+    for text in reversed(feed_lines(frame, ocr)):
+        name = field_in_line(text)
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def sprinkler_refusal(lines):
+    """Why the game didn't place a sprinkler: "field" ("You must be standing in a field to build a
+    Sprinkler."), "close" ("Cannot place sprinklers this close to eachother.") or None."""
+    text = _SQUASH.sub("", " ".join(lines).lower())
+    if "standinginafield" in text or "tobuildasprinkler" in text:
+        return "field"
+    return "close" if "sprinklersthisclose" in text or "closetoeachother" in text else None

@@ -1,0 +1,365 @@
+"""Find your Supreme Saturator on screen and work out where the character stands from it.
+
+Every move is a timed key hold, so a gather pattern slowly drifts. The Saturator's body is one flat
+colour (0, 216, 255), lit the same day and night, so it can be found in any field; where it sits on
+screen tells how far away it is, front-back as well as left-right. The idea of lining up on the
+Saturator is Natro Macro's (nm_fieldDriftCompensation, GPL-3.0); this code is our own.
+
+Other players' Saturators look the same. Between two looks the character drifts only a little, so
+yours is the one closest to where it should be; anything far from there is ignored, and when two fit
+about equally well no answer is given.
+
+The colour alone is lost when a balloon or bubble hangs in front: the body turns (24, 192, 255), (24, 108,
+255) or even (80, 136, 176). The dial's little green lamp settles those. A see-through colour in front
+shifts lamp and body alike, so the difference between the two stays, and the lamp's place gives the
+body's middle even when half of it is hidden (see find_lamps).
+
+Positions are (x, y) in tiles: the character's place seen from the sprinkler, x to the right and y
+away from the camera.
+"""
+
+import math
+from dataclasses import dataclass
+
+COLOUR = (0, 216, 255)
+TOLERANCE = 12  # flat colour; blue bubbles, balloons and bees in Pine Tree stay outside this (68 frames)
+STEP = 4        # look at every 4th pixel
+MIN_POINTS = 12
+# Shares of the game area's height: below the buff icons, above the hotbar
+TOP, BOTTOM = 0.10, 0.85
+
+# Perspective at the camera's default zoom, measured 2026-12-21 in Sunflower on a 1920x1009 game area by
+# walking a grid round the sprinkler. Lengths are shares of the height.
+HEIGHT = 1009
+HORIZON = 177 / HEIGHT
+DEPTH = 19.6              # tiles from the camera to a sprinkler level with the character
+DROP = 6272 / HEIGHT      # (screen y - horizon) x tiles from the camera
+SCALE = 1080 / HEIGHT     # pixels per tile x tiles from the camera
+BODY = 88 * 19.6 / HEIGHT  # body width x tiles from the camera
+
+# The lamp on the dial is neon (9, 255, 95). (red, green, blue) ranges it is looked for in, and the fewest
+# points: behind blue it loses green, behind gold it gains red, behind much gold it loses its blue as well
+LAMPS = (((0, 35), (205, 255), (60, 130), 2), ((36, 60), (250, 255), (60, 130), 2),
+         ((70, 115), (165, 255), (0, 42), 6))
+LAMP_STEP = 3
+LAMP_MOST = 60  # lamp-green patches looked at in one screenshot, biggest first
+# Lamp minus body, for each of red, green, blue: hardly changed by a see-through colour in front of both
+LAMP_BODY = ((-8, 25), (25, 130), (-205, -95))
+BODY_SHARE = 0.055  # share of the body's box in one flat colour; bees and numbers stay under it
+# Seen from the side the lamp sticks out past the body, which then lies to one side of it and fills little of
+# the box: its place says nothing then (Pumpkin and Mushroom, camera turned: up to 1.2 tiles wrong)
+SIDE, SIDE_SHARE = 0.15, 0.15
+CLOSE_POINTS = 100  # a patch at least this big that is far too wide means the camera is zoomed in
+BODY_TALL = 0.76    # body height / width
+
+MAX_DRIFT = 8    # tiles from the expected place; further off it is somebody else's
+SAME = 2.0       # tiles; patches this close are parts of one sprinkler
+CLEAR_BY = 1.5   # the second-best sprinkler must fit at least this many tiles worse
+
+
+@dataclass(frozen=True)
+class Blob:
+    points: int
+    x: float  # middle, in pixels
+    y: float
+    width: int
+    height: int
+
+
+def find_blobs(frame, colour=COLOUR, tol=TOLERANCE, step=STEP):
+    """Patches of the Saturator's colour, biggest first, and bodies known by their lamp."""
+    plain = _plain(frame, colour, tol, step)
+    # A patch reaching far outside the lamp's body: the sprinkler is seen from the side, or the camera is
+    # zoomed in. The patch is the one to go by then
+    lit = [a for a in find_lamps(frame)
+           if not any(_same_body(b, a) and abs(b.x - a.x) + b.width / 2 > 0.7 * a.width for b in plain)]
+    # Else the lamp gives a better middle than a patch with a bee in front, so it replaces what it covers
+    plain = [b for b in plain if not any(_same_body(b, a) for a in lit)]
+    return sorted(lit + plain, key=lambda b: -b.points)
+
+
+def _same_body(b, body):
+    return abs(b.x - body.x) < 0.7 * body.width and abs(b.y - body.y) < 0.6 * body.width
+
+
+def _plain(frame, colour=COLOUR, tol=TOLERANCE, step=STEP):
+    """Patches of the Saturator's colour, biggest first."""
+    W, H, data = frame.width, frame.height, frame.bgra
+    tables = [bytes(abs(v - c) <= tol for v in range(256)) for c in reversed(colour)]
+    cols = (W + step - 1) // step
+    out, open_ = [], []  # a patch: [points, left, right, top, bottom, its runs in the last two rows]
+    for y in range(int(H * TOP), int(H * BOTTOM), step):
+        row = data[y * W * 4:(y + 1) * W * 4]
+        hit = -1
+        for c, table in enumerate(tables):
+            hit &= int.from_bytes(row[c::4 * step].translate(table), "big")
+        at, still = y // step, []
+        for p in open_:  # a patch may skip one row
+            p[5] = [r for r in p[5] if at - r[0] <= 2]
+            (still if p[5] else out).append(p)
+        open_ = still
+        if not hit:
+            continue
+        flags = hit.to_bytes(cols, "big")
+        x = flags.find(1)
+        while x >= 0:
+            end = flags.find(0, x)
+            end = cols if end < 0 else end
+            new, apart = [end - x, x, end, at, at, [(at, x, end)]], []
+            for p in open_:
+                if any(a - 2 < end and x - 2 < b for _y, a, b in p[5]):
+                    new = [new[0] + p[0], min(new[1], p[1]), max(new[2], p[2]), min(new[3], p[3]), at, new[5] + p[5]]
+                else:
+                    apart.append(p)
+            open_ = [*apart, new]
+            x = flags.find(1, end)
+    return [Blob(n, (x0 + x1) * step / 2, (y0 + y1 + 1) * step / 2, (x1 - x0) * step, (y1 - y0 + 1) * step)
+            for n, x0, x1, y0, y1, _runs in out + open_ if n >= MIN_POINTS]
+
+
+def _range_table(low, high):
+    return bytes(low <= v <= high for v in range(256))
+
+
+_LAMP_TABLES = [[_range_table(*r) for r in lamp[:3]] for lamp in LAMPS]
+
+
+def _body_of(lamp_x, lamp_y, width, height):
+    """(middle x, middle y, width) of the body a lamp at this pixel belongs to, or None above the horizon.
+    The lamp sits below the body's middle, further to the side the further the sprinkler is from the
+    middle of the screen."""
+    y = lamp_y - 0.02 * height
+    for _ in range(6):
+        below = y / height - HORIZON
+        if below <= 0.05:
+            return None
+        body = BODY * height * below / DROP
+        y = lamp_y - body * (0.157 + 0.82 * (y / height - 0.43))
+    return lamp_x - body * (0.39 * (lamp_x - width / 2) / height - 0.005), y, body
+
+
+def find_lamps(frame):
+    """Bodies recognised by the lamp on their dial with the body's flat colour round it, whatever colour
+    hangs in front. Each comes as a whole body's Blob, also when only part of it shows."""
+    W, H, data, step = frame.width, frame.height, frame.bgra, LAMP_STEP
+    cols = (W + step - 1) // step
+    points = {}
+    for y in range(int(H * TOP), int(H * BOTTOM), step):
+        row = data[y * W * 4:(y + 1) * W * 4]
+        red, green, blue = row[2::4 * step], row[1::4 * step], row[0::4 * step]
+        hit = 0
+        for r, g, b in _LAMP_TABLES:
+            some = int.from_bytes(green.translate(g), "big")
+            if some:
+                some &= int.from_bytes(red.translate(r), "big")
+            if some:
+                hit |= some & int.from_bytes(blue.translate(b), "big")
+        if hit:
+            flags = hit.to_bytes(cols, "big")
+            x = flags.find(1)
+            while x >= 0:
+                end = flags.find(0, x)
+                end = cols if end < 0 else end
+                if end - x < 10:  # wider is grass or a token
+                    for i in range(x, end):
+                        points[i, y] = red[i], green[i], blue[i]
+                x = flags.find(1, end)
+    lamps = []
+    while points:
+        first, colour = points.popitem()
+        todo, group = [first], [(*first, colour)]
+        while todo:
+            x, y = todo.pop()
+            for near in ((x - 1, y), (x + 1, y), (x, y - step), (x, y + step)):
+                if near in points:
+                    group.append((*near, points.pop(near)))
+                    todo.append(near)
+        if len(group) >= 2:
+            lamps.append(group)
+    lamps.sort(key=lambda g: -len(g))
+    out = []
+    for group in lamps[:LAMP_MOST]:
+        blob = _lit_body(frame, group)
+        if blob:
+            out.append(blob)
+    out.sort(key=lambda b: -b.points)
+    kept = []
+    for b in out:  # two green spots on one body: the one with more of the body round it
+        if not any(_same_body(b, k) for k in kept):
+            kept.append(b)
+    return kept
+
+
+def _lit_body(frame, group):
+    W, H, data, step = frame.width, frame.height, frame.bgra, LAMP_STEP
+    xs, ys = [p[0] * step for p in group], [p[1] for p in group]
+    left, right, top, bottom = min(xs), max(xs) + step, min(ys), max(ys) + step
+    body = _body_of((left + right) / 2, (top + bottom) / 2, W, H)
+    if body is None:
+        return None
+    x, y, wide = body
+    long, short = max(right - left, bottom - top), min(right - left, bottom - top)
+    if not 0.045 * wide <= long <= 0.2 * wide + step or long > 2 * short:
+        return None
+    colour = sorted((p[2] for p in group), key=lambda c: c[1])[len(group) // 2]
+    if len(group) < min((few for *ranges, few in LAMPS if all(a <= c <= b for c, (a, b) in zip(colour, ranges))),
+                        default=W):
+        return None
+    (r0, r1), (g0, g1), (b0, b1) = [(c - high, c - low) for c, (low, high) in zip(colour, LAMP_BODY)]
+    tall = BODY_TALL * wide
+    x0, x1 = max(0, int(x - 0.47 * wide)), min(W, int(x + 0.47 * wide))
+    looked, flat = 0, {}
+    for py in range(max(0, int(y - tall / 2)), min(H, int(y + tall / 2)), STEP):
+        row = data[(py * W + x0) * 4:(py * W + x1) * 4]
+        looked += len(row[0::4 * STEP])
+        for px, b, g, r in zip(range(x0, x1, STEP), row[0::4 * STEP], row[1::4 * STEP], row[2::4 * STEP]):
+            if b0 <= b <= b1 and g0 <= g <= g1 and r0 <= r <= r1:
+                flat.setdefault((r, g, b), []).append(px)
+    if not flat:
+        return None
+    r, g, b = max(flat, key=lambda c: len(flat[c]))
+    across = [px for c, found in flat.items() if max(abs(c[0] - r), abs(c[1] - g), abs(c[2] - b)) <= 3 for px in found]
+    same = len(across)
+    if same < MIN_POINTS or same < BODY_SHARE * looked:
+        return None
+    lamp_x = (left + right) / 2
+    fewer = min(sum(px < lamp_x - 0.08 * wide for px in across), sum(px > lamp_x + 0.08 * wide for px in across))
+    if fewer < SIDE * same and same < SIDE_SHARE * looked:
+        return None
+    return Blob(same, x, y, round(wide), round(tall))
+
+
+def position(blob, width, height):
+    """Where the character stands seen from this sprinkler, or None if the patch can't be one (at or
+    above the horizon, or far too wide or too thin for its distance)."""
+    below = blob.y / height - HORIZON
+    if below <= 0.05:
+        return None
+    away = DROP / below  # tiles from the camera to the sprinkler
+    body = BODY * height / away
+    if not 0.35 * body <= blob.width <= 1.5 * body:
+        return None
+    return (width / 2 - blob.x) * away / (SCALE * height), DEPTH - away
+
+
+def zoomed_in(blobs, height):
+    """True if a patch is far too wide for where it is on screen: the camera is closer than its default
+    zoom, and no position worked out from this screenshot is right."""
+    for b in blobs:
+        below = b.y / height - HORIZON
+        if below > 0.05 and b.points >= CLOSE_POINTS and b.width > 1.5 * BODY * height * below / DROP:
+            return True
+    return False
+
+
+def pick(places, expected, max_drift=MAX_DRIFT, clear_by=CLEAR_BY):
+    """The place closest to the expected one; None if all are too far off or two fit about as well."""
+    ranked = sorted((math.dist(p, expected), p) for p in places)
+    if not ranked or ranked[0][0] > max_drift:
+        return None
+    # A sprinkler half hidden behind a bee shows as two patches close together: that is one place
+    others = [d for d, p in ranked[1:] if math.dist(p, ranked[0][1]) > SAME]
+    if others and others[0] <= max_drift and others[0] - ranked[0][0] < clear_by:
+        return None
+    return ranked[0][1]
+
+
+class SprinklerSight:
+    """look(expected) -> the character's place from your sprinkler, or None. Bees and effects hide it for
+    moments, so it takes several screenshots and answers with the middle of the ones that show it."""
+
+    def __init__(self, frame_source, wait, looks=6, gap=0.2, enough=3):
+        self.frame_source, self.wait = frame_source, wait
+        self.looks, self.gap, self.enough = looks, gap, enough
+
+    def look(self, expected, max_drift=MAX_DRIFT):
+        found = []
+        for i in range(self.looks):
+            place = self.once(expected, max_drift)
+            if place:
+                found.append(place)
+                if len(found) >= self.enough:
+                    break
+            if i < self.looks - 1:
+                self.wait(self.gap)
+        if not found:
+            return None
+        xs, ys = sorted(p[0] for p in found), sorted(p[1] for p in found)
+        return xs[len(xs) // 2], ys[len(ys) // 2]
+
+    def once(self, expected, max_drift=MAX_DRIFT):
+        """One screenshot's answer (about 30 ms)."""
+        frame = self.frame_source()
+        if frame is None:
+            return None
+        blobs = find_blobs(frame)
+        if zoomed_in(blobs, frame.height):
+            return None
+        places = [position(b, frame.width, frame.height) for b in blobs]
+        return pick([p for p in places if p], expected, max_drift)
+
+
+AXES = {"w": (0, 1), "s": (0, -1), "a": (-1, 0), "d": (1, 0)}
+
+
+def shift(keys, tiles, turn=0):
+    """(right, away) moved by holding keys for tiles, with the camera turned that many presses right; in the
+    view before the turns."""
+    dx, dy = sum(AXES[k][0] for k in keys if k in AXES), sum(AXES[k][1] for k in keys if k in AXES)
+    if not (dx or dy):
+        return 0.0, 0.0
+    a = math.atan2(dx, dy) + math.radians(45 * turn)
+    return tiles * math.sin(a), tiles * math.cos(a)
+
+
+class Track:
+    """Where the character is, seen from the sprinkler, all through a gather: steps are counted, and every
+    glimpse of the sprinkler corrects the count. Bees, effects and planters hide it most of the time
+    (Mushroom, 2026-12-22: seen in 1 of 10 screenshots, never at the end of a round), so one look at the end
+    of a round isn't enough; a glance a second during it is. Positions are in the view it started with."""
+
+    def __init__(self, sight, start=(0.0, 0.0), every=0.8):
+        self.sight, self.every = sight, every
+        self.x, self.y = start
+        self.turn = 0
+        self.last_glance = self.last_seen = self.began = None
+        self.doubt = None  # a glimpse far from the count: believed once a second one agrees
+
+    @property
+    def place(self):
+        return self.x, self.y
+
+    def moved(self, keys, tiles):
+        dx, dy = shift(keys, tiles, self.turn)
+        self.x, self.y = self.x + dx, self.y + dy
+        if self.doubt:
+            self.doubt = self.doubt[0] + dx, self.doubt[1] + dy
+
+    def turned(self, presses):
+        self.turn += presses
+
+    def _spin(self, p, presses):
+        a = math.radians(45 * presses)
+        return p[0] * math.cos(a) + p[1] * math.sin(a), p[1] * math.cos(a) - p[0] * math.sin(a)
+
+    def glance(self, now, force=False):
+        """Look once, if the last look is a while ago. True if the sprinkler was seen and believed."""
+        if self.sight is None or not force and self.last_glance is not None and now - self.last_glance < self.every:
+            return False
+        self.last_glance = now
+        self.began = now if self.began is None else self.began
+        # Steps into a wall are counted but not walked, so the longer it is unseen the further off the count
+        # may be (2026-12-22, Rose: 6 to 11 tiles after two rounds, and the sprinkler in plain sight was
+        # taken for somebody else's). Far ones still need a second glimpse that agrees.
+        unseen = now - (self.began if self.last_seen is None else self.last_seen)
+        drift = min(25.0, MAX_DRIFT + unseen / 5)
+        seen = self.sight.once(self._spin(self.place, -self.turn), drift)
+        if seen is None:
+            return False
+        seen = self._spin(seen, self.turn)
+        if math.dist(seen, self.place) > 3 and not (self.doubt and math.dist(seen, self.doubt) < 2):
+            self.doubt = seen
+            return False
+        self.x, self.y = seen
+        self.doubt, self.last_seen = None, now
+        return True

@@ -1,0 +1,26 @@
+{
+ "note": "Where to go for a quest. mobs: fields a mob guards, most of that mob first, and its respawn time in minutes (wiki Mobs page, December 2026). petals: fields by how often a bloom there has that petal colour, best first (wiki Bloom page: field table and Petal_field_chart.png). The wiki has no spawn rate of blooms as such, so a quest for any petal uses the bloom_field setting.",
+ "mobs": {
+  "ladybug": {"fields": ["Strawberry", "Mushroom", "Clover"], "respawn": 5},
+  "rhino beetle": {"fields": ["Bamboo", "Blue Flower", "Clover", "Pineapple"], "respawn": 5},
+  "spider": {"fields": ["Spider"], "respawn": 30},
+  "mantis": {"fields": ["Pine Tree", "Pineapple"], "respawn": 20},
+  "scorpion": {"fields": ["Rose"], "respawn": 20},
+  "werewolf": {"fields": ["Cactus", "Pumpkin", "Pine Tree"], "respawn": 60}
+ },
+ "petals": {
+  "red": ["Rose", "Mushroom", "Strawberry", "Mountain Top", "Pepper"],
+  "blue": ["Pine Tree", "Stump", "Bamboo", "Mountain Top", "Blue Flower"],
+  "white": ["Dandelion", "Coconut", "Spider", "Blue Flower", "Mushroom", "Bamboo"],
+  "scarlet": ["Pepper", "Rose", "Mountain Top"],
+  "cyan": ["Pineapple", "Blue Flower", "Pumpkin", "Stump", "Coconut"],
+  "grey": ["Pumpkin", "Coconut", "Dandelion", "Spider"],
+  "black": ["Spider", "Cactus", "Dandelion", "Rose"],
+  "yellow": ["Sunflower", "Pineapple", "Pumpkin"],
+  "green": ["Clover", "Cactus", "Pumpkin", "Pine Tree"],
+  "pink": ["Strawberry", "Mountain Top", "Pepper", "Coconut"],
+  "violet": ["Clover", "Bamboo", "Pineapple", "Rose"],
+  "merigold": ["Sunflower", "Clover", "Mountain Top"],
+  "periwinkle": ["Pepper", "Coconut", "Stump"]
+ }
+}

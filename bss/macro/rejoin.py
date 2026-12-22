@@ -5,6 +5,10 @@ it reads the dialog with OCR, clicks its Reconnect button (found by reading the 
 button still works), and if there is no button, or Roblox isn't open at all, starts Bee Swarm
 Simulator with a roblox:// link. Then it waits until the game's top bar (honey count) can be read.
 
+natro_claim() is Natro Macro's way to a hive (nm_claimHiveSlot, GPL-3.0): look at the six slots from where
+you spawn, pick a free one by colour and walk Natro's measured path to it. If that doesn't end on a
+"Claim Hive" prompt, claim_hive() finds one.
+
 claim_hive() walks along the hive row from the cannon end reading the E prompt at each pad and
 claims the first free one ("Claim Hive"). Every other prompt it passes ("Send Trade Request to ..."
 on another player's pad) is left alone: E is only ever pressed on a prompt it has just read.
@@ -145,3 +149,62 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
         walker.walk(1, from_ramp)
     log("claim_hive: no free hive found")
     return None
+
+
+# Natro's nm_claimHiveSlot, nm_detectHiveSlots and slotMove (submacros/natro_macro.ahk, GPL-3.0,
+# NatroTeam/NatroMacro commit 094f9c7). Keys are for a camera facing the hives, as you spawn.
+SLOT_X = (0.9013, 0.7007, 0.4954, 0.3046, 0.1021, 0.0561)
+SLOT_Y = (0, 0, 0, 0, 0, 0.6985)
+SLOT_WALKS = (
+    ((4, "d"), (20, "d", "w")),
+    ((13, "w", "d"), (6, "w")),
+    ((20, "w"), (4, "s")),
+    ((13, "a", "w"), (6, "w")),
+    ((4, "a"), (20, "a", "w")),
+    ((12, "a", "w"), (13, "a"), (10, "a", "w")),
+)
+
+
+def free_slots(frame):
+    """Slots (1 = cannon end) whose spot has the reddish tint of an unclaimed hive."""
+    W, H, b = frame.width, frame.height, frame.bgra
+    left, top, w, h = W / 2 - H * 0.4, H * 0.25, H * 0.8, H * 0.1
+    out = []
+    for slot, (fx, fy) in enumerate(zip(SLOT_X, SLOT_Y), 1):
+        x, y = min(W - 1, max(0, int(left + w * fx))), min(H - 1, int(top + h * fy))
+        blue, green, red = b[(y * W + x) * 4:(y * W + x) * 4 + 3]
+        if red > green + 7 and red > blue + 7:
+            out.append(slot)
+    return out
+
+
+def natro_claim(walker, ocr, frame_source, tap, prefer=None, log=print, wait=time.sleep):
+    """Claim a free hive from the spawn point. Returns its slot, or None if it didn't end on "Claim Hive"
+    (E is pressed on nothing else). The camera ends facing the hives."""
+    for _ in range(5):
+        walker.tilt(1)
+        walker.zoom(-1)
+    free = []
+    for _ in range(4):
+        wait(0.1)
+        frame = frame_source()
+        free = free_slots(frame) if frame is not None else []
+        if free:
+            break
+        walker.rotate(4)  # looking the other way: turn round (after the fourth look: back to the start)
+    walker.tilt(-4)
+    walker.zoom(5)
+    if not free:
+        log("claim_hive: no free slot seen from the spawn point")
+        return None
+    slot = prefer if prefer in free else free[0]
+    log(f"claim_hive: free slots {free}, going to {slot}")
+    for tiles, *keys in SLOT_WALKS[slot - 1]:
+        walker.walk(tiles, *keys)
+    wait(0.5)
+    if "claim hive" not in prompt_text(ocr, frame_source()).lower():
+        log(f"claim_hive: no \"Claim Hive\" at slot {slot}")
+        return None
+    tap("e", 0.1)
+    log(f"claim_hive: claimed slot {slot}")
+    return slot

@@ -137,12 +137,12 @@
     },
     "inside_hive": {
       "rgb": [
-        18,
-        18,
-        20
+        15,
+        15,
+        15
       ],
-      "tol": 12,
-      "note": "measured: the near-black the view turns when the zoomed-out camera sits inside the hive wall (day and night)"
+      "tol": 15,
+      "note": "measured: near-black (every channel 0-30), the inside of the hive wall round the zoomed-out camera, day and night. 2026-12-22: its dark brown side (10, 5, 0) can fill half the view; with that counted the right way scores 0.94-1.0 and every other 0.06 at most"
     }
   },
   "detectors": {

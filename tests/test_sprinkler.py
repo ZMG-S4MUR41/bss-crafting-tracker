@@ -1,0 +1,360 @@
+"""Finding the sprinkler on screen, telling it from other players', and walking back by it."""
+
+import threading
+import types
+import unittest
+
+from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
+from bss.macro.ahk import AhkPattern
+from bss.macro.movement import Walker
+from bss.macro.settings import FieldSetup
+from bss.macro.sprinkler import (BODY, DEPTH, DROP, HORIZON, SCALE, SprinklerSight, Track, find_blobs, pick, position,
+                                  zoomed_in)
+from bss.macro.tasks import GatherTask, TaskFailed
+
+W, H = 1920, 1009
+
+
+def screen(*places, colour=(0, 216, 255), hide=()):
+    """A frame with a Saturator body for each (x, y) place of the character seen from it."""
+    buf = bytearray(b"\x30\x60\x20\xff" * (W * H))
+    bgr = bytes((colour[2], colour[1], colour[0], 255))
+    for px, py in places:
+        away = DEPTH - py
+        cx = W / 2 - px * SCALE * H / away
+        cy = (HORIZON + DROP / away) * H
+        half = BODY * H / away / 2
+        for y in range(int(cy - half * 0.75), int(cy + half * 0.75)):
+            a, b = max(0, int(cx - half)), min(W, int(cx + half))
+            if a < b and 0 <= y < H:
+                buf[(y * W + a) * 4:(y * W + b) * 4] = bgr * (b - a)
+    return Frame(W, H, bytes(buf))
+
+
+class Finding(unittest.TestCase):
+    def test_position_comes_back(self):
+        for place in ((0, 0), (-3.5, 2.2), (6, -4), (-5, 5)):
+            f = screen(place)
+            blobs = find_blobs(f)
+            self.assertEqual(len(blobs), 1)
+            got = position(blobs[0], W, H)
+            self.assertAlmostEqual(got[0], place[0], delta=0.3)
+            self.assertAlmostEqual(got[1], place[1], delta=0.3)
+
+    def test_tinted_blue_is_not_the_sprinkler(self):
+        self.assertEqual(find_blobs(screen((0, 0), colour=(60, 170, 230))), [])
+
+    def test_wrong_size_for_its_distance(self):
+        blob = types.SimpleNamespace(points=500, x=960, y=500, width=400, height=60)
+        self.assertIsNone(position(blob, W, H))
+
+    def test_nothing_above_the_horizon(self):
+        blob = types.SimpleNamespace(points=50, x=960, y=150, width=80, height=60)
+        self.assertIsNone(position(blob, W, H))
+
+
+class ZoomedIn(unittest.TestCase):
+    def test_a_body_far_too_wide_for_its_place(self):
+        near = types.SimpleNamespace(points=900, x=700, y=420, width=400, height=300)
+        self.assertTrue(zoomed_in([near], H))
+        self.assertFalse(zoomed_in(find_blobs(screen((0, 0))), H))
+
+    def test_no_position_from_a_zoomed_in_screen(self):
+        buf = bytearray(b"\x30\x60\x20\xff" * (W * H))
+        for y in range(300, 600):
+            buf[(y * W + 500) * 4:(y * W + 900) * 4] = b"\xff\xd8\x00\xff" * 400
+        sight = SprinklerSight(lambda: Frame(W, H, bytes(buf)), lambda s: None)
+        self.assertIsNone(sight.once((0, 0), 25))
+
+
+class Tinted(unittest.TestCase):
+    def test_known_by_its_lamp_behind_a_bubble(self):
+        """Body and lamp both shifted by the same see-through blue: the plain colour is gone."""
+        base = screen((0, 0), colour=(24, 150, 255))
+        x, y = W / 2, (HORIZON + DROP / DEPTH) * H
+        body = BODY * H / DEPTH
+        lamp_y = y + 0.02 * H + body * (0.157 + 0.82 * (y / H - 0.43)) - 0.02 * H
+        buf = bytearray(base.bgra)
+        for yy in range(int(lamp_y - 5), int(lamp_y + 6)):
+            buf[(yy * W + int(x) - 5) * 4:(yy * W + int(x) + 6) * 4] = bytes((100, 206, 27, 255)) * 11
+        blobs = find_blobs(Frame(W, H, bytes(buf)))
+        self.assertEqual(len(blobs), 1)
+        got = position(blobs[0], W, H)
+        self.assertAlmostEqual(got[0], 0, delta=0.6)
+        self.assertAlmostEqual(got[1], 0, delta=0.8)
+
+
+class Picking(unittest.TestCase):
+    def test_closest_to_the_expected_place(self):
+        self.assertEqual(pick([(6, 6), (-3, 2)], (-3.5, 2.2)), (-3, 2))
+
+    def test_far_off_is_somebody_elses(self):
+        self.assertIsNone(pick([(8, -5)], (-3.5, 2.2)))
+
+    def test_two_that_fit_about_as_well(self):
+        self.assertIsNone(pick([(-5.5, 2.2), (-1, 2.2)], (-3.5, 2.2)))
+
+    def test_two_halves_of_one(self):
+        self.assertIsNotNone(pick([(2.1, 0.3), (3.1, -0.8)], (3, 0)))
+
+
+class Sight(unittest.TestCase):
+    def test_waits_for_a_clear_moment(self):
+        frames = iter([screen(), None, screen((1, 1))] + [screen()] * 9)
+        waits = []
+        place = SprinklerSight(lambda: next(frames), waits.append, looks=5).look((0, 0))
+        self.assertAlmostEqual(place[0], 1, delta=0.3)
+        self.assertEqual(len(waits), 4)
+
+    def test_none_when_never_seen(self):
+        self.assertIsNone(SprinklerSight(lambda: screen(), lambda s: None, looks=3).look((0, 0)))
+
+
+class Realign(unittest.TestCase):
+    """The character really walks: its place follows the keys, seen through a fake sight."""
+
+    def realign(self, start, seen=True, on_pad=False, route=None, **kw):
+        clock = FakeClock()
+        c = Controller(RecordingBackend(clock), clock, threading.Event())
+        walker = Walker(c, lambda: 27.0)
+        at = list(start)
+        real = walker.walk
+
+        def walk(tiles, *keys):
+            for k in keys:
+                at[0 if k in "ad" else 1] += tiles * (1 if k in "dw" else -1)
+            return real(tiles, *keys)
+        walker.walk = walk
+        events, ran = [], []
+        ctx = types.SimpleNamespace(controller=c, walker=walker, state={}, detect=lambda n: on_pad,
+                                    log=lambda e, **i: events.append((e, i)),
+                                    runner=types.SimpleNamespace(run=ran.append),
+                                    sprinkler=types.SimpleNamespace(look=lambda goal, max_drift=8: tuple(at) if seen else None))
+        task = GatherTask("Rose", "gtf_rose", realign_route=route, **kw)
+        try:
+            task.realign(ctx)
+        finally:
+            self.events, self.ran, self.state = events, ran, ctx.state
+        return task, at
+
+    def test_walks_back_to_the_start(self):
+        for kw in ({}, {"invert_lr": True}, {"invert_fb": True, "invert_lr": True}):
+            task, at = self.realign((2.0, -3.0), **kw)
+            sx, sy = (-1 if kw.get("invert_lr") else 1), (-1 if kw.get("invert_fb") else 1)
+            self.assertAlmostEqual(at[0], -task.middle[0] * sx, places=5)
+            self.assertAlmostEqual(at[1], -task.middle[1] * sy, places=5)
+            self.assertEqual(self.events[-1][1]["on"], "sprinkler")
+
+    def test_close_enough_stays_put(self):
+        _task, at = self.realign((-3.2, 2.0))
+        self.assertEqual(at, [-3.2, 2.0])
+
+    def test_unseen_uses_the_fences_if_there_is_a_route(self):
+        self.realign((0, 0), seen=False, route="realign_sunflower")
+        self.assertEqual(self.ran, ["realign_sunflower"])
+
+    def test_unseen_without_a_route_carries_on(self):
+        self.realign((0, 0), seen=False)
+        self.assertEqual(self.events[-1][0], "warn")
+
+    def test_back_at_the_hive_fails_the_task(self):
+        with self.assertRaises(TaskFailed):
+            self.realign((0, 0), seen=False, on_pad=True)
+        self.assertEqual(self.ran, ["orient_at_hive"])
+        self.assertEqual(self.state["where"], "hive")
+
+
+class Tracking(unittest.TestCase):
+    """Steps are counted; a glimpse of the sprinkler corrects the count."""
+
+    def track(self, *seen, **kw):
+        seen = iter(seen)
+        return Track(types.SimpleNamespace(once=lambda expected, drift: next(seen, None)), **kw)
+
+    def test_counts_steps_and_turns(self):
+        t = self.track()
+        t.moved(["w"], 3)
+        t.turned(2)
+        t.moved(["w"], 4)  # forward now means right
+        self.assertAlmostEqual(t.x, 4)
+        self.assertAlmostEqual(t.y, 3)
+
+    def test_a_glimpse_corrects_the_count(self):
+        t = self.track((9.0, 1.0))
+        t.moved(["d"], 10)
+        self.assertTrue(t.glance(0))
+        self.assertEqual(t.place, (9.0, 1.0))
+        self.assertFalse(t.glance(0.5))  # too soon to look again
+
+    def test_a_glimpse_with_the_camera_turned(self):
+        t = self.track((0.0, 5.0))
+        t.moved(["d"], 5)
+        t.turned(2)  # looking right: the sprinkler, 5 to the left, is now 5 behind
+        self.assertTrue(t.glance(0))
+        self.assertAlmostEqual(t.x, 5)
+        self.assertAlmostEqual(t.y, 0)
+
+    def test_looks_further_off_the_longer_it_is_unseen(self):
+        asked = []
+        t = Track(types.SimpleNamespace(once=lambda expected, drift: asked.append(drift)))
+        for now in (0, 30, 500):
+            t.glance(now)
+        self.assertEqual(asked, [8, 14, 25])
+
+    def test_a_far_one_is_believed_the_second_time(self):
+        t = self.track((6.0, 0.0), (8.0, 0.0))
+        self.assertFalse(t.glance(0))
+        t.moved(["d"], 2)
+        self.assertTrue(t.glance(1))
+        self.assertEqual(t.place, (8.0, 0.0))
+
+
+class Rounds(unittest.TestCase):
+    """Imported patterns: the sprinkler is placed and seen standing, rounds go round it, and every one begins
+    where the first did."""
+
+    LAP = "nm_Walk(8, RightKey)\nnm_Walk(6, FwdKey)\nnm_Walk(8, LeftKey)\nnm_Walk(6, BackKey)"
+
+    def start(self, looks=((0.0, 0.0),), once=(), text=LAP, here="Mushroom", refused=()):
+        """looks: what each look after placing sees, as a miss (None) or how far the sprinkler stands from
+        where it was meant to."""
+        self.at, self.taps, self.zooms, self.events = [0.0, 0.0], [], [], []
+        looks, once, refused = iter(looks), iter(once), list(refused)
+
+        def walk(tiles, key):
+            self.at[0 if key in "ad" else 1] += tiles * (1 if key in "dw" else -1)
+
+        def look(goal, max_drift=8):
+            off = next(looks, None)
+            return off and (goal[0] - off[0], goal[1] - off[1])
+        ctx = types.SimpleNamespace(
+            state={}, log=lambda e, **i: self.events.append((e, i)), field_here=lambda: here,
+            # what the game says after each press
+            sprinkler_refused=lambda: refused[len(self.taps) - 1] if 0 < len(self.taps) <= len(refused) else None,
+            detect=types.SimpleNamespace(value=lambda n: 0.0),
+            controller=types.SimpleNamespace(tap=lambda k, s: self.taps.append(k), wait=lambda s: None,
+                                             clock=FakeClock()),
+            walker=types.SimpleNamespace(walk=walk, rotate=lambda n: None, zoom=self.zooms.append),
+            sprinkler=types.SimpleNamespace(look=look, once=lambda expected, drift: next(once, None)))
+        t = GatherTask("Mushroom", "gtf_mushroom", setup=FieldSetup(pattern="x"), ahk=AhkPattern(text))
+        t.natro_start(ctx)
+        return t, ctx
+
+    def test_rounds_go_round_the_sprinkler(self):
+        self.start()
+        self.assertEqual(self.taps, ["1"])
+        self.assertAlmostEqual(self.at[0], -4)
+        self.assertAlmostEqual(self.at[1], -3)
+
+    def test_an_earlier_sprinkler_is_the_landmark(self):
+        self.start(looks=[(3.0, 1.0)])  # standing 3 right and 1 ahead of here: go round that one
+        self.assertAlmostEqual(self.at[0], -1)
+        self.assertAlmostEqual(self.at[1], -2)
+
+    def test_placed_only_once_even_if_it_cannot_be_seen(self):
+        self.start(looks=[])
+        self.assertEqual(self.taps, ["1"])  # a Supreme Saturator is one sprinkler
+
+    def test_one_already_standing_there_is_fine(self):
+        self.start(refused=["close"])
+        self.assertEqual(self.taps, ["1"])
+
+    def test_walks_back_by_the_count_alone(self):
+        t, ctx = self.start()
+        before = list(self.at)
+        t.track.moved(["d"], 8)
+        t.hold_place(ctx)
+        self.assertAlmostEqual(self.at[0], before[0] - 8)
+
+    def test_zooms_out_again_when_the_sprinkler_is_lost(self):
+        t, ctx = self.start()
+        t.track.last_seen, t.round_began = 5.0, 4.0
+        del self.zooms[:]
+        t.hold_place(ctx)  # seen during the round
+        self.assertEqual(self.zooms, [])
+        t.round_began = 6.0
+        t.hold_place(ctx)
+        self.assertEqual(self.zooms, [10])
+
+    def test_puts_right_what_it_sees_after_walking_back(self):
+        t, ctx = self.start(once=[None, (-1.5, -3.0)])
+        before = list(self.at)
+        t.track.moved(["d"], 8)
+        t.hold_place(ctx)
+        self.assertAlmostEqual(self.at[0], before[0] - 8 - 2.5)
+
+    def test_goes_by_the_last_round_seen_when_a_tree_is_in_the_way(self):
+        # A round should end 6 ahead; a palm lets it get only 1 ahead, and the first round is seen there
+        t, ctx = self.start(text="nm_Walk(8, FwdKey)\nnm_Walk(2, BackKey)", once=[(0.0, -2.2)])
+        t.track.x, t.track.y = t.home[0], t.home[1] + 6
+        t.track.last_seen, t.track.y = 0.0, t.home[1] + 1  # a glimpse late in the round put the count right
+        t.hold_place(ctx)
+        before = list(self.at)
+        ctx.controller.clock.sleep(30)
+        t.round_began = 20.0
+        t.track.x, t.track.y = t.home[0], t.home[1] + 6  # the bare count of a round nobody saw
+        t.hold_place(ctx)
+        self.assertGreater(self.at[1], before[1] - 2.5)  # not 6 back, over the edge
+
+    def test_a_pattern_that_needs_its_wall_is_left_to_it(self):
+        t, ctx = self.start(text="nm_Walk(40, RightKey)\nnm_Walk(4, LeftKey)")
+        self.assertFalse(t.centred)
+        before = list(self.at)
+        t.track.moved(["d"], 36)
+        t.hold_place(ctx)  # not seen: the wall is trusted
+        self.assertEqual(self.at, before)
+        self.assertAlmostEqual(t.track.x, 0)
+
+
+class PlaceOnce(unittest.TestCase):
+    """The game says so when a sprinkler can't stand where you are; only then move over and press again."""
+
+    def place(self, answers):
+        """answers: what the game says after each press (None: placed)."""
+        at, taps, said = [0.0, 0.0], [], []
+
+        def tap(key, s):
+            taps.append(tuple(at))
+            said[:] = [answers[len(taps) - 1]]
+        ctx = types.SimpleNamespace(
+            state={}, log=None, sprinkler_refused=lambda: said[0] if said else None,
+            controller=types.SimpleNamespace(tap=tap, wait=lambda s: said.clear() if s == 1.0 else None),
+            walker=types.SimpleNamespace(walk=lambda t, k: at.__setitem__(
+                0 if k in "ad" else 1, at[0 if k in "ad" else 1] + t * (1 if k in "dw" else -1))))
+        GatherTask("Cactus", "gtf_cactus").place_once(ctx)
+        return taps
+
+    def test_once(self):
+        self.assertEqual(self.place([None]), [(0, 0)])
+
+    def test_moves_off_the_grass(self):
+        self.assertEqual(self.place(["field", "field", None]), [(0, 0), (0, -6), (0, 6)])
+
+    def test_nowhere_near_a_field(self):
+        with self.assertRaises(TaskFailed):
+            self.place(["field"] * 5)
+
+
+class NotInAField(unittest.TestCase):
+    def check(self, bag=0.0, seen=None, here=None):
+        bags = iter(bag) if isinstance(bag, list) else None
+        ctx = types.SimpleNamespace(sprinkler=types.SimpleNamespace(look=lambda goal, max_drift=8: seen),
+                                    field_here=lambda: here, state={"field_here": "x"}, log=None,
+                                    controller=types.SimpleNamespace(wait=lambda s: None),
+                                    detect=types.SimpleNamespace(
+                                        value=lambda n: next(bags) if bags else bag))
+        task = GatherTask("Sunflower", "gtf_sunflower")
+        task.arrived = False
+        task.check_gathering(ctx)
+
+    def test_nothing_shows_a_field(self):
+        with self.assertRaises(TaskFailed):
+            self.check()
+
+    def test_any_sign_of_the_field_is_enough(self):
+        for kw in ({"bag": 0.4}, {"bag": None}, {"bag": [0.0, 0.0, 0.3]}, {"seen": (0, 0)}, {"here": "Sunflower"}):
+            self.check(**kw)
+
+
+if __name__ == "__main__":
+    unittest.main()

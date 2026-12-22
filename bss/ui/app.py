@@ -1,4 +1,4 @@
-"""The tracker window: the six pages, scanning, and saving your numbers.
+"""The tracker window: its pages, scanning, and saving your numbers.
 """
 
 import json
@@ -58,6 +58,7 @@ from bss.tracker.planning import (
     time_to_goal,
 )
 from bss.ui import widgets
+from bss.ui.macro_page import MacroPage
 from bss.ui.widgets import (
     B,
     BERRY,
@@ -94,8 +95,8 @@ from bss.ui.widgets import (
 # ================================================================ app
 
 
-class App:
-    PAGES = ("Goals", "Inventory", "Recipes", "Craft plan", "Quests", "Scan")
+class App(MacroPage):
+    PAGES = ("Goals", "Inventory", "Recipes", "Craft plan", "Quests", "Scan", "Macro")
 
     def __init__(self, root):
         self.root = root
@@ -127,6 +128,8 @@ class App:
         self.stop_scan = threading.Event()
         self.last_scan = None  # {"pages": [(image path, ocr json)], "detections": [...], "text": str, "note": str}
         self.hotkey_ok = False
+
+        self.macro_init()
 
         self.recipe_item = "Glue"
         self.recipe_qty = 1
@@ -540,7 +543,8 @@ class App:
             frame = tk.Frame(self.content, bg=BG)
             self.pages[page] = frame
             {"Goals": self.build_goals, "Inventory": self.build_inventory, "Recipes": self.build_recipes,
-             "Craft plan": self.build_plan, "Quests": self.build_quests, "Scan": self.build_scan}[page](frame)
+             "Craft plan": self.build_plan, "Quests": self.build_quests, "Scan": self.build_scan,
+             "Macro": self.build_macro}[page](frame)
         self.pages[page].pack(fill="both", expand=True)
 
     def refresh_page(self):
@@ -1880,6 +1884,8 @@ class App:
                     else:
                         self.root.bell()
                         self.start_scan(capture=True)
+                elif kind.startswith("macro_"):
+                    self.macro_event(kind, value)
                 elif kind == "progress":
                     self.show_progress(value)
                 elif kind == "scan":

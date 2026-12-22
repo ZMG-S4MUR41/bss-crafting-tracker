@@ -26,7 +26,7 @@ Step kinds and their fields (* = required):
                 jump in the middle of a walk). ops is a list run in order: ["down", k], ["up", k],
                 ["tap", k, times], ["tiles", n] (wait while the held keys carry the player n tiles),
                 ["ms", n]; k is "space" or move keys joined by "+" ("w+a"). Held keys are let go at the end
-  interact      detector*, on_fail, wait_ms
+  interact      detector*, on_fail, wait_ms, hold (keys that go down with E and stay down for the next step)
                 press E only if the detector confirms the prompt on screen (never blind), then wait
   confirm       detector*, timeout_s*, on_fail, poll_ms
   orient        detector*, max_turns, presses, good, min_score, settle_ms, on_fail
@@ -59,12 +59,12 @@ STEP_FIELDS = {
     "wait": (("ms",), ()),
     "route": (("name",), ()),
     "strafe_until": (("keys", "detector", "max_s"),
-                     ("overshoot_back_tiles", "poll_ms", "settle_ms", "on_fail", "step_tiles",
+                     ("overshoot_back_tiles", "back_tries", "poll_ms", "settle_ms", "on_fail", "step_tiles",
                       "fallback_route", "both_ways")),
     "cannon": (("hold", "deploy_after_ms", "glide_ms"), ("post_rotate", "land_ms")),
     "fly": (("actions",), ("land_ms",)),
     "keys": (("ops",), ()),
-    "interact": (("detector",), ("on_fail", "wait_ms")),
+    "interact": (("detector",), ("on_fail", "wait_ms", "hold")),
     "confirm": (("detector", "timeout_s"), ("on_fail", "poll_ms")),
     "orient": (("detector",), ("max_turns", "presses", "good", "min_score", "settle_ms", "on_fail")),
 }
@@ -429,9 +429,14 @@ class RouteRunner:
         if self._seen(detector) is True:
             return
         back = args.get("overshoot_back_tiles", self.OVERSHOOT_BACK_TILES)
-        self.log.append(f"{detector} lost after stopping; stepping back {back:g} tiles")
-        self.walker.walk(back, *(OPPOSITE[k] for k in keys))
-        if self._seen(detector) is not True:
+        for _ in range(args.get("back_tries", 1)):
+            self.log.append(f"{detector} lost after stopping; stepping back {back:g} tiles")
+            self.walker.walk(back, *(OPPOSITE[k] for k in keys))
+            if args.get("back_tries"):
+                c.wait(args.get("settle_ms", self.SETTLE_MS) / 1000)
+            if self._seen(detector) is True:
+                break
+        else:
             raise RouteFailed(name, i, step, on_fail, f"{detector} lost after overshoot correction")
 
     def _step_until(self, name, i, step, args, keys, detector, on_fail):
@@ -498,6 +503,7 @@ class RouteRunner:
         if any(op[0] == "tiles" for op in args["ops"]):
             self.walker.refresh_speed()  # before any key is down; a timed-only sequence (a cannon
             # flight right after E) doesn't use the speed, and must not wait for the look
+        owed = 0.0  # Natro's taps take no time; ours do, so the next timed wait is that much shorter
         try:
             for op in args["ops"]:
                 if op[0] == "down":
@@ -505,11 +511,14 @@ class RouteRunner:
                 elif op[0] == "up":
                     c.up(*self._press_names(op[1]))
                 elif op[0] == "tap":
-                    c.tap(self._press_names(op[1])[0], 0.05, times=op[2], gap=0.05)
+                    start = c.clock.now()
+                    c.tap(self._press_names(op[1])[0], 0.03, times=op[2], gap=0.02)
+                    owed += c.clock.now() - start
                 elif op[0] == "tiles":
                     self.walker.cover(op[1])
                 else:
-                    c.wait(op[1] / 1000)
+                    c.wait(max(0.0, op[1] / 1000 - owed))
+                    owed = max(0.0, owed - op[1] / 1000)
         finally:
             c.release_all()
 
@@ -518,6 +527,8 @@ class RouteRunner:
         if self.detect(args["detector"]) is not True:
             raise RouteFailed(name, i, step, args.get("on_fail", "reset"),
                               f"{args['detector']} not confirmed; E not pressed")
+        if args.get("hold"):
+            self.controller.down(*self._press_names(args["hold"]))
         self.controller.tap("e", 0.1)
         self.controller.wait(args.get("wait_ms", 1500) / 1000)
 
