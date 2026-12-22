@@ -90,6 +90,15 @@ class Fitted(unittest.TestCase):
         self.assertLessEqual(right2 + 6, width * st.EDGE - st.MARGIN + 1e-6)
         self.assertGreater(fwd2, fwd)
 
+    def test_where_to_leave_from_in_the_patterns_view(self):
+        s = st.FieldSetup(pattern="x", sprinkler="Upper", distance=10)  # its spot is `length` tiles ahead
+        length = st.sprinkler_walk("Rose", s)[1]
+        self.assertAlmostEqual(st.leave_from("Rose", s, (0, length - 2))[1], 2)
+        s.turns = 2  # camera a quarter to the right: ahead is now on the left
+        x, y = st.leave_from("Rose", s, (0, length - 2))
+        self.assertAlmostEqual(x, -2)
+        self.assertAlmostEqual(y, 0)
+
     def test_a_pattern_that_needs_its_wall_keeps_its_spot(self):
         from bss.macro.ahk import AhkPattern
         s = st.FieldSetup(pattern="x", sprinkler="Upper Right", distance=10)

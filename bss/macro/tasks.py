@@ -36,12 +36,15 @@ class GatherTask(Task):
     def __init__(self, field, route_to, route_back=None, pattern="snake", size="M", reps=3,
                  until_pct=95, max_minutes=15, sprinkler_key="1", invert_fb=False, invert_lr=False,
                  field_info=None, click=True, home_min_pct=25, realign_route=None, realign_minutes=1,
-                 setup=None, ahk=None, view=0, spot=(0.0, 0.0), check=None, check_minutes=3):
+                 setup=None, ahk=None, view=0, spot=(0.0, 0.0), leave_from=(0.0, 0.0), check=None, check_minutes=3):
         self.field = field
         # An imported pattern (ahk) runs the way Natro runs it: turn the camera to how Natro arrives (view,
         # presses to the right), walk to the sprinkler spot (tiles right and forward in that view), place
         # the sprinkler, turn by the setup's own camera turns, then repeat the pattern from there.
-        self.setup, self.ahk, self.view, self.spot = setup, ahk, view, spot
+        # leave_from: the setup's own spot seen from `spot` (which may be moved in from the field's edge), in
+        # the view the pattern runs in. Natro's ways home count on starting there.
+        self.setup, self.ahk, self.view, self.spot, self.leave_from = setup, ahk, view, spot, leave_from
+        self.track, self.moved = None, (0.0, 0.0)
         self.arrived, self.home = False, (0.0, 0.0)
         self.elsewhere = 0  # rounds in a row the feed named only other fields
         # check(ctx), every check_minutes: a reason to leave the field (a quest objective is done), or None
@@ -82,6 +85,7 @@ class GatherTask(Task):
             note(ctx, "warn", task=self.name, message="field size unmeasured; pattern not checked against it")
         clock = ctx.controller.clock
         ctx.state["where"] = "arriving"  # the route's last step confirms arrival (bag starts filling)
+        self.arrived = False
         ctx.runner.run(self.route_to)
         ctx.state["where"] = "field"
         ctx.state["field_here"] = self.field
@@ -93,7 +97,6 @@ class GatherTask(Task):
         start = period = aligned = checked = clock.now()
         cycles, reason = 0, "time"
         self.elsewhere = 0
-        self.arrived = False
         while True:
             if ctx.detect("disconnected") is True:
                 raise TaskFailed("disconnected")
@@ -106,8 +109,8 @@ class GatherTask(Task):
             if self.ahk:
                 began = self.round_began
                 self.hold_place(ctx)
-                if self.track.last_seen is None or self.track.last_seen < began:
-                    self.check_gathering(ctx)  # not one glimpse of the sprinkler: still in the field?
+                if self.track.last_seen < began and clock.now() - self.track.last_seen > 30:
+                    self.check_gathering(ctx)  # not one glimpse of the sprinkler lately: still in the field?
                 if cycles > 1:
                     self.check_field(ctx, quiet=True)  # the feed names the field: every round, not only the first
             bag = read_bag(ctx)
@@ -221,7 +224,7 @@ class GatherTask(Task):
 
     def check_back_at_hive(self, ctx):
         """Defeated by a mob, the character comes back at the hive with the camera any way round."""
-        if ctx.detect("hive_prompt") is True or ctx.detect("hive_banner") is True:
+        if at_hive(ctx.detect):
             orient_at_hive(ctx)
             ctx.state.update(where="hive", field_here=None)
             raise TaskFailed("back at the hive in the middle of gathering")
@@ -327,6 +330,9 @@ class GatherTask(Task):
         self.centred = math.hypot(mx, my) <= self.CENTRED
         self.home = (-mx, -my) if self.centred else (0.0, 0.0)
         self.track = Track(sight, self.home)
+        # The game just let the sprinkler stand here, so this is a field and there it is: as good as a glimpse.
+        # (2026-12-22, Stump: given up 20 s later because no pollen showed yet.)
+        self.track.last_seen = ctx.controller.clock.now()
         self.round_began = ctx.controller.clock.now()
         self.step(ctx, self.home[0] - x, self.home[1] - y)
 
@@ -349,6 +355,8 @@ class GatherTask(Task):
             if why != "field":
                 note(ctx, "sprinkler", key=self.sprinkler_key, placed="one already stands here" if why else True,
                      moved=at)
+                self.arrived = True  # in a field, so the way home starts from it
+                self.moved = at
                 return
         ctx.state["field_here"] = None
         raise TaskFailed(f"not in {self.field}: the game won't let a sprinkler be placed here")
@@ -398,8 +406,18 @@ class GatherTask(Task):
         else:
             run_pattern(ctx.walker, self.directions, self.moves)
 
+    def to_leaving_spot(self, ctx):
+        """Back to the setup's sprinkler spot, where Natro's way home starts from. (2026-12-22, Rose: from 8
+        tiles further left its first steps went over the field's edge, and no way home worked from there.)"""
+        if not (self.ahk and self.track):
+            return
+        self.track.glance(ctx.controller.clock.now(), force=True)
+        x, y = self.track.place
+        self.step(ctx, self.leave_from[0] - self.moved[0] - x, self.leave_from[1] - self.moved[1] - y)
+
     def go_home(self, ctx, bag=None):
         ctx.state["field_here"] = self.field
+        self.to_leaving_spot(ctx)
         walk_home(ctx, bag=bag)
 
 
@@ -484,6 +502,12 @@ class QuestTask(Task):
             ctx.state.setdefault("mob_visits", {})[(plan.objective.mob, field)] = ctx.controller.clock.now()
 
 
+def at_hive(detect):
+    """Whether the character stands on its own pad: "Make Honey", "Stop Making Honey", or with an empty bag
+    the hive's banner. detect(name) -> True / False / None."""
+    return any(detect(name) is True for name in ("hive_prompt", "hive_banner", "hive_converting"))
+
+
 class ConvertTask(Task):
     """At the hive: press E on "Make Honey" and wait until the bag is empty.
 
@@ -511,17 +535,20 @@ class ConvertTask(Task):
         # E also answers other prompts (a trade request on someone else's pad): press it only on a prompt
         # just read as "Make Honey"; not being able to read it is a no.
         for _ in range(3):  # just after a respawn or a walk the prompt can take a moment to show
-            if ctx.detect.value("hive_prompt") is True or ctx.detect.value("hive_banner") is True:
+            if at_hive(ctx.detect.value):
                 break
             c.wait(0.7)
-        if ctx.detect.value("hive_prompt") is not True:
+        if ctx.detect.value("hive_converting") is True:
+            pass  # making honey already: E would stop it
+        elif ctx.detect.value("hive_prompt") is True:
+            c.tap("e", 0.05)
+        else:
             # with an empty bag the pad shows the banner instead of the prompt: nothing to convert
             if ctx.detect.value("hive_banner") is True:
                 ctx.state["need_convert"] = False
                 note(ctx, "converted", seconds=0, how="already empty")
                 return
             raise TaskFailed("not on the hive pad (no Make Honey prompt); E not pressed")
-        c.tap("e", 0.05)
         ctx.state["converting"] = True
         how = "time"
         try:
@@ -553,38 +580,23 @@ class ConvertTask(Task):
         ctx.state["need_convert"] = False
 
 
-def orient_at_hive(ctx, step=6, sure=0.9, likely=0.6):
-    """On your hive pad: turn the camera to face away from the hives. The check (how much of the view is the
-    inside of the hive wall) gives 0.99 the right way, but only near the wall: from the pad's outer edge no
-    way scores well, and the best of them can be wrong (2026-12-22: 3 of 16 trips set off the wrong way after
-    a score between 0.3 and 0.9). So a doubtful score isn't believed: step up to the wall, which can lie in
-    any of four directions, and take only a sure one. None: RouteFailed."""
-    def score():
-        value = getattr(getattr(ctx, "detect", None), "value", None)
-        v = value("facing_away_from_hive") if value else None
-        return 1.0 if v is None else float(v)  # can't tell (no detector): trust the route
-
-    failed = None
-    try:
-        ctx.runner.run("orient_at_hive")
-        found = score() >= likely
-    except RouteFailed as e:
-        failed, found = e, False
-    for _quarter in range(4):
-        if found:
-            break
-        ctx.walker.walk(step, "s")
+def orient_at_hive(ctx, step=6):
+    """On your hive pad: turn the camera to face away from the hives. That way the zoomed-out camera sits
+    inside the hive and much of the view is near-black (0.55-1.0 of it, any other way 0.06 at most); the route
+    takes the way that clearly stands out. From the pad's outer edge none does: step up to the wall, which
+    can lie in any of four directions, and look again. None: RouteFailed."""
+    for quarter in range(5):
         try:
             ctx.runner.run("orient_at_hive")
-            found = score() >= sure
-        except RouteFailed as e:
-            failed = e
-        if not found:
-            ctx.walker.walk(step, "w")
-            ctx.walker.rotate(2)
-            ctx.controller.wait(0.3)
-    if not found:
-        raise failed or RouteFailed("orient_at_hive", 0, {"orient": {}}, "reset", "no direction sure enough")
+            break
+        except RouteFailed:
+            if quarter == 4:
+                raise
+            if quarter:  # that wasn't toward the wall: back, and try a quarter further round
+                ctx.walker.walk(step, "w")
+                ctx.walker.rotate(2)
+                ctx.controller.wait(0.3)
+            ctx.walker.walk(step, "s")
     ctx.state.update(facing_unknown=False, turned=0)
 
 
@@ -623,7 +635,7 @@ def walk_home(ctx, bag=None):
     the message feed): that field's walk-home route, which ends by finding "Make Honey" on the row and
     falls back to home_approach (line up on the hive walls and the ramp, look again)."""
     turn_back(ctx)  # a pattern may have turned the camera
-    if ctx.detect("hive_prompt") is True or ctx.detect("hive_banner") is True:  # the banner: bag empty
+    if at_hive(ctx.detect):
         ctx.state["where"] = "hive"
         return "already"
     field = ctx.state.get("field_here")

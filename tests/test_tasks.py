@@ -96,17 +96,14 @@ class WalkHome(unittest.TestCase):
 
 
 class Orient(unittest.TestCase):
-    def go(self, *scores):
-        """scores: what the check gives after each try (None: the route itself failed)."""
-        did, scores = [], list(scores)
-        now = []
+    def go(self, fails):
+        did, tries = [], []
 
         def run(name):
-            now[:] = [scores.pop(0)]
-            if now[0] is None:
-                raise RouteFailed(name, 2, {"orient": {}}, "retry", "best score 0.03")
+            tries.append(name)
+            if len(tries) <= fails:
+                raise RouteFailed(name, 2, {"orient": {}}, "retry", "best score 0.06, next 0.05: not clear")
         ctx = types.SimpleNamespace(state={"facing_unknown": True}, runner=types.SimpleNamespace(run=run),
-                                    detect=types.SimpleNamespace(value=lambda n: now[0]),
                                     controller=types.SimpleNamespace(wait=lambda s: None),
                                     walker=types.SimpleNamespace(walk=lambda t, k: did.append(k),
                                                                  rotate=lambda n: did.append(n)))
@@ -114,18 +111,14 @@ class Orient(unittest.TestCase):
         self.assertFalse(ctx.state["facing_unknown"])
         return did
 
-    def test_sure_at_once(self):
-        self.assertEqual(self.go(0.99), [])
-
     def test_steps_up_to_the_wall_from_the_edge_of_the_pad(self):
-        self.assertEqual(self.go(None, 0.99), ["s"])
-
-    def test_a_doubtful_score_is_not_believed(self):
-        self.assertEqual(self.go(0.4, 0.5, 0.99), ["s", "w", 2, "s"])
+        self.assertEqual(self.go(0), [])
+        self.assertEqual(self.go(1), ["s"])
+        self.assertEqual(self.go(2), ["s", "w", 2, "s"])
 
     def test_gives_up_after_all_four_directions(self):
         with self.assertRaises(RouteFailed):
-            self.go(0.4, 0.5, None, 0.7, 0.8)
+            self.go(5)
 
 
 class Tasks(unittest.TestCase):
@@ -175,6 +168,28 @@ class Tasks(unittest.TestCase):
         ctx.state.update(where="hive", need_convert=True)
         ConvertTask().run(ctx)
         self.assertFalse(ctx.state["need_convert"])
+
+    def test_convert_waits_while_honey_is_being_made(self):
+        bags = iter([31.0, 22.0, 11.0, 0.5])
+        answers = {"hive_prompt": lambda: True, "backpack_pct": lambda: next(bags)}
+        ctx = bare_ctx(lambda name: answers.get(name, lambda: False)())
+        ctx.state.update(where="hive", need_convert=True)
+        ConvertTask().run(ctx)
+        self.assertGreaterEqual(ctx.controller.clock.now(), 4)
+        self.assertEqual(str(ctx.controller.backend.events).count("'down'"), 1)
+
+    def test_convert_already_running_is_not_stopped(self):
+        answers = {"hive_converting": True, "backpack_pct": 0.0}
+        ctx = bare_ctx(lambda name: answers.get(name, False))
+        ctx.state.update(where="hive", need_convert=True)
+        ConvertTask().run(ctx)
+        self.assertEqual(ctx.controller.backend.events, [])  # E now would stop it
+        self.assertFalse(ctx.state["need_convert"])
+
+    def test_the_prompts_words_are_not_the_empty_bag_banner(self):
+        data = load_profile_dict()
+        words = data["detectors"]["hive_banner"]["strategies"][0]["keywords"]
+        self.assertEqual(words, ["Collect Pollen", "Flower Fields"])
 
     def test_convert_stalls(self):
         ctx = bare_ctx(lambda name: True if name == "hive_prompt" else 50.0)

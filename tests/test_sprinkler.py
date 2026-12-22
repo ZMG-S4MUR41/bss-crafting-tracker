@@ -296,10 +296,29 @@ class Rounds(unittest.TestCase):
         t.hold_place(ctx)
         self.assertGreater(self.at[1], before[1] - 2.5)  # not 6 back, over the edge
 
+    def test_leaves_from_the_setups_own_spot(self):
+        t, ctx = self.start()  # the sprinkler stands at (0, 0), where the start put it
+        t.leave_from = (1.5, 0.0)
+        t.to_leaving_spot(ctx)
+        self.assertAlmostEqual(self.at[0], 1.5)
+        self.assertAlmostEqual(self.at[1], 0)
+
+    def test_leaves_from_there_too_when_the_sprinkler_was_moved(self):
+        t, ctx = self.start(refused=["field"])  # refused at (0, 0), placed 6 nearer
+        self.assertEqual(self.taps, ["1", "1"])
+        t.to_leaving_spot(ctx)
+        self.assertAlmostEqual(self.at[1], 0)
+
+    def test_an_accepted_sprinkler_counts_as_a_glimpse(self):
+        t, _ctx = self.start(looks=[])
+        self.assertTrue(t.arrived)
+        self.assertIsNotNone(t.track.last_seen)
+
     def test_a_pattern_that_needs_its_wall_is_left_to_it(self):
         t, ctx = self.start(text="nm_Walk(40, RightKey)\nnm_Walk(4, LeftKey)")
         self.assertFalse(t.centred)
         before = list(self.at)
+        ctx.controller.clock.sleep(60)
         t.track.moved(["d"], 36)
         t.hold_place(ctx)  # not seen: the wall is trusted
         self.assertEqual(self.at, before)

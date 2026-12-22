@@ -149,6 +149,14 @@ def fitted_spot(field, setup, pattern, centred=8.0):
     return fit(right, min(xs), max(xs), width * EDGE), fit(fwd, min(ys), max(ys), length * EDGE)
 
 
+def leave_from(field, setup, spot):
+    """The setup's own sprinkler spot seen from `spot` (fitted_spot's), both on Natro's arrival view, turned
+    into the view the pattern runs in."""
+    x, y = (a - b for a, b in zip(sprinkler_walk(field, setup), spot))
+    a = math.radians(45 * setup.turns)
+    return x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a)
+
+
 def setup_for(settings, field):
     """The field's setup, or None when it has none (the built-in pattern in the middle is used)."""
     d = (settings.get("fields") or {}).get(field)

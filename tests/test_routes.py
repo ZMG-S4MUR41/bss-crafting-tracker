@@ -314,6 +314,14 @@ class Orient(unittest.TestCase):
         self.assertEqual(net, 0)
         self.assertIn("can't tell", runner.log[-1])
 
+    def test_the_way_that_clearly_stands_out(self):
+        # At the hive, 2026-12-22: 0.55 the right way (the honeycomb's yellow side fills the rest), 0.06 at most else
+        net, _ = self.run_orient([0.01, 0.06, 0.0, 0.55, 0.0, 0.02, 0.0, 0.01], min_score=0.45, contrast=3)
+        self.assertEqual(net % 8, 3)
+        for scores in ([0.03, 0.06, 0.05, 0.06, 0.0, 0.02, 0.0, 0.01], [0.5, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]):
+            with self.assertRaises(RouteFailed):
+                self.run_orient(scores, min_score=0.45, contrast=3)
+
     def test_bad_orient_step(self):
         with self.assertRaises(RouteError):
             validate({"name": "x", "measured": False, "steps": [{"orient": {"detector": "d", "presses": 0}}]})

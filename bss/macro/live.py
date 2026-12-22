@@ -37,7 +37,7 @@ from bss.macro.sprinkler import SprinklerSight
 from bss.core.contracts import StopRequested
 from bss.macro import quests as questlog
 from bss.macro import settings as macro_settings
-from bss.macro.tasks import ConvertTask, GatherTask, QuestTask, orient_at_hive, recover, reset_to_hive, walk_home
+from bss.macro.tasks import ConvertTask, GatherTask, QuestTask, at_hive, orient_at_hive, recover, reset_to_hive, walk_home
 
 
 def focus_game(drv):
@@ -83,7 +83,7 @@ def on_pad(ctx, looks=3):
     empty bag the hive's banner, which shows instead of the prompt. Looks a few times: either can take
     a moment to appear."""
     for i in range(looks):
-        if ctx.detect("hive_prompt") is True or ctx.detect("hive_banner") is True:
+        if at_hive(ctx.detect):
             return True
         if i < looks - 1:
             ctx.controller.wait(0.7)
@@ -132,8 +132,9 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
     ahk = macro_settings.load_pattern(setup.pattern)
     extra = {}
     if ahk:
+        spot = macro_settings.fitted_spot(field, setup, ahk)
         extra = {"setup": setup, "ahk": ahk, "view": macro_settings.natro_field(field)[0],
-                 "spot": macro_settings.fitted_spot(field, setup, ahk)}
+                 "spot": spot, "leave_from": macro_settings.leave_from(field, setup, spot)}
     return GatherTask(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
                       size=size or setup.size, reps=reps or setup.reps, until_pct=until_pct or setup.until_pct,
                       max_minutes=minutes or setup.minutes, sprinkler_key=settings["sprinkler_key"],

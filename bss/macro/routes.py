@@ -66,7 +66,7 @@ STEP_FIELDS = {
     "keys": (("ops",), ()),
     "interact": (("detector",), ("on_fail", "wait_ms", "hold")),
     "confirm": (("detector", "timeout_s"), ("on_fail", "poll_ms")),
-    "orient": (("detector",), ("max_turns", "presses", "good", "min_score", "settle_ms", "on_fail")),
+    "orient": (("detector",), ("max_turns", "presses", "good", "min_score", "settle_ms", "on_fail", "contrast")),
 }
 SHORT_FORM = {"route": "name", "rotate": "presses", "zoom": "presses", "tilt": "presses",
               "wait": "ms", "confirm": "detector"}
@@ -556,14 +556,18 @@ class RouteRunner:
             if v >= good:
                 return
         best = max(range(len(scores)), key=scores.__getitem__)
-        if scores[best] < floor:  # nothing convincing: leave the camera the way it started
+        # One way should stand out: with contrast 3, the best must score 3 times the next best
+        others = [v for n, v in enumerate(scores) if n != best]
+        clear = scores[best] >= floor and scores[best] >= args.get("contrast", 0) * max(others, default=0.0)
+        found = scores[best]
+        if not clear:  # nothing convincing: leave the camera the way it started
             best = 0
         back = best - (len(scores) - 1)  # we're on the last direction tried
         self.walker.rotate(press * back)
         c.wait(settle)
-        if scores[best] < floor:
+        if not clear:
             raise RouteFailed(name, i, step, args.get("on_fail", "retry"),
-                              f"{detector} best score {scores[best]:.2f} below {floor}")
+                              f"{detector} best score {found:.2f}, next {max(others, default=0.0):.2f}: not clear")
 
     def _do_confirm(self, name, i, step, args):
         c = self.controller

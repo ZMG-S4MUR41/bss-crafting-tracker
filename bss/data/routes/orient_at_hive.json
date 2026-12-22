@@ -8,6 +8,6 @@
   "steps": [
     {"zoom": 10},
     {"wait": 400},
-    {"orient": {"detector": "facing_away_from_hive", "max_turns": 8, "presses": -1, "good": 0.9, "min_score": 0.3, "settle_ms": 350, "on_fail": "retry"}}
+    {"orient": {"detector": "facing_away_from_hive", "max_turns": 8, "presses": -1, "good": 0.9, "min_score": 0.45, "contrast": 3, "settle_ms": 350, "on_fail": "retry"}}
   ]
 }

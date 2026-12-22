@@ -180,6 +180,22 @@
         }
       ]
     },
+    "hive_converting": {
+      "calibrated": true,
+      "note": "measured 2026-12-22: while honey is being made the pad's prompt reads 'Stop Making Honey' (E would stop it, so it is never pressed on this).",
+      "combine": "first",
+      "strategies": [
+        {
+          "type": "ocr_text",
+          "region": "prompt",
+          "keywords": [
+            "Stop Making"
+          ],
+          "mode": "any",
+          "threshold": 0.8
+        }
+      ]
+    },
     "portal_prompt": {
       "calibrated": true,
       "note": "measured 2026-12-21: inside the blue building on Natro's way home from Blue Flower and Bamboo the E prompt reads 'Enter the Portal' (a free teleport toward the hives). OCR only, so E is never pressed on another prompt.",
@@ -315,14 +331,13 @@
     },
     "hive_banner": {
       "calibrated": true,
-      "note": "measured: the empty-bag notice on the hive pad, which also means 'standing at the hive'",
+      "note": "measured: the empty-bag notice on the hive pad, which also means 'standing at the hive'. Not told by its 'Make Honey': the E prompt says that too, in the same place (2026-12-22: converting was taken for finished after a second).",
       "combine": "first",
       "strategies": [
         {
           "type": "ocr_text",
           "region": "hive_banner",
           "keywords": [
-            "Make Honey",
             "Collect Pollen",
             "Flower Fields"
           ],

@@ -297,7 +297,7 @@ class Detectors(unittest.TestCase):
             Detector("d", [], combine="most")
 
 
-MEASURED = {"backpack_pct", "honey", "hive_banner", "facing_away_from_hive", "cannon_prompt", "hive_prompt", "disconnected", "portal_prompt"}  # checked on real screenshots
+MEASURED = {"backpack_pct", "honey", "hive_banner", "hive_converting", "facing_away_from_hive", "cannon_prompt", "hive_prompt", "disconnected", "portal_prompt"}  # checked on real screenshots
 NEEDED = {"cannon_prompt", "hive_prompt", "backpack_pct", "health_empty", "disconnected", "night", "scene_changed"}
 
 
