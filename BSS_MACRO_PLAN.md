@@ -219,7 +219,7 @@ Each task gets a retry limit (Revolution uses 5) and is skipped for the session 
 | Black Bear's alcove | Sliding past the ramp's end lands beside Black Bear, where the way back to the hives is blocked by the ramp: `leave_alcove` (right 22 tiles, line up). Got home twice without a reset. |
 | Macro page | The tracker has a page for all of this: field or quests, quest order, patterns, start. |
 
-**Auto-quests, dispensers, Ant Field, gather times (2026-12-22).** Built against Natro's code, by simulation and with a made-up game; then every way was walked in the real game with E off, only reading the prompts. The blueberry and strawberry dispensers were then collected from, once each. Then a whole auto-quest was done with Bucko Bee. **A Gumdrop, a field booster and the Ant Challenge itself have not been tried yet.**
+**Auto-quests, dispensers, Ant Field, gather times (2026-12-22).** Built against Natro's code, by simulation and with a made-up game; then every way was walked in the real game with E off, only reading the prompts. The blueberry and strawberry dispensers were then collected from, once each. Then a whole auto-quest was done with Bucko Bee. Then one Ant Challenge for a Bucko Bee quest. **A Gumdrop and a field booster have not been tried yet.**
 
 | What | State |
 |---|---|
@@ -247,7 +247,7 @@ First looks in game, in this order (nothing is spent before step 5):
    - The menu is read without its colours: where a box turns from green to red, "138,430,117/350,000,000" was left out or read as 1384309117, which counted as finished. Far more than needed is now a misread, never "finished".
    - A progress line that was passed over ("0/1,410,000,000") is looked at again on its own. The user's whole menu then read right: 11 quests, 58 objectives.
 4. The blue field booster.
-5. Only if the user switches them on: one Ant Challenge, one Gumdrop.
+5. ✅ **Ant Challenge done 2026-12-22** (Bucko Bee: Picnic): one pass, one E, sprinkler placed, 151 ants in 185 s, then defeated; the amulet choice was read and "Keep Old" clicked; home at the pad. It gave 54 of 80 ants and 27 of 75 Army Ants, so such a quest takes about three passes. Still open, only if the user switches it on: one Gumdrop.
 
 
 

@@ -738,7 +738,9 @@ def walk_home(ctx, bag=None):
     field = ctx.state.get("field_here")
     if field is None and getattr(ctx, "field_here", None):
         field = ctx.field_here()
-    names = [f"wf_{field.lower().replace(' ', '_')}"] if field else []
+    # Facing any way (see below) a field's way home is a blind walk too: 2026-12-22, started in Sunflower, it
+    # wandered round Dandelion for 80 s and then had to reset all the same
+    names = [f"wf_{field.lower().replace(' ', '_')}"] if field and not ctx.state.get("facing_unknown") else []
     ctx.state["where"] = "walking"
     for name in names:
         try:

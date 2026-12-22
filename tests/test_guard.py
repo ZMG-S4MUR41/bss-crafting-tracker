@@ -74,6 +74,15 @@ class FreshStart(unittest.TestCase):
         reset.assert_called_once()
         self.assertEqual(ran, [])  # no home_approach, no unstick
 
+    def test_unknown_camera_does_not_walk_home_from_a_field_either(self):
+        """2026-12-22: started in Sunflower, it wandered round Dandelion before resetting all the same."""
+        for unknown, ways in ((True, []), (False, ["wf_sunflower"])):
+            ctx, ran = ctx_with(lambda name: False, {"where": "unknown", "facing_unknown": unknown})
+            ctx.field_here = lambda: "Sunflower"
+            with mock.patch("bss.macro.tasks.reset_to_hive"):
+                self.assertEqual(walk_home(ctx), "reset" if unknown else "wf_sunflower")
+            self.assertEqual(ran, ways)
+
     def test_banner_means_already_home(self):
         ctx, ran = ctx_with(lambda name: name == "hive_banner")
         self.assertEqual(walk_home(ctx), "already")
