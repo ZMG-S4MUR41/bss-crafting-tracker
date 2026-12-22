@@ -113,6 +113,21 @@ class ScreenDriver:
             return None
         return hwnd, origin.x, origin.y, rect.right, rect.bottom
 
+    def minimized(self):
+        """The game window's hwnd when it is open but minimised (game_window is None then too), else None."""
+        u = self.u
+        u.FindWindowW.restype = ctypes.c_void_p
+        u.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        hwnd = u.FindWindowW(None, "Roblox")
+        return hwnd if hwnd and u.IsIconic(ctypes.c_void_p(hwnd)) else None
+
+    def unminimize(self):
+        """Bring a minimised game window back up; does nothing when it isn't minimised or isn't open."""
+        hwnd = self.minimized()
+        if hwnd:
+            self.u.ShowWindow(ctypes.c_void_p(hwnd), 9)  # SW_RESTORE: as large as it was
+            time.sleep(1.0)  # the game draws nothing for a moment
+
     def grab_window(self, hwnd, width, height):
         """Raw BGRA pixels of a window's inside via PrintWindow: works while other windows cover it."""
         u, g = self.u, self.g

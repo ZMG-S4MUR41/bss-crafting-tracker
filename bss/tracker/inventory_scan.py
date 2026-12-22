@@ -48,6 +48,7 @@ def prepare_inventory(sd, report):
 
     Returns the screen point to scroll at, or raises RuntimeError when the inventory can't be found.
     """
+    sd.unminimize()
     game = sd.game_window()
     if game:
         hwnd, gl, gt, gw, gh = game

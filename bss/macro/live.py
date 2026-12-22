@@ -42,6 +42,7 @@ from bss.macro.tasks import ConvertTask, GatherTask, QuestTask, RotationTask, at
 
 def focus_game(drv):
     """Bring Roblox to the front. Returns False if it isn't open."""
+    drv.unminimize()
     win = drv.game_window()
     if not win:
         return False
@@ -57,7 +58,9 @@ AIM = (0.5, 0.22)  # where the pointer rests while the tool swings, as a share o
 
 
 def find_slot(ctx, ocr, drv, press):
-    """From a fresh spawn (press=True: claim a free hive) or from your own pad (press=False): the slot."""
+    """From a fresh spawn (press=True: claim a free hive) or from your own pad (press=False): the slot.
+    A reset has just emptied the bag, so your own pad shows its banner and not "Make Honey" (2026-12-22: it
+    walked past). If no hive on the row is yours, a free one is claimed."""
     if not press:
         ctx.walker.rotate(4)  # reset_to_hive leaves the camera facing away from the hives
     say = lambda m: ctx.log("hive", message=m)  # noqa: E731
@@ -65,8 +68,12 @@ def find_slot(ctx, ocr, drv, press):
     if press:
         slot = natro_claim(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, prefer=ctx.runner.hive_slot,
                            log=say, wait=ctx.controller.wait)
+    mine = lambda: ctx.detect("hive_banner") is True  # noqa: E731
+    if not press:
+        slot = claim_hive(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, press=False, log=say, mine_only=True,
+                          is_mine=mine)
     if slot is None:
-        slot = claim_hive(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, press=press, log=say)
+        slot = claim_hive(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, press=True, log=say, is_mine=mine)
     if slot is None:
         raise RuntimeError("couldn't find or claim a hive")
     ctx.runner.hive_slot = slot
@@ -309,6 +316,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.rescan_slot = rescan_slot
 
         def recover_or_rejoin(ctx):
+            if drv.minimized():  # nothing to read, but not closed: the player put it away, which stops the macro
+                raise StopRequested()
             if ctx.detect.value("disconnected") is True or drv.game_window() is None:
                 back_in_game(ctx, ocr, drv)
             else:
@@ -347,6 +356,11 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         except StopRequested:
             ctx.result = "stopped"
             log("end", reason="stopped")
+        except Exception:
+            if not drv.minimized():
+                raise
+            ctx.result = "stopped"  # minimised on the way to the first task: nothing could be read
+            log("end", reason="stopped")
         finally:
             ctx.controller.release_all()
             what = "Quests" if settings["mode"] == "quests" else " + ".join(settings["rotation"]) or field
@@ -369,7 +383,7 @@ def run_summary(ctx, meter, field, seconds):
         key = event if event != "home" else f"home_{info.get('how')}"
         counts[key] = counts.get(key, 0) + 1
     return {"field": field, "started": time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - seconds)),
-            "minutes": round(seconds / 60, 1), "result": getattr(ctx, "result", "stopped"),
+            "minutes": round(seconds / 60, 1), "result": getattr(ctx, "result", "error"),
             "events": counts, **meter.summary()}
 
 

@@ -1,7 +1,7 @@
 import types
 import unittest
 
-from bss.core.contracts import Frame
+from bss.core.contracts import Frame, StopRequested
 from bss.macro import rejoin as rj
 
 
@@ -36,6 +36,9 @@ DIALOG_LINES = [line("Disconnected"), line("You were disconnected for being idle
 class Driver:
     def __init__(self):
         self.clicks = []
+
+    def minimized(self):
+        return None
 
     def game_window(self):
         return (1, 0, 23, 1920, 1009)
@@ -122,6 +125,15 @@ class Rejoin(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(len(drv.clicks), 1)
         self.assertEqual(drv.clicks[0][1], 23 + int(1009 * 0.33) + 212)  # window top added
+        self.assertEqual(launched, [])
+
+    def test_minimising_the_game_stops_and_does_not_start_it_again(self):
+        """2026-12-22: a minimised game was taken for a closed one."""
+        drv, launched = Driver(), []
+        drv.minimized, drv.game_window = lambda: 1, lambda: None
+        with self.assertRaises(StopRequested):
+            rj.rejoin(drv, FakeOcr(lambda box: []), log=lambda m: None, sleep=lambda s: None,
+                      launch=launched.append, now=lambda: 0.0)
         self.assertEqual(launched, [])
 
     def test_starts_the_game_when_roblox_is_closed(self):

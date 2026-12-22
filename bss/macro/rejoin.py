@@ -21,7 +21,7 @@ import os
 import re
 import time
 
-from bss.core.contracts import Frame
+from bss.core.contracts import Frame, StopRequested
 
 BSS_PLACE_ID = 1537690962
 JOIN_LINK = f"roblox://placeId={BSS_PLACE_ID}"
@@ -89,6 +89,8 @@ def rejoin(driver, ocr, log=print, timeout_s=180, sleep=time.sleep, launch=os.st
     start = now()
     clicked = launched = False
     while now() - start < timeout_s:
+        if driver.minimized():  # by the player, who wants it to stop: it isn't closed, so don't start it again
+            raise StopRequested()
         win = driver.game_window()
         frame = driver.game_frame() if win else None
         if frame is not None and in_game(ocr, frame) and not disconnected(ocr, frame):
@@ -216,7 +218,7 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
             log(f"claim_hive: slot {slot} is already yours ({tiles} tiles from the ramp)")
             return slot
         walker.walk(1, from_ramp)
-    log("claim_hive: no free hive found")
+    log("claim_hive: none of the hives is yours" if mine_only else "claim_hive: no free hive found")
     return None
 
 
