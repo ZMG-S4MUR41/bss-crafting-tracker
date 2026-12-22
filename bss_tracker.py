@@ -5,7 +5,7 @@ Dark Scythe, Coconut Belt and the Planter of Plenty.
 
 Run:  python bss_tracker.py
 
-Pages (sidebar, Ctrl+1 .. Ctrl+6, or Ctrl+K to jump to any item):
+Pages (sidebar, Ctrl+1 .. Ctrl+7, or Ctrl+K to search for anything):
   Goals       choose which items you're going for; honeycomb progress for each one
   Inventory   type what you own; changes save automatically
   Recipes     all 20 Blender recipes with pictures; click an ingredient to open its recipe
@@ -15,6 +15,7 @@ Pages (sidebar, Ctrl+1 .. Ctrl+6, or Ctrl+K to jump to any item):
   Scan        read your inventory with Windows OCR: one screenshot, or a whole-inventory scan
               that scrolls the item list for you and reads every screen. Honey is read from
               the counter at the top centre of the screen.
+  Macro       what the macro does in the game, and starting it
 
 Alt+Left / Alt+Right go back and forward, like a web browser.
 Honey accepts shorthand like 2.38T, 150B, 25M or 2,378,764,222,550.

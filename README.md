@@ -43,7 +43,8 @@ double-click shortcut, point a Windows shortcut at `pythonw.exe` with `bss_track
 
 Scrolling works with a mouse wheel or a two-finger trackpad swipe.
 
-Keyboard: Ctrl+1 to Ctrl+7 switch pages, Ctrl+K jumps to any item, Alt+Left/Right go back and forward.
+Keyboard: Ctrl+1 to Ctrl+7 switch pages (in the sidebar's order), Ctrl+K searches pages, goals, quest givers and
+items, Ctrl+F filters the page, Alt+Left/Right go back and forward, Page Up/Down, Home and End scroll.
 
 ## Files
 
@@ -127,8 +128,11 @@ Screen positions were measured on a 1920x1009 window.
 | `bss/core/ocr.py` | Running `bss_ocr.ps1` through PowerShell |
 | `bss/core/capture.py` | Screen capture, the Roblox window, mouse input |
 | `bss/core/hotkey.py` | The global scan hotkey |
-| `bss/ui/widgets.py` | Colours, fonts and small widgets |
-| `bss/ui/app.py` | The window and its pages |
+| `bss/ui/theme.py` | The look: colours, fonts, smooth shapes |
+| `bss/ui/widgets.py` | Buttons, cards, boxes, switches, scrolling |
+| `bss/ui/shell.py` | The window round the pages: sidebar, search, back and forward, wheel and keys, keeping pages |
+| `bss/ui/pages/` | One module for each page |
+| `bss/ui/app.py` | Your numbers, scanning, saving |
 | `bss/ui/macro_page.py` | The Macro page |
 | `bss/core/contracts.py` | Macro basics: key names, clocks, the key controller with stop, frames |
 | `bss/core/input.py` | Real keyboard input (SendInput scancodes); only sends once armed, stops if Roblox loses focus |

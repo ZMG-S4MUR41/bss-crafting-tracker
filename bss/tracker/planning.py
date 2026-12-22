@@ -262,7 +262,9 @@ def short_days(days):
     if days < 60:
         d = round(days)
         return f"{d} day{'s' if d != 1 else ''}"
-    return f"{days / 30:.0f} months"
+    if days < 720:
+        return f"{days / 30:.0f} months"
+    return f"{days / 365:.0f} years"
 
 
 def time_to_goal(inventory, names, rates, buy=()):
