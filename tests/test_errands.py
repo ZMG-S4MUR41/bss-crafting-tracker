@@ -17,6 +17,7 @@ from bss.macro import errands
 from bss.macro.engine import TaskFailed
 from bss.macro.errands import (DispenserTask, ErrandState, MOST_RETRY_S, NO_GUMDROP_S, RETRY_S, ant_challenge, boost, choice_open,
                                collect, find_dialog, judge, offers, read_wait, talk)
+from bss.macro.rejoin import PromptText
 from bss.macro.routes import ROUTES_DIR, RouteFailed, RouteRunner, route_path
 
 NOW = 1_800_000_000.0
@@ -464,6 +465,33 @@ class Dispensers(Case):
         rig = self.rig({"gtc_ant_pass": "Spend 10 Tickets to Use the Ant Pass Dispenser"})
         self.assertEqual(collect(rig.ctx, "ant_pass"), "missed")
         self.assertEqual((rig.presses, rig.clicks), ([], []))
+
+    def signed(self, text, red, key):
+        t = PromptText(text)
+        t.red, t.key = red, key
+        return t
+
+    def test_a_red_prompt_is_never_pressed(self):
+        """Seen in the game: right after collecting, the time was passed over and it read like a ready one."""
+        rig = self.rig({"gtc_blueberry_cannon": self.signed(READY["blueberry"], True, False)})
+        waits = []
+        for _ in range(3):
+            self.assertEqual(collect(rig.ctx, "blueberry"), "cooldown")
+            waits.append(self.left(rig, "blueberry"))
+            rig.clock.sleep(waits[-1] + 1)
+        self.assertEqual(rig.presses, [])
+        for got, want in zip(waits, (600, 1200, 2400)):  # not back every ten minutes for four hours
+            self.assertAlmostEqual(got, want, delta=15)
+
+    def test_no_e_key_shown_yet(self):
+        rig = self.rig({"gtc_blueberry_cannon": self.signed(READY["blueberry"], False, False)})
+        self.assertEqual(collect(rig.ctx, "blueberry"), "missed")
+        self.assertEqual(rig.presses, [])
+        rig = self.rig({"gtc_blueberry_cannon": [self.signed(READY["blueberry"], False, True),
+                                                 self.signed(READY["blueberry"], True, False)]})
+        self.assertEqual(collect(rig.ctx, "blueberry"), "collected")
+        self.assertEqual(len(rig.presses), 1)  # red now: it worked, no second press
+        self.assertAlmostEqual(self.left(rig, "blueberry"), 14400, delta=20)
 
     def test_both_kinds_of_cooldown(self):
         rig = self.rig({"gtc_blueberry_cannon": "Use the Blueberry Dispenser (1:02:03)"})

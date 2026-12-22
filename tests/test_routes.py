@@ -24,7 +24,7 @@ def route(*steps, name="t", params=None):
     return r
 
 
-MEASURED_ROUTES = {"reset_to_hive", "hive_to_ramp", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "wf_dandelion", "orient_at_hive", "gtf_pumpkin", "leave_alcove"}  # checked in the game
+MEASURED_ROUTES = {"gtc_blueberry_cannon", "reset_to_hive", "hive_to_ramp", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "wf_dandelion", "orient_at_hive", "gtf_pumpkin", "leave_alcove"}  # checked in the game
 
 
 class Detector:

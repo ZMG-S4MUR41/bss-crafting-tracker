@@ -98,7 +98,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
 - **Auto-quests** (the ways there are checked in the game, the talking isn't yet): `--auto-quests "Bucko Bee, Riley Bee"` walks to those givers when
   their quest is done, turns it in and takes the next one. Black, Brown and Polar Bear and Honey Bee work the same.
   Quests that need feeding, crafting or planters stay for you, and it says so.
-- **Dispensers** (the ways there are checked in the game, the collecting isn't yet): `--dispensers "blueberry, strawberry, ant pass"` collects them when they
+- **Dispensers** (blueberry and strawberry checked in the game; glue and ant pass only the way there): `--dispensers "blueberry, strawberry, ant pass"` collects them when they
   are ready; `glue` uses up a Gumdrop each time. `--ant-quests` uses an Ant Pass for quests that need ants, and always
   keeps your amulet.
 - **Mobs and blooms**: a mob quest goes to a field that mob guards, then to its other fields or another quest

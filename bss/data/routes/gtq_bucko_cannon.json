@@ -1,0 +1,247 @@
+{
+ "name": "gtq_bucko_cannon",
+ "measured": false,
+ "method": "cannon",
+ "note": "natro/gtq_bucko_cannon.json (converted from Natro Macro, GPL-3.0, commit 094f9c7) with a longer line-up after landing: the flight comes down in a different place now and then (2026-12-22: 2 of 9 blueberry trips missed), so after landing it walks on until it stands against both the field's end wall and the Blue HQ's front, 8 tiles further each way than Natro's Bucko path; against a wall the extra steps change nothing. The same line through the door in 10 of 10 tries.",
+ "lands": "quest_giver",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "route": "natro_cannon"
+  },
+  {
+   "interact": {
+    "detector": "cannon_prompt",
+    "wait_ms": 0
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "d"
+     ],
+     [
+      "ms",
+      700
+     ],
+     [
+      "tap",
+      "space",
+      2
+     ],
+     [
+      "ms",
+      4450
+     ],
+     [
+      "up",
+      "d"
+     ],
+     [
+      "tap",
+      "space",
+      1
+     ],
+     [
+      "ms",
+      1000
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 4.0,
+    "keys": [
+     "w",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 14.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 30.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "d"
+     ],
+     [
+      "tiles",
+      6.0
+     ],
+     [
+      "up",
+      "d"
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 9.0,
+    "keys": [
+     "s",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 4.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 28.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 1.75,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 9.5,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 6.5,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "wait": 100
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      300
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "d"
+     ],
+     [
+      "tiles",
+      5.0
+     ],
+     [
+      "up",
+      "d"
+     ]
+    ]
+   }
+  }
+ ]
+}

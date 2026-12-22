@@ -219,7 +219,7 @@ Each task gets a retry limit (Revolution uses 5) and is skipped for the session 
 | Black Bear's alcove | Sliding past the ramp's end lands beside Black Bear, where the way back to the hives is blocked by the ramp: `leave_alcove` (right 22 tiles, line up). Got home twice without a reset. |
 | Macro page | The tracker has a page for all of this: field or quests, quest order, patterns, start. |
 
-**Auto-quests, dispensers, Ant Field, gather times (2026-12-22).** Built against Natro's code, by simulation and with a made-up game; then every way was walked in the real game with E off, only reading the prompts. **Collecting, talking to a giver, a Gumdrop and the Ant Challenge itself have not been tried yet.**
+**Auto-quests, dispensers, Ant Field, gather times (2026-12-22).** Built against Natro's code, by simulation and with a made-up game; then every way was walked in the real game with E off, only reading the prompts. The blueberry and strawberry dispensers were then collected from, once each. **Talking to a giver, a Gumdrop, a field booster and the Ant Challenge itself have not been tried yet.**
 
 | What | State |
 |---|---|
@@ -236,13 +236,13 @@ First looks in game, in this order (nothing is spent before step 5):
    - A Haste token on the way can carry the character 2 to 3 tiles too far (once each at the Ant Pass dispenser and Brown Bear): `find()` then steps round the place, only reading, before going the whole way again.
    - A prompt stays on the screen for a moment after it was walked past: E only after the same prompt was read twice.
    - Prompts are read plain and once more with only the white letters left ("Usethe S raw erry" became "Use the Strawberry"): 55 of 55 visible prompts in the saved pictures instead of 52.
-   - Blueberry has its own route file: after a flight that came down too far back, Natro's 10 tiles didn't reach the wall it lines up on, so 18.
+   - The flight to the Blue HQ comes down in a different place now and then (2 of 9 blueberry trips missed). Blueberry, Bucko and the blue booster have own route files (`bss/data/routes/`) that walk on until they stand against two walls: 8 of 8 after that. The dispenser's prompt shows from 15 to 20 tiles from the field's end wall.
    - A Gumdrop only where the Gummy Bee asks for one.
    - "A challenge is in progress" (another player is in the arena): wait there up to 3 minutes, then come back later.
    - At the start, with a camera direction nobody can tell (the player had left it tilted), honey is made before the reset.
    - Still open: 3 of about 44 resets needed a second or third try to tell the camera's direction (it then faced right; the bag was empty each time).
    - With 10 Ant Passes the dispenser says "You Already Have 10 or More Ant Passes"; its text when one is free, and every text on cooldown, are still to be read.
-2. Blueberry and strawberry dispensers, then the free ant pass.
+2. ✅ **Blueberry and strawberry done 2026-12-22**: one E each, "+29 Blueberries" and "+5 Strawberries" in the feed (also honey, Haste and a colour boost). After it the box is red, without the E key, and has the time: "Use the Blueberry Dispenser (3:59:56)". Windows' reader mostly passes over that time, so it first looked ready again. Now E also needs the E key showing and no red box, and the time is read apart (`prompt_signs`, `prompt_time` in `rejoin.py`). The free ant pass: still open (there were 10 already).
 3. One giver with a finished quest (the user's choice): the dialog's colours, whether two rounds hand in and take the next.
 4. The blue field booster.
 5. Only if the user switches them on: one Ant Challenge, one Gumdrop.

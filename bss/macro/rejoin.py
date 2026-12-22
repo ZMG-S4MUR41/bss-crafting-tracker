@@ -21,6 +21,8 @@ import os
 import re
 import time
 
+from bss.core.contracts import Frame
+
 BSS_PLACE_ID = 1537690962
 JOIN_LINK = f"roblox://placeId={BSS_PLACE_ID}"
 
@@ -124,16 +126,64 @@ PROMPT_BOX = (-194, 50, 384, 81)
 CLEARER = 0.35  # only what is this white: found letters the plain picture lost ("Usethe S raw erry", 2026-12-22)
 
 
+class PromptText(str):
+    """What the prompt says. red: its box is red, so E does nothing now. key: the grey E key is shown beside it."""
+    red = key = None
+
+
 def prompt_box_text(ocr, frame):
-    """What the E prompt says, without what is beside it. Read twice, plain and with only the white letters left;
-    both readings are returned when they differ, so a word against pressing E counts in either."""
+    """What the E prompt says (a PromptText), without what is beside it. Read twice, plain and with only the white
+    letters left; both readings are returned when they differ, so a word against pressing E counts in either."""
+    red, key = prompt_signs(frame)
     dx, y, w, h = PROMPT_BOX
     x = max(0, frame.width // 2 + dx)
     try:
         result = ocr(frame.crop(x, y, min(w, frame.width - x), min(h, frame.height - y)), masks=[CLEARER])
+        lines = [line.get("text", "") for line in (result or {}).get("lines", [])]
+        if red and lines and not any(_TIME.search(line) for line in lines):
+            lines += prompt_time(ocr, frame)
     except Exception:
-        return ""
-    return " | ".join(dict.fromkeys(line.get("text", "") for line in (result or {}).get("lines", [])))
+        lines = []
+    text = PromptText(" | ".join(dict.fromkeys(lines)))
+    text.red, text.key = red, key
+    return text
+
+
+def prompt_signs(frame):
+    """(red, key), from the colours of the prompt's box (measured 2026-12-22): when E does nothing now ("Use the
+    Blueberry Dispenser (3:59:56)", "You Already Have 10 or More Ant Passes", "A challenge is in progress") the
+    whole box is red, about (200, 80, 75) over whatever is behind it; when E works, its left end is the E key,
+    (238, 238, 242), and the rest blue. Both False: no prompt, or one without E."""
+    mid = frame.width // 2
+    if mid < 200 or frame.height < 130:
+        return False, False
+
+    def share(points, fits):
+        return sum(fits(*frame.pixel(mid + dx, y)) for dx, y in points) / len(points)
+    red = share([(dx, y) for dx in (-172, -168, 168, 172) for y in (65, 90, 116)],
+                lambda r, g, b: r - g > 50 and r - b > 50)
+    key = share([(dx, y) for dx in (-174, -168, -164, -118) for y in (68, 78, 100, 112)],
+                lambda r, g, b: min(r, g, b) > 215 and max(r, g, b) - min(r, g, b) < 14)
+    return red > 0.8, key > 0.8
+
+
+_TIME = re.compile(r"\(?\d{1,2}[:;.]\d\d(?:[:;.]\d\d)?\)?")
+
+
+def prompt_time(ocr, frame):
+    """The time in the prompt's second line, as a list of one text, or empty. Windows' reader mostly passes over a
+    line of a few digits; put beside the end of the first line, and in more than one size, it reads them."""
+    mid = frame.width // 2
+    time_line, first = frame.crop(mid - 80, 91, 160, 29), frame.crop(mid + 30, 62, 146, 29)
+    rows = [time_line.bgra[y * 640:(y + 1) * 640] + first.bgra[y * 584:(y + 1) * 584] for y in range(29)]
+    for size, masks in ((1, [0.5]), (2, []), (3, []), (2, [CLEARER])):
+        bgra = b"".join(b"".join(row[i:i + 4] * size for i in range(0, len(row), 4)) * size for row in rows)
+        result = ocr(Frame(306 * size, 29 * size, bgra), masks=masks)
+        for line in (result or {}).get("lines", []):
+            found = _TIME.search(line.get("text", ""))
+            if found:
+                return [found.group()]
+    return []
 
 
 def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press=True, log=print,

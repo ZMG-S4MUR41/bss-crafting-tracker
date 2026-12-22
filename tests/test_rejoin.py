@@ -68,6 +68,34 @@ class PromptBox(unittest.TestCase):
         self.assertEqual(seen[1][0] + 192, 1280 // 2 - 2)  # as far from the middle in a smaller window
         self.assertTrue(seen[2][0] == 0 and seen[2][2] <= 300)
 
+    RED, BLUE, KEY = (200, 80, 75), (95, 155, 255), (238, 238, 242)  # measured in the game
+
+    def shown(self, colour, key=False, width=1920):
+        f = Frame.solid(width, 1009, (60, 90, 40)).with_rect(width // 2 - 176, 62, 352, 58, colour)
+        return f.with_rect(width // 2 - 178, 60, 70, 62, self.KEY) if key else f
+
+    def test_the_colours_say_whether_e_does_something(self):
+        for width in (1920, 1280):
+            self.assertEqual(rj.prompt_signs(self.shown(self.RED, width=width)), (True, False))
+            self.assertEqual(rj.prompt_signs(self.shown(self.BLUE, key=True, width=width)), (False, True))
+            self.assertEqual(rj.prompt_signs(self.shown(self.BLUE, width=width)), (False, False))  # the hive's banner
+        for behind in ((255, 255, 255), (194, 30, 20), (0, 0, 0)):  # no box: walls, sky
+            red, key = rj.prompt_signs(Frame.solid(1920, 1009, behind))
+            self.assertFalse(red and key)
+        self.assertEqual(rj.prompt_signs(Frame.solid(100, 60, self.RED)), (False, False))
+
+    def test_the_time_is_read_apart_when_it_was_passed_over(self):
+        def ocr(crop, masks):
+            if crop.width == 384:
+                return {"lines": [line("Use the Blueberry Dispenser")]}
+            return {"lines": [line("(3:59:56) y Dispenser")] if crop.width == 2 * 306 else []}
+        text = rj.prompt_box_text(ocr, self.shown(self.RED))
+        self.assertEqual((text, text.red, text.key), ("Use the Blueberry Dispenser | (3:59:56)", True, False))
+        text = rj.prompt_box_text(ocr, self.shown(self.BLUE, key=True))  # nothing to wait for, no second look
+        self.assertEqual((text, text.red, text.key), ("Use the Blueberry Dispenser", False, True))
+        text = rj.prompt_box_text(lambda crop, masks: {"lines": [line("A challenge")]}, self.shown(self.RED))
+        self.assertEqual(text, "A challenge")
+
     def test_an_error_is_no_prompt(self):
         def broken(crop, masks):
             raise OSError

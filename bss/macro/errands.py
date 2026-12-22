@@ -347,6 +347,10 @@ def read(ctx, name):
         text = ""
         note(ctx, "warn", message=f"prompt not read ({type(e).__name__}: {e})")
     state, wait = judge(name, text)
+    if state == "ready" and getattr(text, "red", False):  # not now, even if the time in it couldn't be read
+        state = "cooldown"
+    elif state == "ready" and getattr(text, "key", None) is False:  # no E key beside it (yet)
+        state = "unread"
     note(ctx, "prompt", at=name, text=text, taken_as=state, **({"wait": wait} if wait is not None else {}))
     return state, wait
 
@@ -509,12 +513,17 @@ def trip(ctx, name, act, tries=2):
     return result
 
 
+def _longer(ctx, what):
+    """RETRY_S, and twice as long each time in a row this is asked for the same thing."""
+    misses = ctx.state.setdefault("errand_misses", {})
+    misses[what] = misses.get(what, 0) + 1
+    return min(MOST_RETRY_S, RETRY_S * 2 ** (misses[what] - 1))
+
+
 def give_up(ctx, name):
     """Not found: again later, and later still each time, or a prompt nobody can read would keep the macro
     walking instead of gathering."""
-    misses = ctx.state.setdefault("errand_misses", {})
-    misses[name] = misses.get(name, 0) + 1
-    wait = min(MOST_RETRY_S, RETRY_S * 2 ** (misses[name] - 1))
+    wait = _longer(ctx, name)
     ctx.errands.mark(name, ctx.now(), wait=wait)
     note(ctx, "warn", message=f"{name}: didn't find its prompt; trying again in {wait // 60} minutes")
 
@@ -539,7 +548,11 @@ def settle(ctx, name, state, wait):
         note(ctx, "collected", what=name)
         return "collected"
     if state == "cooldown":
-        ctx.errands.mark(name, ctx.now(), wait=RETRY_S if wait is None else wait)
+        if wait is None:
+            wait = _longer(ctx, f"{name}'s time")
+        else:
+            ctx.state.get("errand_misses", {}).pop(f"{name}'s time", None)
+        ctx.errands.mark(name, ctx.now(), wait=wait)
         return "cooldown"
     if state == "full":
         ctx.errands.mark(name, ctx.now())

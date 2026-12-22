@@ -1,8 +1,8 @@
 {
  "name": "gtc_blueberry_cannon",
- "measured": false,
+ "measured": true,
  "method": "cannon",
- "note": "Natro Macro's paths/gtc-blueberrydis.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7; the converted copy is natro/gtc_blueberry_cannon.json) with one change: 18 tiles instead of 10 to the wall it lines up on after landing. In the game on 2026-12-22 one flight of two came down so far back that 10 tiles didn't reach that wall, and the way ended outside the Blue HQ. Against the wall the extra steps change nothing.",
+ "note": "Natro Macro's cannon flight to the Blue HQ (paths/gtc-blueberrydis.ahk and gtq-bucko.ahk, GPL-3.0, NatroTeam/NatroMacro commit 094f9c7), then our own way: the flight comes down in a different place now and then (2026-12-22: 2 of 9 blueberry trips missed), so after landing it walks on until it stands against both the field's end wall and the Blue HQ's front, 8 tiles further each way than Natro's Bucko path; against a wall the extra steps change nothing. The same line through the door in 10 of 10 tries. Then in through the door and to the dispenser, whose prompt was measured to show from 15 to 20 tiles from the end wall (22 is too far) and from 5 + 16 tiles inwards, where the dispenser stops the character.",
  "lands": "dispenser",
  "facing": "away_from_hive",
  "params": [
@@ -59,9 +59,43 @@
   },
   {
    "walk": {
-    "tiles": 18.0,
+    "tiles": 4.0,
+    "keys": [
+     "w",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
     "keys": [
      "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 14.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 5.0,
+    "keys": [
+     "a"
     ]
    }
   },
@@ -75,48 +109,25 @@
   },
   {
    "walk": {
-    "tiles": 10.0,
+    "tiles": 11.0,
     "keys": [
      "d"
     ]
    }
-  },
-  {
-   "wait": 100
   },
   {
    "walk": {
-    "tiles": 1.6,
+    "tiles": 10.0,
     "keys": [
-     "s",
-     "d"
+     "s"
     ]
    }
   },
   {
-   "keys": {
-    "ops": [
-     [
-      "down",
-      "space"
-     ],
-     [
-      "ms",
-      300
-     ],
-     [
-      "up",
-      "space"
-     ],
-     [
-      "tap",
-      "space",
-      1
-     ],
-     [
-      "ms",
-      1300
-     ]
+   "walk": {
+    "tiles": 9.0,
+    "keys": [
+     "d"
     ]
    }
   }
