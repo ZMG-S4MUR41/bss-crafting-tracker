@@ -113,7 +113,7 @@ class Convert(unittest.TestCase):
             natro = next(k for k, v in nc.FIELDS.items() if v == f)
             gtf, heading = nc.convert(nc.SRC / f"gtf-{natro}.ahk")
             wf, _ = nc.convert(nc.SRC / f"wf-{natro}.ahk", heading)
-            for name, steps in ((f"gtf_{f}", gtf), (f"wf_{f}", wf + [{"route": "hive_from_ramp"}])):
+            for name, steps in ((f"gtf_{f}", gtf), (f"wf_{f}", wf + [{"route": nc.to_pad(wf)}])):
                 shipped = json.loads((ROUTES_DIR / "natro" / f"{name}.json").read_text(encoding="utf-8"))
                 validate(shipped)
                 self.assertEqual(shipped["steps"], steps, f"{name}: rerun tools/natro_convert.py")

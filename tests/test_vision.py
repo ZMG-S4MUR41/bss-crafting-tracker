@@ -206,6 +206,31 @@ class Meter(unittest.TestCase):
         self.assertIsNone(self.share(90, ends=(16, 12, 24)))
 
 
+class MeterEmpty(unittest.TestCase):
+    """backpack_empty, as the shipped profile has it: the pollen bar grey from end to end."""
+
+    def see(self, part=None, rest=(99, 99, 99), ends=(215, 215, 220)):
+        frame = Frame.solid(1920, 1009, (40, 60, 50))
+        rx, ry, rw, rh = resolve_region(load_profile().regions["pollen_meter"], 1920, 1009)
+        frame = frame.with_rect(rx - 10, ry, rw + 20, rh, ends).with_rect(rx, ry, rw, rh, rest)
+        if part:
+            left, wide, colour = part
+            frame = frame.with_rect(rx + int(left * rw), ry, max(1, int(wide * rw)), rh, colour)
+        return load_profile().run("backpack_empty", frame, ocr=lambda *a, **k: self.fail("no text is needed")).value
+
+    def test_grey_from_end_to_end(self):
+        for grey in ((99, 99, 99), (97, 110, 121), (112, 101, 98)):  # a little of the game shines through
+            self.assertIs(self.see(rest=grey), True)
+
+    def test_any_colour_in_it(self):
+        for part in ((0, 0.01, (68, 250, 132)), (0, 0.4, (140, 150, 88)), (0, 1, (247, 0, 23)), (0.5, 0.02, (255, 255, 255))):
+            self.assertIs(self.see(part), False, part)
+
+    def test_no_bar_there(self):
+        self.assertIsNone(self.see(ends=(40, 60, 50)))  # the game's own picture
+        self.assertIs(self.see(rest=(12, 12, 12)), False)  # all dark, like the inside of a hive
+
+
 class BarFill(unittest.TestCase):
     def bar(self, filled):
         f = Frame.solid(400, 100, GREY).with_rect(100, 10, 200, 10, DARK)
@@ -346,7 +371,7 @@ class Detectors(unittest.TestCase):
             Detector("d", [], combine="most")
 
 
-MEASURED = {"backpack_pct", "honey", "hive_banner", "hive_converting", "facing_away_from_hive", "cannon_prompt", "hive_prompt", "disconnected", "portal_prompt"}  # checked on real screenshots
+MEASURED = {"backpack_pct", "backpack_empty", "honey", "hive_banner", "hive_converting", "facing_away_from_hive", "cannon_prompt", "hive_prompt", "disconnected", "portal_prompt"}  # checked on real screenshots
 NEEDED = {"cannon_prompt", "hive_prompt", "backpack_pct", "health_empty", "disconnected", "night", "scene_changed"}
 
 

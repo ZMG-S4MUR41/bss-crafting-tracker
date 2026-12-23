@@ -613,6 +613,23 @@ class Thread(unittest.TestCase):
         w.close()
         self.assertEqual((w.menu.calls, self.said[0][0]), (["show", "hide"], "warn"))
 
+    def test_called_away(self):
+        """A dispenser is ready: it leaves for that, and the objective isn't taken to be done."""
+        asked, w = [], self.start(*[read("1.000/36.000.000")] * 4)
+        w.call = lambda: asked.append(self.time) or ("glue dispenser is ready" if self.time >= 40 else None)
+        thread = w._thread
+        self.let(1)
+        for self.time in (10.0, 31.0, 45.0):
+            self.let(1)
+        self.time = 70.0
+        self.go.release(2)
+        thread.join(5)
+        self.assertEqual((w.done, w.called), ("glue dispenser is ready", True))
+        self.assertLessEqual(len(asked), 4)  # it reads a file: not with every look
+        w.call = None
+        w.open()
+        self.assertEqual((w.done, w.called), (None, False))
+
     def test_trouble_building_the_menu(self):
         w = self.start(read("Complete!"), read("Complete!"), fail_first=True)
         thread = w._thread

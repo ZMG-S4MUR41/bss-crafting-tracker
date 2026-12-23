@@ -140,6 +140,27 @@ class Tasks(unittest.TestCase):
         self.assertFalse(ctx.state["need_convert"])
         self.assertFalse(ctx.state["converting"])
 
+    def test_convert_ends_on_the_empty_bar(self):
+        """2026-12-23: the bag was empty, but its text couldn't be read, and the pad went on saying "Stop Making
+        Honey" while the hive's balloon was used up: 61 seconds of standing there."""
+        answers = {"hive_prompt": True, "backpack_empty": True, "hive_banner": False}
+        ctx = bare_ctx(answers.get)
+        said = []
+        ctx.log = lambda e, **i: said.append((e, i))
+        ctx.state.update(where="hive", need_convert=True)
+        ConvertTask().run(ctx)
+        self.assertLess(ctx.controller.clock.now(), 2)
+        self.assertEqual([i["how"] for e, i in said if e == "converted"], ["bar"])
+        self.assertFalse(ctx.state["need_convert"])
+
+    def test_a_bag_that_was_read_once_and_then_no_more(self):
+        bags = iter([31.0])
+        ctx = bare_ctx(lambda name: name == "hive_prompt" if name != "backpack_pct" else next(bags, None))
+        ctx.state.update(where="hive", need_convert=True)
+        ConvertTask(fallback_s=30).run(ctx)  # it waited 6 minutes, and then that was a failure
+        self.assertLess(ctx.controller.clock.now(), 40)
+        self.assertFalse(ctx.state["need_convert"])
+
     def test_convert_never_presses_e_off_the_pad(self):
         for prompt in (False, None):  # another prompt, or one that couldn't be read
             ctx = bare_ctx(lambda name: prompt if name == "hive_prompt" else 50.0)

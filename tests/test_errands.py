@@ -512,6 +512,13 @@ class Dispensers(Case):
         self.assertAlmostEqual(self.left(rig, "blueberry"), RETRY_S, delta=5)
         self.assertEqual(rig.presses, [])
 
+    def test_a_time_that_is_known_is_not_given_up(self):
+        """The ant challenge passes the dispenser; once its prompt was read without the time in it."""
+        rig = self.rig({"gtc_ant_pass": "Use the Free Ant Pass Dispenser (Ready soon)"})
+        rig.errands.mark("ant_pass", rig.ctx.now(), wait=6947)
+        errands.settle(rig.ctx, "ant_pass", "cooldown", None)
+        self.assertAlmostEqual(self.left(rig, "ant_pass"), 6947, delta=1)
+
     def test_full_of_passes(self):
         rig = self.rig({"gtc_ant_pass": "You already have 10 Ant Passes"})
         self.assertEqual(collect(rig.ctx, "ant_pass"), "full")
@@ -540,6 +547,15 @@ class Dispensers(Case):
         rig.on_route = lambda name: self.assertTrue(order, "left with a full bag")
         collect(rig.ctx, "blueberry")
         self.assertEqual(order[0], "hive")
+
+    def test_a_grey_bar_on_the_pad_is_an_empty_bag(self):
+        """No E, no minute of waiting: the pad says "Stop Making Honey" while the balloon is used up."""
+        rig = self.rig({"gtc_blueberry_cannon": READY["blueberry"]}, state={"need_convert": True})
+        rig.ctx.detect = type("Pad", (), {"value": lambda s, n: n in ("hive_converting", "backpack_empty"),
+                                          "__call__": lambda s, n: s.value(n)})()
+        errands.ready_to_leave(rig.ctx)
+        self.assertEqual((rig.presses, rig.ctx.state["need_convert"]), ([], False))
+        self.assertLess(rig.clock.now(), 1)
 
     def test_not_from_somewhere_else(self):
         rig = self.rig({"gtc_blueberry_cannon": READY["blueberry"]})
@@ -598,6 +614,19 @@ class Talking(Case):
         self.assertEqual(rig.clicks, [(500, 520 - 10 - 15)] * 4)  # Natro's point: 15 above the picture it finds
         self.assertEqual(rig.trips, ["gtq_bucko", "reset_to_hive"])
         self.assertAlmostEqual(self.left(rig, "giver:Bucko Bee"), 300, delta=5)
+
+    def test_a_talk_about_a_finished_quest_is_noted(self):
+        """Before the way home, which may fail; whether it was handed in shows in the quest menu afterwards."""
+        for dialogs, noted in (([["Thanks!"], ["Now this"]], True), ([], False)):
+            rig = self.rig(self.AT, dialogs=dialogs, **self.BUCKO)
+            seen = []
+            rig.on_route = lambda name: name == "reset_to_hive" and seen.append(rig.errands.talks())
+            talk(rig.ctx, "Bucko Bee", "Goo")
+            for talks in (seen[0], rig.errands.talks()):
+                self.assertEqual([(g, t[0], t[2]) for g, t in talks.items()], [("Bucko Bee", "Goo", True)] * noted)
+        rig = self.rig(self.AT, dialogs=[["Now bring me", "10,000 Honey Tokens"]], **self.BUCKO)
+        talk(rig.ctx, "Bucko Bee")  # he had no quest: nothing to hand in
+        self.assertEqual(rig.errands.talks(), {})
 
     def test_only_givers_from_the_list(self):
         for giver in ("Black Bear", "Mother Bear"):

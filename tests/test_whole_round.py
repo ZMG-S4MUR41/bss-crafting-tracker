@@ -60,6 +60,8 @@ class WholeRound(Case):
                 rig.amulet = [line("Keep Old", 90, 390), line("Replace", 280, 390)]  # read from x 250 on
                 rig.frames = amulet_frame
         rig.on_route = on_route
+        self.handed_in = []
+        rig.ctx.handed_in = lambda *a: self.handed_in.append(a)
 
         def on_click(x, y):
             if rig.amulet:
@@ -93,6 +95,7 @@ class WholeRound(Case):
         self.assertEqual(world.pressed("Blue Field Booster"), 1)
         self.assertEqual(world.pressed("Talk to Bucko"), 2)  # hand in, and take the next: one visit
         self.assertEqual(rig.trips.count("gtq_bucko"), 1)
+        self.assertEqual(self.handed_in, [("Bucko Bee", "Booster")])  # for the tracker's Quests tab
         self.assertEqual(world.pressed("Ant Challenge"), 1)  # one pass
         self.assertEqual(world.pressed("Blueberry"), 1)
         self.assertEqual([i["new"] for i in rig.said("quest") if "new" in i], ["Bucko Bee: Picnic"])
@@ -125,7 +128,7 @@ class WholeRound(Case):
         rig, world = self.play()
         self.assertEqual([t for t in rig.presses if "Talk" in t or "Ant" in t or "Dispenser" in t], [])
         self.assertFalse(any(t.startswith(("gtq", "gtc")) for t in rig.trips))
-        self.assertEqual(world.turned_in, 0)
+        self.assertEqual((world.turned_in, self.handed_in), (0, []))
         self.assertEqual([k for _t, k, what in rig.keys.events if what == "down" and k in "234567"], [])
 
     def test_the_order_of_the_evening(self):

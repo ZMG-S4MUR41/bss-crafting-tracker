@@ -831,12 +831,15 @@ class QuestWatch:
     CONFIRM = 1.0  # s from the first look that says done to the one that confirms it
     SHORT = 60     # s; lost again this soon after it was shown, the list doesn't stay where it was put
     SHORTS = 3     # times in a row that is put right; then it gives up, as each takes a few seconds of gathering
+    CALL_S = 30
 
     def __init__(self, menu, glance_menu, title, objective, every=4.0, log=None, now=time.monotonic):
         self.menu, self.glance_menu, self.title, self.objective = menu, glance_menu, title, objective
         self.every, self.now = every, now
         self.log = log or (lambda event, **info: None)
         self.done = None         # why to leave
+        self.call = None         # call(): another reason to leave, or None. Asked in the thread, every CALL_S
+        self.called = False      # that was the reason
         self.lost = False        # call again() between two rounds
         self.gave_up = False
         self.progress = None     # (have, need) at the last good look
@@ -857,6 +860,7 @@ class QuestWatch:
         self._halt(3.0)
         with self._lock:
             self.done, self.lost, self.gave_up, self.progress, self.error = None, False, False, None, None
+            self.called = False
             self._missed = self._finished = self._failed = self._not_there = 0
             self._places.clear()
         self._shown_at, self._shorts = None, 0
@@ -949,10 +953,18 @@ class QuestWatch:
     # -- its own thread
 
     def _work(self, stop):
-        menu = None
+        menu, ask_at = None, self.now()
         while not stop.is_set() and not self.done:
             began, turn, quest = self.now(), self._turn, None
             try:
+                if self.call and began >= ask_at:
+                    ask_at = began + self.CALL_S
+                    why = self.call()
+                    if why:
+                        with self._lock:
+                            if not self.done:
+                                self.done, self.called = why, True
+                        return
                 menu = menu or self.glance_menu()
                 quest = menu.glance(self.title)
             except Exception as e:
@@ -1050,6 +1062,25 @@ def lacks_quest(quests, giver):
     if any(q.turn_in_to == giver or q.turn_in_to is None and could_be_theirs(q) for q in quests):
         return False
     return any(q.turn_in_to and q.objectives and not q.unread for q in quests)
+
+
+def handed_in(quests, giver, name):
+    """Whether this giver took the finished quest he was talked to about, as the menu shows it now. None: can't tell.
+    He has one quest at a time: one of his that is finished is still the old one, however its heading was read, and one
+    with something left to do is the next. With the same name it can come round again, but then all of it is still to do:
+    with some of it done it is the old one, which only looked finished before."""
+    theirs = [q for q in quests if q.turn_in_to == giver]
+    if not theirs:
+        return True if lacks_quest(quests, giver) else None
+    if any(q.done for q in theirs):
+        return False
+    tasks = [o for q in theirs for o in q.objectives]
+    counts = [o for o in tasks if o.need and o.have is not None]
+    if not any(o.have < o.need for o in counts):
+        return None
+    if any(NAME_LOST in (q.name, name) or _same_quest(q, Quest(q.giver, name)) for q in theirs):
+        return not any(o.done for o in tasks) and all(o.have <= o.need / 10 for o in counts)  # a little on the way home
+    return True
 
 
 def _to_giver(quests, settings, errands, wall):

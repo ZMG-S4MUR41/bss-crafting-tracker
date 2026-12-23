@@ -251,6 +251,20 @@
         }
       ]
     },
+    "backpack_empty": {
+      "calibrated": true,
+      "note": "measured 2026-12-23: the pollen bar without any filled part, told by its colours alone. In 623 pictures with such a bar the text was read in 583, and it never said more than 0.3 % (the other 40: not read at all). While the honey of the hive's balloon is being made the pad goes on saying 'Stop Making Honey' over an empty bag, so there the banner never comes.",
+      "combine": "first",
+      "strategies": [
+        {
+          "type": "meter_empty",
+          "region": "pollen_meter",
+          "line": 0.5,
+          "grey": [80, 135],
+          "beside": [228, 228, 228, 45]
+        }
+      ]
+    },
     "health_empty": {
       "calibrated": false,
       "note": "placeholder: True when the health bar reads (almost) empty, used to confirm a reset",

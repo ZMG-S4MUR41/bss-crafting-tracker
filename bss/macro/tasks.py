@@ -14,6 +14,7 @@ from bss.macro.engine import Task, TaskFailed
 from bss.macro.leash import Leash, LeashedHands, fit
 from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
+from bss.macro.quests import handed_in
 from bss.macro.routes import RouteError, RouteFailed
 from bss.macro.sprinkler import LOST_S, Track, spin
 
@@ -780,17 +781,22 @@ class QuestTask(Task):
     are turned in here; the others' are reported and left to the player.
 
     make_watch(quest title, objective): the quests.QuestWatch that keeps the menu open during a stay for that
-    objective. Without one, and when it gives up, check() reads the whole menu every 3 minutes."""
+    objective. Without one, and when it gives up, check() reads the whole menu every 3 minutes.
+
+    errand(ctx): why to go home for something else now (a dispenser is ready), or None."""
 
     name = "quests"
     priority = 1
     max_failures = 12  # one field's trouble shouldn't end quest work; the field itself is left out after 2
     FORGIVE_S = 600
+    STAY_S = 600   # so long in a field at least, before an errand or a menu that couldn't be read ends the stay
+    LAST_S = 300   # before the run's end: no use in going anywhere else any more
+    TELL_S = 900   # a talk in an earlier run: by then the player may have handed the quest in, and counted it
 
     def __init__(self, read, plan, make_gather, fallback, minutes=10, mob_minutes=3, trips=None, auto=(),
-                 stuck=None, make_watch=None):
+                 stuck=None, make_watch=None, errand=None):
         self.read, self.plan, self.make_gather, self.make_watch = read, plan, make_gather, make_watch
-        self.trips, self.auto, self.stuck = trips or {}, set(auto), stuck
+        self.trips, self.auto, self.stuck, self.errand = trips or {}, set(auto), stuck, errand
         self.fallback, self.minutes, self.mob_minutes = fallback, minutes, mob_minutes
         self.quests, self.told = [], set()
         self.stays = {}  # (quest, objective) -> [how far it was at the last start, starts without progress, aside until]
@@ -798,14 +804,18 @@ class QuestTask(Task):
         # words alone: another stay without the watch, or it would walk there and straight back again and again
         self.doubted = set()
         self.field_failures = {}  # field -> [failures in a row, time of the last]
+        self.in_vain = {}  # giver -> talks in a row that brought nothing new
 
     def ready(self, ctx):
         return not ctx.state.get("need_convert")
 
     def look(self, ctx):
         quests = self.read(ctx)
-        # An unfinished quest doesn't go away by itself: look again before believing that
-        gone = {q.title for q in self.quests if not q.done} - {q.title for q in quests or []}
+        talks = self.talks(ctx)
+        # An unfinished quest doesn't go away by itself, and a giver has a new one after the old: look again before
+        # believing anything else
+        gone = {q.title for q in self.quests if not q.done} - {q.title for q in quests or []} \
+            or set(talks) - {q.turn_in_to for q in quests or []}
         if quests is not None and gone:
             again = self.read(ctx)
             if again and len(again) >= len(quests):
@@ -814,6 +824,8 @@ class QuestTask(Task):
             note(ctx, "warn", task=self.name, message="couldn't read the quest menu")
             return False
         self.quests = quests
+        for giver, talk in talks.items():
+            self.settle_talk(ctx, giver, *talk)
         for q in quests:
             if q.done and q.title not in self.told:
                 self.told.add(q.title)
@@ -824,6 +836,39 @@ class QuestTask(Task):
                 self.told.add((title, text))
                 note(ctx, "quest", needs_you=title, objective=text)
         return True
+
+    @staticmethod
+    def talks(ctx):
+        """The talks about a finished quest whose outcome isn't known yet (errands.ErrandState.talks)."""
+        talks = getattr(getattr(ctx, "errands", None), "talks", None)
+        return talks() if talks else {}
+
+    def settle_talk(self, ctx, giver, quest, when, in_this_run):
+        """The macro talked to this giver about a finished quest: does the menu show that it was handed in? Then it is
+        told once to whoever counts them (ctx.handed_in; the tracker's Quests tab). Better one missed than one counted
+        twice: what isn't clear waits for the next good look."""
+        def warn(message):
+            note(ctx, "warn", task=self.name, message=f"{giver}: {quest}: {message}")
+        if not in_this_run and not 0 <= ctx.now() - when <= self.TELL_S:
+            ctx.errands.talk_settled(giver)
+            warn("talked about in an earlier run, too long ago to tell whether the macro handed it in; not counted")
+            return
+        gone = handed_in(self.quests, giver, quest)
+        if gone is None:
+            return
+        settled = ctx.errands.talk_settled(giver)  # first: whatever happens next, it isn't counted a second time
+        if not gone:
+            warn("still in the quest menu, so it wasn't handed in")
+        elif not settled:
+            warn("handed in, but bss_macro_state.json can't be written; not counted")
+        else:
+            note(ctx, "handed_in", giver=giver, quest=quest)
+            count = getattr(ctx, "handed_in", None)
+            try:
+                if count:
+                    count(giver, quest)
+            except OSError as e:
+                warn(f"handed in, but the tracker's list of them can't be written ({e})")
 
     @staticmethod
     def _key(quest, objective):
@@ -862,28 +907,51 @@ class QuestTask(Task):
         note(ctx, "trip", action=plan.action, giver=plan.giver, colour=plan.colour, worked=bool(worked))
         if plan.action != "turn_in" or not worked:
             return
-        before = plan.quest.title if plan.quest else None
         if not self.look(ctx):
             self.quests = []  # the finished quest is gone from the menu: don't go by the old list
             return
         theirs = [q for q in self.quests if q.turn_in_to == plan.giver]
-        if theirs and not any(q.title == before and q.done for q in theirs):
+        if theirs and not any(q.done for q in theirs):
             self.doubted.clear()  # the same quest can come round again
+            self.in_vain.pop(plan.giver, None)
             for q in theirs:
                 self.told.discard(q.title)  # the same quest can come round again
             note(ctx, "quest", new=", ".join(q.title for q in theirs))
             return
-        # Talked, and still nothing new (or the menu misread): not straight back there
+        # Talked, and still nothing new (or the menu misread): not straight back there, and later each time
         note(ctx, "warn", task=self.name, message=f"talked to {plan.giver}, but the quest menu shows no new quest")
-        ctx.errands.mark(f"giver:{plan.giver}", ctx.now(), wait=600)
+        self.in_vain[plan.giver] = times = self.in_vain.get(plan.giver, 0) + 1
+        ctx.errands.mark(f"giver:{plan.giver}", ctx.now(), wait=min(4 * 3600, 600 * 2 ** (times - 1)))
 
-    def run(self, ctx):
-        self.look(ctx)
+    def next_plan(self, ctx):
+        """What to do now for a quest, going by the last look at the menu and by the time."""
         now = ctx.controller.clock.now()
         ctx.state["quest_blocked"] = {f for f, (n, t) in self.field_failures.items() if n >= 2 and now - t < self.FORGIVE_S}
-        plan = self.plan(self.without_stalled(now), ctx)
+        return self.plan(self.without_stalled(now), ctx)
+
+    def called_away(self, ctx, since):
+        """Why to end a stay in a field that began at `since` for something that isn't gathering, or None."""
+        long_enough = ctx.controller.clock.now() - since >= self.STAY_S
+        return self.errand(ctx) if self.errand and long_enough else None
+
+    def something_to_do(self, ctx, since, read):
+        """Why to end a stay in the chosen field, where nothing could be done for a quest when it began: by now a mob
+        is back, a trip is possible again, or a field or an objective that was left alone gets another try. (2026-12-23:
+        45 minutes in Pine Tree without another thought.) The menu isn't read for that. read: it could be, before."""
+        now, end = ctx.controller.clock.now(), getattr(ctx, "deadline", None)
+        if end is not None and end - now < self.LAST_S:
+            return None
+        plan = self.next_plan(ctx)
+        if plan is not None:
+            return f"back to the quests: {plan.why}"
+        return None if read or now - since < self.STAY_S else "another look at the quest menu"
+
+    def run(self, ctx):
+        read = self.look(ctx)
+        now = ctx.controller.clock.now()
+        plan = self.next_plan(ctx)
         while plan is not None and getattr(plan, "action", "gather") == "gather" and self.getting_nowhere(ctx, plan):
-            plan = self.plan(self.without_stalled(now), ctx)
+            plan = self.next_plan(ctx)
         if plan is None:
             note(ctx, "quest", message="nothing to do for a quest right now", field=self.fallback)
             field, minutes = self.fallback, self.minutes
@@ -896,8 +964,9 @@ class QuestTask(Task):
             minutes = self.mob_minutes if plan.objective.kind == "mob" else self.minutes
 
         def check(ctx):
-            if plan is None:
-                return None
+            why = self.called_away(ctx, now)
+            if why or plan is None:
+                return why or self.something_to_do(ctx, now, read)
             quest = next((q for q in self.read(ctx, plan.quest.title) or [] if q.title == plan.quest.title), None)
             same = [o for o in quest.objectives if (o.kind, o.field, o.colour, o.mob) == (
                 plan.objective.kind, plan.objective.field, plan.objective.colour, plan.objective.mob)] if quest else []
@@ -907,8 +976,10 @@ class QuestTask(Task):
             key = self._key(plan.quest, plan.objective) if plan else None
             watched = plan and self.make_watch and key not in self.doubted
             gather.watch = self.make_watch(plan.quest.title, plan.objective) if watched else None
+            if watched and self.errand:
+                gather.watch.call = lambda: self.called_away(ctx, now)
             gather.run(ctx)
-            if getattr(gather.watch, "done", None):
+            if getattr(gather.watch, "done", None) and not getattr(gather.watch, "called", False):
                 self.doubted.add(key)
         except StopRequested:
             raise
@@ -931,10 +1002,11 @@ def at_hive(detect):
 class ConvertTask(Task):
     """At the hive: press E on "Make Honey" and wait until the bag is empty.
 
-    Empty is told two ways: the hive's banner "To Make Honey, Collect Pollen From Flower Fields"
-    (the game shows it on your pad once the bag is empty, and it reads reliably), or the pollen
-    counter at or below empty_pct. Inside the hive the counter often can't be read (dark, busy
-    background), so the banner is the main signal. With neither readable it converts for fallback_s.
+    Empty is told three ways: the pollen bar without any colour in it, the pollen counter at or below
+    empty_pct, or the hive's banner "To Make Honey, Collect Pollen From Flower Fields". The banner only comes
+    once the hive's balloon is used up too: until then the pad says "Stop Making Honey" over an empty bag
+    (2026-12-23: a minute lost with a bag that was empty after a second, as the text "0/73,365,338" couldn't be
+    read either). With none of them readable for fallback_s it is taken to be done.
     """
 
     name = "convert"
@@ -975,16 +1047,19 @@ class ConvertTask(Task):
         how = "time"
         try:
             start = c.clock.now()
-            last, last_change, seen = None, start, False
+            last, last_change, read = None, start, start  # read: when the bag was last read
             while True:
                 c.wait(self.poll_s)
                 now = c.clock.now()
+                if ctx.detect.value("backpack_empty") is True:  # first: no text to read, so it takes no time
+                    how = "bar"
+                    break
                 if ctx.detect.value("hive_banner") is True:
                     how = "banner"
                     break
                 bag = ctx.detect.value("backpack_pct")
                 if bag is not None:
-                    seen = True
+                    read = now
                     if bag <= self.empty_pct:
                         how = "bag"
                         break
@@ -992,7 +1067,7 @@ class ConvertTask(Task):
                         last, last_change = bag, now
                     elif now - last_change >= (self.FULL_S if bag >= 100 else self.stall_s):
                         raise TaskFailed(f"bag stopped emptying at {bag:g}%")
-                elif not seen and now - start >= self.fallback_s:
+                elif now - read >= self.fallback_s:
                     break  # can't read the bag or the banner: convert for a fixed time instead
                 if now - start >= self.max_s:
                     raise TaskFailed("converting took too long")
@@ -1099,7 +1174,8 @@ def walk_home(ctx, bag=None):
                     ctx.runner.run("unstick")
                 ctx.runner.run("home_approach")
         except (RouteFailed, RouteError) as e:
-            note(ctx, "warn", message=f"{how} then home_approach failed ({e})")
+            first = "" if how in ("home_approach", "rescan") else f"{how}, then "
+            note(ctx, "warn", message=f"{first}{'rescan' if how == 'rescan' else 'home_approach'} failed ({e})")
             continue
         ctx.state.update(where="hive", field_here=None)
         note(ctx, "home", how=how, bag=bag)

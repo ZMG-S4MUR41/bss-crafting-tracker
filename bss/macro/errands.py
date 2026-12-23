@@ -30,6 +30,7 @@ from bss.macro.engine import Task, TaskFailed
 from bss.macro.fieldcheck import feed_lines
 from bss.macro.quests import giver_name
 from bss.macro.routes import ROUTES_DIR, RouteError, RouteFailed, all_route_names, load_route
+from bss.macro.session import lasted
 from bss.macro.tasks import ConvertTask, at_hive, note, orient_at_hive, read_bag, reset_to_hive, walk_home
 from bss.paths import HERE
 from bss.tracker.inventory_scan import INVENTORY_BUTTON, inventory_layout
@@ -65,6 +66,7 @@ class ErrandState:
     def __init__(self, path=None):
         self.path = Path(path or STATE_FILE)
         self.mine = {}  # name -> (done, next) as this process wrote it
+        self.my_talks = {}  # giver -> (quest, when) of this process
 
     def due(self, name, now):
         return self.wait_left(name, now) <= 0
@@ -77,6 +79,39 @@ class ErrandState:
         """Done (or tried) now; due again after wait seconds (None: its usual time)."""
         wait = usual_wait(name) if wait is None else wait
         self._keep(name, now, min(MAX_WAIT_S, max(0.0, float(wait))))
+
+    # -- quests that may have been handed in
+    def talked(self, giver, quest, now):
+        """The macro has talked to this giver about a finished quest. Whether that handed it in shows in the quest
+        menu later, maybe only in the next run: the way home can fail, and the run can be stopped before the look."""
+        self.my_talks[giver] = (quest, float(now))
+        self._save(lambda data: {"talks": {**self._talks(data), giver: {"quest": quest, "t": float(now)}}})
+
+    def talks(self):
+        """{giver: (quest, when, whether in this run)} of the talks whose outcome isn't known yet."""
+        try:
+            saved = self._talks(self._load())
+        except OSError:
+            saved = {}
+        return {**{g: (e["quest"], e["t"], False) for g, e in saved.items()},
+                **{g: (quest, when, True) for g, (quest, when) in self.my_talks.items()}}
+
+    def talk_settled(self, giver):
+        """What came of the talk is known. False: the file still has it and can't be changed, so the next run would
+        come across it again."""
+        self.my_talks.pop(giver, None)
+        try:
+            if giver not in self._talks(self._load()):
+                return True
+        except OSError:
+            return False
+        return self._save(lambda data: {"talks": {g: e for g, e in self._talks(data).items() if g != giver}})
+
+    @staticmethod
+    def _talks(data):
+        talks = data.get("talks")
+        return {g: e for g, e in talks.items() if isinstance(e, dict) and isinstance(e.get("quest"), str)
+                and isinstance(e.get("t"), (int, float)) and math.isfinite(e["t"])} if isinstance(talks, dict) else {}
 
     # -- the file
     def _entry(self, name, now):
@@ -121,19 +156,25 @@ class ErrandState:
 
     def _keep(self, name, now, wait):
         self.mine[name] = (float(now), float(now) + wait)
+        self._save(lambda data: {"errands": {**{k: {"done": d, "next": n} for k, (d, n) in self._entries(data).items()},
+                                             name: dict(zip(("done", "next"), self.mine[name]))}})
+
+    def _save(self, change):
+        """Write what change(the file's contents) returns over them; False if it can't be written: this run still
+        knows it, the next one goes and looks."""
         tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
         try:
             with _locked(self.path):
                 data = self._load()  # what the other process wrote meanwhile stays
-                errands = {k: {"done": d, "next": n} for k, (d, n) in self._entries(data).items()}
-                errands[name] = dict(zip(("done", "next"), self.mine[name]))
-                tmp.write_text(json.dumps({**data, "errands": errands}, indent=1), encoding="utf-8")
+                tmp.write_text(json.dumps({**data, **change(data)}, indent=1), encoding="utf-8")
                 self._replace(tmp)
-        except OSError:  # can't be written: this run still knows it, the next one goes and looks
+            return True
+        except OSError:
             try:
                 tmp.unlink(missing_ok=True)
             except OSError:
                 pass
+            return False
 
     def _replace(self, tmp):
         for again in range(25):
@@ -440,7 +481,7 @@ def ready_to_leave(ctx, empty_pct=2):
     if ctx.state.get("where") != "hive":
         walk_home(ctx)
     for i in range(3):
-        if ctx.detect("hive_banner") is True:  # the pad shows it only with an empty bag
+        if ctx.detect("hive_banner") is True or ctx.detect("backpack_empty") is True and at_hive(ctx.detect):
             ctx.state["need_convert"] = False
             return
         if i < 2:
@@ -548,8 +589,8 @@ def settle(ctx, name, state, wait):
         note(ctx, "collected", what=name)
         return "collected"
     if state == "cooldown":
-        if wait is None:
-            wait = _longer(ctx, f"{name}'s time")
+        if wait is None:  # not before a time it gave earlier (2026-12-23: 10 minutes, with 1:52 h to go)
+            wait = max(_longer(ctx, f"{name}'s time"), ctx.errands.wait_left(name, ctx.now()))
         else:
             ctx.state.get("errand_misses", {}).pop(f"{name}'s time", None)
         ctx.errands.mark(name, ctx.now(), wait=wait)
@@ -838,9 +879,10 @@ def converse(ctx, name, most_clicks=150, most_s=90):
     return "open"
 
 
-def talk(ctx, giver):
+def talk(ctx, giver, quest=None):
     """Go to a quest giver, hand in the finished quest and take the next one (Natro: E and through the dialog,
-    twice over), and come home. True if there was a conversation. Only for the givers in settings["auto_quests"]."""
+    twice over), and come home. True if there was a conversation. Only for the givers in settings["auto_quests"].
+    quest: the finished one's name, without the giver; noted as talked about (see tasks.QuestTask.settle_talk)."""
     name = f"giver:{giver}"
     listed = {giver_name(str(g)) for g in ctx.settings.get("auto_quests") or ()}
     if giver not in listed or name not in places():
@@ -865,6 +907,8 @@ def talk(ctx, giver):
             press_e(ctx, name)
             ctx.controller.wait(2.0)
             heard.add(converse(ctx, name))
+            if quest and heard & {"talked", "open"}:
+                ctx.errands.talked(giver, quest, ctx.now())
             if heard & {"offer", "open"}:
                 break
         talked = bool(heard & {"talked", "open"})
@@ -902,7 +946,7 @@ def ant_challenge(ctx):
         if state == "none":
             wait = max(60.0, ctx.errands.wait_left("ant_pass", ctx.now()))
             ctx.errands.mark("ant_challenge", ctx.now(), wait=wait)
-            note(ctx, "warn", message=f"ant challenge: no Ant Pass; the next free one in {wait / 60:.0f} minutes")
+            note(ctx, "warn", message=f"ant challenge: no Ant Pass; the next free one in {lasted(wait)}")
             return False
         if state != "ready":
             return None
