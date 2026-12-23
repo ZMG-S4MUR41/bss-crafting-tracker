@@ -199,6 +199,10 @@ class WalkingThere(unittest.TestCase):
         looks = iter((place(1, -4), place(0, 0, "too few edges seen", ("left", "right"))))
         off, n, why = self.walk((-1, 4), lambda x, y: next(looks))
         self.assertEqual((off, n, why, self.at), ((1, -4), 2, "", [0, 0]))
+        looks = iter((place(1, -4), place(0, -1, "flowers go on past the far edge", ("right",))))
+        self.assertEqual(self.walk((-1, 4), lambda x, y: next(looks))[1:], (2, ""))
+        looks = iter((place(1, -4), place(0, -1, "other flowers", ("right",))))
+        self.assertEqual((self.walk((-1, 4), lambda x, y: next(looks))[1:], self.at), ((2, "other flowers"), [-1, 4]))
         # but not without a sure look before it
         self.assertEqual(self.walk((0, 0), lambda x, y: place(0, 0, "too few edges seen", ("left",)))[1:],
                          (1, "too few edges seen"))
