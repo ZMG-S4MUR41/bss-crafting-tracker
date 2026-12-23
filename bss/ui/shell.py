@@ -94,7 +94,7 @@ class Shell:
         "Craft plan": ("Blend now", "Still to collect", "All steps", "Buy"),
         "Scan": ("Scan key", "Last scan", "Scan history", "Item pictures"),
         "Macro": ("What to do", "Which quests first", "Quest givers", "Ants", "Collect on the way", "Gather patterns",
-                  "Import patterns", "Getting around", "Log"),
+                  "Import patterns", "Getting around", "Discord", "Log"),
     }
 
     def shell_init(self):
@@ -928,7 +928,7 @@ class Palette:
         for name in sorted(TARGETS, key=lambda n: n not in app.chosen):
             yield name, "Your goal" if name in app.chosen else "Goal", None, name, ("Goals", name)
         for name in [*QUESTLINES, *COUNTERS]:
-            yield name, "Quest giver", "quests", None, ("Quests", name)
+            yield name, "Quest giver", None, name.removesuffix(" repeats"), ("Quests", name)
         for name in ITEMS:
             made = name in RECIPES
             yield name, f"{'Recipe' if made else 'Item'}, you have {app.inv.get(name, 0):,}", None, name, \

@@ -435,7 +435,7 @@ class CraftPlanPage:
                            lambda: self.navigate("Craft plan", BUY), 24)
 
     def quest_row(self, parent, goal, giver, count, timed, width):
-        return self.progress_row(parent, None, f"{giver} quests", f"{count:,} of {QUESTS_NEEDED} for the {goal}",
+        return self.progress_row(parent, giver, f"{giver} quests", f"{count:,} of {QUESTS_NEEDED} for the {goal}",
                                  count / QUESTS_NEEDED, f"{QUESTS_NEEDED - count:,}", timed and "",
                                  lambda: self.navigate("Quests", giver), width)
 

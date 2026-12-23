@@ -564,13 +564,18 @@ class MacroPage:
         grid = tk.Frame(wrap, bg=BG)
         grid.pack(anchor="w", pady=(8, 0))
         for i, giver in enumerate(GIVERS):
-            self.macro_switch(grid, giver, giver in self.macro["auto_quests"], lambda on, g=giver: give(g, on)).grid(
-                row=i // 2, column=i % 2, sticky="w", padx=(0, 28), pady=1)
+            cell = tk.Frame(grid, bg=BG)
+            cell.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 10 if i % 2 == 0 else 0), pady=2)
+            self.icon(cell, giver, 28).pack(side="left", padx=(0, 4))
+            self.macro_switch(cell, giver, giver in self.macro["auto_quests"], lambda on, g=giver: give(g, on)).pack(
+                side="left")
         self.anchor("Macro", "Ants", self.section(wrap, "Ants"))
-        self.macro_switch(wrap, "Use an Ant Pass for quests that need ants", self.macro["ant_quests"],
-                          lambda on: self.macro_set("ant_quests", on)).pack(anchor="w")
-        self.macro_text(wrap, "Uses up one Ant Pass each time.", 4, CREAM, padx=(54, 0))
-        self.macro_text(wrap, "If you are offered a new amulet, it always keeps the one you have.", 0, padx=(54, 0))
+        row = self.macro_row(wrap)
+        self.icon(row, "Ant Pass", 28).pack(side="left", padx=(0, 4))
+        self.macro_switch(row, "Use an Ant Pass for quests that need ants", self.macro["ant_quests"],
+                          lambda on: self.macro_set("ant_quests", on)).pack(side="left")
+        self.macro_text(wrap, "Uses up one Ant Pass each time.", 4, CREAM, padx=(86, 0))
+        self.macro_text(wrap, "If you are offered a new amulet, it always keeps the one you have.", 0, padx=(86, 0))
 
     # ---- the other tabs
 

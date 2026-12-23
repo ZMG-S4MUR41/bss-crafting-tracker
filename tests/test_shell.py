@@ -1800,6 +1800,13 @@ class Parts(Case):
                 dll.dwmapi.DwmSetWindowAttribute.side_effect = error
                 theme.tint_title_bar(self.root)
 
+    def test_a_picture_is_never_bigger_than_its_frame(self):
+        icons = Icons(self.root)
+        for size in (20, 24, 28, 32, 40, 64, 80):
+            for name in ("Tide Popper", "Glue", "Ant Pass", "Bucko Bee"):
+                img = icons.get(name, size)
+                self.assertLessEqual(max(img.width(), img.height()), size, f"{name} {size}")
+
 
 # ---------------------------------------------------------------- the sidebar
 

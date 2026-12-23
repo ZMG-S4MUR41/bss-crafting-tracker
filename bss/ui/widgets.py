@@ -1077,13 +1077,13 @@ class Icons:
         if key not in self.cache:
             img = None
             files = [s for s in ICON_SIZES if self.path(name, s).exists()]
-            if files:
-                pick = min((s for s in files if s >= size), default=max(files))
+            if files:  # the biggest that fits whole: a 40 pixel picture in a frame of 28 lost its edges
+                pick = max((s for s in files if s <= size), default=min(files))
                 try:
                     img = tk.PhotoImage(master=self.root, file=str(self.path(name, pick)))
                     biggest = max(img.width(), img.height())
-                    if biggest > size * 1.25:
-                        img = img.subsample(max(1, round(biggest / size)))
+                    if biggest > size:
+                        img = img.subsample(math.ceil(biggest / size))
                 except tk.TclError:
                     img = None
             self.cache[key] = img

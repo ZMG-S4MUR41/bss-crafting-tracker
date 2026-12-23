@@ -351,7 +351,8 @@ class GoalView(tk.Canvas):
                 line = [0, 0, b - a, 0, b - a, 2, 0, 2]
                 out.append((theme.shapes(self, ("honey top",), b - a, 2, [(line, HONEY_HI)]), a, y))
         if c.item in QUEST_CELLS:
-            icon = bee(self, 32 if self.compact else 40, BEES.get(QUESTS[self.name][0], CREAM))
+            giver = QUESTS[self.name][0]
+            icon = self.app.icons.get(giver, self.icon_size()) or bee(self, self.icon_size(), BEES.get(giver, CREAM))
         else:
             icon = self.app.icons.get(c.item, self.icon_size())
         if icon is not None:
