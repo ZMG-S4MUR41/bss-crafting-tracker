@@ -1053,6 +1053,8 @@ class QuestTask(Task):
         self.doubted = set()
         self.field_failures = {}  # field -> [failures in a row, time of the last]
         self.in_vain = {}  # giver -> talks in a row that brought nothing new
+        self.none_seen = {}  # giver -> the talk after which a look showed no quest of his at all
+        self.called = self.undone = None  # the errand a stay last ended for; one that nobody did after that
 
     def ready(self, ctx):
         return not ctx.state.get("need_convert")
@@ -1103,6 +1105,11 @@ class QuestTask(Task):
             return
         gone = handed_in(self.quests, giver, quest)
         if gone is None:
+            return
+        # No quest of his at all: he had no new one, or the menu was cut short and the old one is further down, to be
+        # handed in and counted later. The next look has to say so too
+        if gone and self.none_seen.get(giver) != when and not any(q.turn_in_to == giver for q in self.quests):
+            self.none_seen[giver] = when
             return
         settled = ctx.errands.talk_settled(giver)  # first: whatever happens next, it isn't counted a second time
         if not gone:
@@ -1174,13 +1181,19 @@ class QuestTask(Task):
     def next_plan(self, ctx):
         """What to do now for a quest, going by the last look at the menu and by the time."""
         now = ctx.controller.clock.now()
-        ctx.state["quest_blocked"] = {f for f, (n, t) in self.field_failures.items() if n >= 2 and now - t < self.FORGIVE_S}
+        # Longer each time: every try of a field that can't be reached ends the stay in the chosen field
+        ctx.state["quest_blocked"] = {f for f, (n, t) in self.field_failures.items()
+                                      if n >= 2 and now - t < min(4 * 3600, self.FORGIVE_S * 2 ** (n - 2))}
         return self.plan(self.without_stalled(now), ctx)
 
     def called_away(self, ctx, since):
         """Why to end a stay in a field that began at `since` for something that isn't gathering, or None."""
         long_enough = ctx.controller.clock.now() - since >= self.STAY_S
-        return self.errand(ctx) if self.errand and long_enough else None
+        why = self.errand(ctx) if self.errand and long_enough else None
+        if not why or why == self.undone:
+            return None
+        self.called = why
+        return why
 
     def something_to_do(self, ctx, since, read):
         """Why to end a stay in the chosen field, where nothing could be done for a quest when it began: by now a mob
@@ -1195,6 +1208,11 @@ class QuestTask(Task):
         return None if read or now - since < self.STAY_S else "another look at the quest menu"
 
     def run(self, ctx):
+        # Errands come before this task. One that is still open after a stay ended for it isn't being done (the engine
+        # leaves a task out after 5 failures): not home for it again after every 10 minutes
+        if self.called and self.errand(ctx) != self.called:
+            self.called = None
+        self.undone = self.called
         read = self.look(ctx)
         now = ctx.controller.clock.now()
         plan = self.next_plan(ctx)

@@ -251,11 +251,20 @@ class HandedIn(unittest.TestCase):
                 self.assertEqual(self.counted, [])
 
     def test_missing_in_one_look_only(self):
-        """A look that ends too early shows neither the old quest nor a new one."""
+        """A look that ends too early shows neither the old quest nor a new one. Taken for handed in after that, it
+        was counted a second time when it really was."""
         task, ctx = self.start([OTHER, GOO], [OTHER], [OTHER, GOO])
         task.run(ctx)
         self.assertEqual(self.counted, [])
-        task, ctx = self.start([OTHER, GOO], [OTHER])  # gone in the second look too: he had no other one
+        task, ctx = self.start([OTHER, GOO], [OTHER], [OTHER], [OTHER, GOO])  # the look after the talk, read twice
+        task.run(ctx)
+        task.run(ctx)
+        self.assertEqual((self.counted, ctx.errands.talks()), ([], {}))
+        self.wall += 600
+        task, ctx = self.start([OTHER, GOO], [OTHER])  # gone in the next look too: he had no other one
+        task.run(ctx)
+        self.assertEqual(self.counted, [])
+        task.run(ctx)
         task.run(ctx)
         self.assertEqual(self.counted, [("Bucko Bee", "Goo")])
 
@@ -367,6 +376,49 @@ class LooksAgain(unittest.TestCase):
             return None if "Rose" in ctx.state["quest_blocked"] else rose
         with mock.patch.object(QuestTask, "look", lambda self, ctx: self.field_failures.update(Rose=[2, 0.0]) or True):
             self.assertEqual(self.stay(plan)[1], QuestTask.FORGIVE_S + 180 - QuestTask.FORGIVE_S % 180)
+
+    def test_a_field_that_cannot_be_reached_is_tried_less_and_less(self):
+        """Each try ends the stay in the chosen field: every 10 minutes home and off again (simulated 2026-12-23)."""
+        rose, tries = Plan("Rose", "Rose", OTHER, OTHER.objectives[0]), []
+
+        def gather(field, minutes, check):
+            def run(ctx):
+                began = clock.now()
+                if field == "Rose":
+                    tries.append(clock.now() / 60)
+                    raise TaskFailed("landed in Mushroom, not Rose")
+                while clock.now() - began < 45 * 60 and not check(ctx):
+                    clock.sleep(60)
+            return types.SimpleNamespace(run=run, watch=None)
+        clock = FakeClock()
+        ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=clock), deadline=None)
+        task = QuestTask(lambda ctx, only=None: [OTHER], lambda quests, ctx:
+                         None if "Rose" in ctx.state["quest_blocked"] else rose, gather, "Pine Tree", minutes=None)
+        while clock.now() < 4 * 3600:
+            try:
+                task.run(ctx)
+            except TaskFailed:
+                pass
+        self.assertEqual(tries, [0, 0, 10, 30, 70, 150])
+
+    def test_an_errand_that_nobody_does_ends_one_stay_only(self):
+        """The engine leaves the dispensers out after five failures, and they stay ready."""
+        clock, stays, ready = FakeClock(), [], ["glue"]
+
+        def gather(field, minutes, check):
+            def run(ctx):
+                began, why = clock.now(), None
+                while clock.now() - began < 45 * 60 and not why:
+                    clock.sleep(60)
+                    why = check(ctx)
+                stays.append((why, (clock.now() - began) / 60))
+            return types.SimpleNamespace(run=run, watch=None)
+        ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=clock), deadline=None)
+        task = QuestTask(lambda ctx, only=None: [OTHER], lambda quests, ctx: None, gather, "Pine Tree", minutes=None,
+                         errand=lambda ctx: ready[0])
+        for ready[0] in ("glue", "glue", "glue", "ant pass", None, "ant pass"):
+            task.run(ctx)
+        self.assertEqual(stays, [("glue", 10), (None, 45), (None, 45), ("ant pass", 10), (None, 45), ("ant pass", 10)])
 
     def test_nothing_new_stays(self):
         self.assertEqual(self.stay(lambda now, ctx: None), (None, 45 * 60, 1))

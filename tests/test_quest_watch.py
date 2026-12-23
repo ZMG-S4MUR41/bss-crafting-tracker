@@ -575,12 +575,13 @@ class Thread(unittest.TestCase):
             raise see
         return see
 
-    def start(self, *sees, fail_first=False):
+    def start(self, *sees, fail_first=False, call=None):
         self.sees, self.fail_first = list(sees), fail_first
         self.waits = []
         self.said = []
         w = q.QuestWatch(FakeMenu(), self.build, "Bucko Bee: Goo", GOO, log=lambda e, **i: self.said.append((e, i)),
                          now=lambda: self.time)
+        w.call = call  # before it opens, as in a run: the thread asks at its first look already
 
         class Stop(threading.Event):
             def wait(stop, timeout=None):  # no waiting between the looks
@@ -615,13 +616,14 @@ class Thread(unittest.TestCase):
 
     def test_called_away(self):
         """A dispenser is ready: it leaves for that, and the objective isn't taken to be done."""
-        asked, w = [], self.start(*[read("1.000/36.000.000")] * 4)
-        w.call = lambda: asked.append(self.time) or ("glue dispenser is ready" if self.time >= 40 else None)
+        asked = []
+        w = self.start(*[read("1.000/36.000.000")] * 6, call=lambda: asked.append(self.time) or (
+            "glue dispenser is ready" if self.time >= 100 else None))
         thread = w._thread
         self.let(1)
         for self.time in (10.0, 31.0, 45.0):
             self.let(1)
-        self.time = 70.0
+        self.time = 100.0  # 30 s after the last time it can have asked, whenever the thread looked at the clock
         self.go.release(2)
         thread.join(5)
         self.assertEqual((w.done, w.called), ("glue dispenser is ready", True))
