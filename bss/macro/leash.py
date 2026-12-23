@@ -440,14 +440,15 @@ class WalkingHands(LeashedHands):
         self.count()
         super().press(keys)
 
+    def tap(self, key, times):
+        # Tilting the camera changes nothing about where the keys lead, but no picture can be read then (Track.take),
+        # all round in Pine Tree's Kettle: 50 seconds by the count alone, and a stop to look at every end of a round
+        if key not in ("pageup", "pagedown"):
+            super().tap(key, times)
+
     def _tell_turn(self, key, times):
         now = self.c.clock.now()
-        began = now - 2 * times * self.walker.turn_s
-        if key in ("comma", "period"):
-            self.track.turned(times if key == "period" else -times, began, now)
-        else:
-            super()._tell_turn(key, times)
-            self.track.camera_moved(0, began, now)
+        self.track.turned(times if key == "period" else -times, now - 2 * times * self.walker.turn_s, now)
 
     # -- looking
     def heed(self):
@@ -565,14 +566,6 @@ class WalkingHands(LeashedHands):
                 self.press(())
                 if not walks:
                     self.c.wait(min(PAUSE, short * 4 / self.walker.speed_fn()))
-
-    def walk_to(self, goal):
-        """To a place seen from the sprinkler, no further than the leash."""
-        def way():
-            here, there = self.leash.field(self.track.place), self.leash.field(self.leash.inside(goal))
-            return self.leash.ways([b - a for a, b in zip(here, there)])
-        self.along(way(), way)
-        self.press(())
 
     def stand_and_look(self, tiles):
         """No pictures come any more: as without a lookout."""

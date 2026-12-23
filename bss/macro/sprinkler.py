@@ -65,6 +65,9 @@ LOST_S = 45      # unseen for so many seconds, it is time for more than a glance
 FAR = 3.0        # tiles from the count; a glimpse further off needs a second one that agrees
 OTHER = 14.0     # a glimpse this near, but too far to be believed, may still be ours and the count wrong
 MAYBE_S, JUMPED_S = 10, 600  # how long to reckon with such a place, and with the old one after a jump
+# Pictures after a jump that show the sprinkler where it is counted now, and none where the old count has it: were the
+# old one right, yours would show there about as often as the other one does here. So many settle it
+SETTLED = 8
 # Pictures taken while the character walks (Track.take)
 TRAIL_S = 6.0      # seconds of steps kept, to know where it was at the moment of a picture
 AGAIN_S = 0.6      # a second glimpse this soon after the first may show the same passing thing
@@ -380,6 +383,7 @@ class Track:
         self.doubt = None  # a glimpse far from the count: believed once a second one agrees
         self.doubt_since = None
         self.other = None  # (tiles from the count to another place where it may be, until when)
+        self.settled = 0   # pictures against that place, see SETTLED
         self.walked = (0.0, 0.0)  # all steps so far, whatever glimpses say
         self.trail = deque()      # [when, walked, turn, tilt], the last TRAIL_S seconds
         self.turning = deque(maxlen=64)  # (from, to, presses to the right, walked then): turns no glimpse confirms yet
@@ -422,7 +426,7 @@ class Track:
         return self.other[0] if self.other and now < self.other[1] else None
 
     def set_other(self, place, now, seconds):
-        self.other = (place[0] - self.x, place[1] - self.y), now + seconds
+        self.other, self.settled = ((place[0] - self.x, place[1] - self.y), now + seconds), 0
 
     def unseen(self, now):
         """Seconds since the sprinkler was last seen (or first looked for)."""
@@ -520,7 +524,16 @@ class Track:
         x, y = spin(seen, turn) if seen else (math.inf, math.inf)
         seen = x + gone[0], y + gone[1]
         self.check_turns(places, t, was, turn, walked)
-        return x < math.inf and self.believe(seen, drift, t, AGAIN_S)
+        off = math.dist((x, y), was)
+        if not (x < math.inf and self.believe(seen, drift, t, AGAIN_S)):
+            return False
+        if self.other and off <= FAR:
+            there = was[0] + self.other[0][0], was[1] + self.other[0][1]
+            shown = any(math.dist(p, there) <= FAR and math.dist(p, (x, y)) > SAME for p in (spin(q, turn) for q in places))
+            self.settled = 0 if shown else self.settled + 1
+            if self.settled >= SETTLED:
+                self.other = None
+        return True
 
     def check_turns(self, places, t, was, turn, walked):
         """Whether the game seems to have missed a press that turns the camera: then every step since went 45 degrees
