@@ -1,7 +1,7 @@
 """The autoclicker: clicks the left mouse button where the pointer is, again and again, until it is switched off.
 
-It never moves the pointer. Before every click it asks whether it still may, and is off for good when it may not: it
-doesn't start again by itself. Nothing here loads a Win32 function until the first click.
+It never moves the pointer. Before every click, and all the time in between, it asks whether it still may, and is off
+for good when it may not: it doesn't start again by itself. Nothing here loads a Win32 function until the first click.
 """
 
 import ctypes
@@ -14,6 +14,7 @@ from bss.core.input import SendInputBackend, _load_user32, high_resolution_timer
 
 HOLD_S = 0.03  # how long the button is down, or half the pace: two pictures of a game that runs at 60 a second
 BUTTON = "lmb"
+LOOK_S = 0.1  # at least so often it asks whether it still may, also between two clicks far apart
 
 
 def not_over_the_game(user32=None):
@@ -84,15 +85,17 @@ class AutoClicker:
                     why = self.why_not()
                     if why:
                         break
+                    left = due - time.perf_counter()
+                    if left > 0:
+                        quit.wait(min(LOOK_S, left))
+                        continue
                     pace = self.pace()
                     backend.key_down(BUTTON)
                     try:
                         quit.wait(min(HOLD_S, pace / 2))
                     finally:
                         backend.key_up(BUTTON)
-                    now = time.perf_counter()
-                    due = max(due + pace, now)  # held up: go on from here, not with a burst of clicks
-                    quit.wait(due - now)
+                    due = max(due + pace, time.perf_counter())  # held up: go on from here, not with a burst of clicks
         except Exception as e:
             why = f"it couldn't click ({e})"
         try:

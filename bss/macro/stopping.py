@@ -19,7 +19,8 @@ from bss.core.hotkey import HotKey, cue
 from bss.core.input import INPUT, _load_user32, key_input
 
 NAME = "Local\\bss_macro_stop"
-BY_TRACKER = "BSS_MACRO_BY_TRACKER"  # in the environment of a run that the tracker started: the tracker has the key
+# In the environment of a run that the tracker started: the tracker's process id. The tracker has the stop key then
+BY_TRACKER = "BSS_MACRO_BY_TRACKER"
 NOTICE_S = 2   # by then a run has let go of its keys, or it hangs
 END_S = 15     # to finish what a run does at its end: the last message to Discord may take 8 s, reading a picture 5
 LAST_S = 20    # after this the tracker ends the process itself
@@ -86,10 +87,10 @@ def stop_run(name=None):
 
 
 def let_go(user32=None):
-    """Key-ups for everything the macro can hold. A process that was ended leaves them down in the game."""
+    """Key-ups for everything the macro can hold. A process that was ended leaves them down in the game. Returns whether
+    Windows took them all: it may not while the lock screen, or a program run as administrator, is in front."""
     user32 = user32 or _load_user32()
-    for key in KEYS:
-        user32.SendInput(1, (INPUT * 1)(key_input(key, up=True)), ctypes.sizeof(INPUT))
+    return all([user32.SendInput(1, (INPUT * 1)(key_input(key, up=True)), ctypes.sizeof(INPUT)) for key in KEYS])
 
 
 def see_it_end(process, seconds=LAST_S):
@@ -127,8 +128,12 @@ class StopFlag(threading.Event):
 
 
 def _tracker():
-    """The tracker that started this run, to notice when it is gone without a goodbye; None: started by hand."""
-    return _kernel32().OpenProcess(0x00100000, False, os.getppid()) if os.environ.get(BY_TRACKER) else None
+    """The tracker that started this run, to notice when it is gone without a goodbye; None: started by hand; 0: it was
+    gone before this program had loaded. By its own number: with a venv, the parent process is only Python's launcher."""
+    pid = os.environ.get(BY_TRACKER)
+    if not pid:
+        return None
+    return _kernel32().OpenProcess(0x00100000, False, int(pid)) or (0 if ctypes.get_last_error() == 87 else None)
 
 
 class Ear:
@@ -166,7 +171,7 @@ class Ear:
     def _listen(self):
         tried, tracker = None, _tracker()
         while not self.over.is_set():
-            if self.signal.wait(0.1) or tracker and _kernel32().WaitForSingleObject(tracker, 0) == 0:
+            if self.signal.wait(0.1) or tracker == 0 or tracker and _kernel32().WaitForSingleObject(tracker, 0) == 0:
                 self._stop()
                 return
             if self.key and not self.hotkey.ok and (tried is None or time.monotonic() - tried > RETRY_S):

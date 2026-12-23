@@ -95,6 +95,7 @@ class QuestsPage:
     quest_ui = None  # the parts of the right side
     quest_list_seen = None  # the macro's list when it was read last: (size, when it changed)
     quest_news = ()  # what came from it and wasn't told yet: (giver, quest, "count" or "tick", what changed)
+    quest_toast = None  # the message about it, with its Undo
 
     @staticmethod
     def quest_key(giver, line, quest):
@@ -539,6 +540,7 @@ class QuestsPage:
         so the box isn't changed under the cursor and a half-typed number is left alone."""
         if typing and not str(value).strip():
             return  # cleared to type a new number: keep the old one until something is typed
+        typed = isinstance(value, str)
         try:
             value = value if isinstance(value, int) else parse_number(str(value))
         except ValueError:
@@ -549,6 +551,10 @@ class QuestsPage:
         if self.quest_counts.get(giver, 0) == value:
             return
         self.quest_counts[giver] = value
+        if typed:  # your own number: nothing is left in it that an Undo could take off again
+            self.quest_news = tuple(n for n in self.quest_news if n[3] != giver)
+            if self.toast_box is not None and self.toast_box is self.quest_toast:
+                self.hide_toast()
         self.schedule_save()
         self.refresh_sidebar()
         if typing:
@@ -660,6 +666,7 @@ class QuestsPage:
             self.save()
             self.show_handed_in(before, news)
         self.notify(self.handed_in_words(news), "Undo", back)
+        self.quest_toast = self.toast_box
 
     def handed_in_words(self, news):
         if len(news) == 1:

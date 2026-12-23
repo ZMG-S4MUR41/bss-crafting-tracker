@@ -3,6 +3,7 @@ things are events with a random name of their own, and a small Python program th
 
 import ctypes
 import json
+import os
 import queue
 import subprocess
 import sys
@@ -217,6 +218,22 @@ class Clicker(unittest.TestCase):
         self.assertLess(time.monotonic() - began, 0.5)
         self.assertFalse(c.on)
 
+    def test_away_and_back_between_two_clicks(self):
+        c = self.make(pace=5)
+        c.toggle()
+        until(lambda: self.mouse.clicks() and not self.mouse.down)
+        self.why = "Roblox isn't in front"
+        self.assertEqual(self.said.get(timeout=1), self.why)  # long before the next click
+        self.assertEqual((c.on, self.mouse.clicks()), (False, 1))
+
+    def test_the_pace_is_kept(self):
+        c = self.make(pace=0.15)  # longer than it waits at once
+        c.toggle()
+        until(lambda: self.mouse.clicks() >= 4)
+        c.off()
+        at = [t for t, _k, what in self.mouse.events if what == "down"]
+        self.assertAlmostEqual((at[3] - at[0]) / 3, 0.15, delta=0.03)
+
     def test_the_button_never_stays_down(self):
         c = self.make({"up"})  # letting go fails once
         c.toggle()
@@ -305,7 +322,7 @@ class Stopping(unittest.TestCase):
         self.assertFalse(tracker.there_before)
         self.assertTrue(stopping.stop_run())
         run = mock.Mock()
-        with mock.patch.dict("os.environ", {stopping.BY_TRACKER: "1"}):
+        with mock.patch.dict("os.environ", {stopping.BY_TRACKER: str(os.getpid())}):
             self.assertEqual(stopping.stoppable(run)().result, "stopped")
         run.assert_not_called()
         tracker.close()
@@ -333,8 +350,9 @@ class Stopping(unittest.TestCase):
         hotkeys.stop.assert_called()
         hotkeys.start.reset_mock()
         go.clear()
-        with mock.patch.dict("os.environ", {stopping.BY_TRACKER: "1"}):
-            thread, _out = self.start(lambda stop: go.wait(0.4), **{stopping.BY_TRACKER: "1"})
+        me = {stopping.BY_TRACKER: str(os.getpid())}
+        with mock.patch.dict("os.environ", me):
+            thread, _out = self.start(lambda stop: go.wait(0.4), **me)
             thread.join(5)
         hotkeys.start.assert_not_called()
 
@@ -373,12 +391,20 @@ class Stopping(unittest.TestCase):
         tracker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
                                    creationflags=subprocess.CREATE_NO_WINDOW)
         self.addCleanup(tracker.kill)
-        with mock.patch("os.getppid", return_value=tracker.pid), \
-                mock.patch.dict("os.environ", {stopping.BY_TRACKER: "1"}):
+        with mock.patch.dict("os.environ", {stopping.BY_TRACKER: str(tracker.pid)}):
             stop = stopping.StopFlag()
             with stopping.Ear(stop):
                 self.assertFalse(stop.wait(0.3))
                 tracker.kill()
+                self.assertTrue(stop.wait(2))
+
+    def test_a_tracker_that_was_gone_before_its_run_had_loaded(self):
+        tracker = subprocess.Popen([sys.executable, "-c", "pass"], creationflags=subprocess.CREATE_NO_WINDOW)
+        tracker.wait(10)
+        tracker._handle.Close()  # as long as somebody has it open, Windows still knows it
+        with mock.patch.dict("os.environ", {stopping.BY_TRACKER: str(tracker.pid)}):
+            stop = stopping.StopFlag()
+            with stopping.Ear(stop):
                 self.assertTrue(stop.wait(2))
 
     def test_the_tracker_ends_a_process_that_does_not_end(self):
@@ -398,10 +424,31 @@ class LetGo(unittest.TestCase):
         def send(_n, events, _size):
             e = events[0]
             sent.append((e.type, e.mi.dwFlags if e.type == INPUT_MOUSE else e.ki.dwFlags & KEYEVENTF_KEYUP))
-        stopping.let_go(SimpleNamespace(SendInput=send))
+            return len(sent) != 3
+        self.assertFalse(stopping.let_go(SimpleNamespace(SendInput=send)))  # one of them wasn't taken
+        self.assertTrue(stopping.let_go(SimpleNamespace(SendInput=lambda *_a: 1)))
         self.assertEqual(len(sent), len(KEYS))
         for kind, up in sent:
             self.assertEqual(up, MOUSEEVENTF_LEFTUP if kind == INPUT_MOUSE else KEYEVENTF_KEYUP)
+
+
+class InTheGame(unittest.TestCase):
+    def focus(self, front):
+        from bss.macro import live
+        user32 = mock.Mock()
+        user32.GetForegroundWindow.return_value = front
+        with mock.patch.object(ctypes, "windll", SimpleNamespace(user32=user32), create=True), \
+                mock.patch("bss.core.input._load_user32", return_value=user32), mock.patch("time.sleep"):
+            self.assertTrue(live.focus_game(SimpleNamespace(unminimize=mock.Mock(), game_window=lambda: (7, 0, 0, 9, 9))))
+        return user32
+
+    def test_a_run_started_in_the_game_sends_it_nothing(self):
+        user32 = self.focus(front=7)
+        user32.keybd_event.assert_not_called()
+        user32.SetForegroundWindow.assert_not_called()
+
+    def test_else_the_game_is_brought_to_the_front(self):
+        self.focus(front=8).SetForegroundWindow.assert_called_once()
 
 
 class Rejoining(unittest.TestCase):
