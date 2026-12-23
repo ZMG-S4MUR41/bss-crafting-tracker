@@ -198,24 +198,43 @@ def meter(frame, spec, ctx):
     None when the region doesn't look like such a bar, or it is less than `least` full (too little to measure).
     beside: the colour just outside both its ends, as a sign that the bar is where it should be.
     """
-    rect = resolve_region(_region(spec, ctx), frame.width, frame.height, ctx.get("anchors"))
-    if rect is None:
-        return None
-    rx, ry, rw, rh = rect
-    y, tol = ry + min(rh - 1, int(spec.get("line", 0.5) * rh)), spec.get("tol", 12)
-    if "beside" in spec:
-        *rgb, near = spec["beside"]
-        if not all(0 <= x < frame.width and _near(frame.pixel(x, y), rgb, near) for x in (rx - 4, rx + rw + 3)):
-            return None
-    row = [frame.pixel(x, y) for x in range(rx, rx + rw)]
-    if max(row[0][:3]) - min(row[0][:3]) < 40:
+    row, tol = _meter_row(frame, spec, ctx), spec.get("tol", 12)
+    if row is None or max(row[0][:3]) - min(row[0][:3]) < 40:
         return None  # grey from the start: (almost) empty
+    rw = len(row)
     full = next((i for i, px in enumerate(row) if not _near(px, row[0], tol)), rw)
     rest = row[full + 1:]  # the pixel between them can be a mix
     if any(max(px[:3]) - min(px[:3]) > 40 or max(px[:3]) > 170 for px in rest):
         return None
     share = full / rw
     return share if share >= spec.get("least", 0.0) else None
+
+
+def _meter_row(frame, spec, ctx):
+    """The pixels along a bar, or None where its ends don't have the colour beside it."""
+    rect = resolve_region(_region(spec, ctx), frame.width, frame.height, ctx.get("anchors"))
+    if rect is None:
+        return None
+    rx, ry, rw, rh = rect
+    y = ry + min(rh - 1, int(spec.get("line", 0.5) * rh))
+    if "beside" in spec:
+        *rgb, near = spec["beside"]
+        if not all(0 <= x < frame.width and _near(frame.pixel(x, y), rgb, near) for x in (rx - 4, rx + rw + 3)):
+            return None
+    return [frame.pixel(x, y) for x in range(rx, rx + rw)]
+
+
+@register_strategy("meter_empty")
+def meter_empty(frame, spec, ctx):
+    """Whether such a bar has no filled part at all: grey all along. None when it isn't on the screen.
+
+    spec: as for meter, and "grey": [darkest, lightest] of the empty part. The bar is a little see-through.
+    """
+    row = _meter_row(frame, spec, ctx)
+    if row is None:
+        return None
+    low, high = spec.get("grey", (0, 255))
+    return all(max(px[:3]) - min(px[:3]) <= 40 and low <= min(px[:3]) and max(px[:3]) <= high for px in row)
 
 
 def _ocr_words(result):

@@ -41,6 +41,7 @@ from bss.core.contracts import StopRequested
 from bss.macro import quests as questlog
 from bss.macro import settings as macro_settings
 from bss.macro.webhook import Notifier
+from bss.tracker import handed_in
 from bss.macro.tasks import ConvertTask, GatherTask, QuestTask, RotationTask, at_hive, orient_at_hive, recover, reset_to_hive, walk_home
 
 
@@ -204,7 +205,7 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
 def trips_for(ctx):
     """What QuestTask does for a plan that isn't gathering (errands.py)."""
     from bss.macro import errands
-    return {"turn_in": lambda ctx, plan: errands.talk(ctx, plan.giver),
+    return {"turn_in": lambda ctx, plan: errands.talk(ctx, plan.giver, plan.quest and plan.quest.name),
             "ant": lambda ctx, plan: errands.ant_challenge(ctx),
             "booster": lambda ctx, plan: errands.boost(ctx, plan.colour) == "collected"}
 
@@ -275,6 +276,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         tasks.append(errands.DispenserTask())
 
     def dispenser_ready(ctx):
+        if errands.time_left(ctx) < 2 * errands.TRIP_S:  # the way home, and then DispenserTask wants TRIP_S
+            return None
         ready = [name for name in wanted if ctx.errands.due(name, ctx.now())]
         return f"{ready[0].replace('_', ' ')} dispenser is ready" if ready else None
 
@@ -292,7 +295,7 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
                                                            check=check),
             fallback=settings["field"], minutes=settings["quest_minutes"], trips=trips_for(ctx),
             auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings),
-            make_watch=make_watch))
+            make_watch=make_watch, errand=dispenser_ready if wanted else None))
         return tasks
     turns = [f for f in settings["rotation"] if f in fields]
     if len(turns) > 1:
@@ -316,6 +319,7 @@ def wire_errands(ctx, settings, drv, ocr):
             raise RuntimeError("Roblox isn't open")
         return gw[1] + x, gw[2] + y
     ctx.settings, ctx.errands = settings, errands.ErrandState()
+    ctx.handed_in = handed_in.record
 
     def prompt():
         frame = drv.game_frame()

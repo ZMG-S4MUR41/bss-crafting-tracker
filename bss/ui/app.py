@@ -274,7 +274,8 @@ class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPag
             self.scanning = False
             self.last_scan = value
             self.bring_to_front()
-            self.set_status(f"Scan finished: found {len(value['detections'])} items.")
+            self.set_status(f"Scan finished: found {len(value['detections'])} "
+                            f"item{'s' if len(value['detections']) != 1 else ''}.")
             self.touch("Scan")
             if self.current == "Scan":
                 self.refresh_page()

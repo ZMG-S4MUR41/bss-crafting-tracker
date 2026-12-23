@@ -158,7 +158,8 @@ class Said(unittest.TestCase):
                      {"needs_you": "Bucko Bee: Picnic", "objective": "Feed 5 *Treats*"},
                      {"quest": "Bucko Bee: Bee Dance", "action": "turn_in", "giver": "Bucko Bee", "colour": None}):
             n.event("quest", info)
-        n.event("trip", {"action": "turn_in", "giver": "Bucko Bee", "colour": None, "worked": True})
+        n.event("trip", {"action": "turn_in", "giver": "Bucko Bee", "colour": None, "worked": True})  # talked, so far
+        n.event("handed_in", {"giver": "Bucko Bee", "quest": "Bee Dance"})
         n.event("quest", {"new": "Bucko Bee: Abilities"})
         for _ in range(3):
             n.event("trip", {"action": "turn_in", "giver": "Bucko Bee", "colour": None, "worked": False})

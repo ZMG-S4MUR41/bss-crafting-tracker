@@ -18,12 +18,13 @@ Choices made where a path branches:
   if (HiveBees < 12 / < 25)   -> the walking branch (bee gates only set a minimum, so it's open)
   if (HiveBees > 25)           -> both: the else branch as <name>, the other as <name>_short
   switch HiveSlot              -> the default branch (walk to the ramp), then our own hive_from_ramp
+                                 or, when it ends at the ramp's side already, hive_at_ramp
   nm_gotoramp()                -> our natro_ramp route (Natro's own numbers)
   E on a portal                -> an interact step that presses E only if the portal's prompt is read
   send "{FwdKey down}"         -> nothing: the variable's name inside the quotes is no key, and AutoHotkey
                                  skips names it doesn't know (a slip in gtc-blueberrydis.ahk)
 
-Every walk-from-field path ends with hive_from_ramp: along the hive row to your pad and on until
+Every walk-from-field path ends with one of those two: along the hive row to your pad and on until
 "Make Honey" shows (no reset). The other paths (quest givers, dispensers, boosters) only go one way,
 and are converted "tight": a walk that starts in the air right after a jump joins the jump's keys step
 (a walk step first looks at the screen for Haste, which takes a moment), and in one Send the taps go
@@ -418,6 +419,13 @@ def convert_other(natro):
     return out
 
 
+def to_pad(steps):
+    """Our own end of a way home. Most of Natro's push 35 tiles to the left at the end: they are at the ramp's side
+    already, and 40 more tiles against it were 6 seconds of standing still on every way home (seen 2026-12-23)."""
+    pushed = any(s.get("walk", {}).get("keys") == ["a"] and s["walk"]["tiles"] >= 35 for s in steps[-2:])
+    return "hive_at_ramp" if pushed else "hive_from_ramp"
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     done, n = [], 0
@@ -425,9 +433,10 @@ def main():
         steps, heading = convert(SRC / f"gtf-{natro}.ahk")
         gtf = route(f"gtf_{ours}", steps, f"gtf-{natro}.ahk", "field")
         back, _ = convert(SRC / f"wf-{natro}.ahk", heading)
-        back.append({"route": "hive_from_ramp"})
+        end = to_pad(back)
+        back.append({"route": end})
         wf = route(f"wf_{ours}", back, f"wf-{natro}.ahk", "hive",
-                   " Ends with hive_from_ramp (along the hive row until 'Make Honey' shows).")
+                   f" Ends with {end} (along the hive row until 'Make Honey' shows).")
         out = [gtf, wf]
         csteps, cheading = convert(SRC / f"gtf-{natro}.ahk", cannon=True)
         if csteps is not None:

@@ -398,6 +398,13 @@ class StepSearch(unittest.TestCase):
         none = RouteRunner(c, Walker(c, lambda: 27), Detector(a=[None], b=[None]))
         self.assertIsNone(none._seen("a|b"))
 
+    def test_the_second_is_only_looked_at_when_the_first_says_no(self):
+        clock = FakeClock()
+        c, looked = Controller(RecordingBackend(clock), clock), []
+        runner = RouteRunner(c, Walker(c, lambda: 27), lambda name: looked.append(name) or name == "prompt")
+        self.assertIs(runner._seen("prompt|banner"), True)
+        self.assertEqual(looked, ["prompt"])
+
     def test_row_to_pad_looks_for_the_banner_too(self):
         import json
         from bss.macro.routes import ROUTES_DIR
@@ -418,6 +425,31 @@ class StepSearch(unittest.TestCase):
             self.run_step([False], routes={"again": again}, fallback_route="again")
         downs, runner = self.run_step([False] * 9 + [True], routes={"again": again}, fallback_route="again")
         self.assertIn("route again", runner.log)
+
+    def test_a_route_is_not_its_own_fallback(self):
+        """home_approach ends with row_to_pad, whose fallback is home_approach: walked twice for nothing."""
+        from bss.macro.routes import RouteFailed
+        clock = FakeClock()
+        c = Controller(RecordingBackend(clock), clock)
+        runner = RouteRunner(c, Walker(c, lambda: 27), lambda name: False, hive_slot=5)
+        for name, times in (("home_approach", 1), ("wf_pine_tree", 1)):
+            del runner.log[:]
+            with self.assertRaises(RouteFailed):
+                runner.run(name)
+            self.assertEqual(runner.log.count("route home_approach"), times, name)
+            self.assertEqual(runner._running, [])
+
+    def test_the_way_home_does_not_push_on_at_the_ramp(self):
+        """Pine Tree's way ends 35 tiles to the left, at the ramp's side; Blue Flower's only 10."""
+        for name, left in (("wf_pine_tree", 35 + 12), ("wf_blue_flower", 10 + 40)):
+            clock = FakeClock()
+            c = Controller(RecordingBackend(clock), clock)
+            runner = RouteRunner(c, Walker(c, lambda: 27), lambda name: True, hive_slot=5)
+            walked, runner.walker.walk = [], lambda tiles, *keys: walked.append((tiles, keys))
+            runner.run(name)
+            end = next(i for i, (_t, keys) in enumerate(walked) if keys == ("d",) and walked[i + 1][1] == ("s",)
+                       and _t == 9.6 * 5 - 9.6)
+            self.assertEqual(sum(t for t, keys in walked[end - 5:end] if keys == ("a",)), left, name)
 
 
 class Fly(unittest.TestCase):

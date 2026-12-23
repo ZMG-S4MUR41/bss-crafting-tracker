@@ -43,6 +43,7 @@ from bss.ui.widgets import (
     WAX,
     WAX_HI,
     Words,
+    counted,
     draw_badge,
     hexagon,
     later,
@@ -625,7 +626,7 @@ class GoalsPage:
 
     def plan_label(self):
         names = self.plan_targets()
-        return names[0] if len(names) == 1 else f"all {len(names)} goals"
+        return names[0] if len(names) == 1 else "both goals" if len(names) == 2 else f"all {len(names)} goals"
 
     def next_block(self, parent, width=0):
         crafts, short = plan(self.inv, self.plan_targets(), self.plan_buys())
@@ -643,8 +644,8 @@ class GoalsPage:
                                   lambda t, w, over, focus, i=item, n=n: self.draw_step(t, w, over, focus, i, n))
                              for item, n in steps[:6]], (5, 3), 150, 5, width)
         if short:
-            blend = f"{len(steps)} items to blend and " if steps else ""
-            self.label(parent, f"{blend}{len(short)} raw materials still to collect.", B(10), MUTED, bd=0,
+            blend = f"{counted(len(steps), 'item')} to blend and " if steps else ""
+            self.label(parent, f"{blend}{counted(len(short), 'raw material')} still to collect.", B(10), MUTED, bd=0,
                        padx=0).pack(anchor="w")
 
     def draw_step(self, tile, w, over, focused, item, n):

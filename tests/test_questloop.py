@@ -1,12 +1,16 @@
 """The loop round the quests: fields in turn, turning in and carrying on, and what goes into a run."""
 
+import json
+import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from bss.core.contracts import FakeClock, StopRequested
 from bss.macro.engine import TaskFailed
-from bss.macro.quests import Objective, Plan, Quest
+from bss.macro.errands import ErrandState
+from bss.macro.quests import NAME_LOST, Objective, Plan, Quest, parse_objective
 from bss.macro.tasks import GatherTask, QuestTask, RotationTask
 
 
@@ -98,6 +102,13 @@ class Trips(unittest.TestCase):
             t.run(self.ctx)
             self.assertEqual(self.marks, [("giver:Bucko Bee", 600)])
 
+    def test_later_each_time_a_talk_brings_nothing(self):
+        done = quest("Bucko Bee", "Goo", done=True)
+        t = self.task([[done]] * 6, Plan(None, "", done, action="turn_in", giver="Bucko Bee"))
+        for _ in range(3):
+            t.run(self.ctx)
+        self.assertEqual(self.marks, [("giver:Bucko Bee", 600), ("giver:Bucko Bee", 1200), ("giver:Bucko Bee", 2400)])
+
     def test_the_same_quest_again_is_a_new_one(self):
         done, again = quest("Bucko Bee", "Goo", done=True), quest("Bucko Bee", "Goo")
         t = self.task([[done], [again]], Plan(None, "", done, action="turn_in", giver="Bucko Bee"))
@@ -139,6 +150,254 @@ class Trips(unittest.TestCase):
         t = self.task([[]], Plan("Rose", "", quest("Bucko Bee", "Goo"), Objective("x", "pollen", "Rose")))
         t.run(self.ctx)
         self.assertEqual(self.gathered, [("Rose", None)])
+
+
+def menu_quest(giver, name, *texts):
+    return Quest(giver, name, [parse_objective(t) for t in texts], len(texts))
+
+
+GOO = menu_quest("Bucko Bee", "Goo", "Collect 5 Blue Goo. Complete! Talk to Gifted Bucko Bee.")
+PICNIC = menu_quest("Bucko Bee", "Picnic", "Defeat 20 Ants. 0/20")
+OTHER = menu_quest("Polar Bear", "Pie", "Collect 90 Pollen from the Bamboo Field. 10/90")
+
+
+class HandedIn(unittest.TestCase):
+    """A quest counts as handed in once: when, after the talk, the menu doesn't show it as finished any more."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "state.json"
+        self.counted, self.events, self.wall = [], [], 1_000_000.0
+
+    def start(self, *looks, talks=True, plan=None):
+        """A run (another process: only the file is the same). looks: what the menu shows, one after the other; the
+        last one stays. talks: whether there is a conversation."""
+        looks, clock = list(looks), FakeClock()
+        state = ErrandState(self.path)
+        ctx = types.SimpleNamespace(
+            state={}, log=lambda e, **i: self.events.append((e, i)), now=lambda: self.wall, errands=state,
+            controller=types.SimpleNamespace(clock=clock), handed_in=lambda *a: self.counted.append(a))
+
+        def turn_in(ctx, plan):
+            if talks:
+                state.talked(plan.giver, plan.quest.name, self.wall)
+            if isinstance(talks, Exception):
+                raise talks
+            return talks
+        plans = [plan or Plan(None, "", GOO, action="turn_in", giver="Bucko Bee")]
+        task = QuestTask(lambda ctx, only=None: looks.pop(0) if len(looks) > 1 else looks[0],
+                         lambda quests, ctx: plans.pop() if plans else None,
+                         lambda f, m, c: types.SimpleNamespace(run=lambda ctx: None), "Sunflower",
+                         trips={"turn_in": turn_in}, auto=("Bucko Bee",))
+        task.plans = plans
+        return task, ctx
+
+    def warned(self):
+        return [i["message"] for e, i in self.events if e == "warn"]
+
+    def test_counted_once(self):
+        task, ctx = self.start([GOO, OTHER], [PICNIC, OTHER])
+        for _ in range(3):
+            task.run(ctx)
+        self.assertEqual(self.counted, [("Bucko Bee", "Goo")])
+        self.assertEqual([i for e, i in self.events if e == "handed_in"], [{"giver": "Bucko Bee", "quest": "Goo"}])
+        task, ctx = self.start([PICNIC, OTHER], plan=Plan("Rose", "", OTHER, OTHER.objectives[0]))  # the next run
+        task.run(ctx)
+        self.assertEqual(len(self.counted), 1)
+
+    def test_no_look_right_after(self):
+        task, ctx = self.start([GOO, OTHER], None, None, [], [PICNIC, OTHER])
+        for left in (3, 2, 1):
+            self.assertEqual(self.counted, [])
+            task.run(ctx)
+        self.assertEqual(self.counted, [("Bucko Bee", "Goo")])
+
+    def test_the_same_quest_again(self):
+        again = menu_quest("Bucko Bee", "Goo", "Collect 5,000 Blue Goo. 20/5,000", "Defeat 5 Ants. 0/5")
+        task, ctx = self.start([GOO, OTHER], [again, OTHER])
+        task.run(ctx)
+        self.assertEqual(self.counted, [("Bucko Bee", "Goo")])
+
+    def test_it_only_looked_finished(self):
+        """Read as finished once by mistake, and the talk brought nothing: it isn't a new round of it."""
+        goo = "Collect 5,000 Blue Goo. 4,100/5,000"
+        part = ["Defeat 5 Ants. 0/5", "Defeat 9 Ladybugs. Complete!"]
+        for name, texts in (("Goo", [goo]), (NAME_LOST, [goo]), ("Goo", part)):
+            with self.subTest(name):
+                task, ctx = self.start([GOO, OTHER], [menu_quest("Bucko Bee", name, *texts), OTHER], [PICNIC, OTHER])
+                task.run(ctx)
+                task.run(ctx)
+                self.assertEqual((self.counted, ctx.errands.talks()), ([], {}))
+
+    def test_the_same_name_without_its_numbers_waits_for_a_better_look(self):
+        unclear = menu_quest("Bucko Bee", "Goo", "Collect 5 Blue Goo.")
+        task, ctx = self.start([GOO, OTHER], [unclear, OTHER])
+        task.run(ctx)
+        self.assertEqual(self.counted, [])
+        task.read = lambda ctx, only=None: [GOO, OTHER]
+        task.run(ctx)
+        self.assertEqual((self.counted, ctx.errands.talks()), ([], {}))
+
+    def test_still_there_as_finished(self):
+        for name in ("Goo", "G0o", "Qoo Pienic", NAME_LOST):  # however its heading is read this time
+            with self.subTest(name):
+                self.events.clear()
+                left = Quest("Bucko Bee", name, GOO.objectives, 1)
+                task, ctx = self.start([GOO, OTHER], [left, OTHER], [PICNIC, OTHER])
+                task.run(ctx)
+                self.assertIn("wasn't handed in", " ".join(self.warned()))
+                task.run(ctx)  # gone later: the player's doing
+                self.assertEqual(self.counted, [])
+
+    def test_missing_in_one_look_only(self):
+        """A look that ends too early shows neither the old quest nor a new one."""
+        task, ctx = self.start([OTHER, GOO], [OTHER], [OTHER, GOO])
+        task.run(ctx)
+        self.assertEqual(self.counted, [])
+        task, ctx = self.start([OTHER, GOO], [OTHER])  # gone in the second look too: he had no other one
+        task.run(ctx)
+        self.assertEqual(self.counted, [("Bucko Bee", "Goo")])
+
+    def test_no_talk_no_count(self):
+        task, ctx = self.start([GOO, OTHER], [PICNIC, OTHER], talks=False)
+        task.run(ctx)
+        task.run(ctx)
+        self.assertEqual(self.counted, [])
+
+    def test_the_way_home_failed(self):
+        task, ctx = self.start([GOO, OTHER], [PICNIC, OTHER], talks=TaskFailed("couldn't reset to the hive"))
+        with self.assertRaises(TaskFailed):
+            task.run(ctx)
+        task.run(ctx)
+        self.assertEqual(self.counted, [("Bucko Bee", "Goo")])
+
+    def test_stopped_before_the_look(self):
+        for later, counted in ((300, [("Bucko Bee", "Goo")]), (3600, []), (-3600, [])):
+            with self.subTest(later):
+                del self.counted[:]
+                self.events.clear()
+                task, ctx = self.start([GOO, OTHER], [PICNIC, OTHER], talks=StopRequested())
+                with self.assertRaises(StopRequested):
+                    task.run(ctx)
+                self.assertEqual(self.counted, [])
+                self.wall += later
+                for _ in range(2):
+                    task, ctx = self.start([PICNIC, OTHER])
+                    task.plans.clear()
+                    task.run(ctx)
+                self.assertEqual(self.counted, counted)
+                self.assertEqual("not counted" in " ".join(self.warned()), not counted)
+                self.assertEqual(ErrandState(self.path).talks(), {})
+
+    def test_nothing_is_counted_twice_when_the_file_cannot_be_written(self):
+        task, ctx = self.start([GOO, OTHER], [PICNIC, OTHER])
+        with mock.patch.object(ErrandState, "_replace", side_effect=PermissionError):
+            task.run(ctx)  # it never got into the file, so nothing can come back from there
+        self.assertEqual(len(self.counted), 1)
+        task, ctx = self.start([GOO, OTHER], None, [PICNIC, OTHER])
+        task.run(ctx)
+        with mock.patch.object(ErrandState, "_replace", side_effect=PermissionError):
+            task.run(ctx)
+        self.assertEqual(len(self.counted), 1)
+        self.assertIn("not counted", self.warned()[-1])
+
+    def test_without_anyone_who_counts(self):
+        task, ctx = self.start([GOO, OTHER], [PICNIC, OTHER])
+        del ctx.handed_in
+        task.run(ctx)
+        self.assertEqual(sum(e == "handed_in" for e, _i in self.events), 1)
+
+    def test_a_list_that_cannot_be_written_does_not_end_the_run(self):
+        task, ctx = self.start([GOO, OTHER], [PICNIC, OTHER])
+        ctx.handed_in = mock.Mock(side_effect=PermissionError("in use"))
+        task.run(ctx)
+        self.assertIn("can't be written", self.warned()[-1])
+
+    def test_kept_beside_the_errands(self):
+        state = ErrandState(self.path)
+        state.mark("ant_pass", 100.0)
+        state.talked("Bucko Bee", "Goo", 100.0)
+        state.mark("blueberry", 100.0)
+        self.assertEqual(ErrandState(self.path).talks(), {"Bucko Bee": ("Goo", 100.0, False)})
+        self.assertEqual(set(json.loads(self.path.read_text(encoding="utf-8"))["errands"]), {"ant_pass", "blueberry"})
+        self.path.write_text('{"talks": {"Bucko Bee": 5, "Riley Bee": {"quest": null, "t": 1}, "x": {"quest": "y"}}}',
+                             encoding="utf-8")
+        self.assertEqual(ErrandState(self.path).talks(), {})
+
+
+class LooksAgain(unittest.TestCase):
+    """A long stay ends when there is something to do for a quest again, or an errand; the menu isn't read for it."""
+
+    def stay(self, plan, read=(OTHER,), minutes=45, errand=None, deadline=None, make_watch=None, step=180):
+        """One stay, with a check every 3 minutes: (why it ended, after how long, how often the menu was read)."""
+        clock, reads, out = FakeClock(), [], []
+        ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=clock), deadline=deadline)
+
+        def look(ctx, only=None):
+            reads.append(only)
+            return list(read) if read is not None else None
+
+        def gather(field, _minutes, check):
+            stay = types.SimpleNamespace(field=field, watch=None)
+
+            def run(ctx):
+                while clock.now() < minutes * 60:
+                    clock.sleep(step)
+                    why = check(ctx)
+                    if why:
+                        return out.append((why, clock.now(), len(reads)))
+                out.append((None, clock.now(), len(reads)))
+            stay.run = run
+            return stay
+        self.task = QuestTask(look, lambda quests, ctx: plan(clock.now(), ctx), gather, "Pine Tree", minutes=None,
+                              errand=errand, make_watch=make_watch)
+        self.task.run(ctx)
+        return out[0]
+
+    def test_a_mob_is_back(self):
+        mob = Plan("Rose", "Bucko Bee: Picnic - Defeat 3 Scorpions.", OTHER, OTHER.objectives[0])
+        self.assertEqual(self.stay(lambda now, ctx: mob if now > 1000 else None),
+                         (f"back to the quests: {mob.why}", 1080, 1))
+
+    def test_a_field_that_was_left_alone(self):
+        rose = Plan("Rose", "Rose", OTHER, OTHER.objectives[0])
+
+        def plan(now, ctx):
+            return None if "Rose" in ctx.state["quest_blocked"] else rose
+        with mock.patch.object(QuestTask, "look", lambda self, ctx: self.field_failures.update(Rose=[2, 0.0]) or True):
+            self.assertEqual(self.stay(plan)[1], QuestTask.FORGIVE_S + 180 - QuestTask.FORGIVE_S % 180)
+
+    def test_nothing_new_stays(self):
+        self.assertEqual(self.stay(lambda now, ctx: None), (None, 45 * 60, 1))
+
+    def test_not_just_before_the_end(self):
+        rose = Plan("Rose", "Rose", OTHER, OTHER.objectives[0])
+        self.assertEqual(self.stay(lambda now, ctx: rose if now > 1000 else None, minutes=20, deadline=1300)[0], None)
+
+    def test_a_menu_that_could_not_be_read(self):
+        self.assertEqual(self.stay(lambda now, ctx: None, read=None), ("another look at the quest menu", 720, 1))
+
+    def test_a_dispenser_is_ready(self):
+        for plan in (None, Plan("Rose", "Rose", OTHER, OTHER.objectives[0])):
+            why, after, _reads = self.stay(lambda now, ctx: plan, errand=lambda ctx: "ant pass dispenser is ready")
+            self.assertEqual((why, after), ("ant pass dispenser is ready", 720))  # 10 minutes in the field at least
+
+    def test_a_dispenser_while_the_menu_is_open(self):
+        """check isn't asked then, so the watch asks; and being called away isn't the objective being done."""
+        watch = types.SimpleNamespace(done=None, called=False)
+        rose = Plan("Rose", "Rose", OTHER, OTHER.objectives[0])
+
+        def run(ctx):
+            self.asked = watch.call()
+            ctx.controller.clock.sleep(700)
+            watch.done, watch.called = watch.call(), True
+        ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=FakeClock()))
+        task = QuestTask(lambda ctx, only=None: [OTHER], lambda quests, ctx: rose,
+                         lambda f, m, c: types.SimpleNamespace(run=run), "Pine Tree", errand=lambda ctx: "glue",
+                         make_watch=lambda title, objective: watch)
+        task.run(ctx)
+        self.assertEqual((self.asked, watch.done, task.doubted), (None, "glue", set()))
 
 
 class Stalled(unittest.TestCase):

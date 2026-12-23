@@ -460,6 +460,24 @@ class Wiring(unittest.TestCase):
         make = object()
         tasks = live.make_tasks(ctx, {**st.DEFAULTS, "mode": "quests"}, None, (), {}, None, make_watch=make)
         self.assertIs(tasks[-1].make_watch, make)
+        self.assertIsNone(tasks[-1].errand)  # no dispenser is switched on
+
+    def test_a_dispenser_calls_it_home(self):
+        clock, due = FakeClock(), []
+        ctx = types.SimpleNamespace(errands=types.SimpleNamespace(due=lambda name, now: name in due), now=lambda: 0.0,
+                                    controller=types.SimpleNamespace(clock=clock), deadline=3600)
+        dispensers = {**st.DEFAULTS["dispensers"], "ant_pass": True}
+        for mode in ("quests", "field"):
+            gather = types.SimpleNamespace()
+            tasks = live.make_tasks(ctx, {**st.DEFAULTS, "mode": mode, "dispensers": dispensers}, gather, (), {}, None)
+            errand = tasks[-1].errand if mode == "quests" else gather.check
+            due[:] = ["blueberry"]  # not switched on
+            self.assertIsNone(errand(ctx))
+            due[:] = ["ant_pass"]
+            self.assertEqual(errand(ctx), "ant pass dispenser is ready")
+            ctx.deadline = 300  # it would be home too late for the trip
+            self.assertIsNone(errand(ctx))
+            ctx.deadline = 3600
 
 
 class Recovering(unittest.TestCase):

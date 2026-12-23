@@ -325,6 +325,7 @@ class RouteRunner:
         self.directions = Directions()
         self.log = []
         self._cache = {}
+        self._running = []  # names of the routes that are being run, each inside the one before
 
     def route(self, name):
         if name not in self._cache:
@@ -349,9 +350,13 @@ class RouteRunner:
     def _run(self, name):
         route = self.route(name)
         self.log.append(f"route {name}")
-        for i, step in enumerate(route["steps"]):
-            kind, args = normalise_step(step)
-            getattr(self, f"_do_{kind}")(name, i, step, args)
+        self._running.append(name)
+        try:
+            for i, step in enumerate(route["steps"]):
+                kind, args = normalise_step(step)
+                getattr(self, f"_do_{kind}")(name, i, step, args)
+        finally:
+            self._running.pop()
 
     # -- steps
     def _keys(self, keys):
@@ -386,9 +391,11 @@ class RouteRunner:
 
     def _seen(self, detector):
         """A detector, or several as "a|b" (any of them seen counts): True, False, or None (can't tell)."""
-        results = [self.detect(d) for d in detector.split("|")]
-        if any(r is True for r in results):
-            return True
+        results = []
+        for d in detector.split("|"):  # each is a text to read: not the second when the first says yes
+            results.append(self.detect(d))
+            if results[-1] is True:
+                return True
         return None if all(r is None for r in results) else False
 
     def _do_strafe_until(self, name, i, step, args):
@@ -402,7 +409,9 @@ class RouteRunner:
                 return self._step_until(name, i, step, args, keys, detector, on_fail)
             except RouteFailed:
                 again = args.get("fallback_route")
-                if not again or getattr(self, "_in_fallback", False):
+                # Nor the way it is on already: home_approach was walked twice in each try, 80 s of it, and never once
+                # found the second time what it hadn't the first (2026-12-23)
+                if not again or getattr(self, "_in_fallback", False) or again in self._running:
                     raise
                 self.log.append(f"{detector} not found; trying again via {again}")
                 self._in_fallback = True
