@@ -7,7 +7,7 @@ from bss.ui.app import App
 
 
 def fake_app(counts=None):
-    return SimpleNamespace(quest_counts=dict(counts or {}), schedule_save=mock.Mock(), refresh_sidebar=mock.Mock(),
+    return SimpleNamespace(quest_news=(), toast_box=None, quest_toast=None, quest_counts=dict(counts or {}), schedule_save=mock.Mock(), refresh_sidebar=mock.Mock(),
                            set_status=mock.Mock(), root=mock.Mock(), current="Quests")
 
 
