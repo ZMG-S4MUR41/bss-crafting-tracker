@@ -13,7 +13,7 @@ sides are numbered 0 left, 1 near, 2 right, 3 far.
 
 import math
 
-from bss.macro.ahk import Hands
+from bss.macro.ahk import Hands, Rehearsal
 from bss.macro.sprinkler import AXES, shift, spin
 
 # Tiles to stay clear of the edge. Field sizes are known to about 2 tiles and a step between two glimpses is wrong by
@@ -50,14 +50,93 @@ def fit(at, box, middle, turns, edges, margin=MARGIN):
     return tuple(out)
 
 
+class Paced(Rehearsal):
+    """A rehearsal that keeps every stretch as (tiles right, tiles ahead, how long it takes in tiles walked)."""
+
+    def __init__(self):
+        super().__init__()
+        self.steps = []
+
+    def cover(self, tiles):
+        x, y = self.x, self.y
+        super().cover(tiles)
+        self.steps.append((self.x - x, self.y - y, tiles))
+
+    def wait(self, seconds):
+        super().wait(seconds)
+        if not any(k in "wasd" for k in self.held):
+            self.steps.append((0.0, 0.0, seconds * 27 / 4))  # at movespeed 27
+
+
+def one_round(steps, start, low, high, lag):
+    """A round walked from `start` the way Leash.plan walks it, kept between low and high, and back to its start:
+    (where it is on average, tiles left out)."""
+    at, want, total, out, time = list(start), list(start), [0.0, 0.0], 0.0, 0.0
+
+    def go(to, takes):
+        nonlocal at, time
+        time += takes
+        for axis in (0, 1):
+            total[axis] += takes * (at[axis] + to[axis]) / 2
+        at = to
+    for *step, takes in steps:
+        to = []
+        for axis, v in enumerate(step):
+            want[axis] = min(high[axis] + lag, max(low[axis] - lag, want[axis] + v))
+            to.append(max(at[axis], min(want[axis], high[axis])) if v > 1e-6 else
+                      min(at[axis], max(want[axis], low[axis])) if v < -1e-6 else at[axis])
+        length, walked = math.hypot(*step), math.dist(at, to)
+        out += max(0.0, length - walked)
+        go(to, walked + max(0.0, takes - length))
+    go([start[0], at[1]], abs(start[0] - at[0]))
+    go(list(start), abs(start[1] - at[1]))
+    return ((total[0] / time, total[1] / time) if time else tuple(start)), out
+
+
+# How far from the sprinkler a round may be on average, and the share of its steps it may lose for that, before the
+# other way of centring it is tried. Past OFF_MOST or CUT_MOST little is left of the pattern: then another one.
+OFF_GOOD, CUT_GOOD, OFF_MOST, CUT_MOST = 0.5, 0.1, 2.0, 0.75
+
+
+def round_about(steps, low, high):
+    """How to walk a round so that on average it is at the sprinkler, (0, 0), and never outside low..high:
+    (start, limits, lag, average, tiles left out). limits: None, or (low, high) for a pattern that lines up on a wall:
+    it gets an edge just so far from the sprinkler that what it does from there on goes round the sprinkler. There, as
+    at a real wall, the count stops with the character (lag 0)."""
+    tiles = sum(math.hypot(x, y) for x, y, _t in steps)
+    best = None
+    for lag, walls in ((LAG, False), (0.0, True)):
+        moved, found = [0.0, 0.0], None
+        for _ in range(80):
+            lo, hi = list(low), list(high)
+            if walls:
+                lo = [min(0.0, max(v, v - m)) for v, m in zip(low, moved)]
+                hi = [max(0.0, min(v, v - m)) for v, m in zip(high, moved)]
+            start = [min(h, max(v, -m)) for v, h, m in zip(lo, hi, moved)]
+            average, out = one_round(steps, start, lo, hi, lag)
+            off = math.hypot(*average)
+            if found is None or off < found[0] - 1e-3:
+                found = off, out, tuple(start), (tuple(lo), tuple(hi)) if walls else None, lag, average
+            if off < 0.1:
+                break
+            moved = [max(-60.0, min(60.0, m + a / 2)) for m, a in zip(moved, average)]
+        if best is None or (max(OFF_GOOD, found[0]), found[1]) < (max(OFF_GOOD, best[0]), best[1]):
+            best = found
+        if best[0] <= OFF_GOOD and best[1] <= CUT_GOOD * tiles:
+            break
+    _off, out, start, limits, lag, average = best
+    return start, limits, lag, average, out
+
+
 class Leash:
     """The field round a Track. half: half its width and length; at: where the sprinkler stands in it; turns: camera
-    presses from the field's view to the track's; say(event, **info): the macro's log."""
+    presses from the field's view to the track's; say(event, **info): the macro's log; middle: the field's own."""
 
-    def __init__(self, half, track, now, at=(0.0, 0.0), turns=0, say=None):
+    def __init__(self, half, track, now, at=(0.0, 0.0), turns=0, say=None, middle=(0.0, 0.0)):
         self.half, self.track, self.now, self.at, self.turns = half, track, now, at, turns
-        self.say = say or (lambda event, **info: None)
-        self.edges = [-half[0], -half[1], half[0], half[1]]
+        self.say, self.middle = say or (lambda event, **info: None), middle
+        self.edges = [middle[0] - half[0], middle[1] - half[1], middle[0] + half[0], middle[1] + half[1]]
+        self.limits = None  # ((left, near), (right, far)): the round is kept in here, by the count (round_about)
         self.walls = set()  # sides the pattern lines up on
         self.found, self.first = {}, {}  # where the wall of a side was found, and the edge thought of before
         self.lag = LAG
@@ -79,7 +158,7 @@ class Leash:
         self.pulled = False  # had to be brought back in
         if self.unseen() < 1:
             self.sure = self.field(self.track.place)  # where it was when the count was last surely right
-        self.furthest = [abs(v) for v in self.want]
+        self.furthest = [abs(v - m) for v, m in zip(self.want, self.middle)]
 
     def report(self):
         """For the log: how far from the middle the round got, of how far the field goes, and the steps cut."""
@@ -160,7 +239,10 @@ class Leash:
                 else:  # held by the other side's wall, the character is up to so much further this way than counted
                     more = tighter + self.past(other) + max(0.0, maybe[axis] * (1 if side > 1 else -1))
                     margins.append(max(min(MARGIN, room), min(MARGIN + more, room)))
-            out.append((low + margins[0], high - margins[1]))
+            low, high = low + margins[0], high - margins[1]
+            if self.limits:
+                low, high = max(low, min(high, self.limits[0][axis])), min(high, max(low, self.limits[1][axis]))
+            out.append((low, high))
         return out
 
     def inside(self, p):
@@ -229,7 +311,7 @@ class Leash:
     def watch(self, how):
         """Say so once when the character is outside, and once when it is back."""
         here = self.track.place
-        self.furthest = [max(f, abs(v)) for f, v in zip(self.furthest, self.field(here))]
+        self.furthest = [max(f, abs(v - m)) for f, v, m in zip(self.furthest, self.field(here), self.middle)]
         by = self.off_by(here)
         if by > LOOSE and not self.outside:
             self.outside = True

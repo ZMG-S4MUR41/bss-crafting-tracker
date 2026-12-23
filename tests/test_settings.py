@@ -1,10 +1,13 @@
 """The macro's settings, importing patterns, and taking over a Natro folder."""
 
+import math
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from bss.macro import settings as st
+from bss.macro.ahk import AhkPattern
 from bss.macro.dryrun import route_names
 from bss.macro.engine import load_fields
 from bss.macro.live import field_route, gather_task
@@ -82,13 +85,22 @@ class Fitted(unittest.TestCase):
         lap = AhkPattern("nm_Walk(10, RightKey)\nnm_Walk(12, FwdKey)\nnm_Walk(10, LeftKey)\nnm_Walk(12, BackKey)")
         corner = st.FieldSetup(pattern="x", sprinkler="Upper Right", distance=10)
         right, fwd = st.fitted_spot("Mushroom", corner, lap)
-        _t, length, width = st.natro_field("Mushroom")
-        self.assertLessEqual(right + 5, width * st.EDGE - st.MARGIN + 1e-6)
-        self.assertLessEqual(fwd + 6, length * st.EDGE - st.MARGIN + 1e-6)
+        (wide, long), (mx, my) = st.field_half("Mushroom"), st.field_middle("Mushroom")
+        self.assertLessEqual(right + 5, mx + wide - st.MARGIN + 1e-6)
+        self.assertLessEqual(fwd + 6, my + long - st.MARGIN + 1e-6)
         corner.turns = 2  # run with the camera a quarter round: the round's sides swap
         right2, fwd2 = st.fitted_spot("Mushroom", corner, lap)
-        self.assertLessEqual(right2 + 6, width * st.EDGE - st.MARGIN + 1e-6)
-        self.assertGreater(fwd2, fwd)
+        self.assertLessEqual(right2 + 6, mx + wide - st.MARGIN + 1e-6)
+        self.assertGreaterEqual(fwd2, fwd)
+
+    def test_where_the_middle_is(self):
+        # 2026-12-22: the way into Pumpkin ends at its near edge, and the game refused a sprinkler there
+        (_x, ahead), (_wide, long) = st.field_middle("Pumpkin"), st.field_half("Pumpkin")
+        self.assertLess(abs(ahead - long), 1.5)
+        for field in st.load_fields():
+            (x, y), (wide, long) = st.field_middle(field), st.field_half(field)
+            self.assertTrue(abs(x) <= wide and abs(y) <= long, field)  # every way in ends in its field
+        self.assertEqual(st.field_middle("Clover"), (0.0, 0.0))  # no picture of it
 
     def test_where_to_leave_from_in_the_patterns_view(self):
         s = st.FieldSetup(pattern="x", sprinkler="Upper", distance=10)  # its spot is `length` tiles ahead
@@ -98,6 +110,9 @@ class Fitted(unittest.TestCase):
         x, y = st.leave_from("Rose", s, (0, length - 2))
         self.assertAlmostEqual(x, -2)
         self.assertAlmostEqual(y, 0)
+        # Pumpkin begins half a tile before where the path ends: a spot 7 nearer would lie in the field next door
+        s = st.FieldSetup(pattern="x", sprinkler="Lower", distance=10)
+        self.assertAlmostEqual(st.leave_from("Pumpkin", s, (0, 0))[1], 8 - 8.5)
 
     def test_a_pattern_that_needs_its_wall_keeps_its_spot(self):
         from bss.macro.ahk import AhkPattern
@@ -166,6 +181,27 @@ class Travel(unittest.TestCase):
             self.assertIn(st.natro_field(f)[0], range(8))
         self.assertEqual(field_route("Rose", "cannon", names), "gtf_rose_cannon")
         self.assertEqual(field_route("Sunflower", "cannon", names), "gtf_sunflower")
+
+    def test_the_sprinkler_goes_in_the_middle(self):
+        s = st.load(Path("nowhere.json"))
+        self.assertIs(s["sprinkler_middle"], True)  # for everybody
+        s["fields"]["Pumpkin"] = {"pattern": "x", "sprinkler": "Upper Right", "distance": 10}
+        lap = AhkPattern("nm_Walk(4, RightKey)\nnm_Walk(4, LeftKey)")
+        with mock.patch.object(st, "load_pattern", lambda name, folder=None: lap):
+            on = gather_task(s, "Pumpkin", route_names(), load_fields())
+            s["sprinkler_middle"] = False
+            off = gather_task(s, "Pumpkin", route_names(), load_fields())
+        own = st.sprinkler_walk("Pumpkin", st.setup_for(s, "Pumpkin"))
+        self.assertEqual((on.spot, on.centre, on.half), (st.field_middle("Pumpkin"), True, st.field_half("Pumpkin")))
+        self.assertEqual((off.spot, off.centre), (own, False))  # the setup's own spot is back
+        for task in (on, off):  # Natro's way home starts from the setup's own spot either way
+            self.assertAlmostEqual(math.dist([a + b for a, b in zip(task.spot, task.leave_from)], own), 0)
+
+    def test_a_built_in_pattern_goes_there_too(self):
+        task = gather_task(st.load(Path("nowhere.json")), "Strawberry", route_names(), load_fields())
+        x, y = st.field_middle("Strawberry")  # 4 to the right for Natro, who arrives looking left: ahead of us
+        self.assertAlmostEqual(math.dist(task.field_middle, (-y, x)), 0)
+        self.assertEqual(task.leave_from, (-task.field_middle[0], -task.field_middle[1]))  # where the path ended
 
     def test_built_in_pattern_without_a_setup(self):
         s = st.load(Path("nowhere.json"))

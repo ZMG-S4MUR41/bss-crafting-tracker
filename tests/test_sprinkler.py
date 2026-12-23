@@ -316,12 +316,56 @@ class Rounds(unittest.TestCase):
         self.assertAlmostEqual(self.at[0], -1)
         self.assertAlmostEqual(self.at[1], -2)
 
-    def test_placed_only_once_even_if_it_cannot_be_seen(self):
-        self.start(looks=[])
-        self.assertEqual(self.taps, ["1"])  # a Supreme Saturator is one sprinkler
+    def test_not_seen_it_is_pressed_once_more_and_never_again(self):
+        self.start(looks=[], refused=[None, "close"])
+        self.assertEqual(self.taps, ["1", "1"])  # a Supreme Saturator is one sprinkler
+        self.assertIn(("sprinkler", {"key": "1", "second_press": "close"}), self.events)
+        self.assertEqual(self.sure(), "not seen, but the game says it stands here")
+
+    def test_the_second_press_is_at_the_same_place(self):
+        t, ctx = self.start()
+        at, tap = [], ctx.controller.tap
+        ctx.controller.tap = lambda k, s: (at.append(tuple(self.at)), tap(k, s))
+        ctx.sprinkler.look = lambda goal, max_drift=8: None if len(at) < 2 else goal
+        t.place_and_see(ctx, ctx.sprinkler)
+        self.assertEqual(len(at), 2)
+        self.assertAlmostEqual(math.dist(*at), 0)
+        self.assertEqual(self.sure(), "placed at the second press")
+
+    def test_seen_from_another_place_needs_no_second_press(self):
+        for misses in range(1, 6):
+            self.start(looks=[None] * misses + [(0.0, 0.0)])
+            self.assertEqual(self.taps, ["1"], misses)
+            self.assertEqual(self.sure(), "seen")
+            self.assertAlmostEqual(self.at[0], -4)  # and the rounds begin where they always do
+            self.assertAlmostEqual(self.at[1], -3)
+
+    def test_the_last_looks_are_with_the_camera_on_the_other_side(self):
+        t, ctx = self.start()
+        turned, looked = [], []
+        ctx.walker.rotate = turned.append
+        ctx.sprinkler.look = lambda goal, max_drift=8: looked.append((goal, sum(turned) % 8)) or \
+            ((goal[0] + 1, goal[1]) if sum(turned) % 8 else None)
+        here, place = t.look_round(ctx, ctx.sprinkler)
+        self.assertEqual(looked[-1], ((4.0, -4.0), 4))
+        self.assertEqual((here, place), ((-4.0, 4.0), (-5.0, 4.0)))  # as seen with the camera back where it was
+        self.assertEqual(sum(turned) % 8, 0)
+
+    def test_no_second_press_when_the_game_cannot_be_read(self):
+        t, ctx = self.start()
+        del self.taps[:]
+        ctx.sprinkler_refused, ctx.sprinkler.look = None, lambda goal, max_drift=8: None
+        t.place_and_see(ctx, ctx.sprinkler)
+        self.assertEqual(self.taps, ["1"])
+        self.assertEqual(self.sure(), "no: it wasn't seen")
+
+    def sure(self):
+        return next(i["sure"] for e, i in reversed(self.events) if "sure" in i)
 
     def test_one_already_standing_there_is_fine(self):
         self.start(refused=["close"])
+        self.assertEqual(self.taps, ["1"])
+        self.start(refused=["close"], looks=[])  # nor is it pressed again when that one can't be seen
         self.assertEqual(self.taps, ["1"])
 
     def test_walks_back_by_the_count_alone(self):

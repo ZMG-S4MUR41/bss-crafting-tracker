@@ -660,10 +660,17 @@ class MacroPage:
         self.macro_choice(row, "Size", setup.size, list(SIZES), lambda v: change("size", v), 5)
         self.macro_number(row, "Repeats", setup.reps, lambda v: change("reps", v), low=1, whole=True)
         self.macro_minutes(self.macro_row(main), "Minutes", field)
-        row = self.macro_row(main)
-        self.macro_choice(row, "Sprinkler", setup.sprinkler, list(macro_settings.SPOTS),
-                          lambda v: change("sprinkler", v), 12)
-        self.macro_number(row, "Distance (0-10)", setup.distance, lambda v: change("distance", v), high=10, whole=True)
+        middle = self.macro["sprinkler_middle"]
+        self.macro_switch(self.macro_row(main), "Sprinkler in the middle of the field", middle,
+                          lambda on: self.macro_set("sprinkler_middle", on, redraw=True)).pack(side="left")
+        self.macro_text(main, "In every field. Each pattern then goes round it." if middle else
+                        "Each field uses its own spot, set here.", 0, padx=(54, 0))
+        if not middle:
+            row = self.macro_row(main)
+            self.macro_choice(row, "Sprinkler", setup.sprinkler, list(macro_settings.SPOTS),
+                              lambda v: change("sprinkler", v), 12)
+            self.macro_number(row, "Distance (0-10)", setup.distance, lambda v: change("distance", v), high=10,
+                              whole=True)
         self.macro_choice(self.macro_row(main), "Camera turns", f"{int(setup.turns):+d}",
                           [f"{n:+d}" for n in range(-4, 5)], lambda v: change("turns", int(v)), 5)
         self.macro_text(main, "After each round the macro checks where your sprinkler is and walks back if the pattern "

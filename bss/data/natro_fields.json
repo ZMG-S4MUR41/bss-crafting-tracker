@@ -1,10 +1,12 @@
 {
- "note": "From Natro Macro (GPL-3.0, commit 094f9c7). heading: which way Natro's camera faces when its path reaches the field, in degrees clockwise from facing away from the hives (tools/natro_convert.py). length_ms, width_ms: how far nm_setSprinkler walks toward the front or side for a sprinkler distance of 10, in ms at movespeed 18 (1 ms = 0.0045 tiles).",
+ "note": "From Natro Macro (GPL-3.0, commit 094f9c7). heading: which way Natro's camera faces when its path reaches the field, in degrees clockwise from facing away from the hives (tools/natro_convert.py). length_ms, width_ms: how far nm_setSprinkler walks toward the front or side for a sprinkler distance of 10, in ms at movespeed 18 (1 ms = 0.0045 tiles). middle: where the middle of the field is, in tiles right and ahead of the place where the path ends, on that view; half: half its width and length. Both read off the game's own pictures of 2026-12-22 (the flowers in them are 1 tile apart), good to about a tile. seen: which sides those pictures show; the others go by the number of flowers players give for the field, which fitted every side seen. \"not seen\": no picture; half goes by the number of flowers alone and is still to be checked in the game.",
  "fields": {
   "Sunflower": {
    "heading": 270,
    "length_ms": 1250,
-   "width_ms": 2000
+   "width_ms": 2000,
+   "middle": [-0.5, -2],
+   "seen": "all four sides"
   },
   "Dandelion": {
    "heading": 90,
@@ -14,12 +16,18 @@
   "Mushroom": {
    "heading": 0,
    "length_ms": 1250,
-   "width_ms": 1750
+   "width_ms": 1750,
+   "middle": [1.5, 2.5],
+   "half": [16, 11],
+   "seen": "all four sides"
   },
   "Blue Flower": {
    "heading": 90,
    "length_ms": 2750,
-   "width_ms": 750
+   "width_ms": 750,
+   "middle": [3, 0.5],
+   "half": [8.5, 21.5],
+   "seen": "both sides and the near end"
   },
   "Clover": {
    "heading": 180,
@@ -29,62 +37,94 @@
   "Strawberry": {
    "heading": 270,
    "length_ms": 1500,
-   "width_ms": 2000
+   "width_ms": 2000,
+   "middle": [4, -0.5],
+   "half": [13, 11],
+   "seen": "all four sides"
   },
   "Spider": {
    "heading": 0,
    "length_ms": 2000,
-   "width_ms": 2000
+   "width_ms": 2000,
+   "half": [13, 13],
+   "seen": "not seen"
   },
   "Bamboo": {
    "heading": 90,
    "length_ms": 3000,
-   "width_ms": 1250
+   "width_ms": 1250,
+   "half": [8.5, 19.5],
+   "seen": "not seen"
   },
   "Pineapple": {
    "heading": 0,
    "length_ms": 1750,
-   "width_ms": 3000
+   "width_ms": 3000,
+   "middle": [0, 0.5],
+   "half": [16, 11.5],
+   "seen": "both sides and the far end"
   },
   "Stump": {
    "heading": 90,
    "length_ms": 1500,
-   "width_ms": 1500
+   "width_ms": 1500,
+   "middle": [2, 2],
+   "half": [10, 10],
+   "seen": "both sides and the far end; it is round, 12.5 to its edge: a square that lies inside"
   },
   "Cactus": {
    "heading": 180,
    "length_ms": 1500,
-   "width_ms": 2500
+   "width_ms": 2500,
+   "middle": [1.5, 2.5],
+   "half": [16.5, 9],
+   "seen": "near and far end and the right side"
   },
   "Pumpkin": {
    "heading": 0,
    "length_ms": 1500,
-   "width_ms": 2500
+   "width_ms": 2500,
+   "middle": [-0.5, 8],
+   "half": [16.5, 8.5],
+   "seen": "all four sides"
   },
   "Pine Tree": {
    "heading": 0,
    "length_ms": 2500,
-   "width_ms": 1750
+   "width_ms": 1750,
+   "middle": [-1.5, -1],
+   "half": [11.5, 15.5],
+   "seen": "both sides and the far end"
   },
   "Rose": {
    "heading": 270,
    "length_ms": 2500,
-   "width_ms": 1500
+   "width_ms": 1500,
+   "middle": [-1.5, 1],
+   "half": [10, 16],
+   "seen": "near and far end and the right side"
   },
   "Mountain Top": {
    "heading": 180,
    "length_ms": 2250,
-   "width_ms": 1500
+   "width_ms": 1500,
+   "half": [11, 14],
+   "seen": "not seen"
   },
   "Coconut": {
    "heading": 180,
    "length_ms": 1500,
-   "width_ms": 2250
+   "width_ms": 2250,
+   "middle": [-2.5, 0.5],
+   "half": [15, 10.5],
+   "seen": "near and far end and the right side"
   },
   "Pepper": {
    "heading": 270,
    "length_ms": 1500,
-   "width_ms": 2250
+   "width_ms": 2250,
+   "half": [13.5, 10.5],
+   "seen": "not seen"
   }
  }
 }
