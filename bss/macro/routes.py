@@ -555,6 +555,7 @@ class RouteRunner:
         for k in range(turns):
             if k:
                 self.walker.rotate(press)
+                self.walker.zoom_out()
                 c.wait(settle)
             v = score_of(detector)
             if v is None:
@@ -575,6 +576,7 @@ class RouteRunner:
             best = 0
         back = best - (len(scores) - 1)  # we're on the last direction tried
         self.walker.rotate(press * back)
+        self.walker.zoom_out()
         c.wait(settle)
         if not clear:
             raise RouteFailed(name, i, step, args.get("on_fail", "retry"),
@@ -588,6 +590,7 @@ class RouteRunner:
         for way in (1, -1) if look_back else (1,):
             for n in (way, 2 * way):
                 self.walker.rotate(press * (n - at))
+                self.walker.zoom_out()
                 at = n
                 self.controller.wait(settle)
                 v = score_of(detector)
@@ -597,6 +600,7 @@ class RouteRunner:
         best = max(scores.values())
         ways = sorted(n for n, v in scores.items() if v >= best - 0.01)
         self.walker.rotate(press * (ways[len(ways) // 2] - at))
+        self.walker.zoom_out()
         self.controller.wait(settle)
 
     def _do_confirm(self, name, i, step, args):

@@ -72,7 +72,8 @@ class World(KeyBackend):
         self.advance()
         self.held.add(key)
         self.turn += {"period": 1, "comma": -1}.get(key, 0)
-        self.tilt += {"pageup": 1, "pagedown": -1}.get(key, 0)
+        # presses from level; it goes no further up than straight over the character, 4 presses from there
+        self.tilt = max(-7, min(4, self.tilt + {"pageup": 1, "pagedown": -1}.get(key, 0)))
         if key in DIRS:
             self.slip = max(0.9, min(1.1, self.rng.gauss(1, 0.03)))
         if key == "1":
@@ -487,7 +488,7 @@ class Gathering(unittest.TestCase):
 
     def test_a_first_press_that_does_not_count(self):
         for missed, seen in ((1, 0.5), (0, 0.0)):
-            w = gather(self.settings("Mushroom", self.WIDE), "Mushroom", 4, seen=seen,
+            w = gather(self.settings("Mushroom", self.WIDE), "Mushroom", 4, seed=1, seen=seen,
                        prepare=lambda world, ctx: setattr(world, "missed", missed))
             self.assertEqual(w.presses, 2)
             self.assertLess(math.hypot(*w.sprinkler), 1.5)

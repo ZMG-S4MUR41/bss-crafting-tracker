@@ -25,11 +25,13 @@ Choices made where a path branches:
                                  skips names it doesn't know (a slip in gtc-blueberrydis.ahk)
 
 Every walk-from-field path ends with one of those two: along the hive row to your pad and on until
-"Make Honey" shows (no reset). The other paths (quest givers, dispensers, boosters) only go one way,
-and are converted "tight": a walk that starts in the air right after a jump joins the jump's keys step
-(a walk step first looks at the screen for Haste, which takes a moment), and in one Send the taps go
-last (ours take 30 ms, Natro's none, and a key let go in that Send shouldn't wait for them). The field
-paths are converted without this, so their routes stay exactly as they were.
+"Make Honey" shows (no reset). The other paths (quest givers, dispensers, boosters) only go one way.
+
+All are converted "tight", except the cannon ways to the fields, whose flights stay exactly as they were
+measured: a walk that starts in the air right after a jump joins the jump's keys step (a walk step first
+looks at the screen for Haste, which takes a moment; on the way to Pepper the character was falling again
+by then and now and then missed the ledge: 2026-12-23), and in one Send the taps go last (ours take 30 ms,
+Natro's none, and a key let go in that Send shouldn't wait for them).
 
 ant_to_challenge, ant_stand and glue_inside in the same folder are written by hand, from nm_Ant and
 nm_GlueDis in Natro's submacros/natro_macro.ahk; this script doesn't touch them.
@@ -430,9 +432,9 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     done, n = [], 0
     for natro, ours in FIELDS.items():
-        steps, heading = convert(SRC / f"gtf-{natro}.ahk")
+        steps, heading = convert(SRC / f"gtf-{natro}.ahk", tight=True)
         gtf = route(f"gtf_{ours}", steps, f"gtf-{natro}.ahk", "field")
-        back, _ = convert(SRC / f"wf-{natro}.ahk", heading)
+        back, _ = convert(SRC / f"wf-{natro}.ahk", heading, tight=True)
         end = to_pad(back)
         back.append({"route": end})
         wf = route(f"wf_{ours}", back, f"wf-{natro}.ahk", "hive",

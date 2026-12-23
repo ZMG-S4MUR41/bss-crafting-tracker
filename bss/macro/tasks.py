@@ -698,7 +698,8 @@ class GatherTask(Task):
 
     def natro_start(self, ctx):
         """From the end of Natro's path: its view, the sprinkler, then the setup's camera turns."""
-        ctx.walker.zoom(10)  # all the way out: the sprinkler's distance is worked out for that
+        ctx.walker.level()   # what is seen on the ground and the sprinkler's distance are worked out for this
+        ctx.walker.zoom(10)  # and for the camera all the way out
         turn(ctx, self.view)
         ctx.controller.wait(0.2)
         if self.find_middle(ctx):
@@ -738,7 +739,6 @@ class GatherTask(Task):
         sight = getattr(ctx, "field_sight", None)
         if not sight or not self.sprinkler_key:
             return False
-        ctx.walker.zoom(10)  # as in natro_start
         flowers = field_flowers(self.field)
 
         def turn_and_wait(presses):
@@ -868,7 +868,7 @@ class GatherTask(Task):
 
     def look_round(self, ctx, sight, aside=4.0, quick=False):
         """Look for the sprinkler, which the character stands on, from places beside it: (the last place by the count,
-        what was seen there or None). First from behind it, as it is hidden least there. The camera is 20 tiles behind
+        what was seen there or None). First from behind it, as it is hidden least there. The camera is 14 tiles behind
         the character, so close to a wall or a tree it hangs in the leaves or is pushed in (2026-12-22, Pine Tree's far
         corner: never seen in four visits). So then from in front of it, which takes the camera 8 tiles along,
         and at last with the camera on the other side. quick: only from the first two."""
@@ -897,6 +897,8 @@ class GatherTask(Task):
     def built_in_start(self, ctx):
         """A built-in pattern in a field of known size: the sprinkler goes in the field's middle, and the rounds go
         round it."""
+        ctx.walker.level()  # as in natro_start
+        ctx.walker.zoom(10)
         if not self.find_middle(ctx, -self.view):
             self.step(ctx, 0, self.field_middle[1])
             self.step(ctx, self.field_middle[0], 0)
@@ -1481,11 +1483,13 @@ def _walk_home(ctx, bag=None, ask_feed=True):
     # Those moves need the camera facing away from the hives. When it may face any way (state
     # "facing_unknown": a fresh start before the first orient), walking blind can end anywhere (on
     # 2026-12-21 it walked into the Ticket Shop), so reset straight away.
+    # First out of the lane behind the ramp (leave_alcove, half a minute): that is where most ways home that
+    # went wrong have ended, and from there the row can't be reached (2026-12-23).
     # The hive slot can be wrong (a new server gives a new hive: 2026-12-21 slot 6 became 3), so before
     # escape moves, scan the row for "Make Honey" (read only, E never pressed) and take that slot.
     tries = [] if ctx.state.get("facing_unknown") else \
-        (["home_approach"] if not names else []) + (["rescan"] if getattr(ctx, "rescan_slot", None) else []) \
-        + ["leave_alcove", "unstick"]
+        (["home_approach"] if not names else []) + ["leave_alcove"] \
+        + (["rescan"] if getattr(ctx, "rescan_slot", None) else []) + ["unstick"]
     for how in tries:
         try:
             if how == "rescan":

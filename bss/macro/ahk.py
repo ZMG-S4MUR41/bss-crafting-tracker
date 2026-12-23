@@ -11,6 +11,7 @@ import math
 import random
 import re
 
+from bss.macro.movement import TILT_DOWN, TILT_UP
 from bss.macro.sprinkler import shift
 
 # What a pattern may press: AutoHotkey key name -> the controller's key
@@ -400,7 +401,8 @@ class Hands:
     def __init__(self, walker, track=None, leave=None):
         self.walker, self.c, self.track, self.leave = walker, walker.controller, track, leave
         self.held = []
-        self.turned = {"comma": 0, "period": 0, "pageup": 0, "pagedown": 0}
+        self.turned = {"comma": 0, "period": 0}
+        self.tilted, self.lowest = 0, 0  # presses of Page Up from level, and the least it has been
         self.zoomed = False
 
     def may_leave(self):
@@ -437,7 +439,11 @@ class Hands:
         if not self.held:
             self.may_leave()
         self.zoomed = self.zoomed or key in ("i", "o")
-        if key in self.turned:
+        if key in ("pageup", "pagedown"):
+            self.tilted = tilt_after(self.tilted, key, times)
+            self.lowest = min(self.lowest, self.tilted)
+            self.walker.camera(key, times)
+        elif key in self.turned:
             self.turned[key] += times
             self.walker.camera(key, times)
         else:
@@ -448,7 +454,7 @@ class Hands:
         if self.track and key in ("comma", "period"):
             self.track.turned(times if key == "period" else -times)
         elif self.track and key in ("pageup", "pagedown"):
-            self.track.tilt += times if key == "pageup" else -times
+            self.track.tilt = tilt_after(self.track.tilt, key, times)
 
     def cover(self, tiles):
         if not self.held:
@@ -470,15 +476,23 @@ class Hands:
         for key in list(self.held):
             self.up(key)
         t = self.turned
-        for n, plus, minus in (((t["comma"] - t["period"]) % 8, "period", "comma"),
-                               (t["pageup"] - t["pagedown"], "pagedown", "pageup")):
-            if plus == "period" and n > 4:
-                n -= 8
+        n = (t["comma"] - t["period"] + 3) % 8 - 3
+        for n, plus, minus in ((n, "period", "comma"), (self.tilted, "pagedown", "pageup")):
             if n:
                 key = plus if n > 0 else minus
                 self.walker.camera(key, abs(n))
                 self._tell_turn(key, abs(n))
+        if self.lowest < -TILT_DOWN:  # it was at the other end, which is no whole number of presses from level
+            self.walker.level()
+            if self.track:
+                self.track.tilt = 0
         self.turned = dict.fromkeys(t, 0)
+        self.tilted = self.lowest = 0
+
+
+def tilt_after(tilt, key, times):
+    """The camera's tilt, in presses of Page Up from level, after so many more of that key."""
+    return min(TILT_UP, tilt + (times if key == "pageup" else -times))
 
 
 class Rehearsal:

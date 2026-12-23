@@ -262,7 +262,7 @@ class Hives(unittest.TestCase):
     def look(self, faces):
         """face_hives with the camera `faces` turns away from the hives; None: they never show."""
         there, away, at = hives("day"), hives("behind"), [faces or 0]
-        walker = types.SimpleNamespace(tilt=lambda n: None, zoom=lambda n: None,
+        walker = types.SimpleNamespace(level=lambda: None, zoom=lambda n: None,
                                        rotate=lambda n: at.__setitem__(0, (at[0] + n) % 8))
         free = rj.face_hives(walker, lambda: there if at[0] == 0 and faces is not None else away,
                              log=lambda m: None, wait=lambda s: None)
@@ -277,7 +277,7 @@ class Hives(unittest.TestCase):
 
     def test_a_picture_missing_for_a_moment(self):
         pictures = [None, hives("day")]
-        walker = types.SimpleNamespace(tilt=lambda n: None, zoom=lambda n: None, rotate=self.fail)
+        walker = types.SimpleNamespace(level=lambda: None, zoom=lambda n: None, rotate=self.fail)
         self.assertEqual(rj.face_hives(walker, lambda: pictures.pop(0), wait=lambda s: None), [1, 4])
 
 

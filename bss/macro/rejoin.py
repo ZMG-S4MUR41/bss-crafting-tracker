@@ -34,7 +34,8 @@ HUD = (0.33, 0.015, 0.35, 0.045)   # honey and pollen counters
 # ramp's side, and its prompt shows from about 2 tiles before the centre.
 PAD_SPACING, PAD_OFFSET, PAD_ZONE_EDGE = 9.6, -5.6, 2
 SCAN_OUT = 3  # tiles out from the hive wall: "Make Honey" shows 1.5-5.5 out, "Claim Hive" only on the
-              # white pads nearer the wall (missed at 4.5 after the ramp drift, 2026-12-21)
+              # white pads nearer the wall (missed at 4.5 after the ramp drift, 2026-12-21). And from 4.5 out the
+              # character climbs the ramp when it is pushed against it, so never line up on it from there
 
 
 def _crop(frame, box):
@@ -313,8 +314,7 @@ def free_slots(frame, wall):
 def face_hives(walker, frame_source, log=print, wait=time.sleep):
     """After joining: the camera all the way out, tilted as the routes want it and turned to the hives. Returns the
     free slots, or None when no way round shows the hives (then it faces as it did)."""
-    walker.tilt(5)
-    walker.tilt(-4)
+    walker.level()
     walker.zoom(10)
     for turn in (4, 1, 1, 1, 2, 1, 1, 5):  # it faces them or the other way; the last turn is back to the start
         for _ in range(2):

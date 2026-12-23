@@ -11,6 +11,7 @@ from bss.macro.routes import (
     RouteError,
     RouteFailed,
     RouteRunner,
+    all_route_names,
     load_route,
     resolve_tiles,
     validate,
@@ -308,7 +309,7 @@ class Orient(unittest.TestCase):
             for start in range(8):
                 for press in (1, -1):
                     at = [start]
-                    walker = types.SimpleNamespace(rotate=lambda n: at.append(at[-1] + n))
+                    walker = types.SimpleNamespace(zoom_out=lambda: None, rotate=lambda n: at.append(at[-1] + n))
                     controller = types.SimpleNamespace(wait=lambda s: None)
                     runner = RouteRunner(controller, walker, lambda name: ways.get(at[-1] % 8, 0.02))
                     runner._do_orient("t", 0, {}, {"detector": "dark", "presses": press, "max_turns": 8})
@@ -449,7 +450,25 @@ class StepSearch(unittest.TestCase):
             runner.run(name)
             end = next(i for i, (_t, keys) in enumerate(walked) if keys == ("d",) and walked[i + 1][1] == ("s",)
                        and _t == 9.6 * 5 - 9.6)
-            self.assertEqual(sum(t for t, keys in walked[end - 5:end] if keys == ("a",)), left, name)
+            self.assertEqual(sum(t for t, keys in walked[end - 7:end] if keys == ("a",)), left, name)
+
+    def test_never_pushed_against_the_ramp_where_it_can_be_climbed(self):
+        """The ramp's foot begins 4.5 tiles from the hives' wall. Pushed there, the character climbs it and ends in the
+        lane behind it: ways home got lost by that now and then (2026-12-23)."""
+        for name in ["home_approach", "leave_alcove", "hive_to_ramp", "natro_ramp"] + \
+                [n for n in all_route_names() if n.startswith("wf_") and (ROUTES_DIR / "natro" / f"{n}.json").exists()]:
+            for slot in (1, 3, 6):
+                clock = FakeClock()
+                c = Controller(RecordingBackend(clock), clock)
+                runner = RouteRunner(c, Walker(c, lambda: 27), lambda name: True, hive_slot=slot)
+                walked, runner.walker.walk = [], lambda tiles, *keys: walked.append((tiles, keys))
+                runner.run(name)
+                last = max(i for i, (tiles, keys) in enumerate(walked) if keys == ("a",))
+                out = 0.0  # from the wall, once a walk back has ended against it
+                for tiles, keys in walked[max(i for i in range(last) if walked[i][1] == ("s",) and walked[i][0] >= 8) + 1:last]:
+                    out += tiles * ((keys == ("w",)) - (keys == ("s",)))
+                self.assertLessEqual(out, 4, (name, slot))
+                self.assertGreaterEqual(walked[last][0], 9, (name, slot))
 
 
 class Fly(unittest.TestCase):

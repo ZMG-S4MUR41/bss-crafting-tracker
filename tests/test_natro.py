@@ -111,8 +111,8 @@ class Convert(unittest.TestCase):
     def test_shipped_conversions_are_current_and_valid(self):
         for f in FIELDS:
             natro = next(k for k, v in nc.FIELDS.items() if v == f)
-            gtf, heading = nc.convert(nc.SRC / f"gtf-{natro}.ahk")
-            wf, _ = nc.convert(nc.SRC / f"wf-{natro}.ahk", heading)
+            gtf, heading = nc.convert(nc.SRC / f"gtf-{natro}.ahk", tight=True)
+            wf, _ = nc.convert(nc.SRC / f"wf-{natro}.ahk", heading, tight=True)
             for name, steps in ((f"gtf_{f}", gtf), (f"wf_{f}", wf + [{"route": nc.to_pad(wf)}])):
                 shipped = json.loads((ROUTES_DIR / "natro" / f"{name}.json").read_text(encoding="utf-8"))
                 validate(shipped)
