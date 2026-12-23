@@ -113,7 +113,7 @@ class Rig:
             settings={"move": "cannon", "hive_bees": 25, "sprinkler_key": "1", "ant_quests": False, "auto_quests": [],
                       "dispensers": {}, **(settings or {})},
             state={"where": "hive", **(state or {})}, controller=c, detect=Detect(),
-            walker=types.SimpleNamespace(walk=self.walk),
+            walker=types.SimpleNamespace(walk=self.walk, zoom=lambda n: None),
             runner=types.SimpleNamespace(run=self.run, folder=folder), errands=self.errands,
             log=lambda e, **i: self.events.append((e, i)), prompt=self.prompt, frame=lambda: self.frames(),
             ocr=self.ocr, click=self.click, drag=lambda *a: self.drags.append(a),

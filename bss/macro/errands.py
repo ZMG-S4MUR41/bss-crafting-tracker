@@ -919,6 +919,7 @@ def fight(ctx, stand, hold_s=300, after_s=60):
     the amulet choice to show. Returns how it ended (see _Watch.over; None: nothing said so)."""
     c = ctx.controller
     c.wait(0.5)
+    ctx.walker.zoom(10)  # see the field (2026-12-23: a camera close up at the first press stayed so)
     if ctx.settings.get("sprinkler_key") == "1":  # slot 1 or nothing: the other slots hold items
         c.tap("1", 0.05)
     try:

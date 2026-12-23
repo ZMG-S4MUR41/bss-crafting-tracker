@@ -193,6 +193,11 @@ class Claim(unittest.TestCase):
         slot, taps, _ = self.sweep(31, "Make Honey")
         self.assertEqual((slot, taps), (4, []))
 
+    def test_goes_on_to_the_middle_of_the_pad(self):
+        for text in ("Make Honey", "Claim Hive"):  # its prompt begins at the edge
+            _slot, _taps, walker = self.sweep(2, text)
+            self.assertEqual(walker.moves[-3:], [(("a",), 1), (("a",), 1), (("a",), rj.PAD_ZONE_EDGE)])
+
     def test_trade_prompts_are_passed(self):
         slot, taps, _ = self.sweep(12, "Send Trade Request to Sigmaper41")
         self.assertEqual((slot, taps), (None, []))

@@ -556,7 +556,7 @@ class RouteRunner:
             v = float(v)
             scores.append(v)
             if v >= good:
-                return
+                return self._best_of_good(v, score_of, detector, press, good, settle, look_back=k == 0)
         best = max(range(len(scores)), key=scores.__getitem__)
         # One way should stand out: with contrast 3, the best must score 3 times the next best
         others = [v for n, v in enumerate(scores) if n != best]
@@ -570,6 +570,25 @@ class RouteRunner:
         if not clear:
             raise RouteFailed(name, i, step, args.get("on_fail", "retry"),
                               f"{detector} best score {found:.2f}, next {max(others, default=0.0):.2f}: not clear")
+
+    def _best_of_good(self, here, score_of, detector, press, good, settle, look_back):
+        """The camera faces a good way. The ways beside it can be as good (2026-12-23: from one side of the pad two
+        looked dark, the first was an eighth off, and the character ended up behind Black Bear): turn to the best of
+        them, of equal ones to the middle one. look_back: the way before this one hasn't been looked at."""
+        scores, at = {0: here}, 0
+        for way in (1, -1) if look_back else (1,):
+            for n in (way, 2 * way):
+                self.walker.rotate(press * (n - at))
+                at = n
+                self.controller.wait(settle)
+                v = score_of(detector)
+                if v is None or v < good:
+                    break
+                scores[n] = v
+        best = max(scores.values())
+        ways = sorted(n for n, v in scores.items() if v >= best - 0.01)
+        self.walker.rotate(press * (ways[len(ways) // 2] - at))
+        self.controller.wait(settle)
 
     def _do_confirm(self, name, i, step, args):
         c = self.controller

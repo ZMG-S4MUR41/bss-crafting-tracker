@@ -213,9 +213,13 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
             if press:
                 tap("e", 0.08)
             log(f"claim_hive: {'claimed' if press else 'found free'} slot {slot} ({tiles} tiles from the ramp)")
+            walker.walk(PAD_ZONE_EDGE, from_ramp)
             return slot
         if "make honey" in text or (is_mine is not None and is_mine()):
             log(f"claim_hive: slot {slot} is already yours ({tiles} tiles from the ramp)")
+            # From the pad's edge on to its middle (2026-12-23, slot 1 from 2 tiles: from its edge beside the ramp the
+            # camera sits half outside the hive, and no way it faced was clearly the one away from it)
+            walker.walk(PAD_ZONE_EDGE, from_ramp)
             return slot
         walker.walk(1, from_ramp)
     log("claim_hive: none of the hives is yours" if mine_only else "claim_hive: no free hive found")

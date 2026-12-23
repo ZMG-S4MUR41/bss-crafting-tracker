@@ -249,6 +249,15 @@ First looks in game, in this order (nothing is spent before step 5):
 4. The blue field booster.
 5. ✅ **Ant Challenge done 2026-12-22** (Bucko Bee: Picnic): one pass, one E, sprinkler placed, 151 ants in 185 s, then defeated; the amulet choice was read and "Keep Old" clicked; home at the pad. It gave 54 of 80 ants and 27 of 75 Army Ants, so such a quest takes about three passes. Still open, only if the user switches it on: one Gumdrop.
 
+   Two more on 2026-12-23: 108 s with 94 ants and 103 s with 93, which gave only 10 and 7 Army Ants (44 of 75 now), so the number of passes such a quest takes varies a lot. The free Ant Pass from the dispenser was collected on the way ("Use the Free Ant Pass Dispenser", then "+1 Ant Pass").
+
+**Discord messages and staying on the field (2026-12-23).**
+- `webhook.py`: `live.run` gives every log event to a `Notifier`, which sends the few that matter from a thread of its own. Never sent to the real Discord yet: the user enters the address themself, and "Send a test message" checks it.
+- `leash.py`: a pattern's steps are cut at the field's edge; before, one step error could be repeated every unseen round (simulated without walls: up to 2,000 tiles off, now a few). Four patterns lean on a wall (Strawberry, Mountain Top, Bamboo, Blue Flower): there the edge is where steps stop counting, up to 3.75 tiles past the estimated one.
+- Watched in the game, a picture every 5 s: Blue Flower 7 minutes (33 rounds), Mushroom, Sunflower and Pine Tree 5 minutes each. On the flowers in every picture looked at, no task failed. In Pine Tree the sprinkler was not seen for the whole stay (the pattern tilts the camera, beside a big tree); the field's name in the game's messages kept it there.
+- Known weak spot, in simulation only: another player's sprinkler of the same kind 6 to 10 tiles from yours can still pull the character a few tiles over the edge for a while.
+- Two faults of the start found in the game: the hive found from its pad's very edge (now it goes on 2 tiles to the middle), and the camera an eighth off because two ways beside each other looked dark (now it takes the best of them, and after walking the hive row it simply turns round).
+
 
 
 | # | Phase | Done when |

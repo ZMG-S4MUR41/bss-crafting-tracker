@@ -1,5 +1,6 @@
 import json
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -273,12 +274,13 @@ class Running(unittest.TestCase):
         clock = FakeClock()
         backend = RecordingBackend(clock)
         c = Controller(backend, clock)
-        det = Detector(facing_away_from_hive=[0.0, 0.29, 1.0])
+        det = Detector(facing_away_from_hive=[0.0, 0.29, 1.0, 0.29])
         RouteRunner(c, Walker(c, lambda: 28), det).run("reset_to_hive")
         downs = [k for _t, k, e in backend.events if e == "down"]
         self.assertEqual(downs[:3], ["esc", "r", "enter"])
-        self.assertEqual(downs.count("comma"), 2)  # turned until the view went dark
-        self.assertEqual(det.calls, {"facing_away_from_hive": 3})
+        # turned until the view went dark, and back from a look at the next way
+        self.assertEqual((downs.count("comma"), downs.count("period")), (3, 1))
+        self.assertEqual(det.calls, {"facing_away_from_hive": 4})
 
 
 
@@ -298,6 +300,19 @@ class Orient(unittest.TestCase):
     def test_stops_on_first_good_direction(self):
         net, _ = self.run_orient([0.0, 0.0, 0.95, 0.0])
         self.assertEqual(net, 2)
+
+    def test_the_best_of_several_good_directions(self):
+        # At the hive, 2026-12-23: from one side of the pad the way beside the right one was dark too
+        for ways, right in (({3: 0.92, 4: 1.0, 5: 0.4}, [4]), ({3: 1.0, 4: 1.0, 5: 0.95}, [3, 4]),
+                            ({3: 1.0, 4: 1.0, 5: 1.0}, [4]), ({4: 1.0, 5: 0.93}, [4]), ({4: 1.0}, [4])):
+            for start in range(8):
+                for press in (1, -1):
+                    at = [start]
+                    walker = types.SimpleNamespace(rotate=lambda n: at.append(at[-1] + n))
+                    controller = types.SimpleNamespace(wait=lambda s: None)
+                    runner = RouteRunner(controller, walker, lambda name: ways.get(at[-1] % 8, 0.02))
+                    runner._do_orient("t", 0, {}, {"detector": "dark", "presses": press, "max_turns": 8})
+                    self.assertIn(at[-1] % 8, right, (ways, start, press))
 
     def test_goes_back_to_the_best_when_none_is_good(self):
         net, _ = self.run_orient([0.1, 0.7, 0.2, 0.1], max_turns=4)

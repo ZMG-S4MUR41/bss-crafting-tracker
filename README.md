@@ -99,12 +99,19 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
 - **Auto-quests** (done once in the game, with Bucko Bee: gathered, turned in, next quest taken): `--auto-quests "Bucko Bee, Riley Bee"` walks to those givers when
   their quest is done, turns it in and takes the next one. Black, Brown and Polar Bear and Honey Bee work the same.
   Quests that need feeding, crafting or planters stay for you, and it says so.
-- **Dispensers** (blueberry and strawberry checked in the game; glue and ant pass only the way there): `--dispensers "blueberry, strawberry, ant pass"` collects them when they
+- **Dispensers** (blueberry, strawberry and ant pass checked in the game; glue only the way there): `--dispensers "blueberry, strawberry, ant pass"` collects them when they
   are ready; `glue` uses up a Gumdrop each time. `--ant-quests` uses an Ant Pass for quests that need ants, and always
   keeps your amulet.
 - **Mobs and blooms**: a mob quest goes to a field that mob guards, then to its other fields or another quest
   until it respawns. Petals of one colour go to the field where blooms have that colour most often (wiki). There
   are no published spawn rates per field, so "any petals" goes to `--bloom-field`.
+
+- **Staying on the field**: every step of a pattern is counted from the sprinkler and stops at the field's edge
+  (`bss/macro/leash.py`). If the sprinkler isn't seen for a while it looks for it, and it leaves when nothing says it
+  is still in that field.
+- **Discord**: messages about a run in a channel of yours: start and end, honey so far, quests, fields, problems (with
+  a ping, if you like). Set it up on the Macro page's Discord tab. The webhook's address is a secret; it is kept in
+  `bss_macro_settings.json` on this computer only.
 
 See what it reads and would do next, without moving:
 

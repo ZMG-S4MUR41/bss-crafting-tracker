@@ -8,7 +8,7 @@ from bss.macro import live
 class FindSlot(unittest.TestCase):
     """Starting away from the hive: the reset empties the bag, and an empty bag's pad shows the banner."""
 
-    def find(self, prompts, banner_at=None):
+    def find(self, prompts, banner_at=None, orient=None, dark=0.02):
         """prompts: the prompt on each tile from the ramp. Returns (slot or the error, keys pressed)."""
         at, pressed = {"tile": 0}, []
 
@@ -22,13 +22,19 @@ class FindSlot(unittest.TestCase):
                     at["tile"] += 1
 
             def rotate(self, n):
+                at["turned"] = at.get("turned", 0) + n
+
+            def zoom(self, n):
                 pass
+        detect = mock.Mock(side_effect=lambda name: name == "hive_banner" and at["tile"] == banner_at)
+        detect.value = lambda name: dark
+        self.at = at
         ctx = types.SimpleNamespace(
             walker=Walker(), state={}, log=lambda *a, **k: None, runner=types.SimpleNamespace(hive_slot=1),
             controller=types.SimpleNamespace(tap=lambda key, s: pressed.append((key, at["tile"])), wait=lambda s: None),
-            detect=lambda name: name == "hive_banner" and at["tile"] == banner_at)
+            detect=detect)
         drv = types.SimpleNamespace(game_frame=lambda: None)
-        with mock.patch.object(live, "orient_at_hive"), mock.patch.object(live, "walk_home"), \
+        with mock.patch.object(live, "orient_at_hive", side_effect=orient) as self.orient, mock.patch.object(live, "walk_home"), \
                 mock.patch("bss.macro.rejoin.prompt_text", lambda ocr, frame: prompts.get(at["tile"], "")):
             try:
                 return live.find_slot(ctx, None, drv, press=False), pressed
@@ -44,6 +50,17 @@ class FindSlot(unittest.TestCase):
 
     def test_without_a_hive_a_free_one_is_claimed(self):
         self.assertEqual(self.find({12: "Claim Hive"}), (2, [("e", 12)]))
+
+    def test_a_camera_that_cannot_be_told_ends_in_a_reset_not_an_error(self):
+        lost = live.RouteFailed("orient_at_hive", 3, {}, "retry", "not clear")
+        with mock.patch.object(live, "reset_to_hive") as reset:
+            self.assertEqual(self.find({12: "Make Honey"}, orient=lost), (2, []))
+        reset.assert_called_once()
+
+    def test_the_way_the_row_was_walked_tells_the_camera(self):
+        self.assertEqual(self.find({2: "Make Honey"}, dark=0.6), (1, []))
+        self.assertEqual(self.at["turned"], 8)  # to the hives and back: nothing to look for
+        self.orient.assert_not_called()
 
     def test_no_hive_at_all_is_said(self):
         self.assertEqual(self.find({}), ("couldn't find or claim a hive", []))

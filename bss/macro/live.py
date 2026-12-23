@@ -79,7 +79,13 @@ def find_slot(ctx, ocr, drv, press):
         raise RuntimeError("couldn't find or claim a hive")
     ctx.runner.hive_slot = slot
     ctx.controller.wait(1.5)
-    orient_at_hive(ctx)  # standing at the pad already: just face the routes' way
+    ctx.walker.rotate(4)  # the row was walked facing the hives, so this is the routes' way
+    ctx.walker.zoom(10)
+    ctx.controller.wait(0.5)
+    if (ctx.detect.value("facing_away_from_hive") or 0.0) >= 0.45:
+        ctx.state.update(facing_unknown=False, turned=0)
+    else:
+        face_the_routes_way(ctx)
     if ctx.detect("hive_prompt") is False:
         walk_home(ctx)
     ctx.state["where"] = "hive"
