@@ -4,12 +4,18 @@ The list on the left says where you are with everyone; what is finished is one q
 changes what is on screen in place, so nothing moves under the pointer.
 """
 
+import re
+import time
 import tkinter as tk
+from collections import Counter
+from difflib import SequenceMatcher
 from types import SimpleNamespace
 
+from bss.macro.quests import giver_name
+from bss.tracker import handed_in
 from bss.tracker.data import COUNTERS, QUESTLINES, QUESTS, QUESTS_NEEDED
 from bss.tracker.planning import parse_number
-from bss.ui.pages.craft_plan import Columns, DrawnRow, keep_in_place, shorten
+from bss.ui.pages.craft_plan import Columns, DrawnRow, in_words, keep_in_place, shorten
 from bss.ui.pages.inventory import draw_item
 from bss.ui.widgets import (
     B,
@@ -35,12 +41,15 @@ from bss.ui.widgets import (
     S,
     WAX,
     Words,
+    _inside,
     hexagon,
     hint,
 )
 
 LIST_WIDTH = 282     # rows of the list on the left
 DETAIL_WIDTH = 960   # the right side gets no wider than this
+LOOK_MS = 3000       # how often it looks whether the macro has handed in a quest
+TYPING_S = 5         # so long after the last key a number counts as being typed
 
 
 def goal_of(giver):
@@ -48,8 +57,34 @@ def goal_of(giver):
     return next((g for g, (who, _label) in QUESTS.items() if who == giver), None)
 
 
-COUNT_NOTE = ("Type the number the game shows, or add as you hand quests in. Quests the macro hands in aren't added "
-              "by themselves.")
+def handed_in_as(giver, quest):
+    """What a quest that the macro handed in changes here: ("tick", its key) for one of a questline, ("count", giver) for
+    a giver whose quests never run out, or None. The names are as the macro read them, so a slip is let through."""
+    giver = giver_name(giver)
+
+    def plain(text):
+        return re.sub(r"[^a-z0-9]", "", text.lower())
+
+    def digits(text):
+        return re.sub(r"\D", "", text)
+    want = plain(quest)
+    names = [(line, q) for line, qs in QUESTLINES.get(giver, {}).items() for q in qs]
+    found = [n for n in names if plain(n[1]) == want] or [
+        n for n in names if digits(n[1]) == digits(quest) and SequenceMatcher(None, plain(n[1]), want).ratio() > 0.88]
+    if len(found) == 1:
+        return "tick", QuestsPage.quest_key(giver, *found[0])
+    return next((("count", who) for who in (giver, f"{giver} repeats") if who in COUNTERS), None)
+
+
+def quest_called(giver, quest):
+    """"Bucko Bee's Picnic"; a name that couldn't be read is left out."""
+    if not quest or quest.startswith("("):
+        return f"a quest of {giver}"
+    return quest if quest.startswith(giver) else f"{giver}'s {quest}"
+
+
+COUNT_NOTE = ("Type the number the game shows, or add as you hand quests in. The ones the macro hands in are added by "
+              "themselves.")
 
 
 class QuestsPage:
@@ -57,6 +92,9 @@ class QuestsPage:
 
     quest_marked = ()  # what was marked done with the button, the latest last: (giver, key)
     quest_open = None  # questlines you opened or folded yourself: {(giver, line): open}
+    quest_ui = None  # the parts of the right side
+    quest_list_seen = None  # the macro's list when it was read last: (size, when it changed)
+    quest_news = ()  # what came from it and wasn't told yet: (giver, quest, "count" or "tick", what changed)
 
     @staticmethod
     def quest_key(giver, line, quest):
@@ -412,6 +450,7 @@ class QuestsPage:
         e = ui.entry = Entry(row, 6, "center", H(19))
         e.insert(0, f"{self.quest_counts.get(giver, 0):,}")
         e.pack(side="left", padx=(0, 10))
+        e.typed_at = 0.0
         # Keep each number as it is typed: clicking another giver or closing the window doesn't fire FocusOut
         e.bind("<KeyRelease>", lambda ev: self.count_typed(giver, e))
         for what in ("<Return>", "<FocusOut>"):
@@ -470,12 +509,14 @@ class QuestsPage:
 
     def count_typed(self, giver, entry):
         """Each key in the box: kept at once if it is a number, and the box says so if it isn't one."""
+        entry.typed_at = time.monotonic()
         self.count_fits(entry)
         self.set_count(giver, entry.get(), typing=True)
         self.show_count(giver, typing=True)
 
     def count_entered(self, giver, entry):
         """Enter, or the box is left. Emptied: the number it had comes back."""
+        entry.typed_at = 0.0
         if self.count_fits(entry) and entry.get().strip():
             self.set_count(giver, entry.get())
         if self.count_fits(entry):
@@ -513,6 +554,123 @@ class QuestsPage:
         if typing:
             return
         self.root.after(10, lambda: self.show_count(giver) if self.current == "Quests" else None)
+
+    # ------------------------------------------------------------ quests the macro handed in
+
+    def watch_handed_in(self):
+        """Now and every few seconds, as long as the tracker is open."""
+        try:
+            self.count_handed_in()
+            self.tell_handed_in()
+        finally:
+            self.root.after(LOOK_MS, self.watch_handed_in)
+
+    def count_handed_in(self):
+        """Add what the macro has handed in since the last look (bss/tracker/handed_in.py). The numbers and the mark of
+        what is in them go into the same write, so each quest counts once, whenever the tracker is closed."""
+        try:
+            stat = handed_in.FILE.stat()
+        except OSError:
+            return  # it has handed in none yet
+        seen = stat.st_size, stat.st_mtime_ns
+        if seen == self.quest_list_seen or time.monotonic() - getattr(
+                getattr(self.quest_ui, "entry", None), "typed_at", 0) < TYPING_S:
+            return  # typed now, a number would go over the one that is added: it waits until the box is left
+        found, mark = handed_in.new_since(self.quest_mark)
+        self.quest_list_seen = seen
+        if mark == self.quest_mark:
+            return
+        self.quest_mark = mark
+        before, news = dict(self.quest_counts), []
+        for e in found:
+            what, which = handed_in_as(e["giver"], e["quest"]) or (None, None)
+            if what == "count":
+                self.quest_counts[which] = self.quest_counts.get(which, 0) + 1
+            elif what is None or which in self.quest_ticks:
+                continue
+            else:
+                self.quest_ticks.add(which)
+            news.append((giver_name(e["giver"]), e["quest"], what, which))
+        self.save()
+        if news:
+            self.quest_news += tuple(news)
+            self.show_handed_in(before, news)
+
+    def show_handed_in(self, before, news):
+        """New numbers from the macro: what is on the screen shows them where it is. Whoever is at the tracker did
+        nothing for it, so nothing moves under the pointer and the keyboard stays where it is."""
+        givers = {which if what == "count" else which.split("|")[0] for _g, _q, what, which in news}
+        self.refresh_sidebar()
+        if self.current in self.stale:
+            return  # it couldn't be shown, or is about to be built again
+        if self.current == "Quests":
+            for giver in givers:
+                self.in_place(self.quest_scroll, lambda g=giver: self.show_added(g, before.get(g, 0)))
+        goals = [goal for goal in map(goal_of, givers) if goal]
+        if self.current == "Goals":
+            for goal in goals:
+                self.in_place(self.pages["Goals"].scroll, lambda g=goal: self.show_goal(g))
+        elif self.current == "Craft plan" and set(goals) & set(self.chosen):
+            self.refresh_page()
+
+    def in_place(self, area, change):
+        """Make a change without what is under the pointer moving."""
+        try:
+            under = self.root.winfo_containing(*self.root.winfo_pointerxy())
+        except KeyError:  # a drop-down's list
+            under = None
+        if under is not None and _inside(area.inner, under):
+            keep_in_place(area, under, change)
+        else:
+            change()
+
+    def show_added(self, giver, before):
+        ui = self.quest_ui
+        if giver in QUESTLINES:
+            self.show_giver(giver)
+            if self.shows_giver(giver):
+                if ui.card or not self.questline_progress(giver)[2]:
+                    self.update_quest_header(giver)
+                else:  # it was finished, and Undo gives it something to do again
+                    self.render_quest_detail()
+            return
+        box = ui.entry if self.shows_giver(giver) else None
+        try:
+            edited = box is not None and parse_number(box.get()) != before
+        except ValueError:
+            edited = True  # left half typed: it stays, and so does what is said about it
+        at = box.index("insert") if box is not None else 0
+        self.show_count(giver, typing=edited)
+        if box is not None:
+            box.icursor(at)
+
+    def tell_handed_in(self):
+        """Say what the macro handed in: once you are at the tracker, and not over a message that shows already."""
+        if not self.quest_news or self.toast_box is not None or self.focused() is None:
+            return
+        news, self.quest_news = self.quest_news, ()
+
+        def back():
+            before = dict(self.quest_counts)
+            for _giver, _quest, what, which in news:
+                if what == "count":
+                    self.quest_counts[which] = max(0, self.quest_counts.get(which, 0) - 1)
+                else:
+                    self.quest_ticks.discard(which)
+            self.save()
+            self.show_handed_in(before, news)
+        self.notify(self.handed_in_words(news), "Undo", back)
+
+    def handed_in_words(self, news):
+        if len(news) == 1:
+            giver, quest, what, which = news[0]
+            n = self.quest_counts.get(which, 0)
+            return f"The macro handed in {quest_called(giver, quest)}" + (
+                f": {n:,} quest{'' if n == 1 else 's'}." if what == "count" else ", so it is ticked.")
+        each = Counter(giver for giver, *_rest in news)
+        if len(each) == 1:
+            return f"The macro handed in {len(news)} quests of {next(iter(each))}."
+        return f"The macro handed in {len(news)} quests: {in_words(f'{n} of {giver}' for giver, n in each.items())}."
 
     def on_quest(self):
         """Quest counts or ticks changed: save and redraw what depends on them."""

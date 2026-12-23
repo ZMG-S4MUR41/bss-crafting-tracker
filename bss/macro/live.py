@@ -3,8 +3,9 @@
     python -m bss.macro run --field Sunflower --slot 4 --speed 27 --minutes 10
 
 Same engine, tasks and route files as the dry run, but with real keys (SendInput behind the focus
-guard), real screenshots (PrintWindow) and the OCR service. Click away from Roblox to stop it: the
-focus guard refuses keys when Roblox isn't in front, and the run ends.
+guard), real screenshots (PrintWindow) and the OCR service. The stop key (F7, see stopping.py) stops
+it, and so does clicking away from Roblox: the focus guard refuses keys when Roblox isn't in front, and
+the run ends.
 
 It never resets by choice (a reset empties the bag): on the hive pad it only turns the camera the way
 the routes expect; elsewhere it walks home (tasks.walk_home), and resets only when lost. Without
@@ -35,6 +36,7 @@ from bss.macro.fieldcheck import current_field, feed_lines, fields_here, sprinkl
 from bss.macro.rejoin import claim_hive, natro_claim, prompt_box_text, prompt_text, rejoin
 from bss.macro.guard import ShopGuard
 from bss.macro.sprinkler import SprinklerSight
+from bss.macro.stopping import stoppable
 from bss.core.contracts import StopRequested
 from bss.macro import quests as questlog
 from bss.macro import settings as macro_settings
@@ -142,7 +144,11 @@ def back_in_game(ctx, ocr, drv):
     """After a disconnect: reconnect, claim a hive, and carry on from it."""
     ctx.log("disconnected")
     ctx.state.update(facing_unknown=True, turned=0, field_here=None)  # a new server starts the camera any way round
-    if not rejoin(drv, ocr, log=lambda m: ctx.log("rejoin", message=m)):
+
+    def rest(seconds):  # stops for the stop key only: Roblox needn't be in front now, as controller.wait wants it
+        if ctx.controller.stop.wait(seconds):
+            raise StopRequested()
+    if not rejoin(drv, ocr, log=lambda m: ctx.log("rejoin", message=m), sleep=rest):
         raise RuntimeError("couldn't get back into the game")
     focus_game(drv)
     ctx.controller.wait(5)  # let the character and camera settle after loading
@@ -320,6 +326,7 @@ def wire_errands(ctx, settings, drv, ocr):
     ctx.wheel = lambda x, y, notches: drv.wheel(*(int(v) for v in at(x, y)), notches)
 
 
+@stoppable
 def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gather_minutes=None, click=True,
         print_fn=print, stop=None):
     """Run with the given settings (see settings.py; default: the saved ones) until the time is up."""

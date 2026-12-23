@@ -31,7 +31,8 @@ double-click shortcut, point a Windows shortcut at `pythonw.exe` with `bss_track
   Jelly Shop's rising honey price. You can also buy Gumdrops with tickets instead of blending them.
 - **Quests**: checklists for the Black, Mother, Panda, Science and Spirit Bear questlines and Onett's
   Star Journey, plus counters with milestones for quest givers that never run out (Brown Bear,
-  Bucko Bee, Riley Bee, Polar Bear, Honey Bee).
+  Bucko Bee, Riley Bee, Polar Bear, Honey Bee). Quests the macro hands in are counted or ticked by themselves
+  within a few seconds, or the next time you open the tracker, and it says so with an Undo.
 - **Scan**: reads your inventory with Windows' built-in text recognition. A whole-inventory scan
   opens your inventory if it's closed, moves the pointer onto the item list, scrolls it for you, takes a screenshot of every screen and shows what it found
   before changing anything. Honey is read from the counter at the top centre of the screen. Counts
@@ -69,6 +70,21 @@ to make honey, and repeats. Start it on the tracker's **Macro** page, or:
 ```powershell
 python -m bss.macro run --mode quests --minutes 60
 ```
+
+Keys that work while the game is in front, with the tracker open (change them on the Macro page's **Keys** tab):
+
+| Key | What it does |
+| --- | --- |
+| F6 | Starts the macro, as the Start button does |
+| F7 | Stops the macro: it lets go of every key at once. It stops the autoclicker too |
+| F10 | Switches the autoclicker on and off |
+
+F7 also stops a run you started in a terminal, whether the tracker is open or not. A run that doesn't end within 20
+seconds of a stop is closed. Closing the tracker stops the run it started.
+
+**The autoclicker** clicks the left button wherever your pointer is, shop buttons included, ten times a second unless
+you choose another pace. It never moves the pointer. It switches itself off when Roblox is no longer in front or the
+pointer isn't over the game, and it stays off while the macro runs.
 
 Roblox must be in front; bringing any other window forward lets go of every key and ends the run. Close or
 pause Natro first. It never spends honey or tickets. It uses up items only if you switch that on (a Gumdrop for
@@ -123,8 +139,8 @@ See what it reads and would do next, without moving:
 python -m bss.macro quests
 ```
 
-Settings are kept in `bss_macro_settings.json`, patterns in `bss_patterns/`, runs in `bss_macro_runs/`; none
-of them go into git. `check-routes` validates the route files and `dry-run` runs the loop in simulated time.
+Settings are kept in `bss_macro_settings.json`, patterns in `bss_patterns/`, runs in `bss_macro_runs/`, and the quests
+it handed in, for the tracker to count, in `bss_quests_done.jsonl`; none of them go into git. `check-routes` validates the route files and `dry-run` runs the loop in simulated time.
 Screen positions were measured on a 1920x1009 window.
 
 ## Code layout
@@ -138,7 +154,9 @@ Screen positions were measured on a 1920x1009 window.
 | `bss/tracker/inventory_scan.py` | Opening, scrolling and screenshotting the in-game inventory |
 | `bss/core/ocr.py` | Running `bss_ocr.ps1` through PowerShell |
 | `bss/core/capture.py` | Screen capture, the Roblox window, mouse input |
-| `bss/core/hotkey.py` | The global scan hotkey |
+| `bss/tracker/handed_in.py` | The list of quests the macro handed in, for the Quests page to count |
+| `bss/core/hotkey.py` | Global hotkeys and the short sounds that go with them |
+| `bss/core/clicker.py` | The autoclicker |
 | `bss/ui/theme.py` | The look: colours, fonts, smooth shapes |
 | `bss/ui/widgets.py` | Buttons, cards, boxes, switches, scrolling |
 | `bss/ui/shell.py` | The window round the pages: sidebar, search, back and forward, wheel and keys, keeping pages |
@@ -148,6 +166,7 @@ Screen positions were measured on a 1920x1009 window.
 | `bss/core/contracts.py` | Macro basics: key names, clocks, the key controller with stop, frames |
 | `bss/core/input.py` | Real keyboard input (SendInput scancodes); only sends once armed, stops if Roblox loses focus |
 | `bss/core/vision.py`, `bss/core/png.py` | Screen checks driven by `bss/data/ui_profile.json`; PNG reader |
+| `bss/macro/stopping.py` | The stop signal every run listens to, and the key-ups for a run that hangs |
 | `bss/macro/` | Engine, tasks, movement, patterns, routes, simulator, dry run |
 | `bss/data/` | Fields, routes, UI profile |
 

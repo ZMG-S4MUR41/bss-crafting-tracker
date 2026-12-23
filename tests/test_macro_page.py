@@ -7,11 +7,13 @@ import tempfile
 import threading
 import tkinter as tk
 import unittest
+import uuid
 from pathlib import Path
 from tkinter import ttk
 from unittest import mock
 
 from bss.macro import settings as macro_settings
+from bss.macro import stopping
 from bss.macro.engine import load_fields
 from bss.ui.macro_page import DISPENSERS, FIXED_TIME, GIVERS, NEWS, OWN_TIME, is_set_up, move_quest, summary, tidy
 from bss.ui.widgets import BERRY, GLYPH, HONEY, LEAF, Btn, Choice, Entry
@@ -110,12 +112,16 @@ class Page(unittest.TestCase):
         cls.addClassCleanup(cls.root.destroy)
         started = {}
         for target, kw in (("bss.ui.app.App.save", {}), ("bss.macro.settings.save", {}),
-                           ("bss.ui.app.App.apply_hotkey", {}),
+                           ("bss.ui.app.App.apply_hotkey", {}), ("bss.ui.macro_page.cue", {}),
+                           ("bss.macro.stopping.NAME", {"new": "Local\\bss_test_" + uuid.uuid4().hex}),
+                           ("bss.macro.stopping.let_go", {}),
+                           ("bss.tracker.handed_in.FILE", {"new": Path(tempfile.gettempdir()) / uuid.uuid4().hex}),
                            ("bss.macro.settings.load", {"side_effect": defaults})):
             p = mock.patch(target, **kw)
             started[target] = p.start()
             cls.addClassCleanup(p.stop)
         cls.saved = started["bss.macro.settings.save"]
+        cls.let_go = started["bss.macro.stopping.let_go"]
         from bss.ui.app import App
         cls.app = App(cls.root)
         cls.addClassCleanup(cls.app.hotkey.stop)
@@ -655,8 +661,7 @@ class Page(unittest.TestCase):
     def test_a_run_shows_and_ends(self):
         def shows(running):
             self.assertEqual(self.app.nav["Macro"].note, "On" if running else "")
-            self.assertEqual("Start the macro" in self.texts(), not running)
-            self.assertEqual("Running" in self.texts(), running)
+            self.assertEqual(self.app.macro_button.cget("text"), "Stop the macro" if running else "Start the macro")
             how = self.app.macro_how_label.cget("text")
             self.assertIn("click any other window", how)
             self.assertEqual("Close Natro or pause it first" in how, not running)
@@ -680,6 +685,8 @@ class Page(unittest.TestCase):
                 process.poll.return_value = code
                 told = [self.app.events.get(timeout=5) for _ in range(2)]
                 self.assertEqual([kind for kind, _value in told], ["macro_line", "macro_end"])  # haste isn't shown
+                self.assertFalse(stopping.run_is_on())
+                self.assertEqual(self.let_go.called, code != 0)  # it broke off: it may have left keys down
                 for kind, value in told:
                     self.app.macro_event(kind, value)
                 self.app.navigate("Macro")

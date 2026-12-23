@@ -331,7 +331,9 @@ class ScanPage:
                       "This key is taken by another app. Choose a different one.", B(10),
                       LEAF if self.hotkey_ok else BERRY)
         state.pack(fill="x", pady=(8, 0))
-        which = Words(box, "Pick a key the game doesn't use. Roblox uses F9 and F11, so they aren't offered.",
+        self.scan_key_state = state
+        which = Words(box, "Pick a key the game doesn't use. Roblox uses F9 and F11, so they aren't offered. "
+                           "Natro Macro uses F1 to F4.",
                       B(9), FAINT)
         which.pack(fill="x", pady=(2, 0))
         box.words = state, which
@@ -354,6 +356,11 @@ class ScanPage:
         return box
 
     def _choose_key(self, key):
+        taken = self.key_taken(key, "scan")
+        if taken:
+            self.scan_key.var.set(self.hotkey_var.get())
+            self.scan_key_state.configure(text=f"{key} already {taken}. Choose another key.", fg=BERRY)
+            return
         self.hotkey_var.set(key)
 
         def apply():

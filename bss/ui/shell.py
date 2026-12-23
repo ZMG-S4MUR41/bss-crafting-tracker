@@ -94,7 +94,7 @@ class Shell:
         "Craft plan": ("Blend now", "Still to collect", "All steps", "Buy"),
         "Scan": ("Scan key", "Last scan", "Scan history", "Item pictures"),
         "Macro": ("What to do", "Which quests first", "Quest givers", "Ants", "Collect on the way", "Gather patterns",
-                  "Import patterns", "Getting around", "Discord", "Log"),
+                  "Import patterns", "Getting around", "Keys", "Autoclicker", "Discord", "Log"),
     }
 
     def shell_init(self):

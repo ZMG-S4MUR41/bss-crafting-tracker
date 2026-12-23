@@ -1,0 +1,427 @@
+"""The hotkeys, the autoclicker and the stop signal. Windows is faked: no real hotkey, click or sound. The only real
+things are events with a random name of their own, and a small Python program that is made to hang."""
+
+import ctypes
+import json
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from bss.core import clicker, hotkey
+from bss.core.contracts import KEYS, Controller, RecordingBackend, StopRequested
+from bss.core.input import INPUT_MOUSE, KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTUP
+from bss.macro import settings as st
+from bss.macro import stopping
+
+
+def until(true, seconds=5):
+    end = time.monotonic() + seconds
+    while not true():
+        if time.monotonic() > end:
+            raise AssertionError("waited too long")
+        time.sleep(0.002)
+
+
+# ---------------------------------------------------------------- hotkeys
+
+class Keyboard:
+    """user32 and kernel32 as far as HotKey uses them: who has which key, and a queue of messages for each thread."""
+
+    def __init__(self, taken=()):
+        self.taken = {hotkey.VK_KEYS[k]: "another program" for k in taken}
+        self.queues, self.lock = {}, threading.Lock()
+
+    def GetCurrentThreadId(self):
+        return threading.get_ident()
+
+    def RegisterHotKey(self, _window, _id, _how, vk):
+        with self.lock:
+            if vk in self.taken:
+                return 0
+            self.taken[vk] = threading.get_ident()
+            self.queues[threading.get_ident()] = queue.Queue()
+            return 1
+
+    def UnregisterHotKey(self, _window, _id):
+        with self.lock:
+            self.taken = {vk: who for vk, who in self.taken.items() if who != threading.get_ident()}
+
+    def GetMessageW(self, msg, _window, _first, _last):
+        msg._obj.message = self.queues[threading.get_ident()].get(timeout=10)
+        return msg._obj.message != hotkey.HotKey.WM_QUIT
+
+    def PostThreadMessageW(self, thread, message, _w, _l):
+        if thread in self.queues:
+            self.queues[thread].put(message)
+
+    def press(self, key):
+        who = self.taken.get(hotkey.VK_KEYS[key])
+        if who in self.queues:
+            self.queues[who].put(hotkey.HotKey.WM_HOTKEY)
+
+
+class HotKeys(unittest.TestCase):
+    def keyboard(self, *taken):
+        fake = Keyboard(taken)
+        p = mock.patch.object(ctypes, "windll", SimpleNamespace(user32=fake, kernel32=fake))
+        p.start()
+        self.addCleanup(p.stop)
+        return fake
+
+    def key(self, command):
+        k = hotkey.HotKey(command)
+        self.addCleanup(k.stop)
+        return k
+
+    def test_works_until_it_is_stopped(self):
+        board, pressed = self.keyboard(), queue.Queue()
+        k = self.key(lambda: pressed.put(threading.current_thread()))
+        self.assertTrue(k.start("F6") and k.ok)
+        board.press("F6")
+        self.assertIsNot(pressed.get(timeout=5), threading.main_thread())  # a busy window can't hold it up
+        k.stop()
+        self.assertFalse(k.ok or board.taken)
+
+    def test_one_that_is_taken_leaves_the_others_working(self):
+        board, pressed = self.keyboard("F7"), queue.Queue()
+        a, b = self.key(lambda: pressed.put("a")), self.key(lambda: pressed.put("b"))
+        self.assertFalse(a.start("F7") or a.ok)
+        self.assertTrue(b.start("F6"))
+        board.press("F6")
+        self.assertEqual(pressed.get(timeout=5), "b")
+
+    def test_an_error_does_not_end_the_key(self):
+        board, pressed = self.keyboard(), queue.Queue()
+        k = self.key(lambda: pressed.put(1) or 1 / 0)
+        k.start("F6")
+        with mock.patch("sys.excepthook") as told:
+            for _ in range(2):
+                board.press("F6")
+                pressed.get(timeout=5)
+            until(lambda: told.call_count == 2)
+
+    def test_the_keys_to_choose_from(self):
+        self.assertFalse({"F9", "F11", "F12"} & set(hotkey.VK_KEYS))
+        self.assertFalse({"F1", "F2", "F3", "F4", "F8"} & {*st.DEFAULTS["keys"].values(), *st.SPARE_KEYS} - {"F8"})
+        self.assertNotIn("F8", st.DEFAULTS["keys"].values())
+
+
+class SavedKeys(unittest.TestCase):
+    def load(self, **saved):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "settings.json"
+            path.write_text(json.dumps(saved), encoding="utf-8")
+            s = st.load(path)
+            return s["keys"], s["click_ms"]
+
+    def test_older_and_damaged_files_give_the_defaults(self):
+        usual = {"start": "F6", "stop": "F7", "clicker": "F10"}, 100
+        for saved in ({}, {"keys": "F6", "click_ms": "fast"}, {"keys": None, "click_ms": 0}, {"click_ms": True},
+                      {"keys": {"start": "F9", "stop": 7, "clicker": ["F1"], "scan": "F5"}, "click_ms": 1e9}):
+            self.assertEqual(self.load(**saved), usual, saved)
+
+    def test_what_was_chosen_stays(self):
+        mine = {"start": "F1", "stop": "Pause", "clicker": "F6"}
+        self.assertEqual(self.load(keys=mine, click_ms=50), (mine, 50))
+
+    def test_never_two_the_same(self):
+        self.assertEqual(self.load(keys={"start": "F7"})[0], {"start": "F7", "stop": "F6", "clicker": "F10"})
+        for keys in ({"start": "F5", "stop": "F5", "clicker": "F5"}, {"start": "F10", "stop": "F6"}, {}):
+            for scan in hotkey.VK_KEYS:
+                got = st.own_keys(keys, scan)
+                self.assertEqual(len({scan, *got.values()}), 4, (keys, scan, got))
+
+    def test_the_scan_key_was_there_first(self):
+        self.assertEqual(st.own_keys(st.DEFAULTS["keys"], "F7"), {"start": "F6", "stop": "F5", "clicker": "F10"})
+
+
+# ---------------------------------------------------------------- the autoclicker
+
+class Mouse:
+    """A backend that counts. broken: what goes wrong."""
+
+    def __init__(self, broken=()):
+        self.broken, self.events, self.down = set(broken), [], False
+
+    def arm(self):
+        pass
+
+    def key_down(self, key):
+        if "down" in self.broken:
+            raise OSError("no")
+        self.events.append((time.perf_counter(), key, "down"))
+        self.down = True
+
+    def key_up(self, key):
+        if "up" in self.broken:
+            self.broken.discard("up")
+            raise OSError("no")
+        self.events.append((time.perf_counter(), key, "up"))
+        self.down = False
+
+    def close(self):
+        if self.down:
+            self.key_up("lmb")
+
+    def clicks(self):
+        return sum(1 for _t, _k, what in self.events if what == "down")
+
+
+class Clicker(unittest.TestCase):
+    def make(self, broken=(), pace=0.02):
+        self.mouse, self.why, self.said = Mouse(broken), "", queue.Queue()
+        c = clicker.AutoClicker(lambda: pace, lambda: self.why, self.said.put, make=lambda: self.mouse)
+        self.addCleanup(c.off)
+        return c
+
+    def test_its_key_switches_it_on_and_off(self):
+        c = self.make()
+        self.assertEqual((c.on, c.toggle(), c.on), (False, "", True))
+        until(lambda: self.mouse.clicks() >= 3)
+        self.assertEqual((c.toggle(), c.on, self.mouse.down), ("", False, False))
+        n = len(self.mouse.events)
+        time.sleep(0.06)
+        self.assertEqual(len(self.mouse.events), n)
+        self.assertEqual([(k, what) for _t, k, what in self.mouse.events], [("lmb", "down"), ("lmb", "up")] * (n // 2))
+        self.assertTrue(self.said.empty())  # you did it: nothing to say
+
+    def test_off_for_good_when_the_game_is_not_in_front(self):
+        c = self.make()
+        c.toggle()
+        until(self.mouse.clicks)
+        self.why = "Roblox isn't in front"
+        self.assertEqual(self.said.get(timeout=5), self.why)
+        n, self.why = self.mouse.clicks(), ""
+        time.sleep(0.06)
+        self.assertEqual((c.on, self.mouse.clicks(), self.mouse.down), (False, n, False))
+
+    def test_does_not_go_on_where_it_may_not_click(self):
+        c = self.make()
+        self.why = "a scan is on"
+        self.assertEqual((c.toggle(), c.on, self.mouse.events), ("a scan is on", False, []))
+
+    def test_off_in_the_middle_of_a_long_wait(self):
+        c = self.make(pace=10)
+        c.toggle()
+        until(lambda: self.mouse.clicks() and not self.mouse.down)
+        began = time.monotonic()
+        c.off()
+        self.assertLess(time.monotonic() - began, 0.5)
+        self.assertFalse(c.on)
+
+    def test_the_button_never_stays_down(self):
+        c = self.make({"up"})  # letting go fails once
+        c.toggle()
+        self.assertIn("couldn't click", self.said.get(timeout=5))
+        self.assertEqual((c.on, self.mouse.down), (False, False))
+        c = self.make({"down"})
+        c.toggle()
+        self.assertIn("couldn't click", self.said.get(timeout=5))
+        self.assertEqual((c.on, self.mouse.down), (False, False))
+
+    def test_where_a_click_would_land(self):
+        def why(front=5, under=5, there=5):
+            fake = mock.Mock()
+            fake.FindWindowW.return_value, fake.GetForegroundWindow.return_value = there, front
+            fake.GetAncestor.return_value = under
+            return clicker.not_over_the_game(fake)
+        self.assertEqual(why(), "")
+        self.assertEqual(why(front=6), "Roblox isn't in front")
+        self.assertEqual(why(there=None, front=None, under=None), "Roblox isn't in front")
+        self.assertEqual(why(under=6), "the pointer isn't over the game")
+
+
+# ---------------------------------------------------------------- the stop signal
+
+@unittest.skipUnless(sys.platform == "win32", "needs Windows")
+class Stopping(unittest.TestCase):
+    def setUp(self):
+        self.name = "Local\\bss_test_" + uuid.uuid4().hex
+        self.let_go, self.cue = mock.Mock(), mock.Mock()
+        self.keys = mock.Mock()
+        self.keys.return_value.ok = False
+        for target, new in (("NAME", self.name), ("let_go", self.let_go), ("cue", self.cue), ("HotKey", self.keys),
+                            ("stop_key", lambda: "F7")):
+            p = mock.patch.object(stopping, target, new)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def start(self, run, **env):
+        """run(stop) as live.run is called, on a thread. Returns (thread, what came of it)."""
+        out = {}
+
+        def work():
+            try:
+                out["result"] = stopping.stoppable(lambda stop: run(stop))()
+            except Exception as e:
+                out["error"] = e
+        with mock.patch.dict("os.environ", env):
+            thread = threading.Thread(target=work, daemon=True)
+            thread.start()
+            until(lambda: stopping.run_is_on() or not thread.is_alive())
+        return thread, out
+
+    def test_nothing_to_stop(self):
+        self.assertEqual((stopping.run_is_on(), stopping.stop_run()), (False, False))
+
+    def test_lets_go_of_the_keys_at_once(self):
+        backend, times = None, {}
+
+        def run(stop):
+            nonlocal backend
+            clock = SimpleNamespace(now=time.perf_counter, sleep=time.sleep)
+            backend = RecordingBackend(clock)
+            controller = Controller(backend, clock, stop)
+            try:
+                controller.hold(("w", "lmb"), 30)
+            except StopRequested:
+                times["up"] = time.perf_counter()
+                return "stopped"
+        thread, out = self.start(run)
+        until(lambda: backend and len(backend.events) == 2)
+        asked = time.perf_counter()
+        self.assertTrue(stopping.stop_run())
+        thread.join(5)
+        self.assertEqual(out["result"], "stopped")
+        self.assertEqual([(k, what) for _t, k, what in backend.events[2:]], [("lmb", "up"), ("w", "up")])
+        self.assertLess(times["up"] - asked, 0.2)
+        self.assertFalse(stopping.run_is_on())  # nothing is left for the next run
+        thread, out = self.start(lambda stop: stop.wait(0.3))
+        thread.join(5)
+        self.assertIs(out["result"], False)
+        self.let_go.assert_not_called()
+
+    def test_a_stop_before_the_run_has_loaded(self):
+        tracker = stopping.Signal()  # as the tracker does before it starts the program
+        self.addCleanup(tracker.close)
+        self.assertFalse(tracker.there_before)
+        self.assertTrue(stopping.stop_run())
+        run = mock.Mock()
+        with mock.patch.dict("os.environ", {stopping.BY_TRACKER: "1"}):
+            self.assertEqual(stopping.stoppable(run)().result, "stopped")
+        run.assert_not_called()
+        tracker.close()
+        self.assertFalse(stopping.run_is_on())
+
+    def test_only_one_run_at_a_time(self):
+        go = threading.Event()
+        thread, _out = self.start(lambda stop: go.wait(5))
+        with self.assertRaisesRegex(RuntimeError, "running already"):
+            stopping.stoppable(mock.Mock())()
+        self.assertTrue(stopping.run_is_on())
+        go.set()
+        thread.join(5)
+
+    def test_who_has_the_stop_key(self):
+        hotkeys = self.keys.return_value
+        go = threading.Event()
+        thread, _out = self.start(lambda stop: go.wait(5))  # in a terminal
+        until(lambda: hotkeys.start.called)
+        hotkeys.start.assert_called_with("F7")
+        self.keys.call_args.args[0]()  # pressed
+        until(lambda: self.cue.called)
+        go.set()
+        thread.join(5)
+        hotkeys.stop.assert_called()
+        hotkeys.start.reset_mock()
+        go.clear()
+        with mock.patch.dict("os.environ", {stopping.BY_TRACKER: "1"}):
+            thread, _out = self.start(lambda stop: go.wait(0.4), **{stopping.BY_TRACKER: "1"})
+            thread.join(5)
+        hotkeys.start.assert_not_called()
+
+    def test_a_key_that_is_taken_is_tried_again(self):
+        with mock.patch.object(stopping, "RETRY_S", 0.05):
+            thread, _out = self.start(lambda stop: stop.wait(5))
+            until(lambda: self.keys.return_value.start.call_count >= 3)  # the tracker had it, and closed
+            stopping.stop_run()
+            thread.join(5)
+
+    def test_a_run_that_hangs(self):
+        for looks in (False, True):
+            with self.subTest(looks=looks), mock.patch.multiple(stopping, NOTICE_S=0.05, END_S=0.3):
+                self.let_go.reset_mock()
+                ended, go, begun = queue.Queue(), threading.Event(), threading.Event()
+
+                def run(stop):
+                    begun.set()
+                    if looks:  # it let go of its keys, and is only slow to end
+                        until(stop.is_set)
+                    go.wait(5)
+                with mock.patch.object(stopping.Ear.__init__, "__defaults__", (None, ended.put)):
+                    thread, _out = self.start(run)
+                    self.assertTrue(begun.wait(5))
+                stopping.stop_run()
+                if not looks:
+                    until(lambda: self.let_go.called)
+                    self.assertTrue(ended.empty())
+                self.assertEqual(ended.get(timeout=5), 1)
+                self.assertEqual(self.let_go.call_count, 1 if looks else 2)
+                go.set()
+                thread.join(5)
+
+    def test_a_tracker_that_breaks_off(self):
+        """It had the stop key, and nobody reads what the run says any more."""
+        tracker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                   creationflags=subprocess.CREATE_NO_WINDOW)
+        self.addCleanup(tracker.kill)
+        with mock.patch("os.getppid", return_value=tracker.pid), \
+                mock.patch.dict("os.environ", {stopping.BY_TRACKER: "1"}):
+            stop = stopping.StopFlag()
+            with stopping.Ear(stop):
+                self.assertFalse(stop.wait(0.3))
+                tracker.kill()
+                self.assertTrue(stop.wait(2))
+
+    def test_the_tracker_ends_a_process_that_does_not_end(self):
+        for code, itself in (("import time; time.sleep(60)", False), ("pass", True)):
+            process = subprocess.Popen([sys.executable, "-c", code], creationflags=subprocess.CREATE_NO_WINDOW)
+            self.addCleanup(process.kill)
+            self.let_go.reset_mock()
+            self.assertIs(stopping.see_it_end(process, 10 if itself else 0.2), itself)
+            self.assertIsNotNone(process.poll())
+            self.assertEqual(self.let_go.called, not itself)
+
+
+class LetGo(unittest.TestCase):
+    def test_a_key_up_for_everything_the_macro_can_hold(self):
+        sent = []
+
+        def send(_n, events, _size):
+            e = events[0]
+            sent.append((e.type, e.mi.dwFlags if e.type == INPUT_MOUSE else e.ki.dwFlags & KEYEVENTF_KEYUP))
+        stopping.let_go(SimpleNamespace(SendInput=send))
+        self.assertEqual(len(sent), len(KEYS))
+        for kind, up in sent:
+            self.assertEqual(up, MOUSEEVENTF_LEFTUP if kind == INPUT_MOUSE else KEYEVENTF_KEYUP)
+
+
+class Rejoining(unittest.TestCase):
+    def test_a_stop_ends_the_wait_for_the_game(self):
+        """It used to wait up to 20 s at a time, and go on to click Reconnect after the stop."""
+        from bss.macro import live
+        stop = threading.Event()
+        ctx = SimpleNamespace(log=mock.Mock(), state={}, controller=SimpleNamespace(stop=stop))
+
+        def rejoin(_drv, _ocr, log, sleep):
+            sleep(0.01)
+            stop.set()
+            sleep(20)
+        with mock.patch.object(live, "rejoin", rejoin):
+            self.assertRaises(StopRequested, live.back_in_game, ctx, None, None)
+
+    def test_every_run_listens(self):
+        from bss.macro import live
+        self.assertEqual(live.run.__wrapped__.__name__, "run")
+
+
+if __name__ == "__main__":
+    unittest.main()

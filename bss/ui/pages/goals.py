@@ -50,6 +50,7 @@ from bss.ui.widgets import (
     on_click,
     shade,
     tip_for,
+    walk,
 )
 
 FULL = shade(HONEY, -0.05)       # a full cell, inside its bright edge
@@ -160,11 +161,7 @@ class GoalView(tk.Canvas):
     def __init__(self, parent, app, name, compact, most, width=0):
         super().__init__(parent, bg=BG, highlightthickness=0, bd=0, takefocus=1, height=84 if compact else 220)
         self.app, self.name, self.compact, self.most = app, name, compact, most
-        self.cells = app.goal_cells(name)
-        self.frac, self.met, self.total = goal_status(app.inv, name, app.quests_done())
-        self.ready = self.met == self.total
-        self.eta, _color = app.eta_text([name])  # None: nothing left to collect, so what is missing can be blended
-        self.blend = self.eta is None and any(not c.done for c in self.cells if c.item not in QUEST_CELLS)
+        self.read()
         giver = QUESTS.get(name, ("", ""))[0]
         self.link = Btn(self, "Update on the Quests page", lambda: app.navigate("Quests", giver),
                         "quiet") if giver and not compact else None
@@ -185,6 +182,20 @@ class GoalView(tk.Canvas):
         for key in ("<Return>", "<space>"):
             self.bind(key, lambda e: later(self, self.cells[self.at].go))
         self.draw(width)
+
+    def read(self):
+        app, name = self.app, self.name
+        self.cells = app.goal_cells(name)
+        self.frac, self.met, self.total = goal_status(app.inv, name, app.quests_done())
+        self.ready = self.met == self.total
+        self.eta, _color = app.eta_text([name])  # None: nothing left to collect, so what is missing can be blended
+        self.blend = self.eta is None and any(not c.done for c in self.cells if c.item not in QUEST_CELLS)
+
+    def renew(self):
+        """The numbers changed: draw it again where it is, with the keyboard and the pointer on the same cells."""
+        self.read()
+        w, self.drawn = self.drawn, 0
+        self.draw(w)
 
     # -- drawing
 
@@ -472,6 +483,14 @@ class GoalsPage:
             self.anchor("Goals", name, view)
         self.next_block(top, width)
         return top
+
+    def show_goal(self, name):
+        """A goal's numbers changed while the page is open: only what shows them is drawn again."""
+        for view in walk(self.goals_top):
+            if isinstance(view, GoalView) and view.name == name:
+                view.renew()
+        tile = self.goal_tiles[name]
+        tile.paint(*tile.state)
 
     # ------------------------------------------------------------ choosing
 

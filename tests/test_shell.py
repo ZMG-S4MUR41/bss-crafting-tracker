@@ -9,9 +9,11 @@ import os
 import random
 import subprocess
 import sys
+import tempfile
 import time
 import tkinter as tk
 import unittest
+import uuid
 from pathlib import Path
 from tkinter import ttk
 from types import SimpleNamespace
@@ -1911,6 +1913,9 @@ class TheApp(Case):
         super().setUpClass()
         cls.module, cls.file = module, mock.Mock()
         for p in (mock.patch.object(module, "SAVE_FILE", cls.file), mock.patch.object(macro_settings, "save"),
+                  mock.patch("bss.tracker.handed_in.FILE", Path(tempfile.gettempdir()) / uuid.uuid4().hex),
+                  mock.patch("bss.macro.stopping.NAME", "Local\\bss_test_" + uuid.uuid4().hex),
+                  mock.patch("bss.ui.macro_page.cue"),
                   mock.patch.object(module.App, "apply_hotkey"),
                   mock.patch.object(module.App, "bring_to_front"), mock.patch.object(module.App, "review")):
             p.start()
