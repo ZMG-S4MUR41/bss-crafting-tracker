@@ -37,6 +37,8 @@ DEFAULTS = {
     "hive_slot": None,        # None: the macro finds it
     "minutes": 60,
     "sprinkler_key": "1",
+    "sprinkler_middle": True,  # in the middle of the field, with every pattern going round it; False: where each
+                              # field's setup says
     "fields": {},
     "rotation": [],           # mode field: these fields in turn, each for its own setup's minutes; [] = only "field"
     "quest_minutes": None,    # longest stay in a field for a quest; None: the field's own minutes
@@ -163,13 +165,25 @@ EDGE = 1.95
 
 def field_half(field):
     """(half the field's width, half its length) in tiles, on Natro's arrival view: as measured (fields.json, from
-    our own way of facing), else worked out from Natro's distances."""
+    our own way of facing), else as seen in pictures (natro_fields.json), else worked out from Natro's distances."""
     view, length, width = natro_field(field)
     info = load_fields().get(field, {})
     if info.get("length") and info.get("width"):
         across, along = info["width"] / 2, info["length"] / 2
         return (along, across) if view % 4 == 2 else (across, along)
-    return width * EDGE, length * EDGE
+    return seen_field(field).get("half") or (width * EDGE, length * EDGE)
+
+
+def field_middle(field):
+    """The field's middle in tiles (right, ahead) from where the path ends, on Natro's arrival view. Where no picture
+    shows it, the path is taken to end there."""
+    return tuple(seen_field(field).get("middle", (0.0, 0.0)))
+
+
+def seen_field(field):
+    """What pictures of the game show of a field's size and place: {"half": (x, y), "middle": (x, y)}, or less."""
+    d = json.loads(NATRO_FIELDS.read_text(encoding="utf-8"))["fields"][field]
+    return {k: tuple(d[k]) for k in ("half", "middle") if k in d}
 
 
 def fitted_spot(field, setup, pattern, centred=8.0):
@@ -181,14 +195,15 @@ def fitted_spot(field, setup, pattern, centred=8.0):
     mx, my = r.middle
     if math.hypot(mx, my) > centred:
         return right, fwd
-    x, y = field_half(field)
-    return fit((right, fwd), r.box, r.middle, setup.turns, (-x, -y, x, y))
+    (x, y), (mx, my) = field_half(field), field_middle(field)
+    return fit((right, fwd), r.box, r.middle, setup.turns, (mx - x, my - y, mx + x, my + y))
 
 
 def leave_from(field, setup, spot):
-    """The setup's own sprinkler spot seen from `spot` (fitted_spot's), both on Natro's arrival view, turned
-    into the view the pattern runs in."""
-    x, y = (a - b for a, b in zip(sprinkler_walk(field, setup), spot))
+    """The setup's own sprinkler spot seen from `spot` (where the sprinkler goes), both on Natro's arrival view,
+    turned into the view the pattern runs in."""
+    own = zip(sprinkler_walk(field, setup), field_middle(field), field_half(field))
+    x, y = (min(m + h, max(m - h, v)) - s for (v, m, h), s in zip(own, spot))  # never off the field
     a = math.radians(45 * setup.turns)
     return x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a)
 

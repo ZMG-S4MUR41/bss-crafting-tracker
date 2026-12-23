@@ -13,11 +13,11 @@ from bss.macro import settings as st
 from bss.macro.ahk import AhkPattern
 from bss.macro.dryrun import route_names
 from bss.macro.engine import TaskFailed, load_fields
-from bss.macro.leash import LAG, MARGIN, SEARCH, SLACK, Leash, LeashedHands
+from bss.macro.leash import LAG, MARGIN, SEARCH, SLACK, Leash, LeashedHands, Paced, one_round, round_about
 from bss.macro.live import gather_task
 from bss.macro.movement import Walker
 from bss.macro.settings import FieldSetup
-from bss.macro.sprinkler import Track
+from bss.macro.sprinkler import Track, spin
 from bss.macro.tasks import GatherTask
 
 DIRS = {"w": (0, 1), "s": (0, -1), "a": (-1, 0), "d": (1, 0)}
@@ -38,6 +38,8 @@ class World(KeyBackend):
         self.sprinkler, self.refused = None, False
         self.out = self.outside_s = self.tiles = self.still = 0.0
         self.reached = [0.0] * 4
+        self.presses, self.missed = 0, 0  # of the sprinkler's key; missed: how many first ones don't count
+        self.spent = []  # (seconds, x, y) from the sprinkler, once it stands
 
     def beyond(self):
         return max(abs(self.x) - self.half[0], abs(self.y) - self.half[1])
@@ -64,6 +66,7 @@ class World(KeyBackend):
             if self.sprinkler:  # looking for a place for it may lead anywhere
                 self.out = max(self.out, self.beyond())
                 self.outside_s += dt * (self.beyond() > 0.01)
+                self.spent.append((dt, self.x - self.sprinkler[0], self.y - self.sprinkler[1]))
 
     def key_down(self, key):
         self.advance()
@@ -73,8 +76,24 @@ class World(KeyBackend):
         if key in DIRS:
             self.slip = max(0.9, min(1.1, self.rng.gauss(1, 0.03)))
         if key == "1":
-            self.refused = "field" if self.beyond() > 0 else "close" if self.older else False
+            self.presses += 1
+            if self.presses <= self.missed:
+                return
+            self.refused = "field" if self.beyond() > 0 else "close" if self.older or self.sprinkler else False
             self.sprinkler = self.sprinkler or (None if self.beyond() > 0 else self.older or (self.x, self.y))
+
+    def average(self):
+        """How far from the sprinkler it was on average, all directions together."""
+        time = sum(t for t, _x, _y in self.spent)
+        return math.hypot(sum(t * x for t, x, _y in self.spent), sum(t * y for t, _x, y in self.spent)) / time
+
+    def within(self, share=0.95):
+        """Tiles from the sprinkler it stayed within for that share of the time."""
+        far, left = sorted((math.hypot(x, y), t) for t, x, y in self.spent), share * sum(t for t, _x, _y in self.spent)
+        for tiles, t in far:
+            left -= t
+            if left <= 0:
+                return tiles
 
     def key_up(self, key):
         self.advance()
@@ -102,13 +121,17 @@ class World(KeyBackend):
 
 def gather(settings, field, minutes, seed=0, start=(0.0, 0.0), signs=lambda t: True, half=None, home=False, prepare=None,
            **kw):
-    """A whole gather in a pretend field as big as the macro thinks. Returns the World with events, failed and task."""
+    """A whole gather in a pretend field as big as the macro thinks. start: how far from where the macro expects it
+    the path ends. Returns the World with events, failed and task."""
     rng, clock = random.Random(f"{field}{seed}"), FakeClock()
     view = st.natro_field(field)[0] if st.setup_for(settings, field) else 0
     half = half or st.field_half(field)
     if not st.setup_for(settings, field) and st.natro_field(field)[0] % 4 == 2:
         half = half[::-1]  # built-in patterns run in our own way of facing
-    world = World(clock, half, start, -view, rng, **{"seen": rng.uniform(0.1, 0.6), **kw})
+    middle = st.field_middle(field) if view or st.setup_for(settings, field) else \
+        spin(st.field_middle(field), st.natro_field(field)[0])
+    world = World(clock, half, (start[0] - middle[0], start[1] - middle[1]), -view, rng,
+                  **{"seen": rng.uniform(0.1, 0.6), **kw})
     world.events, world.failed = [], None
     c = Controller(world, clock, threading.Event())
     c.STEP = 0.05
@@ -297,6 +320,53 @@ class Edges(Rig):
         self.assertEqual(self.edges([], (3.0, 3.0)), [-10.0, -20.0, 10.0, 20.0])
 
 
+class RoundAbout(unittest.TestCase):
+    """Where a round has to begin, and how far it may go, to be at the sprinkler on average."""
+
+    def plan(self, text, low=(-7.0, -17.0), high=(7.0, 17.0)):
+        r = Paced()
+        AhkPattern(text).run(r)
+        self.low, self.high, self.steps, self.tiles = low, high, r.steps, r.tiles
+        return round_about(r.steps, low, high)
+
+    def test_a_small_round_just_begins_beside_it(self):
+        start, limits, lag, average, out = self.plan("nm_Walk(8, RightKey)\nnm_Walk(6, FwdKey)\nnm_Walk(8, LeftKey)\n"
+                                                     "nm_Walk(6, BackKey)")
+        self.assertLess(math.dist(start, (-4, -3)), 0.3)
+        self.assertEqual((limits, lag), (None, LAG))
+        self.assertAlmostEqual(out, 0)
+
+    def test_a_pattern_for_a_wall_gets_one_beside_the_sprinkler(self):
+        start, limits, lag, average, out = self.plan(CORNER)
+        self.assertLess(math.hypot(*average), 0.5)
+        self.assertEqual(lag, 0)  # against it the count stops with the character
+        self.assertLess(limits[1][0], 7)  # it lines up on the right and the near side
+        self.assertGreater(limits[0][1], -17)
+        self.assertLess(one_round(self.steps, start, *limits, lag)[1], 0.5 * self.tiles)
+
+    def test_a_round_is_walked_as_the_leash_walks_it(self):
+        for lag in (0.0, LAG):
+            leash = Leash((8.5, 11.5), Track(None), lambda: 0.0)
+            leash.track.last_seen, leash.lag = 0.0, lag
+            r = Paced()
+            AhkPattern(CORNER).run(r)
+            for *step, _takes in r.steps:
+                leash.sure = leash.field(leash.track.place)  # as with the sprinkler in sight all the time
+                for keys, tiles in (("d", step[0]), ("w", step[1])):
+                    if abs(tiles) > 1e-6:
+                        for held, n in leash.plan(keys if tiles > 0 else {"d": "a", "w": "s"}[keys], abs(tiles))[0]:
+                            leash.track.moved(held, n)
+            r.steps.append((0.0, 0.0, 1e9))  # stay there for good: then the average is where the round ended
+            end, _out = one_round(r.steps, (0.0, 0.0), (-7.0, -10.0), (7.0, 10.0), lag)
+            self.assertLess(math.dist(end, leash.track.place), 0.05)
+
+    def test_time_standing_still_counts(self):
+        r = Paced()
+        AhkPattern("nm_Walk(4, RightKey)\nSleep(2000)\nnm_Walk(4, LeftKey)").run(r)
+        self.assertEqual([round(t, 1) for _x, _y, t in r.steps], [4, 13.5, 4])
+        self.assertGreater(one_round(r.steps, (0.0, 0.0), (-9, -9), (9, 9), LAG)[0][0], 3)
+
+
 class Keys(Rig):
     def hands(self, **kw):
         self.leash(**kw)
@@ -330,6 +400,11 @@ class Keys(Rig):
         self.assertEqual(self.c.held, set())
 
 
+# For a corner: into it first, then a few sweeps beside it
+CORNER = "nm_Walk(30, RightKey)\nnm_Walk(40, BackKey)\nloop 4 {\nnm_Walk(9, LeftKey)\nnm_Walk(2, FwdKey)\n" \
+         "nm_Walk(9, RightKey)\nnm_Walk(2, FwdKey)\n}"
+
+
 class Gathering(unittest.TestCase):
     WIDE = "nm_Walk(9, RightKey)\nnm_Walk(9, FwdKey)\nloop 3 {\nnm_Walk(18, LeftKey)\nnm_Walk(6, BackKey)\n" \
            "nm_Walk(18, RightKey)\n}\nnm_Walk(9, LeftKey)\nnm_Walk(9, FwdKey)"
@@ -349,6 +424,7 @@ class Gathering(unittest.TestCase):
             w = gather(self.settings("Mushroom", self.WIDE, turns=turns), "Mushroom", 8, seed=turns)
             self.assertIsNone(w.failed)
             self.assertLess(w.out, 0.5)
+            self.assertLess(w.average(), 1)
             self.assertGreater(w.tiles, 2000)  # and it kept moving
 
     def test_a_pattern_far_bigger_than_the_field(self):
@@ -368,7 +444,62 @@ class Gathering(unittest.TestCase):
         w = gather(self.settings("Blue Flower"), "Blue Flower", 5)  # its size is only estimated
         self.assertIsNone(w.failed)
         self.assertEqual(w.out, 0)
-        self.assertLess(abs(w.reached[0] + w.reached[2]), 3)
+        self.assertLess(math.hypot(*w.sprinkler), 1)  # the way in ends 3 tiles beside the middle
+        self.assertLess(w.average(), 1)
+        self.assertLess(w.within(), 7)
+
+    def test_a_pattern_for_a_corner_goes_round_the_middle(self):
+        for field, turns in (("Blue Flower", 4), ("Strawberry", 2), ("Pumpkin", 1), ("Mushroom", 0)):
+            s = self.settings(field, CORNER, turns=turns, sprinkler="Upper Right", distance=6)
+            for seed in range(2):
+                w = gather(s, field, 8, seed=seed)
+                self.assertIsNone(w.failed)
+                self.assertEqual(w.presses, 1)
+                self.assertLess(math.hypot(*w.sprinkler), 1.5, field)
+                self.assertLess(w.average(), 2, field)
+                self.assertLess(w.within(), 14, field)
+                self.assertLess(w.out, 0.5, field)
+                self.assertGreater(w.tiles, 2000)
+            s["sprinkler_middle"] = False  # and then it goes into its corner, as the pattern says
+            self.assertGreater(gather(s, field, 8).average(), 4, field)
+
+    def test_a_way_in_that_ends_beside_where_it_should(self):
+        w = gather(self.settings("Strawberry", CORNER, turns=2), "Strawberry", 8, start=(-2.5, 2.5))
+        self.assertLess(w.average(), 2)  # it goes round the sprinkler, wherever that stands
+        self.assertLess(w.out, 1)
+
+    def test_an_older_sprinkler_near_the_edge(self):
+        # The game takes no second one beside it. Half of each round would lie past the edge, so it stays further in
+        w = gather(self.settings("Mushroom", self.WIDE), "Mushroom", 8, seen=0.6, older=(12.0, 0.0))
+        self.assertLess(w.out, 1)
+        x = sum(t * x for t, x, _y in w.spent) / sum(t for t, _x, _y in w.spent)
+        self.assertLess(x, -3)
+        self.assertGreater(x, -8)
+
+    def test_a_pattern_that_would_only_stand_in_a_corner(self):
+        s = self.settings("Mushroom", "nm_Walk(60, RightKey)\nSleep(60000)\nnm_Walk(60, LeftKey)")
+        w = gather(s, "Mushroom", 6)
+        self.assertIn("plain sweeps instead", str([i for e, i in w.events if e == "warn"]))
+        self.assertIn("sweeps", [i["pattern"] for e, i in w.events if e == "centred"])
+        self.assertLess(w.average(), 1)
+        self.assertGreater(w.tiles, 1500)
+        self.assertGreater(w.within(), 4)
+
+    def test_a_first_press_that_does_not_count(self):
+        for missed, seen in ((1, 0.5), (0, 0.0)):
+            w = gather(self.settings("Mushroom", self.WIDE), "Mushroom", 4, seen=seen,
+                       prepare=lambda world, ctx: setattr(world, "missed", missed))
+            self.assertEqual(w.presses, 2)
+            self.assertLess(math.hypot(*w.sprinkler), 1.5)
+
+    def test_the_way_home_starts_from_the_setups_own_spot(self):
+        for field, turns in (("Strawberry", 2), ("Rose", 1), ("Pumpkin", 4)):
+            s = self.settings(field, CORNER, turns=turns, sprinkler="Lower Left", distance=7, minutes=4)
+            w = gather(s, field, 4, seen=0.6, home=True)
+            own = [a - b for a, b in zip(st.sprinkler_walk(field, st.setup_for(s, field)), st.field_middle(field))]
+            own = [max(-h, min(h, v)) for v, h in zip(own, w.half)]  # Pumpkin's lies past its near edge
+            self.assertLess(math.dist((w.x, w.y), own), 2.5, field)
+            self.assertLess(w.out, 0.5, field)
 
     def test_a_sprinkler_that_is_never_seen(self):
         hidden = dict(seen=0.0)
@@ -388,7 +519,8 @@ class Gathering(unittest.TestCase):
         lean = "nm_Walk(20, RightKey)\nnm_Walk(6, FwdKey)\nnm_Walk(20, LeftKey)\nnm_Walk(6, BackKey)"
         with mock.patch.object(st, "field_half", lambda f, real=st.field_half: tuple(v - 2 for v in real(f))):
             half = tuple(v + 2 for v in st.field_half("Mushroom"))
-            w = gather(self.settings("Mushroom", lean), "Mushroom", 10, half=half, walls=True, seen=0.4)
+            s = {**self.settings("Mushroom", lean), "sprinkler_middle": False}
+            w = gather(s, "Mushroom", 10, half=half, walls=True, seen=0.4)
         self.assertEqual((w.failed, w.task.leash.lag), (None, 0))
         self.assertIn(2, w.task.leash.walls)
         self.assertAlmostEqual(w.reached[2], half[0])
@@ -423,11 +555,15 @@ class Gathering(unittest.TestCase):
             self.skipTest("no fields set up on this PC")
         for field in s["fields"]:
             with self.subTest(field=field):
-                w = gather(s, field, 6, seed=1)
+                w = gather({**s, "sprinkler_middle": True}, field, 6, seed=1)
+                self.assertIsNone(w.failed)
+                self.assertLess(w.average(), 2)
+                self.assertLess(w.out, 1.0)
+                self.assertGreater(w.tiles, 1500)
+                w = gather({**s, "sprinkler_middle": False}, field, 6, seed=1)
                 self.assertIsNone(w.failed)
                 # Without the wall a pattern leans on, it goes as far past the edge as it is let, plus the count's error
                 self.assertLess(w.out, SEARCH + 3 if w.task.leash.lag == 0 else 1.0)
-                self.assertGreater(w.tiles, 1500)
 
 
 class Kept(unittest.TestCase):

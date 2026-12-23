@@ -34,7 +34,7 @@ from bss.macro.routes import RouteFailed, RouteRunner
 from bss.macro.fieldcheck import current_field, feed_lines, fields_here, sprinkler_refusal
 from bss.macro.rejoin import claim_hive, natro_claim, prompt_box_text, prompt_text, rejoin
 from bss.macro.guard import ShopGuard
-from bss.macro.sprinkler import SprinklerSight
+from bss.macro.sprinkler import SprinklerSight, spin
 from bss.core.contracts import StopRequested
 from bss.macro import quests as questlog
 from bss.macro import settings as macro_settings
@@ -178,16 +178,19 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
         setup.pattern = pattern
     setup = setup or macro_settings.FieldSetup()
     ahk = macro_settings.load_pattern(setup.pattern)
-    extra = {}
+    view, middle = macro_settings.natro_field(field)[0], macro_settings.field_middle(field)
     if ahk:
-        spot = macro_settings.fitted_spot(field, setup, ahk)
-        extra = {"setup": setup, "ahk": ahk, "view": macro_settings.natro_field(field)[0],
-                 "spot": spot, "leave_from": macro_settings.leave_from(field, setup, spot),
-                 "half": macro_settings.field_half(field)}
+        centre = settings["sprinkler_middle"]
+        spot = middle if centre else macro_settings.fitted_spot(field, setup, ahk)
+        extra = {"setup": setup, "ahk": ahk, "view": view, "spot": spot, "centre": centre, "middle": middle,
+                 "leave_from": macro_settings.leave_from(field, setup, spot), "half": macro_settings.field_half(field)}
+    else:  # these run in our own way of facing, and their way home starts from where the path ends
+        middle = spin(middle, view)
+        extra = {"middle": middle, "leave_from": (-middle[0], -middle[1])}
     info = fields[field]
     if not info.get("length") or not info.get("width"):  # not measured: about its size, for the built-in patterns
         x, y = macro_settings.field_half(field)
-        x, y = (y, x) if macro_settings.natro_field(field)[0] % 4 == 2 else (x, y)
+        x, y = (y, x) if view % 4 == 2 else (x, y)
         info = {**info, "length": round(2 * y, 1), "width": round(2 * x, 1), "estimated": True}
     return GatherTask(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
                       size=size or setup.size, reps=reps or setup.reps, until_pct=until_pct or setup.until_pct,

@@ -229,7 +229,8 @@ class Page(unittest.TestCase):
             for w in self.widgets():
                 if isinstance(w, tk.Checkbutton):
                     if w.cget("text") not in [name for _key, name, _text in NEWS]:  # they do nothing while it is off
-                        self.assertFalse(w.var.get(), w.cget("text"))
+                        on = w.cget("text") == "Sprinkler in the middle of the field"  # it uses nothing up
+                        self.assertEqual(w.var.get(), on, w.cget("text"))
                 elif isinstance(w, Entry):
                     self.leave(w)  # tabbed through, not changed
             self.assertEqual(self.app.macro, defaults(mode=mode))
@@ -459,6 +460,24 @@ class Page(unittest.TestCase):
                          macro_settings.FieldSetup(**{**own, "minutes": 30, "reps": 5}))
         self.assertEqual(self.after("for", tk.Entry, 1).get(), "15")  # Clover has its own
         self.assertNotIn("Clover", self.app.macro["fields"])
+
+    def test_sprinkler_in_the_middle(self):
+        own = {"pattern": "squares", "sprinkler": "Left", "distance": 3}
+        self.open(field="Rose", fields={"Rose": own})
+        self.app.macro_setup_field = "Rose"
+        self.app.refresh_page()
+        said = "Sprinkler in the middle of the field"
+        switch = lambda: next(w for w in self.widgets() if getattr(w, "macro_key", None) == ("switch", said))  # noqa: E731
+        self.assertTrue(switch().var.get())
+        self.assertNotIn("Distance (0-10)", self.texts())  # the field's own spot doesn't count now
+        switch().invoke()
+        self.redrawn()
+        self.assertIs(self.app.macro["sprinkler_middle"], False)
+        self.assertEqual((self.after("Sprinkler", Choice).get(), self.after("Distance (0-10)", Entry).get()), ("Left", "3"))
+        switch().invoke()
+        self.redrawn()
+        self.assertNotIn("Distance (0-10)", self.texts())
+        self.assertEqual(self.app.macro["fields"]["Rose"], own)  # kept for when it is switched off again
 
     def test_typing_counts_before_leaving_the_box(self):
         self.open()
