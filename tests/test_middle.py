@@ -5,6 +5,7 @@ import functools
 import math
 import types
 import unittest
+import unittest.mock
 
 from bss.core.contracts import Frame
 from bss.macro import settings as st
@@ -119,7 +120,19 @@ class InThePicture(unittest.TestCase):
         self.assertEqual(camera.at % 8, 0)
         fields, camera.turns = (laid(PUMPKIN, (0.5, 9.5)),), 0
         self.near(sight.look(PUMPKIN, turn), (0.5, 9.5))
-        self.assertEqual(camera.turns, 0)
+        self.assertEqual((camera.turns, camera.at % 8), (2, 0))  # somewhere to walk to: looked at from behind as well
+
+    def test_what_shows_from_one_side_only_is_not_walked_to(self):
+        """2026-12-23: bubbles in Blue Flower and a tree in Pine Tree looked like edges, up to 25 tiles off."""
+        at = [0]
+        sight = FieldSight(lambda: picture((laid(PUMPKIN, (0.5, 9.5) if at[0] % 8 == 0 else (0.5, -1.5)),), at[0] % 8))
+        found = sight.look(PUMPKIN, lambda presses: at.__setitem__(0, at[0] + presses))
+        self.assertTrue(found is None or found.step == (0.0, 0.0) or abs(found.step[1] + 1.5) <= 2, found)
+
+    def test_flowers_of_unknown_size_tell_nothing(self):
+        with unittest.mock.patch("bss.macro.middle.flower_size", return_value=None):
+            sight = FieldSight(lambda: picture((laid(PUMPKIN, (0.5, 9.5)),)))
+            self.assertIsNone(sight.look(PUMPKIN, lambda presses: None))
 
     def test_every_field_has_its_flowers_and_they_fit_its_size(self):
         for field in st.load_fields():

@@ -161,7 +161,8 @@ class Ground:
 
 
 # Reasons not to be sure that leave open whether it is the right field at all
-UNKNOWN = ("other flowers", "flowers too far to tell", "too few flowers seen", "two places fit")
+UNKNOWN = ("other flowers", "flowers too far to tell", "too few flowers seen", "two places fit",
+           "seen from one side only")
 
 
 @dataclass(frozen=True)
@@ -342,8 +343,10 @@ class FieldSight:
 
     def look(self, field, turn, turned=0):
         """A Found or None. turn(presses) turns the camera, which is `turned` presses to the right of the field's
-        arrival view. When one picture doesn't tell, it looks the other ways too; the camera ends up as it was."""
-        ground, found, at = Ground(), None, 0
+        arrival view. When one picture doesn't tell, it looks the other ways too; the camera ends up as it was.
+        A middle to walk to, in this field or beside it, has to come out the same with a second picture from another
+        side: a bubble or a dark tree that looks like the field's edge from one side doesn't from the other."""
+        ground, found, at, before, agreed = Ground(), None, 0, None, None
         for way in (0, 4, 2, 6):
             if way != at:
                 turn(way - at)
@@ -351,11 +354,19 @@ class FieldSight:
             frame = self.capture()
             if frame is None:
                 continue
-            size = flower_size(frame) or 1.0
-            ground.look(frame, turned + way, size if 1 < size < 2.5 else 1.0)
+            size = flower_size(frame)
+            if size is None or size >= 2.5:
+                continue  # no telling how far away anything in it is
+            ground.look(frame, turned + way, max(1.0, size))
             found = find(ground, **field)
-            if found and found.sure:
+            place = found.middle if found and (found.sure or found.beside) else None
+            agreed = place and before and math.dist(place, before) <= APART
+            if found and found.sure and (agreed or math.hypot(*place) <= NEAR):
                 break
+            before = place
+        else:
+            if before and not agreed:
+                found = replace(found, why="seen from one side only")
         if at:
             turn(-at)
         return found
@@ -364,8 +375,8 @@ class FieldSight:
 def walk_to_middle(look, step, tries=4):
     """Walk to the field's middle: look (a Found or None), step(right, ahead), look again. Returns (how far that was
     in all, how many looks, "" or why it isn't sure to be the middle). Not sure, the character goes back to where it
-    was, unless that was beside the field: then it stays about where the middle showed from there."""
-    moved, beside, why = [], False, f"not there after {tries} looks"
+    was, unless that was beside the field and the last look showed it inside: then it stays there."""
+    moved, beside, found, why = [], False, None, f"not there after {tries} looks"
     for looks in range(1, tries + 1):
         found = look()
         x, y = found.step if found else (0.0, 0.0)
@@ -382,7 +393,8 @@ def walk_to_middle(look, step, tries=4):
         beside = beside or not moved and found.beside
         step(x, y)
         moved.append((x, y))
-    if why and not beside:
+    inside = found and not found.beside and found.why not in UNKNOWN
+    if why and not (beside and inside):
         for x, y in reversed(moved):
             step(-x, -y)
         moved = []
