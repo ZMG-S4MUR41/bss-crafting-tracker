@@ -33,6 +33,7 @@ from bss.macro.dryrun import route_names
 from bss.macro.engine import Engine, TaskFailed, load_fields
 from bss.macro.buffs import HasteReader, LiveSpeed
 from bss.macro.lookout import Lookout
+from bss.macro.middle import FieldSight
 from bss.macro.movement import SpeedModel, Walker
 from bss.macro.routes import RouteFailed, RouteRunner
 from bss.macro.fieldcheck import current_field, feed_lines, fields_here, sprinkler_refusal
@@ -201,7 +202,7 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
                  "leave_from": macro_settings.leave_from(field, setup, spot), "half": macro_settings.field_half(field)}
     else:  # these run in our own way of facing, and their way home starts from where the path ends
         middle = spin(middle, view)
-        extra = {"middle": middle, "leave_from": (-middle[0], -middle[1])}
+        extra = {"view": view, "middle": middle, "leave_from": (-middle[0], -middle[1])}
     info = fields[field]
     if not info.get("length") or not info.get("width"):  # not measured: about its size, for the built-in patterns
         x, y = macro_settings.field_half(field)
@@ -463,6 +464,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.deaths, ctx.controller.interrupt = deaths, deaths.check
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
         ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
+        ctx.field_sight = FieldSight(drv.game_frame)
         ctx.lookout = lambda: Lookout(lambda: field_eyes(ctx.sprinkler, HasteReader()),
                                       lambda: field_reader(field_ocr, ctx.controller.clock),
                                       ctx.controller.clock.now).start()

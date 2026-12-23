@@ -131,6 +131,8 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   is still in that field.
 - **Sprinkler in the middle**: the sprinkler goes in the middle of the field and every pattern goes round it, also one
   made for a corner or a wall. Switch it off on the Gather patterns tab to use each field's own spot instead.
+  Where the middle is it sees in the picture, by the field's flowers and edges (`bss/macro/middle.py`): it walks there
+  and looks again before the one press. Not sure, it counts the steps from where the way in ends and warns in the log.
 - **Discord**: messages about a run in a channel of yours: start and end, honey so far, quests, fields, problems (with
   a ping, if you like). Set it up on the Macro page's Discord tab. The webhook's address is a secret; it is kept in
   `bss_macro_settings.json` on this computer only.
