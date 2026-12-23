@@ -126,6 +126,31 @@ class Saved(Folder):
         self.assertEqual(s["sprinkler_key"], "1")  # slots 2-7 hold items
         self.assertIsNone(st.setup_for({"fields": {"Rose": {"size": "huge"}}}, "Rose"))
 
+    def test_webhook(self):
+        f = self.root / "s.json"
+        s = st.load(f)
+        self.assertEqual(s["webhook"], st.DEFAULTS["webhook"])
+        self.assertIs(s["webhook"]["on"], False)
+        s["webhook"].update(url="https://x", on=True, every_minutes=45)
+        s["webhook"]["groups"]["fields"] = True
+        st.save(s, f)
+        self.assertEqual(st.load(f), s)
+        plain = st.DEFAULTS["webhook"]
+        f.write_text('{"webhook": {"on": 1, "url": 5, "every_minutes": true, "ping_id": 12, "pictures": "yes", "x": 1, '
+                     '"groups": {"honey": false, "run": "no", "y": true}}}')
+        self.assertEqual(st.load(f)["webhook"], {**plain, "groups": {**plain["groups"], "honey": False}})
+        for bad in ('[]', 'null', '"x"', '{"groups": []}', '{"every_minutes": 0}', '{"every_minutes": NaN}'):
+            f.write_text(f'{{"webhook": {bad}}}')
+            self.assertEqual(st.load(f)["webhook"], plain, bad)
+        self.assertEqual(st.DEFAULTS["webhook"]["url"], "")
+
+    def test_a_failed_save_leaves_no_copy_behind(self):
+        f = self.root / "s.json"
+        f.mkdir()  # can't be replaced
+        with self.assertRaises(OSError):
+            st.save(st.load(self.root / "none.json"), f)
+        self.assertEqual([p.name for p in self.root.iterdir()], ["s.json"])
+
     def test_defaults_are_not_shared(self):
         st.load(self.root / "a.json")["fields"]["Rose"] = {}
         self.assertEqual(st.load(self.root / "a.json")["fields"], {})

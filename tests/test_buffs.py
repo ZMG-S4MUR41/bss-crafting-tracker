@@ -1,4 +1,5 @@
 import json
+import types
 import unittest
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
@@ -115,6 +116,29 @@ class Live(unittest.TestCase):
                 return 27.0
         Walker(c, Speed()).walk(2, "w")
         self.assertEqual(order, [("refresh", 0)])
+
+    def walk_with(self, stacks, tiles):
+        """A walk of so many tiles while the buff bar shows stacks(time); returns the tiles really walked."""
+        clock = FakeClock()
+        c = Controller(RecordingBackend(clock), clock)
+        model = SpeedModel(base=20)
+        reader = types.SimpleNamespace(stacks=lambda frame: stacks(clock.now()))
+        live = LiveSpeed(model, lambda: None, reader, now=clock.now, background=lambda: None, start=lambda look: look())
+        model.haste_stacks = stacks(0)
+        walked = [0.0]
+        sleep = clock.sleep
+
+        def moving(seconds):
+            walked[0] += seconds * 5 * (1 + 0.1 * stacks(clock.now())) * bool(c.held)
+            sleep(seconds)
+        clock.sleep = moving
+        Walker(c, live).walk(tiles, "w")
+        return walked[0]
+
+    def test_haste_that_ends_on_the_way(self):
+        self.assertAlmostEqual(self.walk_with(lambda t: 7 if t < 3 else 0, 60), 60, delta=3.5)  # was: 40
+        self.assertAlmostEqual(self.walk_with(lambda t: 0 if t < 2.0 else 3, 60), 60, delta=1.6)
+        self.assertAlmostEqual(self.walk_with(lambda t: 2, 60), 60, delta=0.1)
 
     def test_timed_key_sequence_does_not_look(self):
         clock = FakeClock()

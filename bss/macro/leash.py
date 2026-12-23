@@ -1,0 +1,323 @@
+"""Keeps the character in its field while a gather pattern runs.
+
+A pattern only knows its own steps. Haste read too low, a tree in the way, a pattern as wide as the field: each can
+carry it over the edge, and off the field no pollen comes and the way home no longer fits. sprinkler.Track knows
+about where the character is; here that is turned into a place in the field, and every stretch is walked only as far
+as the field goes. The pattern isn't told: where it wants to be is kept next to where the character is, and the
+character stands on the spot of the field nearest to that. So a step back first makes up what was cut, and a round
+doesn't creep to one side.
+
+Places in the field are (x, y) in tiles from where the path ends, on Natro's arrival view: x right, y ahead. The
+sides are numbered 0 left, 1 near, 2 right, 3 far.
+"""
+
+import math
+
+from bss.macro.ahk import Hands
+from bss.macro.sprinkler import AXES, shift, spin
+
+# Tiles to stay clear of the edge. Field sizes are known to about 2 tiles and a step between two glimpses is wrong by
+# up to 1; more than this would cut rounds that fit (settings.fitted_spot leaves the same room).
+MARGIN = 1.5
+# Patterns that line up on a wall must get there. Until the wall is found they may go this far past the edge: the field
+# may be 2 tiles bigger than thought and the path have ended 1 to the side. Seen further out than NO_WALL, there is none.
+# A wall shows itself by steps that are counted and not walked (LOST tiles of them); then the edge is there, and SLACK
+# past it makes sure the character touches it.
+SEARCH, NO_WALL, LOST, SLACK = 3.75, 3.25, 1.0, 2.0
+# Unseen, the count gets worse, fast at first and then slower, as a pattern goes back and forth and its errors partly
+# cancel: a tile after 6 s, 3 after a minute (steps wrong by 3% and Haste misread, tests/test_leash.py). The leash
+# shortens by STALE x the root of the seconds, STALE_MOST at most, and always leaves ROOM each way to move in.
+STALE, STALE_MOST, ROOM = 0.4, 4.0, 3.0
+MISREAD = 0.1  # and on a long way in one direction nothing cancels: a stack of Haste missed is a tenth of it
+# How far ahead of the character the pattern may get. Further is a pattern bigger than the field: it would stand at
+# the edge until its steps come back in, so the rest is dropped and it goes on from the edge.
+LAG = 6.0
+PART = 8.0     # tiles walked at most before standing still for a look (1.2 s at movespeed 27)
+LOOSE = 0.5    # tiles outside that aren't worth a step back
+PAUSE = 0.15   # seconds to stand still for what was cut, so that a pattern kept at the edge doesn't spin
+WAYS = (("w",), ("w", "d"), ("d",), ("s", "d"), ("s",), ("s", "a"), ("a",), ("w", "a"))  # by eighths to the right
+
+
+def fit(at, box, middle, turns, edges, margin=MARGIN):
+    """Where the middle of a round belongs in the field: `at`, moved just so far that the round stays inside the edges.
+    box and middle as an ahk.Rehearsal has them, in a view turned `turns` presses right from the field's."""
+    corners = [spin((x - middle[0], y - middle[1]), turns) for x in (box[0], box[2]) for y in (box[1], box[3])]
+    out = []
+    for axis in (0, 1):
+        reach = [c[axis] for c in corners]
+        low, high = edges[axis] + margin - min(reach), edges[axis + 2] - margin - max(reach)
+        out.append(min(high, max(low, at[axis])) if low <= high else (low + high) / 2)
+    return tuple(out)
+
+
+class Leash:
+    """The field round a Track. half: half its width and length; at: where the sprinkler stands in it; turns: camera
+    presses from the field's view to the track's; say(event, **info): the macro's log."""
+
+    def __init__(self, half, track, now, at=(0.0, 0.0), turns=0, say=None):
+        self.half, self.track, self.now, self.at, self.turns = half, track, now, at, turns
+        self.say = say or (lambda event, **info: None)
+        self.edges = [-half[0], -half[1], half[0], half[1]]
+        self.walls = set()  # sides the pattern lines up on
+        self.found, self.first = {}, {}  # where the wall of a side was found, and the edge thought of before
+        self.lag = LAG
+        self.extra = 0.0    # tiles to stay further in while there is doubt about the place (the feed names another field)
+        self.began, self.outside = now(), False
+        self.new_round()
+
+    def field(self, p):
+        """A place seen from the sprinkler, as a place in the field."""
+        x, y = spin(p, self.turns)
+        return self.at[0] + x, self.at[1] + y
+
+    def from_sprinkler(self, p):
+        return spin((p[0] - self.at[0], p[1] - self.at[1]), -self.turns)
+
+    def new_round(self):
+        self.want = list(self.field(self.track.place))
+        self.cut, self.cuts = [0.0, 0.0], 0  # walked, less what the pattern asked for; how many steps that was
+        self.pulled = False  # had to be brought back in
+        if self.unseen() < 1:
+            self.sure = self.field(self.track.place)  # where it was when the count was last surely right
+        self.furthest = [abs(v) for v in self.want]
+
+    def report(self):
+        """For the log: how far from the middle the round got, of how far the field goes, and the steps cut."""
+        return {"furthest": tuple(round(v, 1) for v in self.furthest), "edge": tuple(round(v, 1) for v in self.half),
+                "cut": self.cuts}
+
+    # -- what is known of the edges
+    def lean(self, box, start):
+        """A pattern that needs its walls: the sides its round, begun at `start`, goes past are the ones it leans on.
+        There the count stops with the character, as Natro's patterns expect of a wall."""
+        corners = [self.field((start[0] + x, start[1] + y)) for x in (box[0], box[2]) for y in (box[1], box[3])]
+        for axis in (0, 1):
+            if min(c[axis] for c in corners) < self.edges[axis]:
+                self.walls.add(axis)
+            if max(c[axis] for c in corners) > self.edges[axis + 2]:
+                self.walls.add(axis + 2)
+        if self.walls:
+            self.lag = 0.0
+
+    def edge_between(self, refused, stands):
+        """The game took the sprinkler at `stands` and refused it at the `refused` places: an edge lies between, so the
+        path didn't end in the middle. It may be right beside the sprinkler; the far edge is a field's size from the
+        nearest refusal."""
+        found = {}
+        ways = []
+        for q in refused:
+            v = q[0] - stands[0], q[1] - stands[1]
+            ways.append(([(axis, v[axis] > 0) for axis in (0, 1) if abs(v[axis]) > 0.5 * abs(v[1 - axis])], q))
+        for sides, q in sorted(ways, key=lambda w: len(w[0])):
+            if len(sides) == 2 and any(s in found for s in sides):
+                continue  # off to one side and ahead, and one of the two explains it already
+            for axis, ahead in sides:
+                near = min if ahead else max
+                found[axis, ahead] = near(found.get((axis, ahead), q[axis]), q[axis])
+        for (axis, ahead), q in found.items():
+            sign = 1 if ahead else -1
+            self.edges[axis + 2 if ahead else axis] = stands[axis] + sign * MARGIN
+            self.edges[axis if ahead else axis + 2] = q - sign * 2 * self.half[axis]
+
+    def past(self, side):
+        """How far past a side's edge the pattern may go."""
+        return 0.0 if side not in self.walls else SLACK if side in self.found else SEARCH
+
+    def feel(self, here, was):
+        """A glimpse puts the character at `here`, the count had it at `was`: what does that say of the walls?"""
+        for side in tuple(self.walls):
+            axis, sign = side % 2, 1 if side > 1 else -1
+            out = sign * (here[axis] - self.edges[side])
+            if side in self.found and out > LOST:
+                del self.found[side]  # it went on past that place
+                self.edges[side] = self.first[side]
+                out = sign * (here[axis] - self.edges[side])
+            if out > NO_WALL:
+                self.walls.discard(side)
+            elif side not in self.found and out > -MARGIN and sign * (was[axis] - here[axis]) > LOST:
+                self.first = {**self.first, side: self.edges[side]}
+                self.found[side] = self.edges[side] = here[axis]
+
+    # -- where it may go
+    def unseen(self):
+        seen = self.track.last_seen
+        return self.now() - (self.began if seen is None else seen)
+
+    def box(self):
+        """((left, right), (near, far)): how far the character may go right now."""
+        since = STALE * math.sqrt(max(0.0, self.unseen())) + MISREAD * math.dist(self.sure, self.field(self.track.place))
+        tighter = self.extra + min(STALE_MOST, since)
+        maybe = self.track.maybe(self.now())  # it may stand there instead: then that place stays in the field too
+        maybe = spin(maybe, self.turns) if maybe else (0.0, 0.0)
+        out = []
+        for axis in (0, 1):
+            low, high = self.edges[axis], self.edges[axis + 2]
+            room = (high - low) / 2 - ROOM
+            margins = []
+            for side, other in ((axis, axis + 2), (axis + 2, axis)):
+                if side in self.walls:
+                    margins.append(-self.past(side))
+                else:  # held by the other side's wall, the character is up to so much further this way than counted
+                    more = tighter + self.past(other) + max(0.0, maybe[axis] * (1 if side > 1 else -1))
+                    margins.append(max(min(MARGIN, room), min(MARGIN + more, room)))
+            out.append((low + margins[0], high - margins[1]))
+        return out
+
+    def inside(self, p):
+        """The place nearest to p that the leash allows; both seen from the sprinkler."""
+        return self.from_sprinkler([min(high, max(low, v)) for v, (low, high) in zip(self.field(p), self.box())])
+
+    def off_by(self, p):
+        """Tiles that a place seen from the sprinkler is past the field's edge (below 0: inside)."""
+        q = self.field(p)
+        return max(sign * (q[side % 2] - self.edges[side]) - self.past(side)
+                   for side, sign in enumerate((-1, -1, 1, 1)))
+
+    def free(self, move):
+        """A move without its part toward or away from the walls the pattern lines up on: how far off it is there, the
+        count can't tell."""
+        return spin([0.0 if {axis, axis + 2} & self.walls else v for axis, v in enumerate(spin(move, self.turns))],
+                    -self.turns)
+
+    # -- during a round
+    def ways(self, move):
+        """A move in the field as [(keys, tiles)]: both axes together first, then the rest of the longer one."""
+        both = min(abs(move[0]), abs(move[1]))
+        first = [math.copysign(both, v) for v in move]
+        out = []
+        for x, y in (first, (move[0] - first[0], move[1] - first[1])):
+            if math.hypot(x, y) >= 0.05:
+                eighths = round(math.degrees(math.atan2(x, y)) / 45) - self.turns - self.track.turn
+                out.append((WAYS[eighths % 8], math.hypot(x, y)))
+        return out
+
+    def plan(self, keys, tiles):
+        """What to walk when the pattern holds these keys for so many tiles: ([(keys, tiles)], tiles not walked)."""
+        step = spin(shift(keys, tiles, self.track.turn), self.turns)
+        here, box = self.field(self.track.place), self.box()
+        start = [min(high, max(low, v)) for v, (low, high) in zip(here, box)]
+        if math.dist(here, start) > LOOSE:  # a glimpse showed it outside, or the leash got shorter: first back in
+            out = self.ways((start[0] - here[0], start[1] - here[1]))
+            self.pulled = True
+        else:
+            out, start = [], here
+        end = []
+        for axis, (low, high) in enumerate(box):
+            want = self.want[axis] = min(high + self.lag, max(low - self.lag, self.want[axis] + step[axis]))
+            if step[axis] > 1e-6:
+                end.append(max(start[axis], min(want, high)))
+            elif step[axis] < -1e-6:
+                end.append(min(start[axis], max(want, low)))
+            else:
+                end.append(start[axis])
+        out += self.ways((end[0] - start[0], end[1] - start[1]))
+        self.cut = [c + e - h - s for c, e, h, s in zip(self.cut, end, here, step)]
+        short = max(0.0, math.hypot(*step) - math.dist(start, end))
+        self.cuts += short > 0.25
+        return out, short
+
+    def seen(self, before):
+        """A glimpse put the count right (it was `before`). The pattern goes on from the true place; what that is too
+        far out was a wrong count and not the pattern's wish, so it isn't made up later."""
+        here, was = self.field(self.track.place), self.field(before)
+        self.sure = here
+        self.feel(here, was)
+        for axis, (low, high) in enumerate(self.box()):
+            self.want[axis] += min(high, max(low, here[axis])) - was[axis]
+        self.watch("seen")
+
+    def watch(self, how):
+        """Say so once when the character is outside, and once when it is back."""
+        here = self.track.place
+        self.furthest = [max(f, abs(v)) for f, v in zip(self.furthest, self.field(here))]
+        by = self.off_by(here)
+        if by > LOOSE and not self.outside:
+            self.outside = True
+            self.say("off_field", by=round(by, 1), how=how)
+        elif by <= 0 and self.outside:
+            self.outside = False
+            self.say("back_on_field")
+
+
+class LeashedHands(Hands):
+    """Hands that stay in the field. The keys a pattern holds go down only while it walks, and only the ones that keep
+    the character inside; every PART tiles it stands still for a look."""
+
+    def __init__(self, walker, track, leash):
+        super().__init__(walker, track)
+        self.leash = leash
+        self.pressed = ()  # movement keys really down
+        self.run = 0.0     # tiles since the last look
+
+    def press(self, keys):
+        self.c.up(*(k for k in self.pressed if k not in keys))
+        self.c.down(*(k for k in keys if k not in self.pressed))
+        self.pressed = tuple(keys)
+
+    def down(self, key):
+        if key not in AXES:
+            super().down(key)
+        elif key not in self.held:
+            self.held.append(key)
+
+    def up(self, key):
+        if key in self.held and key in AXES:
+            self.held.remove(key)
+            self.press([k for k in self.pressed if k != key])
+        else:
+            super().up(key)
+
+    def tap(self, key, times):
+        self.press(())  # a turn or a jump takes time that no step counts
+        super().tap(key, times)
+
+    def walk(self, tiles, *keys):
+        """For the built-in patterns (patterns.run_pattern)."""
+        for k in keys:
+            self.down(k)
+        self.cover(tiles)
+        for k in keys:
+            self.up(k)
+
+    def look(self):
+        self.press(())
+        self.run = 0.0
+        self.walker.refresh_speed()
+        now = self.c.clock.now
+        began = now()
+        lost = self.track.lost(began)
+        if lost:  # long unseen: the camera may have come closer, and one screenshot isn't enough
+            self.walker.zoom(10)
+        before = self.track.place
+        # A glimpse far from the count isn't settled by a second one from here: whatever looked like the sprinkler is
+        # still there. Until the next look the leash keeps both places in the field (Track.maybe).
+        if self.track.glance(began, hard=lost):
+            self.leash.seen(before)
+
+    def cover(self, tiles):
+        moving = [k for k in self.held if k in AXES]
+        if shift(moving, 1) == (0.0, 0.0):  # nothing held (or two that cancel): only time passes
+            self.press(())
+            self.walker.cover(tiles)
+            return
+        while tiles > 1e-9:
+            part = min(tiles, PART)
+            tiles -= part
+            if not self.pressed or self.run > PART - 1e-9:
+                self.look()
+            walks, short = self.leash.plan(moving, part)
+            for keys, n in walks:
+                self.press(keys)
+                self.walker.cover(n)
+                self.track.moved(keys, n)
+            self.run += part
+            self.leash.watch("count")
+            if short > 0.05 or set(self.pressed) != set(moving):
+                self.press(())
+                self.c.wait(min(PAUSE, short * 4 / self.walker.speed_fn()))
+
+    def wait(self, seconds):
+        if shift([k for k in self.held if k in AXES], 1) == (0.0, 0.0):
+            self.c.wait(seconds)
+        else:  # some patterns walk by holding a key through a Sleep
+            self.cover(seconds * self.walker.speed_fn() / 4)

@@ -4,6 +4,7 @@ switched on by itself."""
 import json
 import re
 import tempfile
+import threading
 import tkinter as tk
 import unittest
 from pathlib import Path
@@ -12,14 +13,19 @@ from unittest import mock
 
 from bss.macro import settings as macro_settings
 from bss.macro.engine import load_fields
-from bss.ui.macro_page import DISPENSERS, FIXED_TIME, GIVERS, OWN_TIME, is_set_up, move_quest, summary, tidy
-from bss.ui.widgets import GLYPH, HONEY, Btn, Choice, Entry
+from bss.ui.macro_page import DISPENSERS, FIXED_TIME, GIVERS, NEWS, OWN_TIME, is_set_up, move_quest, summary, tidy
+from bss.ui.widgets import BERRY, GLYPH, HONEY, LEAF, Btn, Choice, Entry
 
 REAL_LOAD = macro_settings.load
+ADDRESS = "https://discord.com/api/webhooks/123456789012345678/" + "t0ken" * 12
 
 
 def defaults(**changes):
     return {**json.loads(json.dumps(macro_settings.DEFAULTS)), **changes}
+
+
+def hook(**changes):
+    return {**defaults()["webhook"], **changes}
 
 
 class Order(unittest.TestCase):
@@ -49,6 +55,10 @@ class Tidy(unittest.TestCase):
     def test_unknown_names_are_dropped(self):
         s = self.tidy(field="Nowhere", mode="x", move="fly", bloom_field="", auto_quests=["Mother Bear", "Riley Bee"])
         self.assertEqual(s, defaults(auto_quests=["Riley Bee"]))
+
+    def test_no_messages_without_a_good_address(self):
+        self.assertIs(self.tidy(webhook=hook(on=True, url="https://x"))["webhook"]["on"], False)
+        self.assertIs(self.tidy(webhook=hook(on=True, url=ADDRESS))["webhook"]["on"], True)
 
 
 class Summary(unittest.TestCase):
@@ -83,6 +93,10 @@ class Summary(unittest.TestCase):
                 " Collects blueberries on the way."))
             self.assertTrue(self.says(mode=mode, dispensers={d: True for d in off}).endswith(
                 " Collects blueberries, strawberries, glue and Ant Passes on the way."))
+
+
+    def test_discord(self):
+        self.assertTrue(self.says(webhook=hook(on=True)).endswith(" Sends messages to your Discord channel."))
 
 
 class Page(unittest.TestCase):
@@ -214,7 +228,8 @@ class Page(unittest.TestCase):
             self.open(mode=mode)
             for w in self.widgets():
                 if isinstance(w, tk.Checkbutton):
-                    self.assertFalse(w.var.get(), w.cget("text"))
+                    if w.cget("text") not in [name for _key, name, _text in NEWS]:  # they do nothing while it is off
+                        self.assertFalse(w.var.get(), w.cget("text"))
                 elif isinstance(w, Entry):
                     self.leave(w)  # tabbed through, not changed
             self.assertEqual(self.app.macro, defaults(mode=mode))
@@ -273,6 +288,111 @@ class Page(unittest.TestCase):
         self.redrawn()
         self.assertIn("finished: it goes there to turn it in", self.texts())
         self.assertNotIn("finished: turn it in yourself", self.texts())
+
+    # ---- Discord
+
+    def hook_box(self):
+        return self.after("Webhook address", Entry)
+
+    def test_discord_needs_an_address(self):
+        self.open()
+        switch, box = self.named("Send messages to Discord", tk.Checkbutton)[0], self.hook_box()
+        switch.invoke()
+        self.assertFalse(switch.var.get())
+        self.assertIn("Paste the webhook address first.", self.texts())
+        self.type(box, "https://example.com/hook")
+        self.assertTrue(box.instate(["invalid"]))
+        switch.invoke()
+        self.assertFalse(switch.var.get())
+        self.assertTrue(any(t.startswith("That isn't a webhook address.") for t in self.texts()))
+        self.saved.assert_not_called()
+        self.type(box, f" {ADDRESS} ")
+        self.assertFalse(box.instate(["invalid"]))
+        self.assertEqual(self.app.macro["webhook"], hook(url=ADDRESS))
+        switch.invoke()
+        self.assertEqual(self.app.macro["webhook"], hook(url=ADDRESS, on=True))
+        self.assertIn("Sends messages to your Discord channel.", self.app.macro_intro_label.cget("text"))
+        self.type(box, ADDRESS[:60])  # half of it: none is saved, and the messages are off
+        self.assertEqual(self.app.macro["webhook"], hook())
+        self.assertFalse(switch.var.get())
+        self.assertEqual(self.saved.call_args.args[0]["webhook"], hook())
+        self.type(box, ADDRESS)  # right again: on again, as the player had it
+        self.assertEqual(self.app.macro["webhook"], hook(url=ADDRESS, on=True))
+        self.assertTrue(switch.var.get())
+
+    def test_the_address_is_hidden_until_you_ask(self):
+        self.open(webhook=hook(url=ADDRESS))
+        box = self.hook_box()
+        self.assertTrue(str(box.cget("show")))
+        self.assertFalse([t for t in self.texts() if ADDRESS[-20:] in t])
+        self.press("Show")
+        self.assertEqual(str(box.cget("show")), "")
+        self.press("Hide")
+        self.assertTrue(str(box.cget("show")))
+        self.saved.assert_not_called()
+
+    def test_a_damaged_address_shows_what_is_wrong(self):
+        self.app.macro.update(tidy(defaults(webhook=hook(on=True, url="https://x")), load_fields()))
+        self.open()
+        self.assertFalse(self.named("Send messages to Discord", tk.Checkbutton)[0].var.get())
+        self.assertTrue(self.hook_box().instate(["invalid"]))
+        self.saved.assert_not_called()
+
+    def test_discord_choices(self):
+        self.open()
+        groups = defaults()["webhook"]["groups"]
+        self.assertEqual([key for key, _name, _text in NEWS], list(groups))
+        for key, name, _text in NEWS:
+            # "Quests" and the like are also said elsewhere on the page
+            box = next(w for w in self.named(name) if isinstance(w, tk.Checkbutton))
+            box.invoke()
+            self.assertEqual(self.app.macro["webhook"], hook(groups={**groups, key: not groups[key]}), name)
+            box.invoke()
+        self.named("Add a picture of the game", tk.Checkbutton)[0].invoke()
+        self.assertTrue(any("show your name and the chat" in t for t in self.texts()))
+        minutes = next(w for w in self.widgets() if getattr(w, "macro_key", None) == ("number", "report"))
+        self.type(minutes, "3")  # fewer than 5: the last good one stays
+        self.assertEqual(minutes.get(), "30")
+        self.type(minutes, "45")
+        self.assertEqual(self.app.macro["webhook"], hook(pictures=True, every_minutes=45))
+        user = self.after("Your user ID", Entry)
+        self.type(user, "123456789012345678")
+        self.assertEqual(self.app.macro["webhook"]["ping_id"], "123456789012345678")
+        self.type(user, "bee")
+        self.assertTrue(user.instate(["invalid"]))
+        self.assertEqual(self.app.macro["webhook"]["ping_id"], "")
+
+    def test_the_test_message(self):
+        self.open()
+        with mock.patch("bss.macro.webhook.send_test") as send:
+            self.press("Send a test message")
+            send.assert_not_called()  # no address yet
+        self.type(self.hook_box(), ADDRESS)
+        threads, answer = [], threading.Event()
+
+        def send(*_):
+            threads.append(threading.current_thread())
+            answer.wait(5)
+            return said
+        for said, colour in (("Sent. Check your channel.", LEAF), ("Couldn't reach Discord.", BERRY)):
+            with mock.patch("bss.macro.webhook.send_test", side_effect=send) as sent:
+                self.press("Send a test message")
+                self.assertIn("Sending\u2026", self.texts())
+                self.assertFalse(self.app.macro_hook_button.enabled)
+                answer.set()
+                for _ in range(100):  # the app's own event loop shows it
+                    if self.app.macro_hook_busy:
+                        self.redrawn()
+                sent.assert_called_once_with(ADDRESS, "")
+                answer.clear()
+            self.assertEqual(self.named(said)[0].cget("fg"), colour)
+            self.assertTrue(self.app.macro_hook_button.enabled)
+        self.assertNotIn(threading.main_thread(), threads)
+        self.app.navigate("Goals")  # the answer can come while you look at something else
+        self.app.touch("Macro")
+        self.app.macro_event("macro_webhook", "Sent. Check your channel.")
+        self.app.navigate("Macro", "Discord")
+        self.assertIn("Sent. Check your channel.", self.texts())
 
     # ---- fields and times
 

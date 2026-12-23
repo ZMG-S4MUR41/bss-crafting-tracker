@@ -17,6 +17,7 @@ from dataclasses import asdict, replace
 from tkinter import filedialog, messagebox
 
 from bss.macro import settings as macro_settings
+from bss.macro import webhook
 from bss.macro.ahk import SIZES
 from bss.macro.engine import load_fields
 from bss.paths import HERE
@@ -35,6 +36,11 @@ USES_UP = {"glue": "Uses up one Gumdrop from your inventory each time."}
 PICTURES = {"blueberry": "Blueberry", "strawberry": "Strawberry", "glue": "Glue", "ant_pass": "Ant Pass"}
 OWN_TIME, FIXED_TIME = "The field's own time", "A fixed time"
 QUEST_MINUTES = 10  # what a fixed time starts at
+NEWS = (("run", "Start and end", "What it is going to do, and how much honey it made."),
+        ("honey", "Honey reports", "Honey so far and per hour."),
+        ("quests", "Quests", "Finished, turned in, new, and the ones that need you."),
+        ("fields", "Fields", "Each time it gets to a field or leaves it."),
+        ("problems", "Problems", "Lost connection, failed tasks, an open shop, and anything that needs you."))
 
 
 def move_quest(order, title, step):
@@ -58,7 +64,18 @@ def tidy(s, fields):
         if s[key] not in known:
             s[key] = defaults[key]
     s["auto_quests"] = [g for g in GIVERS if g in s["auto_quests"]]
+    if s["webhook"]["on"] and hook_problem(s["webhook"]["url"]):
+        s["webhook"]["on"] = False  # the address stays, so that the Discord tab can say what is wrong with it
     return s
+
+
+def hook_problem(address):
+    """What is wrong with a webhook address, or ""."""
+    try:
+        webhook.check_address(address)
+    except ValueError as e:
+        return str(e)
+    return ""
 
 
 def read_setup(settings, field):
@@ -116,7 +133,8 @@ def summary(s):
         out = [f"Gathers in {s['field']} for {lasts(minutes(s['field']))} at a time."]
     collects = [{"glue": "glue", "ant_pass": "Ant Passes"}.get(key, name.lower())
                 for key, name, _every in DISPENSERS if s["dispensers"][key]]
-    return out + ([f"Collects {words(collects)} on the way."] if collects else [])
+    return (out + ([f"Collects {words(collects)} on the way."] if collects else [])
+            + (["Sends messages to your Discord channel."] if s["webhook"]["on"] else []))
 
 
 class MacroPage:
@@ -124,7 +142,8 @@ class MacroPage:
 
     # The tabs and what builds each. The names are also what navigate("Macro", ...) opens; PARTS are further down one
     MACRO_TABS = {"What to do": "macro_do_tab", "Quests": "macro_quests_tab", "Collect on the way": "macro_collect_tab",
-                  "Gather patterns": "macro_pattern_tab", "Getting around": "macro_travel_tab", "Log": "macro_log_tab"}
+                  "Gather patterns": "macro_pattern_tab", "Getting around": "macro_travel_tab", "Discord": "macro_discord_tab",
+                  "Log": "macro_log_tab"}
     MACRO_PARTS = {"Which quests first": "Quests", "Quest givers": "Quests", "Ants": "Quests",
                    "Import patterns": "Gather patterns"}
 
@@ -136,12 +155,14 @@ class MacroPage:
         self.macro_failed = False
         self.macro_quests = []  # [(title, finished)] from the last look at the quest menu
         self.macro_busy = False
+        self.macro_hook_said = ("", MUTED)  # what came of the test message
+        self.macro_hook_busy = False
         self.macro_setup_field = self.macro["field"]
         self.macro_minute_vars = {}  # field -> the number its boxes on the page share
         self.macro_tab = "What to do"
         self.macro_frames = {}  # tab -> its frame, once it was opened
         self.macro_followers = []
-        self.macro_button = self.macro_log_label = None
+        self.macro_button = self.macro_log_label = self.macro_hook_button = None
 
     def macro_save(self):
         """True if the settings are on the disk, where a run reads them."""
@@ -618,6 +639,151 @@ class MacroPage:
         Btn(side, "Import everything from Natro\u2026", self.macro_import_natro,
             tip="All its patterns, and how each field is set up.").pack(anchor="w", pady=(8, 0))
 
+    # ---- tab: Discord
+
+    def macro_hook_set(self, **changes):
+        self.macro_set("webhook", {**self.macro["webhook"], **changes})
+
+    def macro_discord_tab(self, wrap):
+        """Messages about a run in a Discord channel. What is in the address box is what counts: as long as it isn't
+        a webhook's address, none is saved and the messages are off."""
+        main, side = self.macro_columns(wrap)
+        hook = self.macro["webhook"]
+        wanted = [hook["on"]]  # what the player chose: comes back when the address is right again
+
+        def turn(on):
+            why = hook_problem(box.text()) if on else ""
+            problem.configure(text=why)
+            if why:
+                switch.var.set(False)
+            else:
+                wanted[0] = on
+                self.macro_hook_set(on=on)
+        switch = self.macro_switch(main, "Send messages to Discord", hook["on"], turn, S(11))
+        switch.pack(anchor="w")
+        row = self.macro_row(main)
+        self.macro_label(row, "Webhook address")
+        box = Entry(row, 30, show="\u2022")
+        box.insert(0, hook["url"])
+        box.macro_key = ("entry", "webhook")
+        box.pack(side="left", padx=(0, 8))
+
+        def show():
+            hidden = bool(str(box.cget("show")))
+            box.configure(show="" if hidden else "\u2022")
+            shown.configure(text="Hide" if hidden else "Show")
+        shown = Btn(row, "Show", show, "ghost")
+        shown.pack(side="left")
+        problem = self.macro_text(main, "", 0, BERRY)
+
+        def look():
+            text = box.text()
+            why = hook_problem(text)
+            box.bad(bool(text and why))
+            problem.configure(text=why if text else "")
+            return "" if why else webhook.check_address(text)
+
+        def typed(_=None):
+            url = look()
+            if url != self.macro["webhook"]["url"]:
+                self.macro_hook_said = ("", MUTED)  # that was about another address
+                self.macro_hook_set(url=url, on=bool(url) and wanted[0])
+                switch.var.set(self.macro["webhook"]["on"])
+        for event in ("<KeyRelease>", "<FocusOut>", "<Return>"):
+            box.bind(event, typed, add="+")
+        look()
+
+        def test():
+            why = hook_problem(box.text())
+            problem.configure(text=why)
+            if not why:
+                self.macro_hook_test()
+        row = self.macro_row(main)
+        button = Btn(row, "Send a test message", test)
+        button.pack(side="left", padx=(0, 12))
+        button.enable(not self.macro_hook_busy)
+        self.macro_hook_button = button
+        said = self.macro_text(row, "", 0, side="left", expand=True)
+        self.macro_follow(said, lambda: dict(zip(("text", "fg"), self.macro_hook_said)))
+
+        self.section(main, "What to send")
+        for i, (key, name, text) in enumerate(NEWS):
+            row = self.macro_row(main, line=i > 0)
+            cell = tk.Frame(row, bg=BG, width=190, height=28)
+            cell.pack(side="left")
+            cell.pack_propagate(False)
+            self.macro_switch(cell, name, hook["groups"][key], lambda on, k=key: self.macro_hook_set(
+                groups={**self.macro["webhook"]["groups"], k: on}), S(11)).pack(side="left")
+            if key == "honey":
+                self.macro_number(row, "", hook["every_minutes"], lambda v: self.macro_hook_set(every_minutes=v),
+                                  "minutes apart", low=5, high=1440, end=12).macro_key = ("number", "report")
+            self.macro_text(row, text, 0, side="left", expand=True)
+
+        self.section(main, "When something goes wrong")
+        row = self.macro_row(main)
+        self.macro_label(row, "Your user ID")
+        ping = Entry(row, 22)
+        ping.insert(0, hook["ping_id"])
+        ping.macro_key = ("entry", "ping")
+        ping.pack(side="left", padx=(0, 12))
+        self.macro_text(row, "Optional. A problem then pings you.", 0, side="left", expand=True)
+        wrong = self.macro_text(main, "", 0, BERRY)
+
+        def look_ping():
+            try:
+                user, why = webhook.check_ping(ping.text()), ""
+            except ValueError as e:
+                user, why = "", f"{e} Nobody is pinged."
+            ping.bad(bool(why))
+            wrong.configure(text=why)
+            return user
+
+        def named(_=None):
+            user = look_ping()
+            if user != self.macro["webhook"]["ping_id"]:
+                self.macro_hook_set(ping_id=user)
+        for event in ("<KeyRelease>", "<FocusOut>", "<Return>"):
+            ping.bind(event, named, add="+")
+        look_ping()
+        self.macro_switch(main, "Add a picture of the game", hook["pictures"],
+                          lambda on: self.macro_hook_set(pictures=on)).pack(anchor="w", pady=(8, 0))
+        self.macro_text(main, "With problems and at the end of a run. It can show your name and the chat to everyone "
+                              "in the channel.", 0, padx=(54, 0))
+
+        self.section(side, "Where to get the address", first=True)
+        for i, step in enumerate(("In Discord, open Server settings, then Integrations.",
+                                  "Choose Webhooks, then New webhook.",
+                                  "Pick the channel for the messages.",
+                                  "Press Copy webhook URL and paste it here."), 1):
+            self.macro_text(side, f"{i}. {step}", 0 if i == 1 else 4)
+        self.macro_text(side, "Keep the address private. Anyone who has it can post in that channel. It is saved only "
+                              "on this computer.", 12, CREAM)
+        self.section(side, "Where to get your user ID")
+        self.macro_text(side, "In Discord, turn on Developer Mode under Advanced in your settings. Then right-click "
+                              "your name and choose Copy User ID.", 0)
+
+    def macro_hook_test(self):
+        """Send a test message; its answer comes back as an event."""
+        if self.macro_hook_busy:
+            return
+        hook = self.macro["webhook"]
+        self.macro_hook_busy = True
+        self.macro_hook_show("Sending\u2026", MUTED)
+
+        def work():
+            try:
+                said = webhook.send_test(hook["url"], hook["ping_id"])
+            except Exception:  # not its text: that could hold the address
+                said = "The test message couldn't be sent."
+            self.events.put(("macro_webhook", said))
+        threading.Thread(target=work, daemon=True).start()
+
+    def macro_hook_show(self, text, fg):
+        self.macro_hook_said = (text, fg)
+        if self.macro_hook_button is not None and self.macro_hook_button.winfo_exists():
+            self.macro_hook_button.enable(not self.macro_hook_busy)
+        self.macro_refresh()
+
     def macro_log_tab(self, wrap):
         self.macro_log_card = Card(wrap, FIELD, padx=16, pady=12)
         self.macro_log_label = Words(self.macro_log_card.body, font=("Consolas", 10), fg=CREAM, most=PAGE_WIDTH)
@@ -847,6 +1013,10 @@ class MacroPage:
         if kind == "macro_line":
             self.macro_log.append(value)
             self.macro_show_log()
+            return
+        if kind == "macro_webhook":
+            self.macro_hook_busy = False
+            self.macro_hook_show(value, LEAF if value.startswith("Sent") else BERRY)
             return
         if kind == "macro_quests":
             self.macro_quests, self.macro_busy = value, False

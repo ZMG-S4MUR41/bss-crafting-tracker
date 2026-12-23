@@ -13,6 +13,8 @@ from dataclasses import asdict, dataclass, fields as dataclass_fields
 from pathlib import Path
 
 from bss.macro.ahk import SIZES, AhkError, AhkPattern
+from bss.macro.engine import load_fields
+from bss.macro.leash import MARGIN, fit
 from bss.macro.patterns import PATTERNS
 from bss.paths import HERE
 
@@ -43,6 +45,9 @@ DEFAULTS = {
                               # collect when ready; glue also uses up one Gumdrop from the inventory
     "ant_quests": False,      # quests that need ants: use an Ant Pass for the Ant Challenge
     "hive_bees": 25,          # Natro has a shorter way to some places with more than 25 bees
+    "webhook": {              # messages to a Discord channel, see webhook.py. url is a secret: never print it
+        "on": False, "url": "", "every_minutes": 30, "ping_id": "", "pictures": False,
+        "groups": {"run": True, "honey": True, "quests": True, "fields": False, "problems": True}},
 }
 
 
@@ -92,6 +97,12 @@ def load(path=None):
                 s[k].update({c: f for c, f in v.items() if f is None or isinstance(f, str)})
             elif k == "dispensers":
                 s[k].update({d: on for d, on in v.items() if d in s[k] and isinstance(on, bool)})
+            elif k == "webhook":
+                groups = v.pop("groups", None)
+                s[k].update({name: x for name, x in v.items() if name in s[k] and _fits(x, s[k][name], name)})
+                if isinstance(groups, dict):
+                    s[k]["groups"].update({g: on for g, on in groups.items()
+                                           if g in s[k]["groups"] and isinstance(on, bool)})
             else:
                 s[k] = v
     for k in ("quests", "rotation", "auto_quests"):
@@ -105,6 +116,8 @@ def _fits(value, default, key):
         return value is None or isinstance(value, (int, float)) and not isinstance(value, bool)
     if key in ("hive_slot", "sprinkler_key"):
         return value is None or isinstance(value, int if key == "hive_slot" else str)
+    if key == "every_minutes":
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and 5 <= value <= 1440
     if isinstance(default, bool) or isinstance(value, bool):
         return isinstance(value, bool) and isinstance(default, bool)
     return isinstance(value, (int, float) if isinstance(default, (int, float)) else type(default))
@@ -118,8 +131,12 @@ def safe_sprinkler_key(key):
 def save(settings, path=None):
     path = Path(path or FILE)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(settings, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    try:
+        tmp.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        tmp.unlink(missing_ok=True)  # it holds the webhook address, and git doesn't ignore this name
+        raise
 
 
 def natro_field(name):
@@ -142,7 +159,17 @@ def sprinkler_walk(field, setup):
 # Natro's full sprinkler distance is about half way from a field's middle to its edge: times 1.95 it gives
 # the two fields measured by walking (Sunflower 22 x 34, Dandelion 17 x 40 tiles) to within 2 tiles.
 EDGE = 1.95
-MARGIN = 1.5  # tiles to stay clear of the edge
+
+
+def field_half(field):
+    """(half the field's width, half its length) in tiles, on Natro's arrival view: as measured (fields.json, from
+    our own way of facing), else worked out from Natro's distances."""
+    view, length, width = natro_field(field)
+    info = load_fields().get(field, {})
+    if info.get("length") and info.get("width"):
+        across, along = info["width"] / 2, info["length"] / 2
+        return (along, across) if view % 4 == 2 else (across, along)
+    return width * EDGE, length * EDGE
 
 
 def fitted_spot(field, setup, pattern, centred=8.0):
@@ -154,17 +181,8 @@ def fitted_spot(field, setup, pattern, centred=8.0):
     mx, my = r.middle
     if math.hypot(mx, my) > centred:
         return right, fwd
-    # the round's corners round its middle, turned from the view it is run in to the view on arrival
-    a = math.radians(45 * setup.turns)
-    corners = [(x * math.cos(a) + y * math.sin(a), y * math.cos(a) - x * math.sin(a))
-               for x in (r.box[0] - mx, r.box[2] - mx) for y in (r.box[1] - my, r.box[3] - my)]
-    _turn, length, width = natro_field(field)
-
-    def fit(at, low, high, half):
-        lo, hi = -half + MARGIN - low, half - MARGIN - high
-        return min(hi, max(lo, at)) if lo <= hi else (lo + hi) / 2
-    xs, ys = [c[0] for c in corners], [c[1] for c in corners]
-    return fit(right, min(xs), max(xs), width * EDGE), fit(fwd, min(ys), max(ys), length * EDGE)
+    x, y = field_half(field)
+    return fit((right, fwd), r.box, r.middle, setup.turns, (-x, -y, x, y))
 
 
 def leave_from(field, setup, spot):

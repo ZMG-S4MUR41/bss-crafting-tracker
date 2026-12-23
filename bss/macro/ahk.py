@@ -418,6 +418,8 @@ class Hands:
     def _tell_turn(self, key, times):
         if self.track and key in ("comma", "period"):
             self.track.turned(times if key == "period" else -times)
+        elif self.track and key in ("pageup", "pagedown"):
+            self.track.tilt += times if key == "pageup" else -times
 
     def cover(self, tiles):
         self.walker.cover(tiles)

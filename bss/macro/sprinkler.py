@@ -55,6 +55,10 @@ BODY_TALL = 0.76    # body height / width
 MAX_DRIFT = 8    # tiles from the expected place; further off it is somebody else's
 SAME = 2.0       # tiles; patches this close are parts of one sprinkler
 CLEAR_BY = 1.5   # the second-best sprinkler must fit at least this many tiles worse
+LOST_S = 45      # unseen for so many seconds, it is time for more than a glance
+FAR = 3.0        # tiles from the count; a glimpse further off needs a second one that agrees
+OTHER = 14.0     # a glimpse this near, but too far to be believed, may still be ours and the count wrong
+MAYBE_S, JUMPED_S = 10, 600  # how long to reckon with such a place, and with the old one after a jump
 
 
 @dataclass(frozen=True)
@@ -312,6 +316,12 @@ def shift(keys, tiles, turn=0):
     return tiles * math.sin(a), tiles * math.cos(a)
 
 
+def spin(p, presses):
+    """A place or move as seen with the camera turned `presses` to the right, in the view before those turns."""
+    a = math.radians(45 * presses)
+    return p[0] * math.cos(a) + p[1] * math.sin(a), p[1] * math.cos(a) - p[0] * math.sin(a)
+
+
 class Track:
     """Where the character is, seen from the sprinkler, all through a gather: steps are counted, and every
     glimpse of the sprinkler corrects the count. Bees, effects and planters hide it most of the time
@@ -321,9 +331,10 @@ class Track:
     def __init__(self, sight, start=(0.0, 0.0), every=0.8):
         self.sight, self.every = sight, every
         self.x, self.y = start
-        self.turn = 0
-        self.last_glance = self.last_seen = self.began = None
+        self.turn = self.tilt = 0
+        self.last_glance = self.last_seen = self.began = self.last_hard = None
         self.doubt = None  # a glimpse far from the count: believed once a second one agrees
+        self.other = None  # (tiles from the count to another place where it may be, until when)
 
     @property
     def place(self):
@@ -338,28 +349,50 @@ class Track:
     def turned(self, presses):
         self.turn += presses
 
-    def _spin(self, p, presses):
-        a = math.radians(45 * presses)
-        return p[0] * math.cos(a) + p[1] * math.sin(a), p[1] * math.cos(a) - p[0] * math.sin(a)
+    def maybe(self, now):
+        """Another place where the character may be, in tiles from the count, or None: a glimpse too far off to be
+        believed yet, or the count before a jump (the sprinkler seen may be another player's)."""
+        return self.other[0] if self.other and now < self.other[1] else None
 
-    def glance(self, now, force=False):
-        """Look once, if the last look is a while ago. True if the sprinkler was seen and believed."""
-        if self.sight is None or not force and self.last_glance is not None and now - self.last_glance < self.every:
+    def set_other(self, place, now, seconds):
+        self.other = (place[0] - self.x, place[1] - self.y), now + seconds
+
+    def unseen(self, now):
+        """Seconds since the sprinkler was last seen (or first looked for)."""
+        since = self.began if self.last_seen is None else self.last_seen
+        return 0.0 if since is None else now - since
+
+    def lost(self, now):
+        """Unseen for LOST_S, and not looked for properly for as long."""
+        return bool(self.sight) and self.tilt == 0 and self.unseen(now) > LOST_S and (
+            self.last_hard is None or now - self.last_hard > LOST_S)
+
+    def glance(self, now, force=False, hard=False):
+        """Look once, if the last look is a while ago; hard: over several screenshots (about a second). True if the
+        sprinkler was seen and believed. Not with the camera tilted, which the distances aren't worked out for
+        (2026-12-22, Pine Tree: a pattern that tilts it was told it stood 13 tiles off)."""
+        if self.sight is None or self.tilt or not (force or hard) and self.last_glance is not None \
+                and now - self.last_glance < self.every:
             return False
         self.last_glance = now
+        self.last_hard = now if hard else self.last_hard
         self.began = now if self.began is None else self.began
         # Steps into a wall are counted but not walked, so the longer it is unseen the further off the count
         # may be (2026-12-22, Rose: 6 to 11 tiles after two rounds, and the sprinkler in plain sight was
         # taken for somebody else's). Far ones still need a second glimpse that agrees.
-        unseen = now - (self.began if self.last_seen is None else self.last_seen)
-        drift = min(25.0, MAX_DRIFT + unseen / 5)
-        seen = self.sight.once(self._spin(self.place, -self.turn), drift)
+        drift = min(25.0, MAX_DRIFT + self.unseen(now) / 5)
+        seen = (self.sight.look if hard else self.sight.once)(spin(self.place, -self.turn), max(drift, OTHER))
         if seen is None:
             return False
-        seen = self._spin(seen, self.turn)
-        if math.dist(seen, self.place) > 3 and not (self.doubt and math.dist(seen, self.doubt) < 2):
-            self.doubt = seen
+        seen = spin(seen, self.turn)
+        off, before = math.dist(seen, self.place), self.place
+        if off > drift or off > FAR and not (self.doubt and math.dist(seen, self.doubt) < 2):
+            self.doubt = seen if off <= drift else self.doubt
+            if self.maybe(now) is None or self.other[1] <= now + MAYBE_S:
+                self.set_other(seen, now, MAYBE_S)
             return False
         self.x, self.y = seen
+        if off > FAR:
+            self.set_other(before, now, JUMPED_S)
         self.doubt, self.last_seen = None, now
         return True

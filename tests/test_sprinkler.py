@@ -1,5 +1,6 @@
 """Finding the sprinkler on screen, telling it from other players', and walking back by it."""
 
+import math
 import threading
 import types
 import unittest
@@ -194,12 +195,22 @@ class Tracking(unittest.TestCase):
         self.assertAlmostEqual(t.x, 5)
         self.assertAlmostEqual(t.y, 0)
 
-    def test_looks_further_off_the_longer_it_is_unseen(self):
-        asked = []
-        t = Track(types.SimpleNamespace(once=lambda expected, drift: asked.append(drift)))
-        for now in (0, 30, 500):
-            t.glance(now)
-        self.assertEqual(asked, [8, 14, 25])
+    def test_believes_further_off_the_longer_it_is_unseen(self):
+        for far, unseen, believed in ((7, 1, True), (11, 1, False), (11, 30, True), (20, 30, False), (20, 80, True)):
+            t = self.track((far, 0.0), (far, 0.0))
+            t.last_seen = 0
+            t.glance(unseen)
+            self.assertEqual(t.glance(unseen + 1), believed, (far, unseen))
+            # either way the other place is reckoned with: the count may be wrong, or it is another player's
+            self.assertEqual(t.maybe(unseen + 2), (-far, 0.0) if believed else (far, 0.0))
+            self.assertIsNone(t.maybe(unseen + 9999))
+
+    def test_no_look_with_the_camera_tilted(self):
+        t = self.track((13.0, 0.0))
+        t.tilt = 4
+        self.assertFalse(t.glance(0, force=True))
+        t.tilt = 0
+        self.assertTrue(t.lost(100) is False)  # nothing looked for yet
 
     def test_a_far_one_is_believed_the_second_time(self):
         t = self.track((6.0, 0.0), (8.0, 0.0))
@@ -296,6 +307,17 @@ class Rounds(unittest.TestCase):
         t.hold_place(ctx)
         self.assertGreater(self.at[1], before[1] - 2.5)  # not 6 back, over the edge
 
+    def test_a_small_step_error_is_no_tree(self):
+        """Made up again every unseen round, it would walk further and further off."""
+        t, ctx = self.start(once=[(-4.0, -1.0)])  # the round ended 2 short of where it began
+        t.hold_place(ctx)
+        self.assertIsNone(t.left_short(0))
+        t.held_back = [(0.5, -6.0)]
+        self.assertEqual(t.left_short(10), (0.5, -6.0))
+        self.assertIsNone(t.left_short(100))  # one round alone isn't trusted for long
+        t.held_back = [(0.5, -6.0), (-0.5, -8.0)]
+        self.assertEqual(t.left_short(100), (0.0, -7.0))
+
     def test_leaves_from_the_setups_own_spot(self):
         t, ctx = self.start()  # the sprinkler stands at (0, 0), where the start put it
         t.leave_from = (1.5, 0.0)
@@ -351,7 +373,13 @@ class PlaceOnce(unittest.TestCase):
 
     def test_nowhere_near_a_field(self):
         with self.assertRaises(TaskFailed):
-            self.place(["field"] * 5)
+            self.place(["field"] * 13)
+
+    def test_further_out_when_not_close_by(self):
+        taps = self.place(["field"] * 6 + [None])
+        self.assertEqual(len(taps), 7)
+        for x, y in taps[5:]:  # in a circle, slantwise too
+            self.assertAlmostEqual(math.hypot(x, y), 11)
 
 
 class NotInAField(unittest.TestCase):

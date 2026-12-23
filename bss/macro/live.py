@@ -37,6 +37,7 @@ from bss.macro.sprinkler import SprinklerSight
 from bss.core.contracts import StopRequested
 from bss.macro import quests as questlog
 from bss.macro import settings as macro_settings
+from bss.macro.webhook import Notifier
 from bss.macro.tasks import ConvertTask, GatherTask, QuestTask, RotationTask, at_hive, orient_at_hive, recover, reset_to_hive, walk_home
 
 
@@ -158,11 +159,17 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
     if ahk:
         spot = macro_settings.fitted_spot(field, setup, ahk)
         extra = {"setup": setup, "ahk": ahk, "view": macro_settings.natro_field(field)[0],
-                 "spot": spot, "leave_from": macro_settings.leave_from(field, setup, spot)}
+                 "spot": spot, "leave_from": macro_settings.leave_from(field, setup, spot),
+                 "half": macro_settings.field_half(field)}
+    info = fields[field]
+    if not info.get("length") or not info.get("width"):  # not measured: about its size, for the built-in patterns
+        x, y = macro_settings.field_half(field)
+        x, y = (y, x) if macro_settings.natro_field(field)[0] % 4 == 2 else (x, y)
+        info = {**info, "length": round(2 * y, 1), "width": round(2 * x, 1), "estimated": True}
     return GatherTask(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
                       size=size or setup.size, reps=reps or setup.reps, until_pct=until_pct or setup.until_pct,
                       max_minutes=minutes or setup.minutes, sprinkler_key=settings["sprinkler_key"],
-                      field_info=fields[field], click=click, check=check, stay=stay, **extra)
+                      field_info=info, click=click, check=check, stay=stay, **extra)
 
 
 def trips_for(ctx):
@@ -236,7 +243,7 @@ def wire_errands(ctx, settings, drv, ocr):
 def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gather_minutes=None, click=True,
         print_fn=print, stop=None):
     """Run with the given settings (see settings.py; default: the saved ones) until the time is up."""
-    settings = settings or macro_settings.load()
+    settings = {**macro_settings.DEFAULTS, **(settings or macro_settings.load())}
     field, hive_slot = settings["field"], settings["hive_slot"]
     speed, minutes = settings["speed"], settings["minutes"]
     fields = load_fields()
@@ -254,10 +261,17 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     ctx = types.SimpleNamespace(state={"where": "unknown", "facing_unknown": True}, events=[])
     meter = HoneyMeter()
 
-    def log(event, **info):
+    def write(event, **info):
         t = round(time.perf_counter() - start, 1)
         ctx.events.append((t, event, info))
         print_fn(f"{t:7.1f}s  {event:<9} " + ", ".join(f"{k}={v}" for k, v in info.items()), flush=True)
+    # A thread of its own takes the picture, with a driver of its own: that's how ScreenDriver wants it
+    notifier = Notifier(settings, log=write, frame=lambda: ScreenDriver().game_frame())
+    settings.pop("webhook")  # its address is a secret: from here on nothing can print it
+
+    def log(event, **info):
+        write(event, **info)
+        notifier.event(event, info)
         if event in ("converted", "gathering", "gathered"):  # gathering: staying out with a near-empty bag
             take_honey(event)
     ctx.log = log
@@ -288,12 +302,15 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     ctx.controller = make_controller(stop=stop, armed=True)
     model = SpeedModel.from_entered_speed(speed)
     ctx.speed = model
-    ctx.walker = Walker(ctx.controller, LiveSpeed(model, drv.game_frame, HasteReader(), log=log))
+    # The looks on the way are on a thread of their own, so with a driver of their own
+    ctx.walker = Walker(ctx.controller, LiveSpeed(model, drv.game_frame, HasteReader(), log=log,
+                                                  background=lambda: ScreenDriver().game_frame()))
     def read_prompt():
         frame = drv.game_frame()
         return prompt_text(ocr, frame) if frame is not None else ""
 
-    with OcrService() as ocr, high_resolution_timer(), ShopGuard(read_prompt, stop, log=log) as guard:
+    # notifier first: whatever goes wrong in or around the rest, it says how the run ended
+    with notifier, OcrService() as ocr, high_resolution_timer(), ShopGuard(read_prompt, stop, log=log) as guard:
         ctx.guard = guard
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
         ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
@@ -364,7 +381,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         finally:
             ctx.controller.release_all()
             what = "Quests" if settings["mode"] == "quests" else " + ".join(settings["rotation"]) or field
-            ctx.summary = run_summary(ctx, meter, what, time.perf_counter() - start)
+            ctx.summary = notifier.summary = run_summary(ctx, meter, what, time.perf_counter() - start)
             try:
                 path = save_run(ctx.summary)
                 print_fn(f"Run saved to {path}")

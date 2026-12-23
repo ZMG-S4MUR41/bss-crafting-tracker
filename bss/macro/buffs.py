@@ -9,6 +9,7 @@ turns see-through from the top down, so it's matched in 4-row bands, each compar
 """
 
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -137,35 +138,69 @@ class HasteReader:
         return n if n and 1 <= n <= MAX_STACKS else 1
 
 
+def _on_a_thread(look):
+    threading.Thread(target=look, name="haste", daemon=True).start()
+
+
 class LiveSpeed:
     """speed_fn for the Walker: the model's speed with Haste read off the screen.
 
     refresh() reads the buff bar (at most every min_gap_s); the walker calls it before keys go down,
     so the time spent reading never goes uncounted. A new stack count is used once two looks agree.
+
+    A long walk (up to 89 tiles, 13 s) can outlast its Haste. on_the_way() looks during it, on a thread of its own
+    so that the keys keep their time; background grabs the screen for it (None: no such looks).
     """
 
-    def __init__(self, model, grab, reader, min_gap_s=1.0, now=time.monotonic, log=None):
+    def __init__(self, model, grab, reader, min_gap_s=1.0, now=time.monotonic, log=None, background=None,
+                 start=_on_a_thread):
         self.model, self.grab, self.reader = model, grab, reader
         self.min_gap_s, self.now, self.log = min_gap_s, now, log
+        self.background, self.start = background, start
         self._last = None
         self._candidate = None  # the previous look's stacks
+        self._since = 0.0       # when that look was
+        self._looking = False   # a look on the way is still going on
+        self._late = None       # (how much faster, since when): a change the walk hasn't counted yet
 
     def refresh(self):
-        t = self.now()
-        if self._last is not None and t - self._last < self.min_gap_s:
-            return
-        self._last = t
+        self._late = None  # standing still: the walk it was for is over
+        if not self._looking and self._due():
+            self._look(self.grab)
+
+    def on_the_way(self, walking_s):
+        """Called again and again while walking, walking_s seconds in. Returns the studs covered that nobody counted
+        (below 0: counted too many): a new speed is believed only at the second look, but it held since the first."""
+        if self.background and not self._looking and self._due():
+            self._looking = True
+            self.start(self._look_behind)
+        late, self._late = self._late, None
+        return late[0] * min(walking_s, max(0.0, self.now() - late[1])) if late else 0.0
+
+    def _due(self):
+        return self._last is None or self.now() - self._last >= self.min_gap_s
+
+    def _look_behind(self):
         try:
-            n = self.reader.stacks(self.grab())
+            self._look(self.background)
+        finally:
+            self._looking = False
+
+    def _look(self, grab):
+        t = self._last = self.now()
+        try:
+            n = self.reader.stacks(grab())
         except Exception:
             return
         # One look can miss the icon behind field effects (2026-12-21 on Sunflower: 6, 0, 6 within
         # seconds, 122 changes in 37 minutes). Change the speed only when two looks in a row agree.
-        candidate, self._candidate = self._candidate, n
+        candidate, since, self._candidate, self._since = self._candidate, self._since, n, t
         if n != self.model.haste_stacks and n == candidate:
             if self.log:
                 self.log("haste", stacks=n)
+            before = self.model.speed()
             self.model.haste_stacks = n
+            self._late = self.model.speed() - before, since
 
     def __call__(self):
         return self.model.speed()

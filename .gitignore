@@ -2,6 +2,7 @@ bss_progress.json
 bss_scans/
 bss_macro_runs/
 bss_macro_settings.json
+bss_macro_settings.tmp
 bss_macro_state.json
 bss_progress.damaged_*.json
 bss_patterns/

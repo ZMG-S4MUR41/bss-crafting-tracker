@@ -449,10 +449,12 @@ class RouteRunner:
         legs = [(keys, steps)]
         if args.get("both_ways"):  # not ahead: go back past the start and as far the other way
             legs.append((tuple(OPPOSITE[k] for k in keys), 2 * steps))
-        for leg_keys, n in legs:
-            for _ in range(n + 1):
+        for leg, (leg_keys, n) in enumerate(legs, 1):
+            for k in range(n + 1):
                 if self._seen(detector) is True:
                     return
+                if leg == len(legs) and k == n:
+                    break  # it was the last look: no step on from here
                 self.walker.walk(size, *leg_keys)
                 self.controller.wait(settle)
         raise RouteFailed(name, i, step, on_fail, f"{detector} not seen within {args['max_s']} s")

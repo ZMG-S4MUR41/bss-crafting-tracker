@@ -140,18 +140,20 @@ class Walker:
         self.refresh_speed()
         c.down(*keys)
         try:
-            return self.cover(tiles)
+            return self.cover(tiles, look=True)
         finally:
             c.up(*keys)
 
-    def cover(self, tiles):
+    def cover(self, tiles, look=False):
         """Wait while whatever keys are already held carry the player tiles x 4 studs (for key
-        sequences that press and release keys part way through a move). Returns the seconds."""
+        sequences that press and release keys part way through a move). Returns the seconds. look: also
+        watch for a new speed on the way (LiveSpeed.on_the_way); not inside a jump or a flight."""
         if tiles <= 0:
             return 0.0
         c = self.controller
         target = tiles * STUDS_PER_TILE
         done = 0.0
+        news = getattr(self.speed_fn, "on_the_way", None) if look else None
         v_prev = self._speed()
         start = last = c.clock.now()
         while done < target - 1e-9:
@@ -160,6 +162,8 @@ class Walker:
             v = self._speed()
             done += (v_prev + v) / 2 * (now - last)
             last, v_prev = now, v
+            if news:
+                done += news(now - start)
         return last - start
 
     def refresh_speed(self):

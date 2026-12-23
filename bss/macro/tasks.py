@@ -11,10 +11,11 @@ from dataclasses import replace
 from bss.core.contracts import StopRequested
 from bss.macro.ahk import Hands
 from bss.macro.engine import Task, TaskFailed
+from bss.macro.leash import Leash, LeashedHands, fit
 from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
 from bss.macro.routes import RouteError, RouteFailed
-from bss.macro.sprinkler import Track
+from bss.macro.sprinkler import LOST_S, Track, spin
 
 
 def note(ctx, event, **info):
@@ -26,8 +27,9 @@ class GatherTask(Task):
     """Travel to a field, place the sprinkler, run pattern cycles until the bag is full or time is up,
     then walk back (walk_home: never a reset unless lost).
 
-    The sprinkler goes in the middle of the pattern's area (the pattern starts where the route lands,
-    which isn't always its middle): walk there, tap the sprinkler's hotbar key, walk back. With click
+    The sprinkler goes in the middle of the pattern's area: where the route lands, when the field's size is known
+    (rounds then go round that spot, on a leash that ends at the field's edges, see leash.py), else beside it, as
+    the pattern starts where the route lands: walk there, tap the sprinkler's hotbar key, walk back. With click
     on, the left mouse button is held while the pattern runs so the tool collects pollen too; it is let
     go between cycles and on any stop (ctx.aim_mouse, when set, first puts the pointer somewhere safe).
     """
@@ -38,7 +40,8 @@ class GatherTask(Task):
     def __init__(self, field, route_to, route_back=None, pattern="snake", size="M", reps=3,
                  until_pct=95, max_minutes=15, sprinkler_key="1", invert_fb=False, invert_lr=False,
                  field_info=None, click=True, home_min_pct=25, realign_route=None, realign_minutes=1,
-                 setup=None, ahk=None, view=0, spot=(0.0, 0.0), leave_from=(0.0, 0.0), check=None, check_minutes=3, stay=None):
+                 setup=None, ahk=None, view=0, spot=(0.0, 0.0), leave_from=(0.0, 0.0), check=None, check_minutes=3, stay=None,
+                 half=None):
         self.field = field
         # An imported pattern (ahk) runs the way Natro runs it: turn the camera to how Natro arrives (view,
         # presses to the right), walk to the sprinkler spot (tiles right and forward in that view), place
@@ -46,7 +49,12 @@ class GatherTask(Task):
         # leave_from: the setup's own spot seen from `spot` (which may be moved in from the field's edge), in
         # the view the pattern runs in. Natro's ways home count on starting there.
         self.setup, self.ahk, self.view, self.spot, self.leave_from = setup, ahk, view, spot, leave_from
-        self.track, self.moved = None, (0.0, 0.0)
+        # half: half the field's width and length on the arrival view. Known, no step leaves the field.
+        self.half, self.leash = half, None
+        self.track, self.moved, self.refused = None, (0.0, 0.0), []
+        self.stands = (0.0, 0.0)
+        self.next_search, self.search_wait = 0.0, 60
+        self.silent, self.last_bag = 0, None  # rounds in a row without a sign of this field; the bag after the last
         self.arrived, self.home = False, (0.0, 0.0)
         self.elsewhere = 0  # rounds in a row the feed named only other fields
         # check(ctx), every check_minutes: a reason to leave the field (a quest objective is done), or None
@@ -71,6 +79,8 @@ class GatherTask(Task):
         self.click = click
         x0, y0, x1, y1 = bounding_box(self.moves)
         self.middle = ((x0 + x1) / 2, (y0 + y1) / 2)  # tiles from the pattern's start
+        if not ahk and self.half is None and self.field_info.get("length") and self.field_info.get("width"):
+            self.half = self.field_info["width"] / 2, self.field_info["length"] / 2
 
     def ready(self, ctx):
         return not ctx.state.get("need_convert")
@@ -80,22 +90,28 @@ class GatherTask(Task):
         length, width = self.field_info.get("length"), self.field_info.get("width")
         if not length or not width:
             return None
-        return fits_field(self.moves, length, width)
+        return fits_field(self.moves, length, width, offset=(-self.middle[0] / width, -self.middle[1] / length))
 
     def run(self, ctx):
         fits = self.check_fits()
-        if fits is False:
+        if fits is False and self.field_info.get("estimated"):  # maybe it does fit; the leash keeps it in
+            note(ctx, "warn", task=self.name, message=f"{self.pattern} is about as big as the field; steps past its "
+                                                      "edge are left out")
+        elif fits is False:
             raise TaskFailed(f"{self.pattern} doesn't fit inside {self.field}; use a smaller size")
         if fits is None and not self.ahk:
             note(ctx, "warn", task=self.name, message="field size unmeasured; pattern not checked against it")
         clock = ctx.controller.clock
         ctx.state["where"] = "arriving"  # the route's last step confirms arrival (bag starts filling)
         self.arrived = False
+        self.track = self.leash = None  # of the last visit
         ctx.runner.run(self.route_to)
         ctx.state["where"] = "field"
         ctx.state["field_here"] = self.field
         if self.ahk:
             self.natro_start(ctx)
+        elif self.half:
+            self.built_in_start(ctx)
         elif self.sprinkler_key:
             self.place_sprinkler(ctx)
         deadline = getattr(ctx, "deadline", None)  # the run's end, on the controller's clock
@@ -114,7 +130,9 @@ class GatherTask(Task):
             if self.ahk:
                 began = self.round_began
                 self.hold_place(ctx)
-                if self.track.last_seen < began and clock.now() - self.track.last_seen > 30:
+                if self.track.unseen(clock.now()) > LOST_S:
+                    self.find_again(ctx)
+                elif self.track.last_seen < began and clock.now() - self.track.last_seen > 30:
                     self.check_gathering(ctx)  # not one glimpse of the sprinkler lately: still in the field?
                 if cycles > 1:
                     self.check_field(ctx, quiet=True)  # the feed names the field: every round, not only the first
@@ -165,6 +183,7 @@ class GatherTask(Task):
             names = [one] if one else []
         if not names:
             return  # nothing in the feed (or no reader): can't tell, carry on
+        self.leash_in(0.0 if self.field in names else 3.0)  # another one only: near an edge, whichever it is
         if self.field in names:
             self.elsewhere = 0
             if not quiet:
@@ -213,6 +232,7 @@ class GatherTask(Task):
                     self.check_gathering(ctx)
                 return
             if self.realign_on_sprinkler(ctx):
+                self.back_at_start(ctx)
                 return
             self.check_back_at_hive(ctx)
             self.check_gathering(ctx)
@@ -225,7 +245,15 @@ class GatherTask(Task):
         except (RouteFailed, RouteError) as e:
             note(ctx, "warn", task=self.name, message=f"realign failed ({e}); carrying on")
             return
+        self.back_at_start(ctx)
         note(ctx, "realign", task=self.name, route=self.realign_route)
+
+    def back_at_start(self, ctx):
+        """Lined up on the sprinkler or the fences (built-in patterns): the count starts afresh from there."""
+        if self.leash:
+            self.track.x, self.track.y = self.goal()
+            self.track.last_seen = ctx.controller.clock.now()
+            self.leash.new_round()
 
     def check_back_at_hive(self, ctx):
         """Defeated by a mob, the character comes back at the hive with the camera any way round."""
@@ -236,9 +264,32 @@ class GatherTask(Task):
 
     def step(self, ctx, right, away):
         """Walk tiles on the screen's own axes, whichever way the camera faces."""
-        for tiles, pos, neg in ((right, "d", "a"), (away, "w", "s")):
+        legs = [(right, "d", "a"), (away, "w", "s")]
+        if self.leash:  # with the camera at an angle to the field one of the two corners can lie outside
+            x, y = self.track.place
+            if self.leash.off_by((x + right, y)) > max(0.0, self.leash.off_by((x, y + away))):
+                legs.reverse()
+        for tiles, pos, neg in legs:
             if abs(tiles) >= 0.25:
                 ctx.walker.walk(abs(tiles), pos if tiles > 0 else neg)
+
+    def go(self, ctx, goal):
+        """Walk to a place seen from the sprinkler, by the count and no further than the leash."""
+        if self.leash:
+            goal = self.leash.inside(goal)
+        dx, dy = goal[0] - self.track.x, goal[1] - self.track.y
+        self.step(ctx, dx, dy)
+        self.track.moved(("d",), dx)
+        self.track.moved(("w",), dy)
+
+    def left_short(self, unseen):
+        """How far things in the way (trees, walls) keep a round from the end it is counted to, from the last rounds
+        that were seen to their end; None if nothing does. Only a good bit counts, and one round alone only for a
+        while: a step error taken for a tree is made up again every unseen round, each time further off."""
+        far = [h for h in self.held_back if math.hypot(*h) > 3.5]
+        if len(far) == 2 and math.dist(*far) <= 4:
+            return tuple(sum(v) / 2 for v in zip(*far))
+        return far[-1] if far and far[-1] is self.held_back[-1] and unseen < LOST_S else None
 
     def hold_place(self, ctx, loose=1.5, fresh=15):
         """After a round of an imported pattern: walk back to where the first one began, seen from the
@@ -248,19 +299,26 @@ class GatherTask(Task):
         beside Rose). A pattern that needs its wall is only put right after a glimpse in the last `fresh`
         seconds: walking into walls makes the count alone wrong."""
         now = ctx.controller.clock.now
-        off = None
-        if self.track.last_seen is None or self.track.last_seen < self.round_began:
+        off, cut = None, (0.0, 0.0)
+        blind = self.track.last_seen is None or self.track.last_seen < self.round_began
+        if blind:
             # Not one glimpse all round: the camera may have come closer (2026-12-22, Mushroom: from one round
             # to the next, and the sprinkler wasn't seen again)
             ctx.walker.zoom(10)
-        self.track.glance(now(), force=True)
+        # Before walking back a good look, unless there was a glimpse just now or a good look a moment ago
+        looked = self.track.last_hard
+        self.track.glance(now(), force=True, hard=(blind or now() - self.track.last_seen > 6)
+                          and (looked is None or now() - looked > 15))
         last = self.track.last_seen
-        if self.held_back and self.centred and (last is None or now() - last > 6):
+        if self.leash:
+            cut = spin(self.leash.cut, -self.leash.turns)  # the end of a round without them isn't where it got to
+        end = self.home[0] + self.lap[0] + cut[0], self.home[1] + self.lap[1] + cut[1]
+        short = self.left_short(self.track.unseen(now()))
+        if short and self.centred and (last is None or now() - last > 6):
             # Trees and walls stop steps that are counted all the same, so without a fresh glimpse go by where
             # the last round that was seen to its end left off. (2026-12-22, Coconut: a palm took 9 tiles;
             # walking "back" by the bare count went over the field's open edge, twice.)
-            self.track.x = self.home[0] + self.lap[0] + self.held_back[0]
-            self.track.y = self.home[1] + self.lap[1] + self.held_back[1]
+            self.track.x, self.track.y = end[0] + short[0], end[1] + short[1]
         for again in (False, True):  # walk back, look again, and put right what the count had wrong
             if again:
                 self.track.glance(now(), force=True)
@@ -269,20 +327,85 @@ class GatherTask(Task):
             dx, dy = self.home[0] - x, self.home[1] - y
             if off is None:
                 off = (round(-dx, 1), round(-dy, 1))
-                if seen is not None and now() - seen <= 6:
-                    self.held_back = (-dx - self.lap[0], -dy - self.lap[1])
+                # Not after a round that began unseen, or was brought back in: then it is mostly errors of the count
+                if self.sure and not (self.leash and self.leash.pulled) and seen is not None and now() - seen <= 6:
+                    self.held_back = [*self.held_back, (x - end[0], y - end[1])][-2:]
             if not self.centred and (seen is None or now() - seen > fresh):
-                self.track.moved(("d",), dx)  # take it that the wall did its work
-                self.track.moved(("w",), dy)
-                break
+                if not self.leash:
+                    self.track.moved(("d",), dx)  # take it that the wall did its work
+                    self.track.moved(("w",), dy)
+                    break
+                dx, dy = self.leash.free((dx, dy))  # along the wall the count is as good as ever
             if math.hypot(dx, dy) <= loose:
                 break
-            self.step(ctx, dx, dy)
-            self.track.moved(("d",), dx)
-            self.track.moved(("w",), dy)
+            self.go(ctx, (x + dx, y + dy))
         seen = self.track.last_seen
-        self.round_began = now()
-        note(ctx, "round", ended=off, sprinkler="not seen yet" if seen is None else f"seen {now() - seen:.0f} s ago")
+        note(ctx, "round", ended=off, sprinkler="not seen yet" if seen is None else f"seen {now() - seen:.0f} s ago",
+             **(self.leash.report() if self.leash else {}))
+        self.next_round(ctx)
+
+    def next_round(self, ctx):
+        self.round_began = ctx.controller.clock.now()
+        self.sure = self.track.last_seen is not None and self.round_began - self.track.last_seen <= 6
+        if self.leash:
+            self.leash.watch("seen" if self.track.unseen(self.round_began) < 1 else "count")
+            self.leash.new_round()
+
+    def find_again(self, ctx):
+        """The sprinkler hasn't been seen for LOST_S: stand still and look for it properly, from here and from two
+        places beside it. Still nothing: a planter may hide it (2026-12-22, Mushroom: seen in 1 of 10 pictures), so
+        carry on, on a shorter leash, while anything else says this is the field."""
+        now = ctx.controller.clock.now
+        if now() < self.next_search:
+            self.silent = 0 if self.sign(ctx) else self.silent + 1
+            self.leash_in(3.0 if self.silent else 0.0)
+            if self.silent < 2:
+                return
+        self.silent = 0
+        ctx.walker.zoom(10)
+        found = False
+        for spot in (None, (-4.0, -4.0), (4.0, -4.0)):  # standing on it hides it
+            if spot:
+                self.go(ctx, spot)
+            found = self.track.glance(now(), hard=True)  # one far from the count is settled from the next spot
+            if found:
+                break
+        self.search_wait = 60 if found else min(300, self.search_wait * 2)
+        self.next_search = now() + self.search_wait
+        note(ctx, "sprinkler", looked_for=True, found=found)
+        self.go(ctx, self.home)
+        self.next_round(ctx)
+        if not found and not self.still_gathering(ctx):
+            raise TaskFailed(f"sprinkler lost, and nothing says this is {self.field}")
+
+    def leash_in(self, tiles):
+        if self.leash:
+            self.leash.extra = tiles
+
+    def sign(self, ctx):
+        """A quick look after a round: the feed names this field, or the bag isn't what it was. Unreadable: no sign that
+        it is another place either."""
+        reader = getattr(ctx, "fields_here", None) or (lambda: [getattr(ctx, "field_here", lambda: None)()])
+        bag, last = read_bag(ctx, tries=1), self.last_bag
+        self.last_bag = bag
+        return bag is None or last is None or bag != last or bag >= min(self.until_pct, 99) or self.field in reader()
+
+    def still_gathering(self, ctx, looks=5, gap=1.5):
+        """The feed names this field, or the bag's reading changes (a tool that makes honey empties it now and then).
+        Unreadable both: no reason to give up."""
+        reader = getattr(ctx, "fields_here", None) or (lambda: [getattr(ctx, "field_here", lambda: None)()])
+        bags = set()
+        for i in range(looks):
+            if self.field in reader():
+                return True
+            bag = read_bag(ctx, tries=1)
+            if bag is not None:
+                bags.add(bag)
+                if len(bags) > 1 or bag >= min(self.until_pct, 99):
+                    return True
+            if i < looks - 1:
+                ctx.controller.wait(gap)
+        return not bags
 
     def realign_on_sprinkler(self, ctx, close=0.75, tries=3):
         """Walk until the character stands where the pattern starts, seen from the sprinkler (which is in
@@ -331,23 +454,44 @@ class GatherTask(Task):
                               invert_lr=self.setup.invert_lr)
         mx, my = r.middle
         self.lap = (r.x, r.y)  # from a round's start to its end, with nothing in the way
-        self.held_back = None  # how far short of that things in the way leave it, from the last round seen
+        self.held_back = []  # how far short of that things in the way leave it, from the last two rounds seen
         self.centred = math.hypot(mx, my) <= self.CENTRED
         self.home = (-mx, -my) if self.centred else (0.0, 0.0)
-        self.track = Track(sight, self.home)
+        self.track, self.leash = Track(sight, (x, y)), None
         # The game just let the sprinkler stand here, so this is a field and there it is: as good as a glimpse.
         # (2026-12-22, Stump: given up 20 s later because no pollen showed yet.)
         self.track.last_seen = ctx.controller.clock.now()
-        self.round_began = ctx.controller.clock.now()
-        self.step(ctx, self.home[0] - x, self.home[1] - y)
+        self.next_search, self.search_wait = 0.0, 60
+        if self.half:
+            self.put_on_leash(ctx, r)
+        self.go(ctx, self.home)
+        self.next_round(ctx)
 
-    def place_once(self, ctx, step=6.0):
+    def put_on_leash(self, ctx, r):
+        """The sprinkler stands: where in the field is that, and how far may a round (r, rehearsed) go from it?"""
+        turns = self.setup.turns
+        at, *refused = ((self.spot[0] + x, self.spot[1] + y) for x, y in (spin(p, turns) for p in (self.stands, *self.refused)))
+        self.leash = Leash(self.half, self.track, ctx.controller.clock.now, at, turns,
+                           say=lambda event, **info: note(ctx, event, **info))
+        self.leash.edge_between(refused, at)
+        if self.centred:  # beside an edge nobody knew of, a round goes round a point further in
+            x, y = self.leash.from_sprinkler(fit(at, r.box, r.middle, turns, self.leash.edges))
+            self.home = x - r.middle[0], y - r.middle[1]
+        else:
+            self.leash.lean(r.box, self.home)
+
+    def place_once(self, ctx, step=6.0, further=11.0):
         """Place the sprinkler: one press. Only when the game itself refuses because the character isn't in a
-        field (the way in can end on the grass beside it) move over and press again; a refused press places
-        nothing, so there is never more than one."""
+        field (the way in can end on the grass beside it) move over and press again, first close by and then in a
+        circle further out; a refused press places nothing, so there is never more than one."""
         said = getattr(ctx, "sprinkler_refused", None)
         at = (0.0, 0.0)
-        for x, y in ((0.0, 0.0), (0.0, -step), (0.0, step), (-step, 0.0), (step, 0.0)):
+        self.refused, self.already = [], False
+        near = ((0.0, 0.0), (0.0, -step), (0.0, step), (-step, 0.0), (step, 0.0))
+        slant = further * math.sqrt(0.5)
+        circle = ((slant, slant), (0.0, further), (-slant, slant), (-further, 0.0), (-slant, -slant), (0.0, -further),
+                  (slant, -slant), (further, 0.0))
+        for x, y in near + circle:
             self.step(ctx, x - at[0], y - at[1])
             at = (x, y)
             for _ in range(8):  # an earlier refusal stays on screen for a few seconds
@@ -361,8 +505,9 @@ class GatherTask(Task):
                 note(ctx, "sprinkler", key=self.sprinkler_key, placed="one already stands here" if why else True,
                      moved=at)
                 self.arrived = True  # in a field, so the way home starts from it
-                self.moved = at
+                self.moved, self.already = at, bool(why)
                 return
+            self.refused.append(at)
         ctx.state["field_here"] = None
         raise TaskFailed(f"not in {self.field}: the game won't let a sprinkler be placed here")
 
@@ -370,18 +515,37 @@ class GatherTask(Task):
         """Place the sprinkler (place_once), step aside (standing on it hides it) and look for it. Returns
         where the character is, seen from the sprinkler. The game won't place one close to one already
         standing (from the last visit); then that one is what's seen, and is the landmark."""
+        self.stands = (0.0, 0.0)  # where the sprinkler is, from where it was meant to go
         if not self.sprinkler_key:
             return 0.0, 0.0
         self.place_once(ctx)
+        self.stands = self.moved
         if sight is None:
             return 0.0, 0.0
         self.step(ctx, -aside, -aside)
-        place = sight.look((-aside, -aside))
+        here = (-aside, -aside)
+        place = sight.look(here)
         if place is None:
             self.step(ctx, 2 * aside, 0)
-            place = sight.look((aside, -aside))
+            here = (aside, -aside)
+            place = sight.look(here)
         note(ctx, "sprinkler", seen_from=place and (round(place[0], 1), round(place[1], 1)))
-        return place or (aside, -aside)
+        if place and self.already:  # it is another one than was meant
+            self.stands = tuple(m + h - p for m, h, p in zip(self.moved, here, place))
+        return place or here
+
+    def built_in_start(self, ctx):
+        """A built-in pattern in a field of known size: the sprinkler goes where the path ends, about the field's
+        middle, and the rounds go round it."""
+        if self.sprinkler_key:
+            ctx.controller.tap(self.sprinkler_key, 0.05)
+            ctx.controller.wait(0.4)  # let it land before walking off
+            note(ctx, "sprinkler", key=self.sprinkler_key, at=(0.0, 0.0))
+        self.walk_offset(ctx, -self.middle[0], -self.middle[1])
+        self.track = Track(getattr(ctx, "sprinkler", None) if self.sprinkler_key else None, self.goal())
+        self.track.last_seen = ctx.controller.clock.now()
+        self.leash = Leash(self.half, self.track, ctx.controller.clock.now,
+                           say=lambda event, **info: note(ctx, event, **info))
 
     def place_sprinkler(self, ctx):
         mx, my = self.middle
@@ -404,21 +568,29 @@ class GatherTask(Task):
         finally:
             c.up("lmb")
 
+    def hands(self, ctx):
+        return LeashedHands(ctx.walker, self.track, self.leash) if self.leash else Hands(ctx.walker, self.track)
+
     def pattern_once(self, ctx):
         if self.ahk:
-            self.ahk.run(Hands(ctx.walker, self.track), size=self.size, reps=self.reps, invert_fb=self.setup.invert_fb,
+            self.ahk.run(self.hands(ctx), size=self.size, reps=self.reps, invert_fb=self.setup.invert_fb,
                          invert_lr=self.setup.invert_lr)
+        elif self.leash:
+            run_pattern(self.hands(ctx), self.directions, self.moves)
+            if math.dist(self.track.place, self.goal()) > 1.5:  # steps were cut, or a glimpse showed it elsewhere
+                self.go(ctx, self.goal())
+            self.leash.new_round()
         else:
             run_pattern(ctx.walker, self.directions, self.moves)
 
     def to_leaving_spot(self, ctx):
         """Back to the setup's sprinkler spot, where Natro's way home starts from. (2026-12-22, Rose: from 8
         tiles further left its first steps went over the field's edge, and no way home worked from there.)"""
-        if not (self.ahk and self.track):
+        if not self.track:
             return
         self.track.glance(ctx.controller.clock.now(), force=True)
         x, y = self.track.place
-        self.step(ctx, self.leave_from[0] - self.moved[0] - x, self.leave_from[1] - self.moved[1] - y)
+        self.step(ctx, self.leave_from[0] - self.stands[0] - x, self.leave_from[1] - self.stands[1] - y)
 
     def go_home(self, ctx, bag=None):
         ctx.state["field_here"] = self.field
