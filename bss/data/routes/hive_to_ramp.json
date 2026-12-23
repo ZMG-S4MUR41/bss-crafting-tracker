@@ -1,14 +1,14 @@
 {
   "name": "hive_to_ramp",
   "measured": true,
-  "note": "Measured 2026-12-20 from hive slot 4 at movespeed 27 (slots counted from the cannon end; pads are 9.6 tiles apart). Starts on the hive pad after reset_to_hive, camera facing away from the hive. The left leg runs a few tiles past the ramp's side on purpose: the character stops against it, which squares it up however far it drifted. 2026-12-21: from the outer edge of the pad the push slid the character past the ramp's end into Black Bear's alcove (the walk to Sunflower then stopped at its wall), so back into the hive wall and out 4.5 tiles first, and the last 1.5 tiles out after the ramp.",
+  "note": "Measured 2026-12-20 from hive slot 4 at movespeed 27 (slots counted from the cannon end; pads are 9.6 tiles apart). Starts on the hive pad after reset_to_hive, camera facing away from the hive. The left leg runs a few tiles past the ramp's side on purpose: the character stops against it, which squares it up however far it drifted. 2026-12-21: from the outer edge of the pad the push slid the character past the ramp's end into Black Bear's alcove (the walk to Sunflower then stopped at its wall), so back into the hive wall and out 3.2 tiles first (the ramp's foot, which the character climbs when pushed there, begins 4.5 tiles from the wall), and the rest of the way out after the ramp.",
   "lands": "ramp_foot",
   "facing": "away_from_hive",
   "params": ["hive_slot"],
   "steps": [
     {"walk": {"tiles": 8, "keys": ["s"]}},
-    {"walk": {"tiles": 4.5, "keys": ["w"]}},
+    {"walk": {"tiles": 3.2, "keys": ["w"]}},
     {"walk": {"tiles": {"per_slot": 9.6, "plus": 4}, "keys": ["a"]}},
-    {"walk": {"tiles": 1.5, "keys": ["w"]}}
+    {"walk": {"tiles": 2.8, "keys": ["w"]}}
   ]
 }

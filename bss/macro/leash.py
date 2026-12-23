@@ -375,7 +375,7 @@ class LeashedHands(Hands):
         began = now()
         lost = self.track.lost(began)
         if lost:  # long unseen: the camera may have come closer, and one screenshot isn't enough
-            self.walker.zoom(10)
+            self.walker.zoom_out()
         before = self.track.place
         # A glimpse far from the count isn't settled by a second one from here: whatever looked like the sprinkler is
         # still there. Until the next look the leash keeps both places in the field (Track.maybe).

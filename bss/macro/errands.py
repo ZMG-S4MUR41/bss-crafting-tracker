@@ -997,7 +997,7 @@ def fight(ctx, stand, hold_s=300, after_s=60):
     to a third of the health, and about 1 % a second comes back, but three fights ended at one blow from 64 to 77 %; so below REST the tool rests until GO_ON."""
     c = ctx.controller
     c.wait(0.5)
-    ctx.walker.zoom(10)  # see the field (2026-12-23: a camera close up at the first press stayed so)
+    ctx.walker.zoom_out()  # see the field (2026-12-23: a camera close up at the first press stayed so)
     if ctx.settings.get("sprinkler_key") == "1":  # slot 1 or nothing: the other slots hold items
         c.tap("1", 0.05)
     try:

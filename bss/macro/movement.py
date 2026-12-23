@@ -16,6 +16,10 @@ TAP_GAP_S = 0.05
 # turns at 30 down to 10 ms none was lost.) Put 0.05 here if turns do get lost; a run does so by itself, until it ends,
 # once it looks like that (sprinkler.Track.check_turns, "turn_lost" in the log).
 TURN_S = 0.02
+# The camera tilts in steps of 15 degrees, from straight down over the character (80 degrees) to straight up (-80). Level
+# (Walker.level, 20 degrees) is this many presses of Page Up from the one end and this many whole ones of Page Down from
+# the other; pressed on, it stays at the end.
+TILT_UP, TILT_DOWN = 4, 6
 MIN_WAIT_S = 1e-4  # smallest wait in a walk, so float rounding can't stall the clock
 
 # Buff multipliers used by the speed model and by from_entered_speed.
@@ -202,9 +206,21 @@ class Walker:
         """Zoom n presses: positive = o (out), negative = i (in)."""
         self._taps("o" if n > 0 else "i", abs(n))
 
+    def zoom_out(self):
+        """All the way out, after a turn and before a look. Whatever is behind the camera (a tree, the ramp, a hive)
+        pushes it closer, and there it stays when nothing is behind it any more (2026-12-23), so one thing in the way
+        spoiled every look after it. 0.4 seconds took it from beside the character to where it goes no further."""
+        self.controller.tap("o", 0.5)
+
     def tilt(self, n):
         """Tilt n presses: positive = Page Up, negative = Page Down."""
         self.camera("pageup" if n > 0 else "pagedown", abs(n))
+
+    def level(self):
+        """The camera looking down as camera.py has it: up to where it goes no further, straight over the character,
+        and four presses back. A respawn leaves it at 22.9 degrees, joining the game at 20, a player anywhere."""
+        self.tilt(TILT_UP + TILT_DOWN + 1)
+        self.tilt(-TILT_UP)
 
     def jump(self):
         self._taps("space", 1)

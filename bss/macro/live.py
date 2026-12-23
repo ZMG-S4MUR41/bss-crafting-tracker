@@ -112,7 +112,7 @@ def find_slot(ctx, ocr, drv, press, claim=True):
     ctx.runner.hive_slot = slot
     ctx.controller.wait(1.5)
     ctx.walker.rotate(4)  # the row was walked facing the hives, so this is the routes' way
-    ctx.walker.zoom(10)
+    ctx.walker.zoom_out()
     ctx.controller.wait(0.5)
     if (ctx.detect.value("facing_away_from_hive") or 0.0) >= 0.55:
         ctx.state.update(facing_unknown=False, turned=0)

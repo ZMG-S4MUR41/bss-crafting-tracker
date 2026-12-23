@@ -16,9 +16,7 @@ way_out). After that the field is left alone for a while. Another player's crab 
 import math
 import threading
 import time
-from collections import Counter
 
-from bss.core.contracts import CAMERA_KEYS
 from bss.macro.sprinkler import shift
 
 FIELD = "Coconut"
@@ -133,20 +131,15 @@ class Steps:
 
     def __init__(self, controller, speed, view, turned=0, told=lambda: None):
         self.c, self.speed, self.view, self.told = controller, speed, view, told
-        self.place, self.at_first, self.pressed = (0.0, 0.0), turned, Counter()  # pressed: camera keys, how often
+        self.place, self.turned = (0.0, 0.0), turned  # turned: presses to the right from the routes' way of facing
         self.last, self.held, self.was_told = controller.clock.now(), frozenset(), None
-
-    @property
-    def turned(self):
-        """Presses to the right from the routes' way of facing."""
-        return self.at_first + self.pressed["period"] - self.pressed["comma"]
 
     def tick(self):
         now, held, told = self.c.clock.now(), frozenset(self.c.held), self.told()
         # Down now and the last time: what went down or up in between was so for no time at all
         x, y = shift(held & self.held, self.speed() / 4 * (now - self.last), self.turned - self.view)
         self.place = told if told and told != self.was_told else (self.place[0] + x, self.place[1] + y)
-        self.pressed.update(k for k in held - self.held if k in CAMERA_KEYS)
+        self.turned += ("period" in held - self.held) - ("comma" in held - self.held)
         self.last, self.held, self.was_told = now, held, told
 
 

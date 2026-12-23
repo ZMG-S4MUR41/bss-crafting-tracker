@@ -366,9 +366,9 @@ class Boundaries(unittest.TestCase):
         task.watch = types.SimpleNamespace(done=None)
         task.leave_now = lambda ctx: DONE if self.clock.now() > 0.2 else None
         zooms = []
-        self.walker.zoom = zooms.append
+        self.walker.zoom_out = lambda: zooms.append("out")
         self.assertEqual(task.one_cycle(types.SimpleNamespace(walker=self.walker, controller=self.c)), DONE)
-        self.assertEqual(zooms, [10])
+        self.assertEqual(zooms, ["out"])
 
 
 class ForAQuest(unittest.TestCase):

@@ -256,7 +256,7 @@ class Counting(unittest.TestCase):
 
         def tick():
             real()
-            if self.steps.pressed["period"] == 3:
+            if self.steps.turned == 3:
                 raise Crab
         self.c.interrupt = tick
         with self.assertRaises(Crab):
@@ -286,6 +286,7 @@ class Coconut(looks.Filmed):
         super().__init__(*args, **kw)
         self.began, self.way = self.turn, 1 if self.turn else -1  # a built-in pattern's world lies the other way round
         self.keys, self.lane, self.left, self.fell = [], False, None, False
+        self.let_go = {}  # key -> when it last came up
 
     @property
     def place(self):
@@ -320,6 +321,10 @@ class Coconut(looks.Filmed):
         self.keys.append((self.clock.now(), key))
         if key == "space" and self.lane and self.place[1] < -9:
             self.left = self.clock.now()
+
+    def key_up(self, key):
+        super().key_up(key)
+        self.let_go[key] = self.clock.now()
 
 
 def corner(name):
@@ -438,16 +443,22 @@ class WayOut(Field):
 
 class Stays(Field):
     def test_whenever_it_comes(self):
-        """The way in ends at 0; the camera turns at 1, the sprinkler goes in at 1.9 and is looked at from beside it. From
-        5.7 on there are rounds, which turn and tilt the camera."""
-        moments = (0.0, 1.0, 1.05, 1.2, 1.3, 1.5, 1.8, 2.3, 2.9, 3.5, 4.2, 5.0, 5.69, 5.75, 5.8, 6.3, 7.1, 8.3, 9.2,
-                   11.0, 12.8, 12.84, 13.5, 26.9, 27.1, 51.0, 77.7)
+        """Level, zoomed out and turned (1.7 seconds from the end of the way in), the sprinkler goes in (at 2.5) and is
+        looked at from beside it. From 6.3 on there are rounds, which turn and tilt the camera."""
+        quiet = self.stay(minutes=1)
+        placed, rounds = (next(t for t, key in quiet.keys if key == first) for first in ("1", "lmb"))
+        turning = next(t for t, key in quiet.keys if key == "period")
+        self.assertLess(turning + 0.5, placed)
+        self.assertLess(placed + 3.1, rounds)
+        moments = [0.0, 0.2, 0.45, 1.0] + [turning + s for s in (0, 0.05, 0.2, 0.3, 0.5)] + [placed - 0.1] + \
+                  [placed + s for s in (0.4, 1.0, 1.6, 2.3, 3.1)] + \
+                  [rounds + s for s in (0, 0.05, 0.1, 0.6, 1.4, 2.6, 3.5, 5.3, 7.1, 7.14, 7.8, 21.2, 21.4, 45.3, 72)]
         for i, comes in enumerate(moments):
             with self.subTest(comes=comes, lookout=i % 2):
                 w = self.stay(comes, lookout=i % 2)
                 self.assertLess(w.noticed - comes, 1.3)  # a good look at the sprinkler is not broken off
                 self.out_of_it(w)
-                self.assertEqual(w.presses, int(comes > 1.9))
+                self.assertEqual(w.presses, int(comes > placed))
 
     def test_a_built_in_pattern(self):
         for i, comes in enumerate((0.0, 0.2, 0.45, 1.0, 2.2, 3.5, 5.0, 9.1, 33.3, 71.0)):
@@ -472,16 +483,21 @@ class Stays(Field):
                 seen.append(world.clock.now())
                 return Found((-world.x, -world.y), ("left", "far"), 0.8, None, "", flowers["size"])
             ctx.field_sight = types.SimpleNamespace(look=look)
-        for i in range(9):
+        quiet = self.stay(minutes=1, prepare=prepare, start=(-1.5, 1.0))
+        begins, placed = (next(t for t, key in quiet.keys if key == first) for first in ("period", "1"))
+        looked = seen[0]
+        moments = [begins + (looked - begins) * i / 5 for i in range(5)] + \
+                  [looked + (placed - looked) * i / 5 for i in range(1, 5)]
+        for i, comes in enumerate(moments):
             with self.subTest(i):
                 del seen[:]
-                w = self.stay(1.9 + 0.3 * i, prepare=prepare, start=(-1.5, 1.0), lookout=i % 2)
+                w = self.stay(comes, prepare=prepare, start=(-1.5, 1.0), lookout=i % 2)
                 self.out_of_it(w)
                 self.assertEqual(w.presses, 0)
                 before += not seen
                 if seen:
                     self.assertLess(math.dist(w.counted, w.at), 0.5)  # and from then on it knows better
-        self.assertIn(before, range(3, 8))
+        self.assertEqual(before, 5)
 
     def test_after_a_middle_that_was_not_there(self):
         """The first look is sure of itself, but where that leads there are no flowers: back again, and so is the count."""
@@ -506,10 +522,10 @@ class Stays(Field):
         """The way home is found by pictures from all the way out."""
         w = self.stay(12, self.settings("send \"{\" ZoomIn \" 3}\"\n" + self.ROUND))
         self.out_of_it(w)
-        zooms = [key for _t, key in w.keys if key in "io"]
-        self.assertIn("i", zooms)
-        self.assertEqual(zooms[-10:], ["o"] * 10)
-        self.assertGreater([t for t, key in w.keys if key == "o"][-1], w.left)
+        zooms = [(t, key) for t, key in w.keys if key in "io"]
+        self.assertEqual("".join(key for _t, key in zooms)[-4:], "iiio")
+        self.assertGreater(zooms[-1][0], w.left)
+        self.assertGreater(w.let_go["o"] - zooms[-1][0], 0.4)  # held until it is all the way out
 
     def test_while_it_searches_the_sprinkler(self):
         quiet = self.stay(seen=0.0, lookout=False)

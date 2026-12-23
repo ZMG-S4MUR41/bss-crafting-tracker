@@ -335,7 +335,7 @@ class WrongSlot(unittest.TestCase):
 
         def run(name):
             ran.append(name)
-            if name == "wf_sunflower":
+            if name in ("wf_sunflower", "leave_alcove"):  # the wrong slot is wrong from anywhere
                 raise RouteFailed(name, 0, {"walk": {}}, "reset", "no Make Honey at slot 6")
         ctx = types.SimpleNamespace(state={"where": "field", "field_here": "Sunflower"}, log=None,
                                     runner=types.SimpleNamespace(run=run))
@@ -345,4 +345,4 @@ class WrongSlot(unittest.TestCase):
         with mock.patch("bss.macro.tasks.reset_to_hive") as reset:
             self.assertEqual(walk_home(ctx), "rescan")
         reset.assert_not_called()
-        self.assertEqual(ran, ["wf_sunflower", "rescan"])
+        self.assertEqual(ran, ["wf_sunflower", "leave_alcove", "rescan"])

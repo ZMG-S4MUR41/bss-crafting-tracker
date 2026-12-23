@@ -23,6 +23,7 @@ from collections import deque
 from dataclasses import dataclass
 
 from bss.core.contracts import Frame
+from bss.macro.camera import view
 
 COLOUR = (0, 216, 255)
 TOLERANCE = 12  # flat colour; blue bubbles, balloons and bees in Pine Tree stay outside this (68 frames)
@@ -31,14 +32,16 @@ MIN_POINTS = 12
 # Shares of the game area's height: below the buff icons, above the hotbar
 TOP, BOTTOM = 0.10, 0.85
 
-# Perspective at the camera's default zoom, measured 2026-12-21 in Sunflower on a 1920x1009 game area by
-# walking a grid round the sprinkler. Lengths are shares of the height.
-HEIGHT = 1009
-HORIZON = 177 / HEIGHT
-DEPTH = 19.6              # tiles from the camera to a sprinkler level with the character
-DROP = 6272 / HEIGHT      # (screen y - horizon) x tiles from the camera
-SCALE = 1080 / HEIGHT     # pixels per tile x tiles from the camera
-BODY = 88 * 19.6 / HEIGHT  # body width x tiles from the camera
+# Where the body shows, camera all the way out and level (camera.py). Its middle is BODY_UP tiles above the flowers and
+# it is BODY_WIDE tiles wide (52 pictures of 2026-12-23 against the tiles in them). Lengths are shares of the height.
+BODY_UP, BODY_WIDE = 0.62, 1.86
+HORIZON, DROP, SCALE, DEPTH = view(BODY_UP)
+BODY = BODY_WIDE * SCALE  # body width x tiles from the camera
+# Nothing makes a body look wider than it is, only narrower (bees in front). So where one is too wide for its place,
+# something behind the camera (a wall, a hedge) has pushed it closer, by as much as the body is too wide. The middle of
+# the body is as high as the point the camera looks at, so all distances shrink alike. (2026-12-23: in a third of the
+# pictures taken with the camera turned it was closer, down to a third of the way.)
+TOO_WIDE, WIDEST = 1.08, 3.8
 
 # The lamp on the dial is neon (9, 255, 95). (red, green, blue) ranges it is looked for in, and the fewest
 # points: behind blue it loses green, behind gold it gains red, behind much gold it loses its blue as well
@@ -55,7 +58,6 @@ BODY_SHARE = 0.055  # share of the body's box in one flat colour; bees and numbe
 # Seen from the side the lamp sticks out past the body, which then lies to one side of it and fills little of
 # the box: its place says nothing then (Pumpkin and Mushroom, camera turned: up to 1.2 tiles wrong)
 SIDE, SIDE_SHARE = 0.15, 0.15
-CLOSE_POINTS = 100  # a patch at least this big that is far too wide means the camera is zoomed in
 BODY_TALL = 0.76    # body height / width
 
 MAX_DRIFT = 8    # tiles from the expected place; further off it is somebody else's
@@ -114,12 +116,18 @@ def find_blobs(frame, colour=COLOUR, tol=TOLERANCE, step=STEP, covered=None):
         frame = blank(frame, covered)
     plain = _plain(frame, colour, tol, step)
     # A patch reaching far outside the lamp's body: the sprinkler is seen from the side, or the camera is
-    # zoomed in. The patch is the one to go by then
+    # closer than it should be. The patch is the one to go by then
     lit = [a for a in find_lamps(frame)
-           if not any(_same_body(b, a) and abs(b.x - a.x) + b.width / 2 > 0.7 * a.width for b in plain)]
+           if not any(_same_body(b, a) and (abs(b.x - a.x) + b.width / 2 > 0.7 * a.width
+                                            or b.width > TOO_WIDE * a.width and _whole(b)) for b in plain)]
     # Else the lamp gives a better middle than a patch with a bee in front, so it replaces what it covers
     plain = [b for b in plain if not any(_same_body(b, a) for a in lit) and not (covered and _cut_by(b, covered))]
     return sorted(lit + plain, key=lambda b: -b.points)
+
+
+def _whole(b):
+    """Whether a patch has the shape of a body: not one cut off by a bee, nor two side by side."""
+    return 0.8 * BODY_TALL <= b.height / b.width <= 1.25 * BODY_TALL
 
 
 def _same_body(b, body):
@@ -178,7 +186,7 @@ def _body_of(lamp_x, lamp_y, width, height):
         if below <= 0.05:
             return None
         body = BODY * height * below / DROP
-        y = lamp_y - body * (0.157 + 0.82 * (y / height - 0.43))
+        y = lamp_y - body * (0.157 + 0.82 * (y / height - 0.466))
     return lamp_x - body * (0.39 * (lamp_x - width / 2) / height - 0.005), y, body
 
 
@@ -281,19 +289,10 @@ def position(blob, width, height):
         return None
     away = DROP / below  # tiles from the camera to the sprinkler
     body = BODY * height / away
-    if not 0.35 * body <= blob.width <= 1.5 * body:
+    if not 0.35 * body <= blob.width <= WIDEST * body or blob.width > 1.5 * body and not _whole(blob):
         return None
-    return (width / 2 - blob.x) * away / (SCALE * height), DEPTH - away
-
-
-def zoomed_in(blobs, height):
-    """True if a patch is far too wide for where it is on screen: the camera is closer than its default
-    zoom, and no position worked out from this screenshot is right."""
-    for b in blobs:
-        below = b.y / height - HORIZON
-        if below > 0.05 and b.points >= CLOSE_POINTS and b.width > 1.5 * BODY * height * below / DROP:
-            return True
-    return False
+    closer = body / blob.width if blob.width > TOO_WIDE * body else 1.0
+    return closer * (width / 2 - blob.x) * away / (SCALE * height), closer * (DEPTH - away)
 
 
 def pick(places, expected, max_drift=MAX_DRIFT, clear_by=CLEAR_BY):
@@ -342,8 +341,6 @@ class SprinklerSight:
     def places(self, frame):
         """Where the character may stand, seen from everything on the frame that looks like a sprinkler."""
         blobs = find_blobs(frame, covered=behind_menu(frame) if self.menu_open else None)
-        if zoomed_in(blobs, frame.height):
-            return []
         return [p for p in (position(b, frame.width, frame.height) for b in blobs) if p]
 
 

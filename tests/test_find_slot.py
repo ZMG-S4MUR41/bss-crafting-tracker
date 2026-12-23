@@ -24,7 +24,7 @@ class FindSlot(unittest.TestCase):
             def rotate(self, n):
                 at["turned"] = at.get("turned", 0) + n
 
-            def zoom(self, n):
+            def zoom_out(self):
                 pass
         detect = mock.Mock(side_effect=lambda name: name == "hive_banner" and at["tile"] == banner_at)
         detect.value = lambda name: dark

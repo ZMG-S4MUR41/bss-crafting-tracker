@@ -2,23 +2,14 @@
   "name": "hive_at_ramp",
   "measured": false,
   "method": "walk",
-  "note": "The end of the converted walks home that push 35 tiles to the left at their end: Natro's return path is at the ramp's side by then (pictures of 2026-12-23), so 12 tiles are enough to line up on it after the 2.7 steps out. Then row_to_pad. No reset.",
+  "note": "The end of the converted walks home that push 35 tiles to the left at their end: Natro's return path is at the ramp's side by then (pictures of 2026-12-23), so 12 tiles are enough to line up on it, after going back into the wall and out 3.2 tiles. Then row_to_pad. Not further out than 4 tiles: the ramp's foot begins 4.5 tiles from the wall, and pushed there the character climbs it and ends in the lane behind the ramp (measured 2026-12-23; until then this pushed at 4.2 to 4.5 tiles and got lost now and then). No reset.",
   "lands": "hive",
   "facing": "away_from_hive",
-  "params": [
-    "hive_slot"
-  ],
+  "params": ["hive_slot"],
   "steps": [
-    {
-      "walk": {
-        "tiles": 12,
-        "keys": [
-          "a"
-        ]
-      }
-    },
-    {
-      "route": "row_to_pad"
-    }
+    {"walk": {"tiles": 8, "keys": ["s"]}},
+    {"walk": {"tiles": 3.2, "keys": ["w"]}},
+    {"walk": {"tiles": 12, "keys": ["a"]}},
+    {"route": "row_to_pad"}
   ]
 }

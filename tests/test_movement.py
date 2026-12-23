@@ -2,6 +2,7 @@ import math
 import unittest
 
 from bss.core.contracts import Controller, FakeClock, RecordingBackend, StopRequested
+from bss.macro.camera import TILT
 from bss.macro.movement import Directions, SpeedModel, Walker
 from bss.macro.sim import SimBackend
 
@@ -147,6 +148,15 @@ class Camera(unittest.TestCase):
         walker.rotate(0)
         downs = [k for _t, k, e in backend.events if e == "down"]
         self.assertEqual(downs, ["o", "i", "pageup", "pagedown", "space"])
+
+    def test_level_from_anywhere(self):
+        """The game's steps of 15 degrees between looking straight down (80) and straight up (-80)."""
+        for looks_down in (22.9, 20.0, -80, 80, 3, 47.5):
+            c, backend, walker = recording()
+            walker.level()
+            for key in [k for _t, k, e in backend.events if e == "down"]:
+                looks_down = max(-80, min(80, looks_down + {"pageup": 15, "pagedown": -15}[key]))
+            self.assertEqual(looks_down, TILT)
 
     def test_sim_yaw_turns_walk(self):
         c, sim, walker = simulated(20)

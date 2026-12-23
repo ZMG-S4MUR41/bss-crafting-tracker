@@ -7,24 +7,26 @@ import unittest
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
 from bss.macro.ahk import AhkPattern
+from bss.macro.camera import BACK, view
 from bss.macro.movement import Walker
 from bss.macro.settings import FieldSetup
-from bss.macro.sprinkler import (BODY, DEPTH, DROP, HORIZON, SCALE, SprinklerSight, Track, behind_menu, find_blobs,
-                                  find_lamps, pick, position, zoomed_in)
+from bss.macro.sprinkler import (BODY, BODY_UP, BODY_WIDE, DEPTH, DROP, HORIZON, SCALE, SprinklerSight, Track, behind_menu, find_blobs,
+                                  find_lamps, pick, position)
 from bss.macro.tasks import GatherTask, TaskFailed
 
 W, H = 1920, 1009
 
 
-def screen(*places, colour=(0, 216, 255), hide=()):
-    """A frame with a Saturator body for each (x, y) place of the character seen from it."""
+def screen(*places, colour=(0, 216, 255), hide=(), back=BACK):
+    """A frame with a Saturator body for each (x, y) place of the character seen from it. back: how far the camera is."""
     buf = bytearray(b"\x30\x60\x20\xff" * (W * H))
     bgr = bytes((colour[2], colour[1], colour[0], 255))
+    horizon, drop, scale, here = view(BODY_UP, back=back)
     for px, py in places:
-        away = DEPTH - py
-        cx = W / 2 - px * SCALE * H / away
-        cy = (HORIZON + DROP / away) * H
-        half = BODY * H / away / 2
+        away = here - py
+        cx = W / 2 - px * scale * H / away
+        cy = (horizon + drop / away) * H
+        half = BODY_WIDE * scale * H / away / 2
         for y in range(int(cy - half * 0.75), int(cy + half * 0.75)):
             a, b = max(0, int(cx - half)), min(W, int(cx + half))
             if a < b and 0 <= y < H:
@@ -54,16 +56,30 @@ class Finding(unittest.TestCase):
         self.assertIsNone(position(blob, W, H))
 
 
-class ZoomedIn(unittest.TestCase):
-    def test_a_body_far_too_wide_for_its_place(self):
-        near = types.SimpleNamespace(points=900, x=700, y=420, width=400, height=300)
-        self.assertTrue(zoomed_in([near], H))
-        self.assertFalse(zoomed_in(find_blobs(screen((0, 0))), H))
+class CameraCloser(unittest.TestCase):
+    """A wall behind the camera pushes it closer to the character."""
 
-    def test_no_position_from_a_zoomed_in_screen(self):
+    def test_the_place_is_right_all_the_same(self):
+        for back in (13.0, 11.0, 9.0, 7.0, 5.0):
+            for place in ((0, 0), (-4.0, 2.5), (3.5, -2.0), (1.5, 4.0)):
+                place = tuple(v * back / BACK for v in place)  # nearer the camera less fits into the picture
+                found = [position(b, W, H) for b in find_blobs(screen(place, back=back))]
+                self.assertEqual(len(found), 1, (back, place))
+                self.assertLess(math.dist(found[0], place), 0.45, (back, place))
+
+    def test_all_the_way_out_a_pixel_more_or_less_changes_nothing(self):
+        for width in (86, 90, 94):
+            blob = types.SimpleNamespace(points=300, x=700, y=503, width=width, height=68)
+            self.assertEqual(position(blob, W, H), position(types.SimpleNamespace(**{**vars(blob), "width": 80}), W, H))
+
+    def test_two_side_by_side_are_not_one_close_up(self):
+        blob = types.SimpleNamespace(points=600, x=960, y=500, width=180, height=68)
+        self.assertIsNone(position(blob, W, H))
+
+    def test_something_big_in_that_colour_is_no_sprinkler(self):
         buf = bytearray(b"\x30\x60\x20\xff" * (W * H))
-        for y in range(300, 600):
-            buf[(y * W + 500) * 4:(y * W + 900) * 4] = b"\xff\xd8\x00\xff" * 400
+        for y in range(300, 800):
+            buf[(y * W + 500) * 4:(y * W + 1160) * 4] = b"\xff\xd8\x00\xff" * 660
         sight = SprinklerSight(lambda: Frame(W, H, bytes(buf)), lambda s: None)
         self.assertIsNone(sight.once((0, 0), 25))
 
@@ -74,7 +90,7 @@ class Tinted(unittest.TestCase):
         base = screen((0, 0), colour=(24, 150, 255))
         x, y = W / 2, (HORIZON + DROP / DEPTH) * H
         body = BODY * H / DEPTH
-        lamp_y = y + 0.02 * H + body * (0.157 + 0.82 * (y / H - 0.43)) - 0.02 * H
+        lamp_y = y + body * (0.157 + 0.82 * (y / H - 0.466))
         buf = bytearray(base.bgra)
         for yy in range(int(lamp_y - 5), int(lamp_y + 6)):
             buf[(yy * W + int(x) - 5) * 4:(yy * W + int(x) + 6) * 4] = bytes((100, 206, 27, 255)) * 11
@@ -299,7 +315,8 @@ class Rounds(unittest.TestCase):
             detect=types.SimpleNamespace(value=lambda n: 0.0),
             controller=types.SimpleNamespace(tap=lambda k, s: self.taps.append(k), wait=lambda s: None,
                                              clock=FakeClock()),
-            walker=types.SimpleNamespace(walk=walk, rotate=lambda n: None, zoom=self.zooms.append),
+            walker=types.SimpleNamespace(walk=walk, rotate=lambda n: None, level=lambda: None,
+                                         zoom_out=lambda: self.zooms.append("out")),
             sprinkler=types.SimpleNamespace(look=look, once=lambda expected, drift: next(once, None)))
         t = GatherTask("Mushroom", "gtf_mushroom", setup=FieldSetup(pattern="x"), ahk=AhkPattern(text))
         t.natro_start(ctx)
@@ -383,7 +400,7 @@ class Rounds(unittest.TestCase):
         self.assertEqual(self.zooms, [])
         t.round_began = 6.0
         t.hold_place(ctx)
-        self.assertEqual(self.zooms, [10])
+        self.assertEqual(self.zooms, ["out"])
 
     def test_puts_right_what_it_sees_after_walking_back(self):
         t, ctx = self.start(once=[None, (-1.5, -3.0)])
