@@ -19,6 +19,7 @@ away from the camera.
 """
 
 import math
+from collections import deque
 from dataclasses import dataclass
 
 from bss.core.contracts import Frame
@@ -64,6 +65,11 @@ LOST_S = 45      # unseen for so many seconds, it is time for more than a glance
 FAR = 3.0        # tiles from the count; a glimpse further off needs a second one that agrees
 OTHER = 14.0     # a glimpse this near, but too far to be believed, may still be ours and the count wrong
 MAYBE_S, JUMPED_S = 10, 600  # how long to reckon with such a place, and with the old one after a jump
+# Pictures taken while the character walks (Track.take)
+TRAIL_S = 6.0      # seconds of steps kept, to know where it was at the moment of a picture
+AGAIN_S = 0.6      # a second glimpse this soon after the first may show the same passing thing
+TURNING_S = 0.06   # a picture this near to a turn of the camera may show it from before or after the turn
+TURN_FITS = 1.0    # tiles; see Track.check_turns
 
 
 @dataclass(frozen=True)
@@ -328,13 +334,14 @@ class SprinklerSight:
     def once(self, expected, max_drift=MAX_DRIFT):
         """One screenshot's answer (about 30 ms)."""
         frame = self.frame_source()
-        if frame is None:
-            return None
+        return None if frame is None else pick(self.places(frame), expected, max_drift)
+
+    def places(self, frame):
+        """Where the character may stand, seen from everything on the frame that looks like a sprinkler."""
         blobs = find_blobs(frame, covered=behind_menu(frame) if self.menu_open else None)
         if zoomed_in(blobs, frame.height):
-            return None
-        places = [position(b, frame.width, frame.height) for b in blobs]
-        return pick([p for p in places if p], expected, max_drift)
+            return []
+        return [p for p in (position(b, frame.width, frame.height) for b in blobs) if p]
 
 
 AXES = {"w": (0, 1), "s": (0, -1), "a": (-1, 0), "d": (1, 0)}
@@ -360,7 +367,10 @@ class Track:
     """Where the character is, seen from the sprinkler, all through a gather: steps are counted, and every
     glimpse of the sprinkler corrects the count. Bees, effects and planters hide it most of the time
     (Mushroom, 2026-12-22: seen in 1 of 10 screenshots, never at the end of a round), so one look at the end
-    of a round isn't enough; a glance a second during it is. Positions are in the view it started with."""
+    of a round isn't enough; a glance a second during it is. Positions are in the view it started with.
+
+    Told the time of every step (now), it also takes pictures looked through a while after they were taken (take):
+    what was walked since is added to the place they show."""
 
     def __init__(self, sight, start=(0.0, 0.0), every=0.8):
         self.sight, self.every = sight, every
@@ -368,20 +378,43 @@ class Track:
         self.turn = self.tilt = 0
         self.last_glance = self.last_seen = self.began = self.last_hard = None
         self.doubt = None  # a glimpse far from the count: believed once a second one agrees
+        self.doubt_since = None
         self.other = None  # (tiles from the count to another place where it may be, until when)
+        self.walked = (0.0, 0.0)  # all steps so far, whatever glimpses say
+        self.trail = deque()      # [when, walked, turn, tilt], the last TRAIL_S seconds
+        self.turning = deque(maxlen=64)  # (from, to, presses to the right, walked then): turns no glimpse confirms yet
+        self.turn_doubt = None    # (presses to the right that seem to be missing, when): a second picture decides
+        self.turn_lost = 0        # as many, once it did, until somebody has taken note of it
 
     @property
     def place(self):
         return self.x, self.y
 
-    def moved(self, keys, tiles):
+    def moved(self, keys, tiles, now=None):
         dx, dy = shift(keys, tiles, self.turn)
         self.x, self.y = self.x + dx, self.y + dy
+        self.walked = self.walked[0] + dx, self.walked[1] + dy
         if self.doubt:
             self.doubt = self.doubt[0] + dx, self.doubt[1] + dy
+        self.mark(now)
 
-    def turned(self, presses):
+    def mark(self, now):
+        if now is None:  # when it was there isn't known: no picture until now can be placed any more
+            self.trail.clear()
+            return
+        self.trail.append([now, self.walked, self.turn, self.tilt])
+        while len(self.trail) > 2 and self.trail[1][0] < now - TRAIL_S:
+            self.trail.popleft()
+
+    def turned(self, presses, began=None, now=None):
         self.turn += presses
+        self.camera_moved(presses, began, now)
+
+    def camera_moved(self, presses, began, now):
+        """Turned (presses to the right) or tilted (0) between these two times."""
+        if now is not None:
+            self.turning.append((began, now, presses, self.walked))
+        self.mark(now)
 
     def maybe(self, now):
         """Another place where the character may be, in tiles from the count, or None: a glimpse too far off to be
@@ -416,12 +449,15 @@ class Track:
         # taken for somebody else's). Far ones still need a second glimpse that agrees.
         drift = min(25.0, MAX_DRIFT + self.unseen(now) / 5)
         seen = (self.sight.look if hard else self.sight.once)(spin(self.place, -self.turn), max(drift, OTHER))
-        if seen is None:
-            return False
-        seen = spin(seen, self.turn)
+        return seen is not None and self.believe(spin(seen, self.turn), drift, now)
+
+    def believe(self, seen, drift, now, apart=0.0):
+        """A glimpse says the character is at `seen` now. apart: seconds between two that are to agree."""
         off, before = math.dist(seen, self.place), self.place
-        if off > drift or off > FAR and not (self.doubt and math.dist(seen, self.doubt) < 2):
-            self.doubt = seen if off <= drift else self.doubt
+        agrees = bool(self.doubt) and math.dist(seen, self.doubt) < 2
+        if off > drift or off > FAR and not (agrees and now - (self.doubt_since or 0.0) >= apart):
+            if off <= drift and not agrees:
+                self.doubt, self.doubt_since = seen, now
             if self.maybe(now) is None or self.other[1] <= now + MAYBE_S:
                 self.set_other(seen, now, MAYBE_S)
             return False
@@ -430,3 +466,85 @@ class Track:
             self.set_other(before, now, JUMPED_S)
         self.doubt, self.last_seen = None, now
         return True
+
+    # -- pictures looked through while the character walks on
+    def then(self, t):
+        """[t, walked, turn, tilt] at that time; as far back as is known if that is too long ago; None with no trail."""
+        after = None
+        for step in reversed(self.trail):
+            if step[0] <= t:
+                if after is None:
+                    return [t, *step[1:]]
+                part = (t - step[0]) / (after[0] - step[0])
+                return [t, tuple(a + part * (b - a) for a, b in zip(step[1], after[1])), *step[2:]]
+            after = step
+        return after
+
+    def steady(self, t):
+        """Whether the camera's direction at that time is known."""
+        return bool(self.trail) and self.trail[0][0] <= t and not any(
+            a - TURNING_S < t < b + TURNING_S for a, b, _n, _w in self.turning)
+
+    def since(self, t):
+        """(right, away) walked since that time."""
+        then = self.then(t)
+        return (self.walked[0] - then[1][0], self.walked[1] - then[1][1]) if then else (0.0, 0.0)
+
+    def rescale(self, times, since):
+        """The steps since then were so many times as long as they were counted. Returns by how much that moves the
+        place; a glimpse since then has put right all before it."""
+        dx, dy = self.since(since if self.last_seen is None else max(since, self.last_seen))
+        by = dx * (times - 1), dy * (times - 1)
+        self.x, self.y = self.x + by[0], self.y + by[1]
+        first = (self.then(since) or [0, None])[1]
+        for step in self.trail:
+            if first and step[0] > since:
+                step[1] = tuple(a + times * (b - a) for a, b in zip(first, step[1]))
+        if self.trail:
+            self.walked = self.trail[-1][1]
+        return by
+
+    def take(self, places, t):
+        """What a picture taken at t shows (SprinklerSight.places). True if the sprinkler was seen and believed."""
+        if self.sight is None or not self.steady(t) or self.last_seen is not None and t < self.last_seen:
+            return False
+        _t, walked, turn, tilt = self.then(t)
+        if tilt:
+            return False
+        self.last_glance = t
+        self.began = t if self.began is None else self.began
+        gone = self.walked[0] - walked[0], self.walked[1] - walked[1]
+        was = self.x - gone[0], self.y - gone[1]
+        drift = min(25.0, MAX_DRIFT + self.unseen(t) / 5)
+        seen = pick(places, spin(was, -turn), max(drift, OTHER))
+        x, y = spin(seen, turn) if seen else (math.inf, math.inf)
+        seen = x + gone[0], y + gone[1]
+        self.check_turns(places, t, was, turn, walked)
+        return x < math.inf and self.believe(seen, drift, t, AGAIN_S)
+
+    def check_turns(self, places, t, was, turn, walked):
+        """Whether the game seems to have missed a press that turns the camera: then every step since went 45 degrees
+        beside where it was counted to, and the picture shows the sprinkler just as far off as that makes for one of
+        the turns since the last good glimpse. Two pictures have to say so. Only a sign, nothing is put right by it:
+        with nothing but the sprinkler to go by, somebody else's in such a place looks the same."""
+        if min((math.dist(spin(p, turn), was) for p in places), default=math.inf) <= FAR:
+            self.turn_doubt = None
+            if math.hypot(*was) > 2 * FAR:  # so far from the sprinkler a missed turn would show
+                while self.turning and self.turning[0][1] < t - TURNING_S:
+                    self.turning.popleft()
+            return
+        fits = []
+        for _began, over, presses, before in self.turning:
+            at = was[0] - walked[0] + before[0], was[1] - walked[1] + before[1]  # where it was turned
+            for n in range(1, min(2, abs(presses)) + 1) if over < t else ():
+                n = n if presses > 0 else -n
+                x, y = spin((was[0] - at[0], was[1] - at[1]), -n)
+                fits += [(math.dist(spin(p, turn - n), (at[0] + x, at[1] + y)), n) for p in places]
+        off, n = min(fits, default=(math.inf, 0))
+        if off > TURN_FITS:
+            self.turn_doubt = None if places else self.turn_doubt
+        elif not self.turn_doubt or self.turn_doubt[0] != n:
+            self.turn_doubt = n, t
+        elif t - self.turn_doubt[1] >= AGAIN_S:
+            self.turn_lost, self.turn_doubt = n, None
+            self.turning.clear()

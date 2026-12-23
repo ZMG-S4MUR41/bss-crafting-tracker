@@ -9,8 +9,13 @@ from dataclasses import dataclass
 
 STUDS_PER_TILE = 4
 ROTATE_DEG = 45  # camera turn per , or . press (4 presses = half a turn); unverified, configurable
-TAP_S = 0.05     # how long a camera or jump key is held
+TAP_S = 0.05     # how long a jump or zoom key is held
 TAP_GAP_S = 0.05
+# How long a key that turns or tilts the camera is down, and up again before the next press. A game at 60 pictures a
+# second makes one every 16.7 ms, so one whole picture falls into each. (2026-12-23, in the game, standing still: of 96
+# turns at 30 down to 10 ms none was lost.) Put 0.05 here if turns do get lost; a run does so by itself, until it ends,
+# once it looks like that (sprinkler.Track.check_turns, "turn_lost" in the log).
+TURN_S = 0.02
 MIN_WAIT_S = 1e-4  # smallest wait in a walk, so float rounding can't stall the clock
 
 # Buff multipliers used by the speed model and by from_entered_speed.
@@ -129,6 +134,7 @@ class Walker:
         self.controller = controller
         self.speed_fn = speed_fn
         self.rotate_deg = rotate_deg
+        self.turn_s = TURN_S
 
     def walk(self, tiles, *keys):
         """Hold keys until tiles x 4 studs are covered. Returns the seconds held."""
@@ -183,9 +189,14 @@ class Walker:
         if n > 0:
             self.controller.tap(key, TAP_S, times=n, gap=TAP_GAP_S)
 
+    def camera(self, key, n):
+        """n presses of a key that turns or tilts the camera."""
+        if n > 0:
+            self.controller.tap(key, self.turn_s, times=n, gap=self.turn_s)
+
     def rotate(self, n):
         """Turn the camera n presses: positive = . (right), negative = , (left)."""
-        self._taps("period" if n > 0 else "comma", abs(n))
+        self.camera("period" if n > 0 else "comma", abs(n))
 
     def zoom(self, n):
         """Zoom n presses: positive = o (out), negative = i (in)."""
@@ -193,7 +204,7 @@ class Walker:
 
     def tilt(self, n):
         """Tilt n presses: positive = Page Up, negative = Page Down."""
-        self._taps("pageup" if n > 0 else "pagedown", abs(n))
+        self.camera("pageup" if n > 0 else "pagedown", abs(n))
 
     def jump(self):
         self._taps("space", 1)

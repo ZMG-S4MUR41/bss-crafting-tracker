@@ -16,6 +16,7 @@ claims a free hive (a new server gives you a new one), works out the new slot an
 
 import contextlib
 import ctypes
+import math
 import threading
 import time
 import types
@@ -29,6 +30,7 @@ from bss.macro.session import HoneyMeter, read_honey, save_run, short
 from bss.macro.dryrun import route_names
 from bss.macro.engine import Engine, TaskFailed, load_fields
 from bss.macro.buffs import HasteReader, LiveSpeed
+from bss.macro.lookout import Lookout
 from bss.macro.movement import SpeedModel, Walker
 from bss.macro.routes import RouteFailed, RouteRunner
 from bss.macro.fieldcheck import current_field, feed_lines, fields_here, sprinkler_refusal
@@ -232,6 +234,40 @@ def quest_eyes(ocr):
                               time.sleep)
 
 
+def aim(drv):
+    """The mouse to AIM in the game's window. Every round asks for it, and moving takes 0.08 s: not when it's there."""
+    gw = drv.game_window()
+    if gw:
+        _, x, y, w, h = gw
+        to = x + w * AIM[0], y + h * AIM[1]
+        if math.dist(drv.cursor(), to) > 2:
+            drv.move(*to)
+
+
+def field_eyes(sight, haste):
+    """lookout.Lookout's look() -> (places the character may stand in, Haste stacks), or None without a picture. Made on
+    its thread. sight: the run's SprinklerSight, which knows whether the quest menu is open."""
+    drv = ScreenDriver()
+
+    def look():
+        frame = drv.game_frame()
+        return None if frame is None else (sight.places(frame), haste.stacks(frame))
+    return look
+
+
+def field_reader(ocr, clock):
+    """lookout.Lookout's read(name), made on its thread. Nothing in it could press a key or click."""
+    drv = ScreenDriver()
+    detect = Detect(load_profile(), drv.game_frame, clock, ocr=ocr)
+
+    def feed():
+        frame = drv.game_frame()
+        return None if frame is None else fields_here(frame, ocr)
+    reads = {"bag": lambda: detect.value("backpack_pct"), "disconnected": lambda: detect.value("disconnected"),
+             "hive": lambda: at_hive(detect), "fields": feed}
+    return lambda name: reads[name]()
+
+
 class SpareOcr:
     """An OCR worker of its own for that thread. The run's one has a queue: a look at the whole quest menu takes it for
     0.3 s (measured on a saved picture; more when a line has to be read again), and the shop guard would have to wait
@@ -374,27 +410,29 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     def aim_mouse():
         """Pointer over open ground, above where dialogs and below where the HUD sit, so a held click
         only swings the tool (it never lands on a button)."""
-        gw = drv.game_window()
-        if gw:
-            _, x, y, w, h = gw
-            drv.move(x + w * AIM[0], y + h * AIM[1])
+        aim(drv)
     ctx.aim_mouse = aim_mouse
     ctx.controller = make_controller(stop=stop, armed=True)
     model = SpeedModel.from_entered_speed(speed)
     ctx.speed = model
     # The looks on the way are on a thread of their own, so with a driver of their own
     ctx.walker = Walker(ctx.controller, LiveSpeed(model, drv.game_frame, HasteReader(), log=log,
+                                                  now=ctx.controller.clock.now,
                                                   background=lambda: ScreenDriver().game_frame()))
     def read_prompt():
         frame = drv.game_frame()
         return prompt_text(ocr, frame) if frame is not None else ""
 
     # notifier first: whatever goes wrong in or around the rest, it says how the run ended
-    with notifier, OcrService() as ocr, contextlib.closing(SpareOcr()) as spare_ocr, high_resolution_timer(), \
+    with notifier, OcrService() as ocr, contextlib.closing(SpareOcr()) as spare_ocr, \
+            contextlib.closing(SpareOcr()) as field_ocr, high_resolution_timer(), \
             ShopGuard(read_prompt, stop, log=log) as guard:
         ctx.guard = guard
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
         ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
+        ctx.lookout = lambda: Lookout(lambda: field_eyes(ctx.sprinkler, HasteReader()),
+                                      lambda: field_reader(field_ocr, ctx.controller.clock),
+                                      ctx.controller.clock.now).start()
         ctx.field_here = lambda: current_field(drv.game_frame(), ocr)
         ctx.fields_here = lambda: fields_here(drv.game_frame(), ocr)
         ctx.sprinkler_refused = lambda: sprinkler_refusal(feed_lines(drv.game_frame(), ocr))

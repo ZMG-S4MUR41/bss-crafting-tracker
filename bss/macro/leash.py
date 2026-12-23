@@ -13,7 +13,8 @@ sides are numbered 0 left, 1 near, 2 right, 3 far.
 
 import math
 
-from bss.macro.ahk import Hands
+from bss.macro.ahk import Hands, LeaveRound
+from bss.macro.movement import MIN_WAIT_S, TAP_S
 from bss.macro.sprinkler import AXES, shift, spin
 
 # Tiles to stay clear of the edge. Field sizes are known to about 2 tiles and a step between two glimpses is wrong by
@@ -35,6 +36,8 @@ LAG = 6.0
 PART = 8.0     # tiles walked at most before standing still for a look (1.2 s at movespeed 27)
 LOOSE = 0.5    # tiles outside that aren't worth a step back
 PAUSE = 0.15   # seconds to stand still for what was cut, so that a pattern kept at the edge doesn't spin
+JOIN = 2.5     # tiles beside its start that a round's first stretch makes up for, whichever way it goes
+ONWARD = 1e-5  # a step that asks for nothing new, only for what is left of the way to where the pattern wants to be
 WAYS = (("w",), ("w", "d"), ("d",), ("s", "d"), ("s",), ("s", "a"), ("a",), ("w", "a"))  # by eighths to the right
 
 
@@ -326,3 +329,188 @@ class LeashedHands(Hands):
             self.rest(seconds)
         else:  # some patterns walk by holding a key through a Sleep
             self.cover(seconds * self.walker.speed_fn() / 4)
+
+
+class WalkingHands(LeashedHands):
+    """LeashedHands that never stand still for a look: a lookout.Lookout takes the pictures meanwhile. Steps are counted
+    by the clock from one change of the keys to the next, so what is walked between two of them counts too. A picture
+    that changes the count breaks into the stretch being walked and the rest is worked out anew: seen outside the field
+    or close to its edge, the character goes back in there and then. One pair of hands walks one round."""
+
+    def __init__(self, walker, track, leash, leave, lookout):
+        super().__init__(walker, track, leash, leave)
+        self.lookout = lookout
+        self.counting, self.counted = True, self.c.clock.now()
+        self.first = True  # the round's first stretch isn't over yet
+        track.mark(self.counted)
+
+    # -- counting
+    def count(self):
+        """Counts what was walked since the last time; returns the tiles."""
+        now, tiles = self.c.clock.now(), 0.0
+        if self.counting and shift(self.pressed, 1) != (0.0, 0.0):
+            tiles = self.walker.speed_fn() / 4 * (now - self.counted)
+            self.track.moved(self.pressed, tiles, now)
+        self.counted = now
+        return tiles
+
+    def press(self, keys):
+        self.count()
+        super().press(keys)
+
+    def _tell_turn(self, key, times):
+        now = self.c.clock.now()
+        began = now - 2 * times * self.walker.turn_s
+        if key in ("comma", "period"):
+            self.track.turned(times if key == "period" else -times, began, now)
+        else:
+            super()._tell_turn(key, times)
+            self.track.camera_moved(0, began, now)
+
+    # -- looking
+    def heed(self):
+        """Takes in the pictures that came since the last time. True if one changed the count."""
+        self.count()
+        track, leash, changed = self.track, self.leash, False
+        noted = getattr(self.walker.speed_fn, "noted", lambda stacks, t: None)
+        for t, places, stacks in self.lookout.news():
+            self.lookout.taken += 1
+            change = noted(stacks, t)
+            if change:
+                self.not_as_planned(track.rescale(*change), 1)
+                changed = True
+            before, gone = track.place, track.since(t)
+            if track.take(places, t):
+                changed = True
+                self.lookout.seen += 1
+                self.how_late(before, gone)
+                self.put_right(before, gone)
+        if track.turn_lost:  # maybe (Track.check_turns): turn more slowly from now on, as before 2026-12-23
+            self.walker.turn_s = max(self.walker.turn_s, TAP_S)
+            leash.say("turn_lost", presses=track.turn_lost)
+            track.turn_lost = 0
+        self.lookout.hurry = track.unseen(self.c.clock.now()) > 6 and not track.tilt
+        self.may_leave()
+        return changed
+
+    def put_right(self, before, gone):
+        """Tells the leash as things were when the picture was taken: what was walked since, maybe into a wall, says
+        nothing about where the walls are."""
+        track = self.track
+        here = track.place
+        track.x, track.y = here[0] - gone[0], here[1] - gone[1]
+        self.leash.seen((before[0] - gone[0], before[1] - gone[1]))
+        track.x, track.y = here
+
+    def how_late(self, before, gone):
+        """Seen further back on its way than counted: the picture is older than reckoned (Lookout.late)."""
+        far, speed = math.hypot(*gone), self.walker.speed_fn() / 4
+        off = [a - b for a, b in zip(self.track.place, before)]
+        if far > 0.3 and math.hypot(*off) < 2:
+            self.lookout.lags.append(-(off[0] * gone[0] + off[1] * gone[1]) / far / speed)
+
+    def may_leave(self):
+        try:
+            why = self.leave() if self.leave else None
+        except Exception:
+            self.press(())
+            raise
+        if why:
+            self.press(())
+            raise LeaveRound(why)
+
+    # -- walking
+    def not_as_planned(self, tiles, sign):
+        """Steps walked (sign 1) that no plan of the leash knows of, or planned (-1) and not walked."""
+        self.leash.cut = [c + sign * v for c, v in zip(self.leash.cut, spin(tiles, self.leash.turns))]
+
+    def stretch(self, keys, tiles):
+        """Walks until that is done or a picture has come in; returns the tiles left."""
+        self.press(keys)
+        while tiles > 1e-6:
+            self.c.wait(max(MIN_WAIT_S, min(self.c.STEP, tiles * 4 / self.walker.speed_fn())))
+            tiles -= self.count()
+            if self.lookout.pictures:
+                break
+        return tiles
+
+    def along(self, walks, again):
+        """Walks [(keys, tiles)]; again() works out the rest anew after a picture that changed the count."""
+        while walks:
+            keys, tiles = walks[0]
+            tiles = self.stretch(keys, tiles)
+            walks = [(keys, tiles), *walks[1:]] if tiles > 1e-6 else walks[1:]
+            left = [shift(held, n, self.track.turn) for held, n in walks]
+            if self.lookout.pictures and self.heed():
+                for step in left:
+                    self.not_as_planned(step, -1)
+                walks = again()
+
+    def join(self, walks):
+        """A round begins where the last one ended, and the leash knows where it should have begun: a step makes up for
+        that along its own axis. Far off across it, the round's first stretch goes there too."""
+        if not self.first:
+            return walks
+        steps = [spin(shift(keys, n, self.track.turn), self.leash.turns) for keys, n in walks]
+        to = [v + sum(s[axis] for s in steps) for axis, v in enumerate(self.leash.field(self.track.place))]
+        wish = [min(high, max(low, v)) for v, (low, high) in zip(self.leash.want, self.leash.box())]
+        across = [w - v if abs(w - v) > JOIN else 0.0 for w, v in zip(wish, to)]
+        if across == [0.0, 0.0]:
+            return walks
+        self.not_as_planned(spin(across, -self.leash.turns), 1)
+        return self.leash.ways([sum(s[axis] for s in steps) + across[axis] for axis in (0, 1)])
+
+    def cover(self, tiles):
+        moving = [k for k in self.held if k in AXES]
+        if self.lookout.asleep():
+            self.stand_and_look(tiles)
+            return
+        if shift(moving, 1) == (0.0, 0.0):
+            self.press(())
+            self.heed()
+            self.walker.cover(tiles)
+            return
+        while tiles > 1e-9:
+            part = min(tiles, PART)
+            tiles -= part
+            self.heed()
+            walks, short = self.leash.plan(moving, part)
+            walks = self.join(walks)
+            self.along(walks, lambda: self.join(self.leash.plan(moving, ONWARD)[0]))
+            self.first = False
+            self.leash.watch("count")
+            if short > 0.05 or set(self.pressed) != set(moving):
+                self.press(())
+                if not walks:
+                    self.c.wait(min(PAUSE, short * 4 / self.walker.speed_fn()))
+
+    def walk_to(self, goal):
+        """To a place seen from the sprinkler, no further than the leash."""
+        def way():
+            here, there = self.leash.field(self.track.place), self.leash.field(self.leash.inside(goal))
+            return self.leash.ways([b - a for a, b in zip(here, there)])
+        self.along(way(), way)
+        self.press(())
+
+    def stand_and_look(self, tiles):
+        """No pictures come any more: as without a lookout."""
+        self.press(())
+        self.counting = False
+        try:
+            super().cover(tiles)
+        finally:
+            self.press(())
+            self.counting = True
+            self.track.mark(self.counted)
+
+    def rest(self, seconds):
+        while seconds > self.REST:
+            self.heed()
+            self.c.wait(self.REST)
+            seconds -= self.REST
+        self.heed()
+        self.c.wait(seconds)
+
+    def finish(self):
+        self.press(())
+        super().finish()
