@@ -31,6 +31,8 @@ RING = 2         # squares right outside the edge that count against a place whe
 APART = 3        # tiles; places closer than this are one place
 SIDE_PAIRS, SIDE_CLEAR = 6, 0.6   # squares along an edge that must show it, and the share of them that does
 SIDE_DROP = 0.33   # how much fuller of field the two rows inside an edge are than the three outside
+LIKELY_FULL = 0.72  # the same, for a place that was seen from all sides but has a doubt left
+LIKELY_FAR = 10  # tiles; further off than that a doubt is one too many
 FULL = 0.55      # share of the squares seen in the rectangle that are field
 NEAR, FAR = 2.0, 30.0  # tiles from the middle that are near enough, and that no way in is ever off
 MIX_OFF = 0.22   # how far the flower colours may be from the field's own
@@ -173,6 +175,7 @@ class Found:
     mix: tuple        # (red, blue, white) shares of its flowers, or None
     why: str          # "" when sure, else what is missing
     size: tuple       # flowers wide and long
+    likely: bool = False  # not sure, but good enough to go by once it has been looked at from all sides
 
     @property
     def sure(self):
@@ -186,6 +189,17 @@ class Found:
         toward = {side for side, out in (("left", x - wide / 2), ("near", y - long / 2), ("right", -x - wide / 2),
                                          ("far", -y - long / 2)) if out > 0}
         return bool(toward) and toward <= set(self.sides) and self.why not in UNKNOWN
+
+    def after_all_sides(self):
+        """This place, seen from all sides (or all but one): good enough when the character stands in it, most of it
+        shows its flowers and so does an edge each way. What is left are flowers past an edge: a leaf, a player's
+        balloon, or the field being a tile longer than thought (2026-12-23: six fields, all within 2 tiles by eye.
+        Pine Tree, two thirds seen and one edge, was 4 off)."""
+        (x, y), (wide, long), sides = self.middle, self.size, set(self.sides)
+        doubt = self.why.startswith(("flowers go on past", "flowers show past", "too few edges"))
+        fits = doubt and self.full >= LIKELY_FULL and sides & {"left", "right"} and sides & {"near", "far"} \
+            and abs(x) < wide / 2 and abs(y) < long / 2 and math.hypot(x, y) <= LIKELY_FAR
+        return replace(self, why="", likely=True) if fits else self
 
     @property
     def step(self):
@@ -346,7 +360,7 @@ class FieldSight:
         arrival view. When one picture doesn't tell, it looks the other ways too; the camera ends up as it was.
         A middle to walk to, in this field or beside it, has to come out the same with a second picture from another
         side: a bubble or a dark tree that looks like the field's edge from one side doesn't from the other."""
-        ground, found, at, before, agreed = Ground(), None, 0, None, None
+        ground, found, at, before, agreed, seen = Ground(), None, 0, None, None, 0
         for way in (0, 4, 2, 6):
             if way != at:
                 turn(way - at)
@@ -358,6 +372,7 @@ class FieldSight:
             if size is None or size >= 2.5:
                 continue  # no telling how far away anything in it is
             ground.look(frame, turned + way, max(1.0, size))
+            seen += 1
             found = find(ground, **field)
             place = found.middle if found and (found.sure or found.beside) else None
             agreed = place and before and math.dist(place, before) <= APART
@@ -367,6 +382,8 @@ class FieldSight:
         else:
             if before and not agreed:
                 found = replace(found, why="seen from one side only")
+            elif found and seen >= 3:  # one may be hidden behind a leaf
+                found = found.after_all_sides()
         if at:
             turn(-at)
         return found
@@ -381,7 +398,7 @@ def walk_to_middle(look, step, tries=4):
         found = look()
         x, y = found.step if found else (0.0, 0.0)
         far = math.hypot(x, y)
-        if found and found.sure and far <= NEAR:
+        if found and found.sure and far <= (APART if found.likely else NEAR):
             if far >= 0.5:
                 step(x, y)
                 moved.append((x, y))

@@ -147,6 +147,28 @@ def place(x, y, why="", sides=("left", "far"), size=(33, 17)):
     return Found((x, y), sides, 0.8, None, why, size)
 
 
+class AfterAllFourSides(unittest.TestCase):
+    """What the four looks gave in the game on 2026-12-23, beside what the picture from above showed."""
+
+    def found(self, middle, sides, full, why, size):
+        return Found(middle, sides, full, (0.2, 0.2, 0.6), why, size).after_all_sides()
+
+    def test_a_small_doubt_is_let_go(self):
+        for f in (self.found((-0.5, 2.5), ("right", "far"), 0.74, "flowers go on past the left edge", (31, 31)),
+                  self.found((0.5, -2.0), ("right", "far"), 0.94, "flowers go on past the near edge", (33, 20)),
+                  self.found((-2.0, -6.0), ("left", "near", "right", "far"), 0.92, "flowers show past the far edge", (28, 22)),
+                  self.found((-4.0, 0.0), ("left", "far"), 0.93, "flowers go on past the right edge", (18, 38))):
+            self.assertTrue(f.sure and f.likely, f)
+            self.assertEqual(f.step, f.middle)
+
+    def test_a_big_one_is_not(self):
+        for f in (self.found((-1.5, 3.5), ("right",), 0.66, "nothing grows at the far edge", (23, 31)),  # Pine Tree, 4 off
+                  self.found((4.5, 4.5), ("left",), 0.7, "flowers go on past the far edge", (31, 33)),
+                  self.found((0.5, 14.0), ("left", "near"), 0.9, "flowers go on past the far edge", (33, 17)),
+                  self.found((0.5, 2.0), ("left", "near"), 0.9, "other flowers", (33, 17)),
+                  self.found((0.5, 2.0), ("left", "near"), 0.9, "seen from one side only", (33, 17))):
+            self.assertFalse(f.sure or f.likely, f)
+
 class WalkingThere(unittest.TestCase):
     def walk(self, start, look):
         self.at, self.steps = list(start), []
