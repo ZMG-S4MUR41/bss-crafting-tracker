@@ -191,6 +191,19 @@ class Tasks(unittest.TestCase):
         words = data["detectors"]["hive_banner"]["strategies"][0]["keywords"]
         self.assertEqual(words, ["Collect Pollen", "Flower Fields"])
 
+    def test_more_in_the_bag_than_fits_takes_a_while(self):
+        bags = iter([100.0] * 40 + [92.0, 27.0, 0.0])
+        ctx = bare_ctx(lambda name: name == "hive_prompt" if name != "backpack_pct" else next(bags))
+        ctx.state.update(where="hive", need_convert=True)
+        ConvertTask().run(ctx)
+        self.assertFalse(ctx.state["need_convert"])
+
+    def test_a_full_bag_that_stays_full_is_noticed(self):
+        ctx = bare_ctx(lambda name: name == "hive_prompt" if name != "backpack_pct" else 100.0)
+        ctx.state.update(where="hive", need_convert=True)
+        with self.assertRaisesRegex(TaskFailed, "stopped emptying at 100%"):
+            ConvertTask().run(ctx)
+
     def test_convert_stalls(self):
         ctx = bare_ctx(lambda name: True if name == "hive_prompt" else 50.0)
         ctx.state.update(where="hive", need_convert=True)

@@ -100,7 +100,8 @@ class World(KeyBackend):
         return None
 
 
-def gather(settings, field, minutes, seed=0, start=(0.0, 0.0), signs=lambda t: True, half=None, home=False, **kw):
+def gather(settings, field, minutes, seed=0, start=(0.0, 0.0), signs=lambda t: True, half=None, home=False, prepare=None,
+           **kw):
     """A whole gather in a pretend field as big as the macro thinks. Returns the World with events, failed and task."""
     rng, clock = random.Random(f"{field}{seed}"), FakeClock()
     view = st.natro_field(field)[0] if st.setup_for(settings, field) else 0
@@ -127,6 +128,8 @@ def gather(settings, field, minutes, seed=0, start=(0.0, 0.0), signs=lambda t: T
         fields_here=lambda: [field] if signs(clock.now()) else [], field_here=lambda: field if signs(clock.now()) else None)
     ctx.detect = type("Detect", (), {"value": staticmethod(detect.value), "__call__": lambda self, n: False})()
     world.task = gather_task(settings, field, route_names(), load_fields(), minutes=minutes, stay=not home)
+    if prepare:
+        prepare(world, ctx)
     try:
         world.task.run(ctx)
     except StopRequested:

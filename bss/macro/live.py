@@ -14,6 +14,7 @@ If Roblox disconnects (the 20-minute idle kick, a lost connection, a server shut
 claims a free hive (a new server gives you a new one), works out the new slot and carries on.
 """
 
+import contextlib
 import ctypes
 import threading
 import time
@@ -58,10 +59,26 @@ def focus_game(drv):
 AIM = (0.5, 0.22)  # where the pointer rests while the tool swings, as a share of the game area
 
 
-def find_slot(ctx, ocr, drv, press):
+class HiveNotFound(RuntimeError):
+    """None on the row walked along is the player's."""
+
+
+def find_slot_at_start(ctx, ocr, drv, on_own_pad):
+    """find_slot from the pad. on_own_pad: it was seen to be the player's, so when none on the row is, the camera faces
+    another way than it seemed (2026-12-23: left tilted up at the night sky, as dark as the wall behind the routes' way;
+    the character walked off past the hives into a corner). No free hive is looked for then: a reset puts it right."""
+    try:
+        return find_slot(ctx, ocr, drv, press=False, claim=not on_own_pad)
+    except HiveNotFound as e:
+        ctx.log("warn", message=f"{e}; resetting")
+    reset_to_hive(ctx)
+    return find_slot(ctx, ocr, drv, press=False)
+
+
+def find_slot(ctx, ocr, drv, press, claim=True):
     """From a fresh spawn (press=True: claim a free hive) or from your own pad (press=False): the slot.
     A reset has just emptied the bag, so your own pad shows its banner and not "Make Honey" (2026-12-22: it
-    walked past). If no hive on the row is yours, a free one is claimed."""
+    walked past). If no hive on the row is yours, a free one is claimed (claim)."""
     if not press:
         ctx.walker.rotate(4)  # reset_to_hive leaves the camera facing away from the hives
     say = lambda m: ctx.log("hive", message=m)  # noqa: E731
@@ -73,16 +90,16 @@ def find_slot(ctx, ocr, drv, press):
     if not press:
         slot = claim_hive(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, press=False, log=say, mine_only=True,
                           is_mine=mine)
-    if slot is None:
+    if slot is None and claim:
         slot = claim_hive(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, press=True, log=say, is_mine=mine)
     if slot is None:
-        raise RuntimeError("couldn't find or claim a hive")
+        raise HiveNotFound("couldn't find or claim a hive")
     ctx.runner.hive_slot = slot
     ctx.controller.wait(1.5)
     ctx.walker.rotate(4)  # the row was walked facing the hives, so this is the routes' way
     ctx.walker.zoom(10)
     ctx.controller.wait(0.5)
-    if (ctx.detect.value("facing_away_from_hive") or 0.0) >= 0.45:
+    if (ctx.detect.value("facing_away_from_hive") or 0.0) >= 0.55:
         ctx.state.update(facing_unknown=False, turned=0)
     else:
         face_the_routes_way(ctx)
@@ -186,9 +203,65 @@ def trips_for(ctx):
             "booster": lambda ctx, plan: errands.boost(ctx, plan.colour) == "collected"}
 
 
-def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True):
+class CheckedMouse:
+    """The screen driver as the quest menu gets it: before every click and every few notches of the wheel, check()
+    raises when the run is stopped or Roblox isn't in front, as it does for every key."""
+
+    NOTCHES = 5  # 0.2 s of scrolling
+
+    def __init__(self, drv, check):
+        self.drv, self.check = drv, check
+        self.game_frame, self.game_window = drv.game_frame, drv.game_window
+
+    def click(self, x, y):
+        self.check()
+        self.drv.click(x, y)
+
+    def wheel(self, x, y, notches):
+        way = 1 if notches > 0 else -1
+        for done in range(0, abs(notches), self.NOTCHES):
+            self.check()
+            self.drv.wheel(x, y, way * min(self.NOTCHES, abs(notches) - done))
+
+
+def quest_eyes(ocr):
+    """The quest menu for the thread that looks at it while the character gathers. Made on that thread, as ScreenDriver
+    wants it, and with nothing in it that could click or scroll."""
+    drv = ScreenDriver()
+    return questlog.QuestMenu(types.SimpleNamespace(game_frame=drv.game_frame, game_window=drv.game_window), ocr,
+                              time.sleep)
+
+
+class SpareOcr:
+    """An OCR worker of its own for that thread. The run's one has a queue: a look at the whole quest menu takes it for
+    0.3 s (measured on a saved picture; more when a line has to be read again), and the shop guard would have to wait
+    for that. It also starts anew after a read that failed, which takes 3 s and would hold up all of them. It starts
+    with the first look, so a run without quests has none, and after close() nothing starts it again."""
+
+    def __init__(self, make=OcrService):
+        self.make, self.ocr, self.over = make, None, False
+        self.lock = threading.Lock()
+
+    def __call__(self, frame, masks=None):
+        with self.lock:
+            if self.over:
+                return None
+            self.ocr = self.ocr or self.make()
+        read = self.ocr(frame, masks)
+        if self.over:  # closed in the meantime: this read may have started the worker again
+            self.ocr.close()
+        return read
+
+    def close(self):
+        with self.lock:
+            self.over = True
+        if self.ocr:
+            self.ocr.close()
+
+
+def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, make_watch=None):
     """The tasks for these settings: always converting, then what was chosen on the Macro page. gather is the
-    task for settings["field"]; read_quests(only=None) reads the quest menu."""
+    task for settings["field"]; read_quests(only=None) reads the quest menu; make_watch: see QuestTask."""
     from bss.macro import errands
     tasks = [ConvertTask()]
     wanted = [name for name, on in settings["dispensers"].items() if on]
@@ -212,7 +285,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True):
             make_gather=lambda f, mins, check: gather_task(settings, f, names, fields, minutes=mins, click=click,
                                                            check=check),
             fallback=settings["field"], minutes=settings["quest_minutes"], trips=trips_for(ctx),
-            auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings)))
+            auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings),
+            make_watch=make_watch))
         return tasks
     turns = [f for f in settings["rotation"] if f in fields]
     if len(turns) > 1:
@@ -316,7 +390,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         return prompt_text(ocr, frame) if frame is not None else ""
 
     # notifier first: whatever goes wrong in or around the rest, it says how the run ended
-    with notifier, OcrService() as ocr, high_resolution_timer(), ShopGuard(read_prompt, stop, log=log) as guard:
+    with notifier, OcrService() as ocr, contextlib.closing(SpareOcr()) as spare_ocr, high_resolution_timer(), \
+            ShopGuard(read_prompt, stop, log=log) as guard:
         ctx.guard = guard
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
         ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
@@ -346,8 +421,13 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             else:
                 recover(ctx)
         wire_errands(ctx, settings, drv, ocr)
-        menu = questlog.QuestMenu(drv, ocr, ctx.controller.wait, always_close=True)
-        engine = Engine(ctx, make_tasks(ctx, settings, gather, names, fields, menu.read, click),
+        menu = questlog.QuestMenu(CheckedMouse(drv, ctx.controller.check_stop), ocr, ctx.controller.wait,
+                                  log=lambda m: write("warn", message=m), always_close=True)
+
+        def make_watch(title, objective):
+            # write, not log: that the menu doesn't stay open only makes a stay end later, which is no news for Discord
+            return questlog.QuestWatch(menu, lambda: quest_eyes(spare_ocr), title, objective, log=write)
+        engine = Engine(ctx, make_tasks(ctx, settings, gather, names, fields, menu.read, click, make_watch),
                         recover=recover_or_rejoin, log=log)
         limit = minutes * 60
         ctx.deadline = ctx.controller.clock.now() + limit - (time.perf_counter() - start)  # gathering stops here
@@ -366,14 +446,16 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             if ctx.detect.value("disconnected") is True:
                 back_in_game(ctx, ocr, drv)
             else:
-                if on_pad(ctx):  # already on the pad: no reset, just face the routes' way
+                menu.hide()  # a run stopped while it gathered for a quest left it open, over the left of the picture
+                own = on_pad(ctx)
+                if own:  # already on the pad: no reset, just face the routes' way
                     face_the_routes_way(ctx)
                 else:
                     log("start", task="walk_home")
                     walk_home(ctx)
                 ctx.state["where"] = "hive"
                 if hive_slot is None:
-                    log("hive", slot=find_slot(ctx, ocr, drv, press=False))
+                    log("hive", slot=find_slot_at_start(ctx, ocr, drv, own))
             take_honey("start")
             ctx.result = engine.run(max_tasks=None)
         except StopRequested:

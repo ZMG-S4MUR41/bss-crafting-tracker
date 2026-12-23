@@ -21,6 +21,8 @@ away from the camera.
 import math
 from dataclasses import dataclass
 
+from bss.core.contracts import Frame
+
 COLOUR = (0, 216, 255)
 TOLERANCE = 12  # flat colour; blue bubbles, balloons and bees in Pine Tree stay outside this (68 frames)
 STEP = 4        # look at every 4th pixel
@@ -42,6 +44,9 @@ BODY = 88 * 19.6 / HEIGHT  # body width x tiles from the camera
 LAMPS = (((0, 35), (205, 255), (60, 130), 2), ((36, 60), (250, 255), (60, 130), 2),
          ((70, 115), (165, 255), (0, 42), 6))
 LAMP_STEP = 3
+# The open quest menu and a little round it, in pixels: how far it reaches from the left, where it begins, and how far
+# above the game area's bottom it ends
+MENU_RIGHT, MENU_TOP, MENU_ABOVE = 328, 160, 109
 LAMP_MOST = 60  # lamp-green patches looked at in one screenshot, biggest first
 # Lamp minus body, for each of red, green, blue: hardly changed by a see-through colour in front of both
 LAMP_BODY = ((-8, 25), (25, 130), (-205, -95))
@@ -70,15 +75,41 @@ class Blob:
     height: int
 
 
-def find_blobs(frame, colour=COLOUR, tol=TOLERANCE, step=STEP):
-    """Patches of the Saturator's colour, biggest first, and bodies known by their lamp."""
+def behind_menu(frame):
+    """(left, top, right, bottom) of what the open quest menu covers."""
+    return 0, MENU_TOP, min(frame.width, MENU_RIGHT), max(MENU_TOP, frame.height - MENU_ABOVE)
+
+
+def blank(frame, area):
+    """The frame with that area black, which is neither the body's colour nor the lamp's."""
+    left, top, right, bottom = area
+    out, nothing = bytearray(frame.bgra), bytes(4 * (right - left))
+    for y in range(top, min(bottom, frame.height)):
+        start = (y * frame.width + left) * 4
+        out[start:start + len(nothing)] = nothing
+    return Frame(frame.width, frame.height, out)
+
+
+def _cut_by(b, area, near=2 * STEP):
+    """Whether a patch reaches up to the area: then part of it is behind, and its middle isn't the sprinkler's."""
+    left, top, right, bottom = area
+    return (b.x - b.width / 2 < right + near and b.x + b.width / 2 > left - near
+            and b.y - b.height / 2 < bottom + near and b.y + b.height / 2 > top - near)
+
+
+def find_blobs(frame, colour=COLOUR, tol=TOLERANCE, step=STEP, covered=None):
+    """Patches of the Saturator's colour, biggest first, and bodies known by their lamp. covered: an area that shows
+    something else than the field (behind_menu); nothing in it counts, nor a patch it cuts off. A body whose lamp
+    shows beside it still does."""
+    if covered:
+        frame = blank(frame, covered)
     plain = _plain(frame, colour, tol, step)
     # A patch reaching far outside the lamp's body: the sprinkler is seen from the side, or the camera is
     # zoomed in. The patch is the one to go by then
     lit = [a for a in find_lamps(frame)
            if not any(_same_body(b, a) and abs(b.x - a.x) + b.width / 2 > 0.7 * a.width for b in plain)]
     # Else the lamp gives a better middle than a patch with a bee in front, so it replaces what it covers
-    plain = [b for b in plain if not any(_same_body(b, a) for a in lit)]
+    plain = [b for b in plain if not any(_same_body(b, a) for a in lit) and not (covered and _cut_by(b, covered))]
     return sorted(lit + plain, key=lambda b: -b.points)
 
 
@@ -270,11 +301,14 @@ def pick(places, expected, max_drift=MAX_DRIFT, clear_by=CLEAR_BY):
 
 class SprinklerSight:
     """look(expected) -> the character's place from your sprinkler, or None. Bees and effects hide it for
-    moments, so it takes several screenshots and answers with the middle of the ones that show it."""
+    moments, so it takes several screenshots and answers with the middle of the ones that show it.
+
+    menu_open: set by whoever opens the quest menu over the field and clears it again (tasks.GatherTask)."""
 
     def __init__(self, frame_source, wait, looks=6, gap=0.2, enough=3):
         self.frame_source, self.wait = frame_source, wait
         self.looks, self.gap, self.enough = looks, gap, enough
+        self.menu_open = False
 
     def look(self, expected, max_drift=MAX_DRIFT):
         found = []
@@ -296,7 +330,7 @@ class SprinklerSight:
         frame = self.frame_source()
         if frame is None:
             return None
-        blobs = find_blobs(frame)
+        blobs = find_blobs(frame, covered=behind_menu(frame) if self.menu_open else None)
         if zoomed_in(blobs, frame.height):
             return None
         places = [position(b, frame.width, frame.height) for b in blobs]

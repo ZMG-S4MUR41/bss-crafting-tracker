@@ -9,7 +9,7 @@ import re
 from dataclasses import replace
 
 from bss.core.contracts import StopRequested
-from bss.macro.ahk import Hands
+from bss.macro.ahk import Hands, LeaveRound
 from bss.macro.engine import Task, TaskFailed
 from bss.macro.leash import Leash, LeashedHands, fit
 from bss.macro.movement import Directions
@@ -32,17 +32,24 @@ class GatherTask(Task):
     the pattern starts where the route lands: walk there, tap the sprinkler's hotbar key, walk back. With click
     on, the left mouse button is held while the pattern runs so the tool collects pollen too; it is let
     go between cycles and on any stop (ctx.aim_mouse, when set, first puts the pointer somewhere safe).
+
+    watch (quests.QuestWatch): the quest menu stays open while it gathers, and is looked at every few seconds. Once
+    the objective is done it leaves, in the middle of a round if need be. The menu is opened and closed only with
+    nothing held, and is closed before the walk home.
     """
 
     priority = 1
     CENTRED = 8.0  # tiles; see natro_start
+    SAY_S = 60     # between two lines in the log about how far the objective is
 
     def __init__(self, field, route_to, route_back=None, pattern="snake", size="M", reps=3,
                  until_pct=95, max_minutes=15, sprinkler_key="1", invert_fb=False, invert_lr=False,
                  field_info=None, click=True, home_min_pct=25, realign_route=None, realign_minutes=1,
                  setup=None, ahk=None, view=0, spot=(0.0, 0.0), leave_from=(0.0, 0.0), check=None, check_minutes=3, stay=None,
-                 half=None):
+                 half=None, watch=None):
         self.field = field
+        self.watch, self.menu_open = watch, False
+        self.said, self.say_next = None, 0.0  # the progress last logged, and when the next may be
         # An imported pattern (ahk) runs the way Natro runs it: turn the camera to how Natro arrives (view,
         # presses to the right), walk to the sprinkler spot (tiles right and forward in that view), place
         # the sprinkler, turn by the setup's own camera turns, then repeat the pattern from there.
@@ -114,18 +121,46 @@ class GatherTask(Task):
             self.built_in_start(ctx)
         elif self.sprinkler_key:
             self.place_sprinkler(ctx)
+        start = clock.now()
+        try:
+            self.open_menu(ctx)
+            cycles, reason, bag = self.rounds(ctx)
+            note(ctx, "gathered", task=self.name, cycles=cycles, reason=reason, bag=bag,
+                 seconds=round(clock.now() - start, 1))
+            self.close_menu(ctx)
+        except StopRequested:  # stopped, or Roblox isn't in front: no click any more, the menu stays as it is
+            self.leave_menu(ctx)
+            raise
+        except Exception:
+            self.clear_menu(ctx)
+            raise
+        if reason == "run time" and bag is not None and bag < self.home_min_pct:
+            note(ctx, "home", how="stayed in the field", bag=bag, why="run over, bag nearly empty")
+            turn_back(ctx)
+            return
+        self.go_home(ctx, bag)
+        ctx.state["need_convert"] = True
+
+    def rounds(self, ctx):
+        """Round after round until there is a reason to leave: (rounds, the reason, the bag's fill)."""
+        clock = ctx.controller.clock
         deadline = getattr(ctx, "deadline", None)  # the run's end, on the controller's clock
-        start = period = aligned = checked = clock.now()
+        period = aligned = checked = clock.now()
         cycles, reason = 0, "time"
         self.elsewhere = 0
         while True:
             if ctx.detect("disconnected") is True:
                 raise TaskFailed("disconnected")
-            self.one_cycle(ctx)
+            why = self.one_cycle(ctx)
             cycles += 1
+            if why:
+                if cycles == 1:  # the way home starts from the field it is in, whatever the quest says. That pollen
+                    self.check_field(ctx)  # comes in (check_gathering) is clear when an objective got done by it
+                return cycles, why, read_bag(ctx)
             if cycles == 1:
                 self.check_field(ctx)
-                self.check_gathering(ctx)
+                if not (self.watch and self.watch.done):
+                    self.check_gathering(ctx)
                 self.arrived = True
             if self.ahk:
                 began = self.round_began
@@ -137,13 +172,20 @@ class GatherTask(Task):
                 if cycles > 1:
                     self.check_field(ctx, quiet=True)  # the feed names the field: every round, not only the first
             bag = read_bag(ctx)
+            if self.watch and self.watch.done:
+                reason = self.watch.done
+                break
             if bag is not None and bag >= self.until_pct:
                 reason = "bag full"
                 break
             if deadline is not None and clock.now() >= deadline:
                 reason = "run time"
                 break
-            if self.check and clock.now() - checked >= self.check_s:
+            self.tend_menu(ctx)
+            if self.watch and self.watch.done:  # while the menu was put right
+                reason = self.watch.done
+                break
+            if self.check and not self.menu_open and clock.now() - checked >= self.check_s:
                 checked = clock.now()
                 why = self.check(ctx)
                 if why:
@@ -161,14 +203,89 @@ class GatherTask(Task):
                     self.check_field(ctx)  # still in the right field after the drift of a long stay?
                     continue
                 break
-        note(ctx, "gathered", task=self.name, cycles=cycles, reason=reason, bag=bag,
-             seconds=round(clock.now() - start, 1))
-        if reason == "run time" and bag is not None and bag < self.home_min_pct:
-            note(ctx, "home", how="stayed in the field", bag=bag, why="run over, bag nearly empty")
-            turn_back(ctx)
+        return cycles, reason, bag
+
+    # -- the quest menu, open while it gathers
+    def menu_is(self, ctx, shown):
+        """The sprinkler sight has to know: the menu's green bars and blue pictures lie over the left of the field."""
+        self.menu_open = shown
+        if getattr(ctx, "sprinkler", None):
+            ctx.sprinkler.menu_open = shown
+
+    def show_menu(self, ctx, show):
+        """show: the watch's open or again. Both click and scroll, so only with nothing held."""
+        self.menu_is(ctx, bool(show()))
+        self.pointer_back(ctx)
+
+    def pointer_back(self, ctx):
+        if getattr(ctx, "aim_mouse", None):
+            ctx.controller.check_stop()  # moving the pointer isn't checked like a key is
+            ctx.aim_mouse()
+
+    def open_menu(self, ctx):
+        self.said, self.say_next = None, 0.0
+        if self.watch:
+            self.show_menu(ctx, self.watch.open)
+
+    def tend_menu(self, ctx):
+        """Between two rounds: show the quest again when it isn't seen any more, and log how far the objective is."""
+        w, now = self.watch, ctx.controller.clock.now()
+        if not w:
             return
-        self.go_home(ctx, bag)
-        ctx.state["need_convert"] = True
+        if not w.gave_up and (w.lost or not self.menu_open):
+            self.show_menu(ctx, w.again)
+        if w.gave_up and self.menu_open:
+            self.menu_is(ctx, False)
+        progress = w.progress
+        if progress and None not in progress and progress != self.said and now >= self.say_next:
+            self.said, self.say_next = progress, now + self.SAY_S
+            note(ctx, "quest", progress="{:,}/{:,}".format(*progress))
+
+    def close_menu(self, ctx):
+        if self.watch:
+            self.watch.close()
+            self.menu_is(ctx, False)
+            self.pointer_back(ctx)
+
+    def leave_menu(self, ctx):
+        if self.watch:
+            self.watch.drop()
+            self.menu_is(ctx, False)
+
+    def clear_menu(self, ctx):
+        """Something went wrong, and recover walks home next: the menu has to go first, as it covers a part of what that
+        walk looks at. Not without a connection (there is nothing to click, and the new server starts without a menu),
+        nor when that is a click into another window."""
+        if not self.watch:
+            return
+        closed = False
+        try:
+            ctx.controller.release_all()
+            ctx.controller.check_stop()
+            if ctx.detect("disconnected") is not True:
+                self.close_menu(ctx)
+                closed = True
+        except StopRequested:
+            raise
+        except Exception as e:  # what went wrong first is what counts
+            note(ctx, "warn", task=self.name, message=f"quest menu not closed ({type(e).__name__}: {e})")
+        finally:
+            if not closed:
+                self.leave_menu(ctx)
+
+    def leave_now(self, ctx, within=6):
+        """Asked between the steps of a round: why to leave right here, or None. The way home is walked from the count
+        of where the character stands. Where trees or walls hold it back that is only good after a glimpse of the
+        sprinkler in the last few seconds; else the round is finished first, whose end is known (hold_place). A pattern
+        that leans on the field's edges counts steps into them that weren't walked: a glimpse just now, then."""
+        if not self.watch.done:
+            return None
+        if self.ahk:
+            unseen = self.track.unseen(ctx.controller.clock.now())
+            if not self.leash and not self.centred or unseen > within and self.left_short(unseen) or \
+                    self.leash and self.leash.walls and unseen > 2:
+                return None
+        return self.watch.done
 
     def check_field(self, ctx, quiet=False):
         """The message feed names the fields pollen comes from ("+Honey (from Rose Field)"). Near an edge bees
@@ -556,39 +673,54 @@ class GatherTask(Task):
         note(ctx, "sprinkler", key=self.sprinkler_key, at=(round(mx, 1), round(my, 1)))
 
     def one_cycle(self, ctx):
+        """One round. Returns why to leave when that broke it off, else None."""
         c = ctx.controller
-        if not self.click:
-            self.pattern_once(ctx)
-            return
-        if getattr(ctx, "aim_mouse", None):
-            ctx.aim_mouse()
-        c.down("lmb")
+        if self.click:
+            if getattr(ctx, "aim_mouse", None):
+                ctx.aim_mouse()
+            c.down("lmb")
         try:
             self.pattern_once(ctx)
+        except LeaveRound as e:
+            return str(e)
         finally:
-            c.up("lmb")
+            if self.click:
+                c.up("lmb")
 
     def hands(self, ctx):
-        return LeashedHands(ctx.walker, self.track, self.leash) if self.leash else Hands(ctx.walker, self.track)
+        leave = (lambda: self.leave_now(ctx)) if self.watch else None
+        return LeashedHands(ctx.walker, self.track, self.leash, leave) if self.leash else \
+            Hands(ctx.walker, self.track, leave)
 
     def pattern_once(self, ctx):
         if self.ahk:
-            self.ahk.run(self.hands(ctx), size=self.size, reps=self.reps, invert_fb=self.setup.invert_fb,
-                         invert_lr=self.setup.invert_lr)
+            hands = self.hands(ctx)
+            try:
+                self.ahk.run(hands, size=self.size, reps=self.reps, invert_fb=self.setup.invert_fb,
+                             invert_lr=self.setup.invert_lr)
+            except LeaveRound:  # the pattern's camera turns are undone by now, but not its zooming in
+                if hands.zoomed:
+                    ctx.walker.zoom(10)
+                raise
         elif self.leash:
             run_pattern(self.hands(ctx), self.directions, self.moves)
             if math.dist(self.track.place, self.goal()) > 1.5:  # steps were cut, or a glimpse showed it elsewhere
                 self.go(ctx, self.goal())
             self.leash.new_round()
         else:
-            run_pattern(ctx.walker, self.directions, self.moves)
+            leave = [lambda: self.leave_now(ctx)] if self.watch else []
+            why = run_pattern(ctx.walker, self.directions, self.moves, *leave)
+            if why:
+                raise LeaveRound(why)
 
     def to_leaving_spot(self, ctx):
         """Back to the setup's sprinkler spot, where Natro's way home starts from. (2026-12-22, Rose: from 8
         tiles further left its first steps went over the field's edge, and no way home worked from there.)"""
         if not self.track:
             return
-        self.track.glance(ctx.controller.clock.now(), force=True)
+        now, looked = ctx.controller.clock.now(), self.track.last_hard
+        # A round broken off had no good look at its end yet (hold_place)
+        self.track.glance(now, force=True, hard=self.track.unseen(now) > 6 and (looked is None or now - looked > 15))
         x, y = self.track.place
         self.step(ctx, self.leave_from[0] - self.stands[0] - x, self.leave_from[1] - self.stands[1] - y)
 
@@ -645,7 +777,10 @@ class QuestTask(Task):
 
     trips: {"turn_in" | "ant" | "booster": trip(ctx, plan) -> True if it worked}, for plans that aren't
     gathering (errands.py). Without them those plans don't come up. auto: the givers whose finished quests
-    are turned in here; the others' are reported and left to the player."""
+    are turned in here; the others' are reported and left to the player.
+
+    make_watch(quest title, objective): the quests.QuestWatch that keeps the menu open during a stay for that
+    objective. Without one, and when it gives up, check() reads the whole menu every 3 minutes."""
 
     name = "quests"
     priority = 1
@@ -653,12 +788,15 @@ class QuestTask(Task):
     FORGIVE_S = 600
 
     def __init__(self, read, plan, make_gather, fallback, minutes=10, mob_minutes=3, trips=None, auto=(),
-                 stuck=None):
-        self.read, self.plan, self.make_gather = read, plan, make_gather
+                 stuck=None, make_watch=None):
+        self.read, self.plan, self.make_gather, self.make_watch = read, plan, make_gather, make_watch
         self.trips, self.auto, self.stuck = trips or {}, set(auto), stuck
         self.fallback, self.minutes, self.mob_minutes = fallback, minutes, mob_minutes
         self.quests, self.told = [], set()
         self.stays = {}  # (quest, objective) -> [how far it was at the last start, starts without progress, aside until]
+        # Left as done by the watch, which goes by the boxes' colours too. Listed as unfinished all the same, by the
+        # words alone: another stay without the watch, or it would walk there and straight back again and again
+        self.doubted = set()
         self.field_failures = {}  # field -> [failures in a row, time of the last]
 
     def ready(self, ctx):
@@ -689,7 +827,7 @@ class QuestTask(Task):
         """Before a stay for an objective: did the last two for it bring anything? Some depend on the player's
         bees (goo, Rage tokens). If not it is set aside for an hour, so that the other quests get their turn."""
         have, key = plan.objective.have, self._key(plan.quest, plan.objective)
-        if have is None or plan.objective.kind == "mob":  # not read, or the mob simply wasn't there
+        if have is None and key not in self.doubted or plan.objective.kind == "mob":  # not read, or the mob wasn't there
             return False
         before, still, _until = self.stays.get(key, (None, 0, 0.0))
         still = still + 1 if before == have else 0
@@ -724,6 +862,7 @@ class QuestTask(Task):
             return
         theirs = [q for q in self.quests if q.turn_in_to == plan.giver]
         if theirs and not any(q.title == before and q.done for q in theirs):
+            self.doubted.clear()  # the same quest can come round again
             for q in theirs:
                 self.told.discard(q.title)  # the same quest can come round again
             note(ctx, "quest", new=", ".join(q.title for q in theirs))
@@ -758,7 +897,13 @@ class QuestTask(Task):
                 plan.objective.kind, plan.objective.field, plan.objective.colour, plan.objective.mob)] if quest else []
             return "quest objective done" if same and all(o.done for o in same) else None
         try:
-            self.make_gather(field, minutes, check).run(ctx)
+            gather = self.make_gather(field, minutes, check)
+            key = self._key(plan.quest, plan.objective) if plan else None
+            watched = plan and self.make_watch and key not in self.doubted
+            gather.watch = self.make_watch(plan.quest.title, plan.objective) if watched else None
+            gather.run(ctx)
+            if getattr(gather.watch, "done", None):
+                self.doubted.add(key)
         except StopRequested:
             raise
         except Exception:  # whatever went wrong, a field that keeps failing is left alone for a while
@@ -789,6 +934,8 @@ class ConvertTask(Task):
     name = "convert"
     priority = 10
     max_failures = 3
+
+    FULL_S = 150  # a bag can hold several times what fits (435M/73M at the hive: 35 s until it read less than full)
 
     def __init__(self, empty_pct=2, max_minutes=6, fallback_s=60, poll_s=1.0, stall_s=20):
         self.empty_pct, self.max_s, self.fallback_s = empty_pct, max_minutes * 60, fallback_s
@@ -837,7 +984,7 @@ class ConvertTask(Task):
                         break
                     if last is None or bag < last - 0.1:
                         last, last_change = bag, now
-                    elif now - last_change >= self.stall_s:
+                    elif now - last_change >= (self.FULL_S if bag >= 100 else self.stall_s):
                         raise TaskFailed(f"bag stopped emptying at {bag:g}%")
                 elif not seen and now - start >= self.fallback_s:
                     break  # can't read the bag or the banner: convert for a fixed time instead

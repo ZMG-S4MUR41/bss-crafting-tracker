@@ -28,7 +28,7 @@ class OcrService:
         self._lines = None
         self._lock = threading.Lock()
         self._dir = Path(tempfile.mkdtemp(prefix="bss_ocr_serve_"))
-        self._n = 0
+        self._n, self._naming = 0, threading.Lock()
 
     # ------------------------------------------------------------------ worker
 
@@ -120,7 +120,8 @@ class OcrService:
         if isinstance(frame, (str, Path)):
             return self.read_path(frame, masks)
         from bss.core.capture import write_png
-        self._n = (self._n + 1) % 8
-        path = self._dir / f"crop{self._n}.png"
+        with self._naming:  # the shop guard reads from a thread of its own: two at once mustn't share a file
+            self._n = (self._n + 1) % 8
+            path = self._dir / f"crop{self._n}.png"
         write_png(str(path), frame.width, frame.height, frame.bgra)
         return self.read_path(path, masks)

@@ -9,8 +9,8 @@ from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
 from bss.macro.ahk import AhkPattern
 from bss.macro.movement import Walker
 from bss.macro.settings import FieldSetup
-from bss.macro.sprinkler import (BODY, DEPTH, DROP, HORIZON, SCALE, SprinklerSight, Track, find_blobs, pick, position,
-                                  zoomed_in)
+from bss.macro.sprinkler import (BODY, DEPTH, DROP, HORIZON, SCALE, SprinklerSight, Track, behind_menu, find_blobs,
+                                  find_lamps, pick, position, zoomed_in)
 from bss.macro.tasks import GatherTask, TaskFailed
 
 W, H = 1920, 1009
@@ -163,6 +163,60 @@ class Realign(unittest.TestCase):
             self.realign((0, 0), seen=False, on_pad=True)
         self.assertEqual(self.ran, ["orient_at_hive"])
         self.assertEqual(self.state["where"], "hive")
+
+
+class BehindTheMenu(unittest.TestCase):
+    """The quest menu stays open over the left of the field while gathering for a quest."""
+
+    @staticmethod
+    def at(x):
+        """The place whose sprinkler has its middle at this pixel across."""
+        return (W / 2 - x) * DEPTH / (SCALE * H), 0.0
+
+    @staticmethod
+    def menu(frame, colour=(150, 195, 222)):
+        return frame.with_rect(0, 168, 322, 724, colour)
+
+    def sight(self, frame, menu_open=True):
+        sight = SprinklerSight(lambda: frame, lambda s: None, looks=2)
+        sight.menu_open = menu_open
+        return sight
+
+    def test_nothing_in_the_menu_is_a_sprinkler(self):
+        place = self.at(150)
+        f = screen(place)  # a picture in the menu in just the right colour and size
+        self.assertIsNotNone(self.sight(f, False).once(place))
+        self.assertIsNone(self.sight(f).once(place))
+        self.assertIsNone(self.sight(f).look(place))
+
+    def test_nor_its_green_a_lamp(self):
+        x, y, body = 200, int((HORIZON + DROP / DEPTH) * H), BODY * H / DEPTH
+        f = screen(self.at(x), colour=(24, 150, 255)).with_rect(x + 8, y + 18, 11, 11, (27, 206, 100))
+        self.assertTrue(find_lamps(f))
+        self.assertLess(body, 100)
+        self.assertEqual(find_blobs(f, covered=behind_menu(f)), [])
+
+    def test_beside_it_everything_is_as_before(self):
+        for x in (420, 960, 1500):
+            f = self.menu(screen(self.at(x)))
+            self.assertAlmostEqual(self.sight(f).once(self.at(x))[0], self.at(x)[0], delta=0.3)
+
+    def test_half_behind_it_is_not_seen_rather_than_in_the_wrong_place(self):
+        for x in (300, 330, 350):
+            f = self.menu(screen(self.at(x)))
+            self.assertIsNone(self.sight(f).once(self.at(x)))
+        cut = position(find_blobs(self.menu(screen(self.at(330))))[0], W, H)
+        self.assertGreater(abs(cut[0] - self.at(330)[0]), 0.3)  # what it would have been taken for
+
+    def test_the_picture_itself_is_left_alone(self):
+        f = screen(self.at(150))
+        before = f.bgra
+        find_blobs(f, covered=behind_menu(f))
+        self.assertEqual(f.bgra, before)
+
+    def test_a_small_window(self):
+        f = Frame.solid(300, 200, (0, 0, 0))
+        self.assertEqual(find_blobs(f, covered=behind_menu(f)), [])
 
 
 class Tracking(unittest.TestCase):

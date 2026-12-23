@@ -44,6 +44,13 @@
       "h": 0.7,
       "note": "placeholder: game view without the top bar, for scene changes"
     },
+    "pollen_meter": {
+      "x": 0.53073,
+      "y": 0.0268,
+      "w": 0.1151,
+      "h": 0.003,
+      "note": "measured: the pollen bar above its text, x 1019-1239, y 27-29 at 1920x1009"
+    },
     "pollen_text": {
       "x": 0.52,
       "y": 0.02,
@@ -215,9 +222,16 @@
     },
     "backpack_pct": {
       "calibrated": true,
-      "note": "measured: reads the pollen bar's 'amount/capacity' text with OCR (capacity changes per field, so the text beats the bar colour). Windows OCR sometimes drops this small text: two crops with bright-text passes read 48 of 55 real frames (87%), with misses scattered, and never misread one. A miss is 'can't tell' and the macro polls again.",
+      "note": "measured: reads the pollen bar's 'amount/capacity' text with OCR (capacity changes per field, so the text beats the bar colour). Windows OCR sometimes drops this small text: two crops with bright-text passes read 48 of 55 real frames (87%), with misses scattered, and never misread one. A miss is 'can't tell' and the macro polls again. 2026-12-23: it does misread now and then (2% for 22%), and more in the bag than fits (403M/399M) was taken for a misread, so a full bag was never seen. Now the bar itself comes first: its filled part is one flat colour; the text only tells how little there is in a nearly empty one.",
       "combine": "first",
       "strategies": [
+        {
+          "type": "meter",
+          "region": "pollen_meter",
+          "line": 0.5,
+          "least": 0.02,
+          "beside": [228, 228, 228, 45]
+        },
         {
           "type": "ocr_ratio",
           "region": "pollen_text",
@@ -348,14 +362,15 @@
     },
     "facing_away_from_hive": {
       "calibrated": true,
-      "note": "measured: share of the view that is the hive wall's inside, zoomed out on the hive pad. Facing away from the hive gives 0.99-1.0, the next turn 0.29 at most, other directions under 0.03.",
+      "note": "measured: share of the view that is the inside of the hive wall, zoomed out on the hive pad: one flat colour, or near-black. By day it is (20, 20, 21), at night (16, 12, 24), at dusk up to (55, 47, 72) and on the way there it was taken for something else (2026-12-23). Facing away from the hive gives 1.0, the turns beside it 0.85 at most.",
       "combine": "first",
       "strategies": [
         {
-          "type": "colour_fraction",
+          "type": "flat_fraction",
           "region": "view_middle",
-          "colour": "inside_hive",
-          "step": 12
+          "step": 12,
+          "brightest": 110,
+          "also": "inside_hive"
         }
       ]
     }

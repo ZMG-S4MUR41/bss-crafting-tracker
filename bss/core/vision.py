@@ -14,6 +14,7 @@ A region can instead follow an anchor point another detector found (an OCR word,
 import difflib
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 DEFAULT_PROFILE = Path(__file__).resolve().parent.parent / "data" / "ui_profile.json"
@@ -130,6 +131,30 @@ def colour_fraction(frame, spec, ctx):
     return frac > spec["above"] if "above" in spec else frac
 
 
+@register_strategy("flat_fraction")
+def flat_fraction(frame, spec, ctx):
+    """Fraction 0..1 of a grid of sample points in the region that have its commonest colour, whichever that is.
+
+    spec: {"region", "step": 12, "tol": 8, "brightest"?: 110, "also"?: a colour}. brightest: that colour doesn't count
+    when it is lighter than this. also: points of this colour count too.
+    """
+    rect = resolve_region(_region(spec, ctx), frame.width, frame.height, ctx.get("anchors"))
+    if rect is None:
+        return None
+    rx, ry, rw, rh = rect
+    step, tol = max(1, int(spec.get("step", 12))), spec.get("tol", 8)
+    points = [tuple(frame.pixel(x, y)[:3]) for y in range(ry, ry + rh, step) for x in range(rx, rx + rw, step)]
+    if not points:
+        return None
+    (r, g, b), _n = Counter(tuple(v // 6 for v in p) for p in points).most_common(1)[0]
+    near = [p for p in points if abs(p[0] // 6 - r) <= 1 and abs(p[1] // 6 - g) <= 1 and abs(p[2] // 6 - b) <= 1]
+    mean = [sum(p[i] for p in near) / len(near) for i in range(3)]
+    known = [(mean, tol)] if max(mean) <= spec.get("brightest", 255) else []
+    if "also" in spec:
+        known.append(_colour(spec["also"], ctx))
+    return sum(any(_near(p, rgb, t) for rgb, t in known) for p in points) / len(points)
+
+
 @register_strategy("bar_fill")
 def bar_fill(frame, spec, ctx):
     """How full a bar is, 0..1, sampling along a line through the region.
@@ -163,6 +188,34 @@ def bar_fill(frame, spec, ctx):
     if filled + empties < max(1, spec.get("min_seen", 0.1) * n):
         return None
     return filled / (filled + empties) if empty else filled / n
+
+
+@register_strategy("meter")
+def meter(frame, spec, ctx):
+    """How full a bar is whose filled part is one flat colour, whichever, from the left, and whose rest is grey.
+
+    spec: {"region": the bar without its frame, "line": 0.5, "tol": 12, "least"?: 0.02, "beside"?: [r, g, b, tol]}
+    None when the region doesn't look like such a bar, or it is less than `least` full (too little to measure).
+    beside: the colour just outside both its ends, as a sign that the bar is where it should be.
+    """
+    rect = resolve_region(_region(spec, ctx), frame.width, frame.height, ctx.get("anchors"))
+    if rect is None:
+        return None
+    rx, ry, rw, rh = rect
+    y, tol = ry + min(rh - 1, int(spec.get("line", 0.5) * rh)), spec.get("tol", 12)
+    if "beside" in spec:
+        *rgb, near = spec["beside"]
+        if not all(0 <= x < frame.width and _near(frame.pixel(x, y), rgb, near) for x in (rx - 4, rx + rw + 3)):
+            return None
+    row = [frame.pixel(x, y) for x in range(rx, rx + rw)]
+    if max(row[0][:3]) - min(row[0][:3]) < 40:
+        return None  # grey from the start: (almost) empty
+    full = next((i for i, px in enumerate(row) if not _near(px, row[0], tol)), rw)
+    rest = row[full + 1:]  # the pixel between them can be a mix
+    if any(max(px[:3]) - min(px[:3]) > 40 or max(px[:3]) > 170 for px in rest):
+        return None
+    share = full / rw
+    return share if share >= spec.get("least", 0.0) else None
 
 
 def _ocr_words(result):

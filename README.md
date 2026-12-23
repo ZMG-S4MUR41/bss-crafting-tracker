@@ -96,6 +96,10 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   puts those first and `--only-listed` leaves the rest alone. In between it gathers in `--field`.
 - **Gather times**: every field has its own minutes. `--fields "Pine Tree:45, Rose:10"` gathers in several fields in
   turn; quests use the field's own time unless `--quest-minutes` says otherwise.
+- **Leaving when it's done**: while it gathers for a quest the game's quest menu stays open, scrolled to that quest. It
+  is looked at every few seconds, without any click, and the macro leaves the field as soon as the goal says
+  "Complete!", in the middle of a round if need be. The menu is closed before it walks home. Should the menu not stay
+  put, it is opened and read every 3 minutes instead.
 - **Auto-quests** (done once in the game, with Bucko Bee: gathered, turned in, next quest taken): `--auto-quests "Bucko Bee, Riley Bee"` walks to those givers when
   their quest is done, turns it in and takes the next one. Black, Brown and Polar Bear and Honey Bee work the same.
   Quests that need feeding, crafting or planters stay for you, and it says so.

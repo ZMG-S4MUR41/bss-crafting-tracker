@@ -243,8 +243,8 @@ class LeashedHands(Hands):
     """Hands that stay in the field. The keys a pattern holds go down only while it walks, and only the ones that keep
     the character inside; every PART tiles it stands still for a look."""
 
-    def __init__(self, walker, track, leash):
-        super().__init__(walker, track)
+    def __init__(self, walker, track, leash, leave=None):
+        super().__init__(walker, track, leave)
         self.leash = leash
         self.pressed = ()  # movement keys really down
         self.run = 0.0     # tiles since the last look
@@ -258,6 +258,8 @@ class LeashedHands(Hands):
         if key not in AXES:
             super().down(key)
         elif key not in self.held:
+            if not self.held:
+                self.may_leave()
             self.held.append(key)
 
     def up(self, key):
@@ -281,6 +283,7 @@ class LeashedHands(Hands):
 
     def look(self):
         self.press(())
+        self.may_leave()  # a pattern may hold one key or another all through a round
         self.run = 0.0
         self.walker.refresh_speed()
         now = self.c.clock.now
@@ -298,6 +301,7 @@ class LeashedHands(Hands):
         moving = [k for k in self.held if k in AXES]
         if shift(moving, 1) == (0.0, 0.0):  # nothing held (or two that cancel): only time passes
             self.press(())
+            self.may_leave()
             self.walker.cover(tiles)
             return
         while tiles > 1e-9:
@@ -318,6 +322,7 @@ class LeashedHands(Hands):
 
     def wait(self, seconds):
         if shift([k for k in self.held if k in AXES], 1) == (0.0, 0.0):
-            self.c.wait(seconds)
+            self.press(())
+            self.rest(seconds)
         else:  # some patterns walk by holding a key through a Sleep
             self.cover(seconds * self.walker.speed_fn() / 4)

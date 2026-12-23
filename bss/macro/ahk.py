@@ -386,18 +386,42 @@ def number(v):
     return v
 
 
+class LeaveRound(Exception):
+    """There is a reason to leave the field before the round is over; its text says which."""
+
+
 class Hands:
     """What a running pattern does, on the macro's Walker and Controller. track (sprinkler.Track), when
-    given, is told every step and glances at the screen between steps."""
+    given, is told every step and glances at the screen between steps. leave(), when given, is asked between
+    steps, with nothing held: its reason breaks the round off (LeaveRound)."""
 
-    def __init__(self, walker, track=None):
-        self.walker, self.c, self.track = walker, walker.controller, track
+    REST = 1.0  # seconds of a long wait between two questions
+
+    def __init__(self, walker, track=None, leave=None):
+        self.walker, self.c, self.track, self.leave = walker, walker.controller, track, leave
         self.held = []
         self.turned = {"comma": 0, "period": 0, "pageup": 0, "pagedown": 0}
+        self.zoomed = False
+
+    def may_leave(self):
+        """Called only where no movement key is down and every step so far is counted."""
+        why = self.leave() if self.leave else None
+        if why:
+            raise LeaveRound(why)
+
+    def rest(self, seconds):
+        """A wait with nothing held."""
+        while self.leave and seconds > self.REST:
+            self.may_leave()
+            self.c.wait(self.REST)
+            seconds -= self.REST
+        self.may_leave()
+        self.c.wait(seconds)
 
     def down(self, key):
         if key not in self.held:
             if not self.held:  # standing still: time to look at the screen
+                self.may_leave()
                 self.walker.refresh_speed()
                 if self.track:
                     self.track.glance(self.c.clock.now())
@@ -410,6 +434,9 @@ class Hands:
             self.c.up(key)
 
     def tap(self, key, times):
+        if not self.held:
+            self.may_leave()
+        self.zoomed = self.zoomed or key in ("i", "o")
         if key in self.turned:
             self.turned[key] += times
         self.c.tap(key, 0.05, times=times, gap=0.05)
@@ -422,13 +449,18 @@ class Hands:
             self.track.tilt += times if key == "pageup" else -times
 
     def cover(self, tiles):
+        if not self.held:
+            self.may_leave()
         self.walker.cover(tiles)
         if self.track:
             self.track.moved(self.held, tiles)
 
     def wait(self, seconds):
+        if not self.held:
+            self.rest(seconds)
+            return
         self.c.wait(seconds)
-        if self.track and self.held:  # some patterns walk by holding a key through a Sleep
+        if self.track:  # some patterns walk by holding a key through a Sleep
             self.track.moved(self.held, seconds * self.walker.speed_fn() / 4)
 
     def finish(self):

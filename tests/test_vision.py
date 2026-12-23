@@ -157,6 +157,55 @@ class ColourProbe(unittest.TestCase):
                               points=[{"x": 0.5, "y": 0.5, "rgb": WHITE}]))
 
 
+class FlatFraction(unittest.TestCase):
+    """The inside of the hive wall: one flat colour that changes with the time of day."""
+    spec = {"region": {"x": 0, "y": 0, "w": 1, "h": 1}, "step": 5, "brightest": 110}
+
+    def share(self, colour, *rects, **spec):
+        frame = Frame.solid(200, 100, colour)
+        for rect in rects:
+            frame = frame.with_rect(*rect)
+        return run("flat_fraction", frame, **self.spec, **spec)
+
+    def test_any_dark_colour_will_do(self):
+        for colour in ((20, 20, 21), (16, 12, 24), (55, 47, 72)):
+            self.assertEqual(self.share(colour), 1.0)
+        self.assertEqual(self.share((90, 170, 250)), 0.0)  # the sky by day
+
+    def test_the_turn_beside_it(self):
+        beside = self.share((55, 47, 72), (150, 0, 50, 100, (255, 255, 0)))
+        self.assertAlmostEqual(beside, 0.75, places=2)
+
+    def test_near_black_counts_too(self):
+        half = (100, 0, 100, 100, (10, 5, 0))
+        self.assertAlmostEqual(self.share((55, 47, 72), half), 0.5, places=2)
+        self.assertEqual(self.share((55, 47, 72), half, also={"rgb": [15, 15, 15], "tol": 15}), 1.0)
+
+
+class Meter(unittest.TestCase):
+    """The pollen bar: 200 pixels between light ends, the filled part from green to red, the rest grey."""
+
+    def share(self, pixels, colour=(68, 250, 132), rest=(100, 104, 101), ends=(230, 228, 235), **spec):
+        frame = Frame.solid(300, 20, ends).with_rect(50, 0, 200, 20, rest).with_rect(50, 0, pixels, 20, colour)
+        return run("meter", frame, region={"x": 50 / 300, "y": 0, "w": 200 / 300, "h": 1}, least=0.02,
+                   beside=[228, 228, 228, 45], **spec)
+
+    def test_any_colour(self):
+        for colour in ((68, 250, 132), (140, 150, 88), (193, 76, 56), (247, 0, 23)):
+            self.assertAlmostEqual(self.share(90, colour), 0.45, places=2)
+
+    def test_full(self):
+        self.assertEqual(self.share(200, (247, 0, 23)), 1.0)
+
+    def test_almost_empty_is_for_the_text(self):
+        self.assertIsNone(self.share(0))
+        self.assertIsNone(self.share(2))
+
+    def test_something_else_there(self):
+        self.assertIsNone(self.share(90, rest=(23, 72, 31)))
+        self.assertIsNone(self.share(90, ends=(16, 12, 24)))
+
+
 class BarFill(unittest.TestCase):
     def bar(self, filled):
         f = Frame.solid(400, 100, GREY).with_rect(100, 10, 200, 10, DARK)

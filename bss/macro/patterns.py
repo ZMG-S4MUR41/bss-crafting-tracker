@@ -142,7 +142,16 @@ def fits_field(moves, length, width, offset=(0.0, 0.0), margin=0.0):
             and cy + y0 >= -half_l - 1e-9 and cy + y1 <= half_l + 1e-9)
 
 
-def run_pattern(walker, directions, moves):
-    """Walk one cycle of the pattern."""
-    for direction, tiles in moves:
+def run_pattern(walker, directions, moves, leave=None):
+    """Walk one cycle of the pattern. leave() is asked before every move: a reason ends the cycle there, with a straight
+    walk back to where it began. Returns that reason, else None."""
+    for i, (direction, tiles) in enumerate(moves):
+        why = leave() if leave else None
+        if why:
+            x, y = displacement(moves[:i])
+            for far, there, back in ((x, "away_lr", "toward_lr"), (y, "away_fb", "toward_fb")):
+                if abs(far) >= 0.25:
+                    walker.walk(abs(far), *directions.keys(back if far > 0 else there))
+            return why
         walker.walk(tiles, *directions.keys(direction))
+    return None

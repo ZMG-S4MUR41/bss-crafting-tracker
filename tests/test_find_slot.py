@@ -65,6 +65,20 @@ class FindSlot(unittest.TestCase):
     def test_no_hive_at_all_is_said(self):
         self.assertEqual(self.find({}), ("couldn't find or claim a hive", []))
 
+    def test_lost_from_your_own_pad_a_reset_and_no_free_hive(self):
+        calls = []
+
+        def find(ctx, ocr, drv, press, claim=True):
+            calls.append(claim)
+            if len(calls) == 1:
+                raise live.HiveNotFound("none")
+            return 4
+        ctx = types.SimpleNamespace(log=lambda *a, **k: None)
+        with mock.patch.object(live, "find_slot", find), \
+                mock.patch.object(live, "reset_to_hive", lambda ctx: calls.append("reset")):
+            self.assertEqual(live.find_slot_at_start(ctx, None, None, True), 4)
+        self.assertEqual(calls, [False, "reset", True])
+
 
 if __name__ == "__main__":
     unittest.main()

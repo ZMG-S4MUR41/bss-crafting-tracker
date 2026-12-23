@@ -3,18 +3,21 @@
 The menu says everything needed: "Collect 54,000,000 Pollen from the Mushroom Field.
 2,594,407/54,000,000", "Defeat 8 Scorpions. 0/8", "Complete!". So no table of quests is kept; new ones
 work as long as their wording does. Only the quest menu's own button is clicked, to open and close it.
+QuestWatch leaves the menu open in a field and looks at one quest from a thread of its own.
 This file only reads and plans: choose() can say "go to Bucko Bee", but only for givers switched on in
 settings["auto_quests"], and the going and talking is errands.py. Other finished quests are left to you.
 """
 
 import json
 import re
+import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, field as dc_field
 from functools import lru_cache
 from pathlib import Path
 
-from bss.core.contracts import Frame
+from bss.core.contracts import Frame, StopRequested
 from bss.macro.fieldcheck import GAME_NAMES
 from bss.tracker.data import QUESTLINES
 
@@ -27,6 +30,15 @@ CLOSED_WAIT = 0.9
 BOX_GAP = 22  # lines further apart than this are in different boxes
 HEAD_GAP = (35, 43)  # from a heading's line to its first box's (box to box it is 34 or 50, never both ways)
 BOX_STEP = 50  # from one box to the next; from one heading to the next it is this for every box, and once more
+
+# Its colours (red, green, blue), the same in every picture of 2026-12-22, by day and by night. Between two quests the
+# game shows through. A box fills up from the left with FILL, over RED. A finished one is one colour all over that
+# never rests: red 105..151, green 210..255, blue 95..140, now and then nearly FILL.
+HEAD_COLOUR, SIDE_COLOUR = (229, 240, 247), (150, 195, 222)
+FILL, RED = (110, 255, 96), (244, 108, 85)
+FINISHED = ((95, 165), (200, 256), (85, 150))
+SIDE_X, BOX_X, BOX_W, BOX_H = 2, 16, 288, 40
+NOTCH = 80  # how far one notch of the wheel moves it, about; show() goes by what it sees
 
 GIVER = re.compile(r"\b(bear|bee|ant|beetle|crab|onett|gummy|chick)\b", re.I)
 VERB = re.compile(r"^(collect|defeat|kill|use|catch|gather|get|craft|feed|convert|grow|plant|harvest|find|raise|"
@@ -137,6 +149,7 @@ class Objective:
     have: int = None
     need: int = None
     done: bool = False
+    place: int = None  # which box of its quest it is, from 0 (only QuestMenu.glance says)
 
 
 @dataclass
@@ -413,11 +426,14 @@ def _same(a, b):
 def without_colours(frame):
     """The menu's dark letters on white: each pixel's brightest channel. The boxes fill up from red to green, and at
     the seam the reader lost or made up letters ("138,430,117/350,000,000" with the seam in it was left out, or read
-    as 1384309117: more than enough). It also passes over a line of digits alone less often this way."""
-    b = frame.bgra
-    v = bytes(map(max, b[0::4], b[1::4], b[2::4]))
+    as 1384309117: more than enough). It also passes over a line of digits alone less often this way.
+    A few rows at a time: another thread gets no turn inside bytes(map(...)), and it may be timing a step."""
+    b, part = frame.bgra, max(1, frame.width) * 4 * 8
     out = bytearray(b"\xff") * len(b)
-    out[0::4] = out[1::4] = out[2::4] = v
+    for i in range(0, len(b), part):
+        c = b[i:i + part]
+        v = bytes(map(max, c[0::4], c[1::4], c[2::4]))
+        out[i:i + part:4] = out[i + 1:i + part:4] = out[i + 2:i + part:4] = v
     return Frame(frame.width, frame.height, bytes(out))
 
 
@@ -428,22 +444,122 @@ def larger(frame, k):
     return Frame(frame.width * k, frame.height * k, b"".join(rows)) if k > 1 else frame
 
 
+def _near(colour, want, by=10):
+    return max(abs(a - b) for a, b in zip(colour, want)) <= by
+
+
+@dataclass
+class Box:
+    top: int
+    filled: float = None    # how far its bar is, 0 to 1. None: not the colours of a bar
+    finished: bool = False  # has the colour only finished ones have. Not having it says nothing: see FILL
+
+
+@dataclass
+class Block:
+    """One quest of the open menu, or as much of it as shows: where it is by the menu's colours."""
+    top: int     # its heading's upper edge
+    head: bool   # the heading shows
+    cut: bool    # goes on below the menu's edge
+    boxes: list  # the whole ones
+    quest: Quest = None
+
+
+def bar(panel, y):
+    """(filled, finished) of the box with its upper edge at y. Two rows below the edge there are no letters yet."""
+    row = [panel.pixel(x, y + 2) for x in range(BOX_X + 1, BOX_X + BOX_W - 1)]
+    red = next((i for i, c in enumerate(row) if _near(c, RED)), None)
+    if red is not None:
+        good = all(_near(c, RED) for c in row[red + 2:]) and all(_near(c, FILL) for c in row[:max(0, red - 2)])
+        return (red / len(row), False) if good else (None, False)
+    if not all(_near(c, row[0], 3) for c in row) or not all(a <= v < b for v, (a, b) in zip(row[0], FINISHED)):
+        return None, False
+    return 1.0, not _near(row[0], FILL, 12)
+
+
+def blocks(panel):
+    """[Block] of a picture of the menu, by its colours alone; [] if it isn't open (or still sliding in)."""
+    if panel.width < BOX_X + BOX_W or not panel.height:
+        return []
+    side = [panel.pixel(SIDE_X, y) for y in range(panel.height)]
+    rows = "".join("h" if _near(c, HEAD_COLOUR) else "s" if _near(c, SIDE_COLOUR) else "." for c in side)
+    out = []
+    for m in re.finditer("(h*)(s{9,})|h{9,}", rows):
+        box = "".join("b" if c == "s" and not _near(panel.pixel(BOX_X + 2, y), SIDE_COLOUR) else " "
+                      for y, c in enumerate(m[0], m.start()))
+        found = [Box(m.start() + b.start(), *bar(panel, m.start() + b.start()))
+                 for b in re.finditer("b+", box) if BOX_H - 2 <= len(b[0]) <= BOX_H + 2]
+        out.append(Block(m.start(), bool(m[1]) or m[0][0] == "h", m.end() == len(rows), found))
+    return out if any(b.filled is not None for block in out for b in block.boxes) else []
+
+
+def _zeros(n):
+    return len(str(n)) - len(str(n).rstrip("0"))
+
+
+def _in_box(text, box):
+    """The Objective in a box, its text checked against its bar: red in it means unfinished, whatever was read."""
+    o = parse_objective(text)
+    amount = _amount(_task(text))
+    if o.need and amount and amount != o.need and max(amount, o.need) > 9999 and _slips(str(amount), str(o.need)) <= 2:
+        o.need = max(o.need, amount, key=_zeros)  # "0/32.0009000" of 32,000,000: the round one
+    if box.filled is None:
+        return o
+    if box.filled < 1:
+        o.done = False
+        if o.have is not None and o.need and abs(o.have / o.need - box.filled) > 0.03:
+            o.have = None
+    elif box.finished and o.need is None:
+        o.done = True
+    return o
+
+
+def _named(titled, title):
+    """The ones of [(Quest, anything)] that have this title: exactly, or else the one that has it with a slip."""
+    exact = [x for x in titled if _letters(x[0].title) == _letters(title)]
+    if exact:
+        return exact
+    giver, _, name = title.rpartition(": ")
+    if name == NAME_LOST:  # its heading wasn't read then: the giver's only quest
+        near = [x for x in titled if x[0].giver == giver]
+        return near if len(near) == 1 else []
+    want, shape = Quest(giver, name), _shape(title)
+
+    def digits(t):
+        return re.sub(r"\D", "", t)
+    near = [x for x in titled if _same_quest(x[0], want) or digits(x[0].title) == digits(title) and
+            _close(_shape(x[0].title), shape, max(1, len(shape) // 8))]
+    return near if len(near) == 1 else []
+
+
 class QuestMenu:
-    """Opens the quest menu, reads all of it and closes it again."""
+    """Opens the quest menu, reads all of it and closes it again (read), or leaves it open at one quest (show) for
+    looks without any input (glance)."""
 
     def __init__(self, driver, ocr, wait, log=None, max_pages=20, always_close=False):
         self.driver, self.ocr, self.wait = driver, ocr, wait
         self.log = log or (lambda message: None)
         self.max_pages = max_pages
         self.always_close = always_close  # during a run: an open menu hides the left of the field
+        self.shown = None  # the quest as show() last saw it
+        self.gone = False  # show() went through all of the menu, could read every heading, and the quest wasn't there
 
     def lines(self):
         frame = self.driver.game_frame()
         if frame is None:
             return []
+        return self._lines(*self._panel(frame))
+
+    @staticmethod
+    def _panel(frame):
+        """The open menu's part of the picture, and its height."""
         x, y, w, h = PANEL
         h = min(h, frame.height - y - 115)
-        panel = without_colours(frame.crop(x, y, w, h))
+        return frame.crop(x, y, w, h), h
+
+    def _lines(self, panel, h):
+        w = PANEL[2]
+        panel = without_colours(panel)
         result = self.ocr(panel) or {}
         k = w / (result.get("width") or w)
         out = []
@@ -518,11 +634,358 @@ class QuestMenu:
             self.wait(0.3)
         return merge(pages)
 
+    # -- left open at one quest
+
+    def _blocks(self):
+        """The menu's Blocks by colour, without reading; [] if it isn't open. None: no picture of the game."""
+        frame = self.driver.game_frame()
+        return None if frame is None else blocks(self._panel(frame)[0])
+
+    def _screen(self):
+        """([Block] with the quests as read, the shapes of all lines); ([], []) if the menu isn't open."""
+        frame = self.driver.game_frame()
+        panel, h = self._panel(frame) if frame is not None else (None, 0)
+        found = blocks(panel) if panel else []
+        if not found:
+            return [], []
+        lines = sorted(self._lines(panel, h))
+        for b in found:
+            def text(top, tall):
+                return " ".join(t for y, t in lines if top - 2 <= y < top + tall - 4)
+            # As parse_page knows a heading: by its words, and by standing right over a box
+            head = b.head and parse_page([(0, text(b.top, BOX_H - 10)), (HEAD_GAP[0], "Collect 1 Token.")])
+            if head and head[0][0] == "quest":
+                own = [_in_box(text(box.top, BOX_H), box) for box in b.boxes]
+                for i, o in enumerate(own):
+                    o.place = i
+                b.quest = Quest(*head[0][1:], own, len(own) + b.cut)  # cut: one more that isn't read
+        return found, [_shape(t) for _y, t in lines]
+
+    @staticmethod
+    def _find(found, title):
+        """The Block with this quest, or None. Two of the same title count as one quest, as in merge()."""
+        same = [b for _q, b in _named([(b.quest, b) for b in found if b.quest], title)]
+        if len(same) < 2:
+            return same[0] if same else None
+        own = [o for b in same for o in b.quest.objectives]
+        for i, o in enumerate(own):
+            o.place = i
+        first = same[0]
+        return Block(first.top, True, same[-1].cut, [box for b in same for box in b.boxes],
+                     Quest(first.quest.giver, first.quest.name, own, sum(b.quest.boxes for b in same)))
+
+    def glance(self, title):
+        """The Quest as the open menu shows it right now, or None if it isn't on the screen. No input; for a thread of
+        its own, with a driver of its own. All its boxes are in it, one that couldn't be read with an empty text."""
+        block = self._find(self._screen()[0], title)
+        return block.quest if block else None
+
+    def _click_button(self):
+        self.wait(0)  # during a run: stopped, or Roblox not in front? Then this raises
+        self.driver.click(*self._at(BUTTON))
+
+    def _scroll(self, notches):
+        """Positive: up. In parts, so that a stop doesn't have to wait for all of them."""
+        while notches:
+            part = max(-10, min(10, notches))
+            self.wait(0)
+            self.driver.wheel(*self._at((PANEL[0] + PANEL[2] // 2, PANEL[1] + 300)), part)
+            notches -= part
+        self.wait(0.5)
+
+    def _wait_until(self, opened, seconds):
+        """Whether the menu got open (or closed) in this time. A hitch of the game can hold the click up for seconds,
+        and a second click too early would undo the first."""
+        for _ in range(int(seconds / 0.3)):
+            self.wait(0.3)
+            if bool(self._blocks()) == opened:
+                return True
+        return False
+
+    def _open(self):
+        for _ in range(2):  # an even number: a menu that isn't recognised is closed again after them
+            found = self._blocks()
+            if found or found is None:
+                return bool(found)
+            self._click_button()
+            self.wait(CLOSED_WAIT - 0.3)
+            if self._wait_until(True, 2.4):
+                return True
+            if self.is_open(self.lines()):  # its words show, but not in the colours known here
+                self._click_button()
+                self.wait(CLOSED_WAIT)
+                return False
+        return False
+
+    def _to_top(self):
+        """As far up as it goes: a menu of twenty quests is longer than 30 notches."""
+        before = None
+        for _ in range(8):
+            self._scroll(30 if before is None else 10)
+            now = self._screen()[1]
+            if now == before:
+                return
+            before = now
+
+    def _search(self, title):
+        """Scroll until the quest's heading shows: its Block, or None."""
+        found, _texts = self._screen()
+        block = self._find(found, title)
+        if block:
+            return block
+        self._to_top()
+        last, readable, others = None, True, False
+        for _ in range(self.max_pages):
+            found, texts = self._screen()
+            block = self._find(found, title)
+            if block or not found:
+                return block
+            if texts == last:
+                self.gone = readable and others
+                return None
+            last = texts
+            # A heading cut by the upper edge was whole on the screen before, one at the lower edge is on the next
+            readable = readable and all(b.quest for b in found if b.head and b.top and b.boxes)
+            others = others or any(b.quest for b in found)
+            self._scroll(-5)
+        return None
+
+    def _fit(self, block, title):
+        """Scroll on until all of the quest shows, or its heading is as far up as it goes."""
+        notch = NOTCH
+        for _ in range(8):
+            down = int(block.top // notch)
+            if not block.cut or down < 1:
+                break
+            self._scroll(-down)
+            after = self._find(self._screen()[0], title)
+            if after is None:  # too far: the heading went over the upper edge
+                for _ in range(down):
+                    self._scroll(1)
+                    after = self._find(self._screen()[0], title)
+                    if after:
+                        break
+                return after
+            moved, block = block.top - after.top, after
+            if moved <= 2:  # the end of the menu
+                break
+            notch = max(10, moved / down)
+        return block
+
+    def show(self, title):
+        """Open the menu, scroll until this quest shows with all its boxes (one taller than the menu: from its heading
+        on) and leave it open. False if that didn't work; then the menu is closed. Clicks and scrolls."""
+        self.gone, self.shown = False, None
+        block = self._search(title) if self._open() else None
+        block = block and self._fit(block, title)
+        if not block:
+            self.hide()
+            return False
+        self.shown = block.quest
+        return True
+
+    def hide(self):
+        """Close the menu if it is open; nothing is clicked if it isn't. True: it is closed now."""
+        found = self._blocks()
+        if not found:
+            return found is not None
+        if not any(b.head for b in found):
+            self._scroll(30)  # read() knows the menu by its headings, and it may open again where it was
+        for _ in range(2):
+            self._click_button()
+            if self._wait_until(False, 3):
+                self.wait(0.3)
+                if not self._blocks():  # for good: not a click that came late, and then the next one
+                    return True
+        self.log("the quest menu doesn't close")
+        return False
 
     @staticmethod
     def _passed(quests, title):
         """Whether the quest is there and another one follows it."""
         return any(q.title == title and q.objectives for q in quests[:-1])
+
+
+class QuestWatch:
+    """Looks at the open menu from a thread of its own while the character gathers, so that it can leave the moment
+    the objective is done.
+
+    menu: the QuestMenu that opens, scrolls and closes, on the main thread and with no key held. glance_menu: builds
+    the one the thread looks with (a driver of its own). The thread sends no input and doesn't write to the log;
+    whatever goes wrong in it counts as a look that saw nothing. log(event, **info) as everywhere in a run."""
+
+    LOST = 3       # looks in a row without the objective: scrolled away, closed, covered
+    TRIES = 3      # times it is shown again without a good look in between, then it gives up
+    CONFIRM = 1.0  # s from the first look that says done to the one that confirms it
+    SHORT = 60     # s; lost again this soon after it was shown, the list doesn't stay where it was put
+    SHORTS = 3     # times in a row that is put right; then it gives up, as each takes a few seconds of gathering
+
+    def __init__(self, menu, glance_menu, title, objective, every=4.0, log=None, now=time.monotonic):
+        self.menu, self.glance_menu, self.title, self.objective = menu, glance_menu, title, objective
+        self.every, self.now = every, now
+        self.log = log or (lambda event, **info: None)
+        self.done = None         # why to leave
+        self.lost = False        # call again() between two rounds
+        self.gave_up = False
+        self.progress = None     # (have, need) at the last good look
+        self.error = None        # the last thing that went wrong in the thread
+        self._lock = threading.Lock()
+        self._stop = self._thread = None
+        self._shown = False      # the menu was left open by this
+        self._touched = False    # it may be open, whatever show() said
+        self._shown_at, self._shorts = None, 0
+        self._turn = 0           # goes up with every scroll: a look begun before it doesn't count
+        self._missed = self._finished = self._failed = self._not_there = 0  # each in a row
+        self._places = Counter()  # which boxes the objective was in, and how often
+
+    # -- main thread
+
+    def open(self):
+        """Show the quest and start looking. False: it can't be shown (the menu is closed again)."""
+        self._halt(3.0)
+        with self._lock:
+            self.done, self.lost, self.gave_up, self.progress, self.error = None, False, False, None, None
+            self._missed = self._finished = self._failed = self._not_there = 0
+            self._places.clear()
+        self._shown_at, self._shorts = None, 0
+        return self._show()
+
+    def again(self):
+        """Show the quest once more, after it was lost or couldn't be opened."""
+        if self.done or self.gave_up:
+            return self._shown
+        if self._shown_at is not None:
+            self._shorts = self._shorts + 1 if self.now() - self._shown_at < self.SHORT else 0
+            if self._shorts > self.SHORTS:
+                self._give_up("the list moves on by itself")
+                return False
+        return self._show()
+
+    def close(self):
+        """Stop looking and close the menu."""
+        self._halt(3.0)
+        if self.error:
+            self.log("warn", task="quest watch", message=f"a look at the quest menu failed ({self.error})")
+            self.error = None
+        if self._touched:
+            self._shown = self._touched = False
+            self._quietly(self.menu.hide)
+
+    def drop(self):
+        """Stop looking, without any input: the run was stopped, or Roblox isn't in front any more."""
+        self._shown = self._touched = False
+        self._halt(1.0)  # a look still under way would start the text reader again after the run closed it
+
+    def _show(self):
+        if self._failed >= self.TRIES:  # shown each time, but no look saw it
+            self._give_up("no look sees the quest")
+            return False
+        with self._lock:
+            self._turn += 1
+            self._failed += 1  # until a good look says otherwise
+        self._touched = True
+        shown = bool(self._quietly(lambda: self.menu.show(self.title)))
+        self._shown_at = self.now() if shown else None
+        with self._lock:
+            self._turn += 1
+            self._missed, self._finished = 0, 0
+            self.lost = not shown
+            self._shown = shown
+            # The objective is in a box below the edge, of a quest taller than the menu: no use trying again
+            quest = getattr(self.menu, "shown", None) if shown else None
+            below = bool(quest and quest.unread and quest.objectives and not self._mine(quest)
+                         and all(_shape(_task(o.text)) for o in quest.objectives))
+        self._not_there = self._not_there + 1 if not shown and getattr(self.menu, "gone", False) is True else 0
+        if self._not_there >= 2 and not self.done:
+            self.done = "quest not in the menu any more"
+        elif below or not shown and self._failed >= self.TRIES:
+            self._give_up("what is to be done is further down than it shows" if below else "the quest can't be shown")
+            return False
+        if shown and not self.done and not (self._thread and self._thread.is_alive()):
+            self._start()
+        return shown
+
+    def _give_up(self, why):
+        self.log("quest", quest=self.title, message=f"the menu doesn't stay open: {why}")
+        self.close()
+        self.gave_up, self.lost = True, False
+
+    def _quietly(self, act):
+        """The menu's trouble isn't the gathering's. A stop goes through."""
+        try:
+            return act()
+        except StopRequested:
+            self.drop()
+            raise
+        except Exception as e:
+            self.log("warn", task="quest watch", message=f"quest menu: {type(e).__name__}: {e}")
+            return None
+
+    def _start(self):
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._work, args=(self._stop,), name="quest watch", daemon=True)
+        self._thread.start()
+
+    def _halt(self, seconds):
+        with self._lock:
+            self._turn += 1
+        thread, self._thread = self._thread, None
+        if thread:
+            self._stop.set()
+            thread.join(seconds)
+
+    # -- its own thread
+
+    def _work(self, stop):
+        menu = None
+        while not stop.is_set() and not self.done:
+            began, turn, quest = self.now(), self._turn, None
+            try:
+                menu = menu or self.glance_menu()
+                quest = menu.glance(self.title)
+            except Exception as e:
+                self.error = f"{type(e).__name__}: {e}"
+            self.saw(quest, turn)
+            every = self.CONFIRM if self._finished else self.every
+            stop.wait(max(0.2, every - (self.now() - began)))
+
+    def saw(self, quest, turn=None):
+        """Take in one look: a Quest or None. turn: what _turn was when it began."""
+        with self._lock:
+            if turn is not None and turn != self._turn or self.done:
+                return
+            mine = self._mine(quest) if quest else []
+            if not mine and not (quest and quest.done):
+                self._missed += 1
+                self._finished = 0
+                self.lost = self._missed >= self.LOST
+                return
+            self._missed = self._failed = self._not_there = 0
+            self.lost = False
+            left = [o for o in mine if not o.done]
+            known = [o for o in left if o.have is not None and o.need]
+            if known:
+                worst = min(known, key=lambda o: o.have / o.need)
+                self.progress = worst.have, worst.need
+            if left and not quest.done:
+                self._finished = 0
+                return
+            self._finished += 1
+            if self._finished >= 2:
+                need = self.progress[1] if self.progress else self.objective.need
+                self.progress = (need, need) if need else self.progress
+                self.done = "quest objective done"
+
+    def _mine(self, quest):
+        """The boxes the objective is in. By what they ask for, as the check at the hive has it, and by where they were
+        before: with a word misread ("Gao" for "Goo") a box asks for something else, but it doesn't move."""
+        def asks(o):
+            return o.kind, o.field, o.colour, o.mob
+        like = [o for o in quest.objectives if asks(o) == asks(self.objective)] or \
+            [o for o in quest.objectives if _same(o.text, self.objective.text) and _shape(_task(o.text))]
+        self._places.update(o.place for o in like if o.place is not None)
+        often = max(self._places.values(), default=0)
+        return [o for o in quest.objectives if any(o is x for x in like) or 2 * self._places[o.place] >= often > 0]
 
 
 @dataclass
