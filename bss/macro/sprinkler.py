@@ -529,7 +529,8 @@ class Track:
             return False
         if self.other and off <= FAR:
             there = was[0] + self.other[0][0], was[1] + self.other[0][1]
-            shown = any(math.dist(p, there) <= FAR and math.dist(p, (x, y)) > SAME for p in (spin(q, turn) for q in places))
+            seen_at = [spin(p, turn) for p in places]
+            shown = any(math.dist(p, there) <= FAR and math.dist(p, (x, y)) > SAME for p in seen_at)
             self.settled = 0 if shown else self.settled + 1
             if self.settled >= SETTLED:
                 self.other = None
