@@ -31,7 +31,8 @@ from bss.macro.fieldcheck import feed_lines
 from bss.macro.quests import giver_name
 from bss.macro.routes import ROUTES_DIR, RouteError, RouteFailed, all_route_names, load_route
 from bss.macro.session import lasted
-from bss.macro.tasks import ConvertTask, at_hive, note, orient_at_hive, read_bag, reset_to_hive, walk_home
+from bss.macro.died import Died, expected
+from bss.macro.tasks import ConvertTask, after_death, at_hive, note, orient_at_hive, read_bag, reset_to_hive, walk_home
 from bss.paths import HERE
 from bss.tracker.inventory_scan import INVENTORY_BUTTON, inventory_layout
 from bss.tracker.ocr_parse import _names_and_numbers
@@ -508,6 +509,9 @@ def go_home(ctx, name, arrived):
         how, go = "errand", lambda: reset_to_hive(ctx)
     try:
         go()
+    except Died:
+        after_death(ctx)
+        return
     except (RouteFailed, RouteError) as e:
         note(ctx, "warn", message=f"{how} failed ({e}); resetting")
         how = "errand"
@@ -983,6 +987,7 @@ def health(frame):
 REST, GO_ON = 0.85, 0.97  # shares of full health; see fight()
 
 
+@expected  # defeated is one of the ways it ends
 def fight(ctx, stand, hold_s=300, after_s=60):
     """Swing the tool at the ants until the challenge is over: 5 minutes at most, then up to a minute more for
     the amulet choice to show. Returns how it ended (see _Watch.over; None: nothing said so).

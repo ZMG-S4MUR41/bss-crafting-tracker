@@ -422,6 +422,9 @@ class Notifier:
         self.stopped = plain(info.get("message"))
         self._problem("needs_you", "The macro needs you", self.stopped)
 
+    def _on_died(self, _info):
+        self._problem("died", "Died", "The pollen in the bag is lost. The macro goes on from the hive.", HONEY)
+
     def _on_off_field(self, info):
         by = info.get("by")
         self.off_told = self._problem("off_field", f"Walked off {plain(self.here or 'the field')}", (

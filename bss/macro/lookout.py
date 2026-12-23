@@ -16,9 +16,10 @@ import time
 from collections import deque
 
 EVERY, HURRY = 0.8, 0.25  # seconds from one picture to the next; HURRY: when one is waited for
-# A picture shows what the keys did up to about two pictures earlier (at 60 a second). A guess; Lookout.late, in the log
-# at the end of a stay, is what it really was too little (above 0) or too much.
-LATE = 0.035
+# A picture shows what the keys did up to this many seconds earlier. Lookout.late, in the log at the end of a stay, is
+# what it really was too little (above 0) or too much. (2026-12-23: with 0.035 it said 92 and 107 ms in two stays. In
+# pretend stays with pictures known to be 100 ms late it says 95 to 117.)
+LATE = 0.13
 ASLEEP = 3.0
 # How often each thing is read, in seconds. hive: only while the sprinkler isn't seen (doubtful)
 READ = {"bag": 2.0, "disconnected": 4.0, "fields": 6.0, "hive": 4.0}
