@@ -91,6 +91,7 @@ class Controller:
         self.clock = clock or RealClock()
         self.stop = stop or threading.Event()
         self.held = set()
+        self.interrupt = None  # called at every check_stop: may raise to break off what is being done
 
     # -- keys
     def down(self, *keys):
@@ -132,6 +133,12 @@ class Controller:
                 check()
             except StopRequested:  # the backend already let go of its keys
                 self.held.clear()
+                raise
+        if self.interrupt:
+            try:
+                self.interrupt()
+            except Exception:
+                self.release_all()
                 raise
 
     def wait(self, seconds):

@@ -10,6 +10,7 @@ from dataclasses import replace
 
 from bss.core.contracts import StopRequested
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
+from bss.macro.died import Died, expected, has_died
 from bss.macro.engine import Task, TaskFailed
 from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Paced, WalkingHands, fit, round_about
 from bss.macro.movement import Directions
@@ -1363,6 +1364,7 @@ def read_bag(ctx, tries=3, gap=0.3):
     return None
 
 
+@expected  # a reset says "You died!" too
 def reset_to_hive(ctx, attempts=3):
     """Run the reset_to_hive route, trying again on failure; afterwards the player is at the hive."""
     last = None
@@ -1378,7 +1380,39 @@ def reset_to_hive(ctx, attempts=3):
     raise TaskFailed(f"couldn't reset to the hive: {last}")
 
 
+@expected
+def after_death(ctx, bag=None, respawn_s=10):
+    """The character died: on from where it comes back, which is its own pad (as after a reset). Nothing is walked
+    until then, as the camera faces any way (2026-12-23: the hives, so the way home led away from them). A reset only
+    when no direction stands out."""
+    c = ctx.controller
+    c.release_all()
+    ctx.state.update(where="walking", facing_unknown=True, turned=0, field_here=None, converting=False)
+    for _ in range(respawn_s):  # 3 to 7 seconds; at once when it was noticed late
+        c.wait(1)
+        if at_hive(ctx.detect):
+            break
+    try:
+        orient_at_hive(ctx)
+    except RouteFailed as e:
+        note(ctx, "warn", message=f"camera after the death: {e}")
+    how = _walk_home(ctx, bag, ask_feed=False)  # which may still name the field from before
+    if how == "already":
+        note(ctx, "home", how="after_death", bag=bag)
+    return how
+
+
 def walk_home(ctx, bag=None):
+    """_walk_home, or when the character has died or dies on the way: on from the hive."""
+    if not has_died(ctx):
+        try:
+            return _walk_home(ctx, bag)
+        except Died:
+            pass
+    return after_death(ctx, bag)
+
+
+def _walk_home(ctx, bag=None, ask_feed=True):
     """Get back to the hive pad by walking. A reset empties the bag and the user doesn't want them,
     so it's the last resort: lost (no known field to walk back from) tries home_approach first; if that
     or the field's walk fails, escape moves (unstick) and home_approach again; a reset only after that.
@@ -1390,7 +1424,7 @@ def walk_home(ctx, bag=None):
         ctx.state["where"] = "hive"
         return "already"
     field = ctx.state.get("field_here")
-    if field is None and getattr(ctx, "field_here", None):
+    if field is None and ask_feed and getattr(ctx, "field_here", None):
         field = ctx.field_here()
     # Facing any way (see below) a field's way home is a blind walk too: 2026-12-22, started in Sunflower, it
     # wandered round Dandelion for 80 s and then had to reset all the same

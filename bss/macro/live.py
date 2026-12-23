@@ -27,6 +27,7 @@ from bss.core.input import make_controller, high_resolution_timer, roblox_window
 from bss.core.ocr_service import OcrService
 from bss.core.vision import load_profile
 from bss.macro.detect import Detect
+from bss.macro.died import DeathWatch, expected, shows_death
 from bss.macro.session import HoneyMeter, read_honey, save_run, short
 from bss.macro.dryrun import route_names
 from bss.macro.engine import Engine, TaskFailed, load_fields
@@ -70,6 +71,7 @@ class HiveNotFound(RuntimeError):
     """None on the row walked along is the player's."""
 
 
+@expected  # there is nothing to die of at the hives: an old message
 def find_slot_at_start(ctx, ocr, drv, on_own_pad):
     """find_slot from the pad. on_own_pad: it was seen to be the player's, so when none on the row is, the camera faces
     another way than it seemed (2026-12-23: left tilted up at the night sky, as dark as the wall behind the routes' way;
@@ -128,6 +130,7 @@ def on_pad(ctx, looks=3):
     return False
 
 
+@expected
 def face_the_routes_way(ctx):
     """On the pad at the start: turn the camera the way the routes expect. When that can't be told (2026-12-22: the
     player had left it tilted and zoomed in), a reset puts it right, after making honey of what is in the bag."""
@@ -145,6 +148,7 @@ def face_the_routes_way(ctx):
     reset_to_hive(ctx)
 
 
+@expected
 def back_in_game(ctx, ocr, drv):
     """After a disconnect: reconnect, claim a hive, and carry on from it."""
     ctx.log("disconnected")
@@ -278,6 +282,17 @@ def field_reader(ocr, clock):
     reads = {"bag": lambda: detect.value("backpack_pct"), "disconnected": lambda: detect.value("disconnected"),
              "hive": lambda: at_hive(detect), "fields": feed}
     return lambda name: reads[name]()
+
+
+def death_look(ocr, clock):
+    """died.DeathWatch's look(), made on its thread."""
+    drv = ScreenDriver()
+    detect = Detect(load_profile(), drv.game_frame, clock)
+
+    def look():
+        empty = detect.value("backpack_empty")
+        return shows_death(detect.frame(), empty, ocr)
+    return look
 
 
 class SpareOcr:
@@ -442,8 +457,10 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     # notifier first: whatever goes wrong in or around the rest, it says how the run ended
     with notifier, OcrService() as ocr, contextlib.closing(SpareOcr()) as spare_ocr, \
             contextlib.closing(SpareOcr()) as field_ocr, high_resolution_timer(), \
-            ShopGuard(read_prompt, stop, log=log) as guard:
+            ShopGuard(read_prompt, stop, log=log) as guard, \
+            DeathWatch(lambda: death_look(field_ocr, ctx.controller.clock), log=log) as deaths:
         ctx.guard = guard
+        ctx.deaths, ctx.controller.interrupt = deaths, deaths.check
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
         ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
         ctx.lookout = lambda: Lookout(lambda: field_eyes(ctx.sprinkler, HasteReader()),

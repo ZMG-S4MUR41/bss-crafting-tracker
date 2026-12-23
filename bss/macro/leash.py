@@ -489,7 +489,7 @@ class WalkingHands(LeashedHands):
         """Seen further back on its way than counted: the picture is older than reckoned (Lookout.late)."""
         far, speed = math.hypot(*gone), self.walker.speed_fn() / 4
         off = [a - b for a, b in zip(self.track.place, before)]
-        if far > 0.3 and math.hypot(*off) < 2:
+        if far > 0.3 and math.hypot(*off) < 3:  # with 2 it never said more than 0.13 s, however late they were
             self.lookout.lags.append(-(off[0] * gone[0] + off[1] * gone[1]) / far / speed)
 
     def may_leave(self):
