@@ -23,7 +23,7 @@ import time
 import types
 
 from bss.core.capture import ScreenDriver
-from bss.core.input import make_controller, high_resolution_timer
+from bss.core.input import make_controller, high_resolution_timer, roblox_window_ok
 from bss.core.ocr_service import OcrService
 from bss.core.vision import load_profile
 from bss.macro.detect import Detect
@@ -53,6 +53,8 @@ def focus_game(drv):
     win = drv.game_window()
     if not win:
         return False
+    if roblox_window_ok(lambda: win[0])():  # started with the key, in the game: the game would get the Alt tap
+        return True
     u = ctypes.windll.user32
     u.keybd_event(0x12, 0, 0, 0)  # an Alt tap lets this process move the foreground window
     u.keybd_event(0x12, 0, 2, 0)

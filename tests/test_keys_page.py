@@ -2,6 +2,7 @@
 in. No key, click, sound or macro is real, and none of the player's files are read or written."""
 
 import json
+import os
 import queue
 import subprocess
 import sys
@@ -223,7 +224,7 @@ class Runs(Window):
         app = self.open()
         self.press("start")
         self.until(lambda: self.started)
-        self.assertEqual(self.started[0].env[stopping.BY_TRACKER], "1")
+        self.assertEqual(self.started[0].env[stopping.BY_TRACKER], str(os.getpid()))
         self.saved.assert_called()
         self.cues.assert_called_once_with("start")
         self.assertEqual(app.current, "Goals")  # you are in the game: the page stays, and opens on the log later
@@ -285,6 +286,55 @@ class Runs(Window):
         self.until(lambda: "didn't end by itself" in app.macro_ran)
         self.let_go.assert_called()
         self.assertNotIn("error", app.macro_ran)
+
+    def test_keys_that_windows_does_not_let_go_yet(self):
+        app = self.open()
+        self.let_go.side_effect = [False, False, True]  # the lock screen is in front
+        with mock.patch.object(self.page_module.time, "sleep"):
+            app.macro_start()
+            self.started[0].end(1)
+            self.until(lambda: self.let_go.call_count == 3 and app.macro_ran.startswith("The macro ended"))
+        self.assertFalse(stopping.run_is_on())
+
+    def test_the_stop_key_is_there_when_a_run_starts(self):
+        FakeKey.taken = {"F7"}
+        app = self.open()
+        FakeKey.taken = set()  # a run in a terminal had it, and has ended
+        app.macro_start()
+        self.assertTrue(app.macro_hotkeys["stop"].ok)
+
+    def test_a_start_that_comes_too_early_says_so(self):
+        app = self.open()
+        app.macro_start()
+        self.press("stop")
+        app.macro_start_key(time.monotonic() + 0.01)
+        self.cues.assert_called_with("no")
+        self.assertEqual(len(self.started), 1)
+
+    def test_no_scan_beside_the_macro(self):
+        app = self.open()
+        app.macro_start()
+        with mock.patch.object(app, "start_whole_scan") as whole, mock.patch.object(app, "start_scan") as one:
+            for mode in ("whole", "one"):  # the scan key is beside the stop key
+                app.mode_var.set(mode)
+                app.on_event("hotkey", None)
+                app._countdown(0, mode == "whole")
+            whole.assert_not_called()
+            one.assert_not_called()
+            self.assertIn("The macro is running", app.status.cget("text"))
+            self.started[0].end()
+            self.until(lambda: not stopping.run_is_on())
+            app.on_event("hotkey", None)
+            one.assert_called_once()
+
+    def test_quests_are_not_read_beside_a_run_in_a_terminal(self):
+        app = self.open()
+        other = stopping.Signal()
+        self.addCleanup(other.close)
+        with mock.patch.object(self.page_module.threading, "Thread") as thread:
+            app.macro_read_quests()
+        thread.assert_not_called()
+        self.assertFalse(app.macro_busy)
 
     def test_the_button_stops_it_too(self):
         app = self.open()
@@ -388,6 +438,13 @@ class Clicking(Window):
         self.until(lambda: "the macro is running" in app.macro_click_said)
         self.cues.assert_called_with("no")
         self.assertEqual(self.mouse.clicks, clicks)
+
+    def test_not_while_the_quests_are_read(self):
+        app = self.open()
+        app.macro_busy = True  # that clicks in the game too
+        self.press("clicker")
+        self.assertFalse(app.clicker.on)
+        self.until(lambda: "quests are being read" in app.macro_click_said)
 
     def test_the_stop_key_and_closing_switch_it_off(self):
         app = self.open()
@@ -555,6 +612,33 @@ class HandedIn(Window):
         undo()
         self.look()
         self.assertEqual((app.quest_counts["Bucko Bee"], self.saved_quests()["counts"]["Bucko Bee"]), (146, 146))
+
+    def test_a_number_typed_after_it_is_not_undone(self):
+        app = self.open()
+        app.navigate("Quests", "Bucko Bee")
+        self.root.update()
+        box = app.quest_ui.entry
+
+        def typed(text):
+            box.delete(0, "end")
+            box.insert(0, text)
+            app.count_typed("Bucko Bee", box)
+            app.count_entered("Bucko Bee", box)
+            self.root.update()
+        with mock.patch.object(app, "focused", return_value=self.root):
+            for number in ("200", "300"):
+                handed_in.record("Bucko Bee", "Picnic")
+                self.look()
+                if number == "300":  # before the message shows
+                    typed(number)
+                app.tell_handed_in()
+                if number == "200":
+                    self.assertIsNotNone(app.toast_box)
+                    app.count_entered("Bucko Bee", box)  # the box is only left: the message stays
+                    self.assertIsNotNone(app.toast_box)
+                    typed(number)
+                self.assertIsNone(app.toast_box)
+                self.assertEqual(app.quest_counts["Bucko Bee"], int(number))
 
     def test_what_it_says(self):
         app = self.open()

@@ -1030,6 +1030,9 @@ class MacroPage:
     def macro_read_quests(self):
         if self.macro_busy or self.macro_running():
             return
+        if stopping.run_is_on():
+            self.set_status("The macro runs in another window. Read your quests when it has stopped.")
+            return
         self.macro_busy = True
         self.macro_redraw()
 
@@ -1115,11 +1118,14 @@ class MacroPage:
                 f"{self.macro['keys']['stop']} stops it." if self.macro_key_works("stop") else "Stop it there first."))
             return False
         self.clicker.off()
+        if not self.macro_hotkeys["stop"].ok:  # a run in a terminal may have had it until just now
+            self.apply_hotkey(quiet=True, again=True)
         try:
             self.macro_process = subprocess.Popen(
                 [sys.executable, "-u", "-m", "bss.macro", "run"], cwd=HERE, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                env={**os.environ, stopping.BY_TRACKER: "1"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                env={**os.environ, stopping.BY_TRACKER: str(os.getpid())},
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError:
             signal.close()
             raise
@@ -1130,10 +1136,12 @@ class MacroPage:
                 if "  haste " not in line and process is self.macro_process:
                     self.events.put(("macro_line", line.rstrip()))
             process.wait()
-            if process.returncode:  # it didn't end as it should: it may have left keys down
-                stopping.let_go()
+            free = not process.returncode or stopping.let_go()  # it didn't end as it should: it may have left keys down
             signal.close()
             self.events.put(("macro_end", process))
+            while not free and process is self.macro_process:  # until the lock screen, say, is gone
+                time.sleep(1)
+                free = stopping.let_go()
         self.macro_reader = threading.Thread(target=follow, args=(self.macro_process,), daemon=True)
         self.macro_reader.start()
         cue("start")
@@ -1166,6 +1174,8 @@ class MacroPage:
     def macro_start_key(self, pressed):
         """As the button, but nothing while something else is on, or when the stop key was pressed after it."""
         if self.macro_running() or stopping.run_is_on() or self.scanning or pressed < self.macro_stopped:
+            if self.macro_stopping() and pressed > self.macro_stopped:
+                cue("no")  # too early: the last run hasn't ended yet
             return
         self.commit()
         if not self.macro_start(pressed):
@@ -1184,7 +1194,18 @@ class MacroPage:
     def macro_why_no_clicks(self):
         if self.macro_running() or stopping.run_is_on():
             return "the macro is running and holds the button itself"
+        if self.macro_busy:
+            return "your quests are being read"
         return "a scan is on" if self.scanning else not_over_the_game()
+
+    def macro_no_scan(self):
+        """Whether the macro runs, and says so. A scan would scroll in its game, and then end the run by bringing this
+        window in front of it."""
+        if not self.macro_running() and not stopping.run_is_on():
+            return False
+        cue("no")
+        self.set_status("The macro is running. Scan when it has stopped.")
+        return True
 
     def macro_click_key(self):
         """The autoclicker's key, on a thread of its own."""

@@ -155,6 +155,8 @@ class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPag
             where = " and rest the pointer on your item list" if whole else ""
             self.show_progress(f"Scanning in {n}\u2026 Switch to the game{where}.")
             self.root.after(1000, lambda: self._countdown(n - 1, whole))
+        elif self.macro_no_scan():  # started while this counted down
+            pass
         elif whole:
             self.start_whole_scan()
         else:
@@ -260,6 +262,8 @@ class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPag
         if kind == "hotkey":
             if self.scanning:
                 self.stop_scan.set()  # second press stops a whole-inventory scan
+            elif self.macro_no_scan():
+                pass
             elif self.mode_var.get() == "whole":
                 self.root.bell()
                 self.start_whole_scan()
