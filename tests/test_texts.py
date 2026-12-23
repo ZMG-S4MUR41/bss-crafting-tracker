@@ -21,7 +21,8 @@ class Counting(unittest.TestCase):
 
     def test_goals(self):
         """"For all 2 goals" stood over what to blend next."""
-        for goals, text in ((["Gummy Boots"], "Gummy Boots"), (["a", "b"], "both goals"), (["a", "b", "c"], "all 3 goals")):
+        for goals, text in ((["Gummy Boots"], "Gummy Boots"), (["a", "b"], "both goals"),
+                            (["a", "b", "c"], "all 3 goals")):
             page = types.SimpleNamespace(plan_targets=lambda goals=goals: goals)
             self.assertEqual(GoalsPage.plan_label(page), text)
 

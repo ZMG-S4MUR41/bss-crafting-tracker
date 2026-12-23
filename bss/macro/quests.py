@@ -1067,8 +1067,8 @@ def lacks_quest(quests, giver):
 def handed_in(quests, giver, name):
     """Whether this giver took the finished quest he was talked to about, as the menu shows it now. None: can't tell.
     He has one quest at a time: one of his that is finished is still the old one, however its heading was read, and one
-    with something left to do is the next. With the same name it can come round again, but then all of it is still to do:
-    with some of it done it is the old one, which only looked finished before."""
+    with something left to do is the next. With the same name it can come round again, but then all of it is still to
+    do: with some of it done it is the old one, which only looked finished before."""
     theirs = [q for q in quests if q.turn_in_to == giver]
     if not theirs:
         return True if lacks_quest(quests, giver) else None

@@ -222,7 +222,8 @@ class HandedIn(unittest.TestCase):
     def test_it_only_looked_finished(self):
         """Read as finished once by mistake, and the talk brought nothing: it isn't a new round of it."""
         goo = "Collect 5,000 Blue Goo. 4,100/5,000"
-        for name, texts in (("Goo", [goo]), (NAME_LOST, [goo]), ("Goo", ["Defeat 5 Ants. 0/5", "Defeat 9 Ladybugs. Complete!"])):
+        part = ["Defeat 5 Ants. 0/5", "Defeat 9 Ladybugs. Complete!"]
+        for name, texts in (("Goo", [goo]), (NAME_LOST, [goo]), ("Goo", part)):
             with self.subTest(name):
                 task, ctx = self.start([GOO, OTHER], [menu_quest("Bucko Bee", name, *texts), OTHER], [PICNIC, OTHER])
                 task.run(ctx)

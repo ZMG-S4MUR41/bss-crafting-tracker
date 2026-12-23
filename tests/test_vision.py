@@ -223,7 +223,8 @@ class MeterEmpty(unittest.TestCase):
             self.assertIs(self.see(rest=grey), True)
 
     def test_any_colour_in_it(self):
-        for part in ((0, 0.01, (68, 250, 132)), (0, 0.4, (140, 150, 88)), (0, 1, (247, 0, 23)), (0.5, 0.02, (255, 255, 255))):
+        for part in ((0, 0.01, (68, 250, 132)), (0, 0.4, (140, 150, 88)), (0, 1, (247, 0, 23)),
+                     (0.5, 0.02, (255, 255, 255))):
             self.assertIs(self.see(part), False, part)
 
     def test_no_bar_there(self):
