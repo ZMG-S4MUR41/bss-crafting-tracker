@@ -4,8 +4,9 @@ Bees drop Haste tokens while gathering; each stack is +10% movespeed for a while
 at the base speed overshoots by that much. The buff bar is a row of 38-pixel icons from the left
 edge, 58 pixels down (measured at 1920x1009). The Haste icon is a grey running figure on white,
 with "xN" in its bottom-right corner when there is more than one stack. As a buff runs out, its icon
-turns see-through from the top down, so it's matched in 4-row bands, each compared on its own
-(a see-through band is the same shape, only shifted in brightness).
+turns see-through from the top down, and there light and dark change places. So it's matched in 4-row
+bands, each with the full look and the see-through one (2026-12-23: with the full look alone the last
+third of a buff read as no Haste, and at six stacks a walk home went 60 % too far).
 """
 
 import json
@@ -21,9 +22,11 @@ SLOTS = 14
 BAND = 4
 COUNT_X, COUNT_Y = 14, 20  # the "xN" corner, left out of the shape match
 MATCH = 0.5                # mean band correlation; every icon above it in 2,364 saved frames was Haste
+FLAT = 12                  # shades of grey: a band with less between its lightest and darkest is wall or sky
 MAX_STACKS = 10
 ICONS = Path(__file__).resolve().parent.parent / "data" / "icons"
 TEMPLATE = ICONS / "haste.png"
+FADED = ICONS / "haste_faded.png"  # the see-through look: there the figure is lighter than what is round it
 DIGITS = ICONS / "count_digits.json"
 MIN_TEXT = 20    # dark outline pixels in the count cell for there to be a count at all
 MAX_DIGIT_DIST = 30  # mismatched pixels (of 224) to still take the nearest digit
@@ -80,6 +83,7 @@ class HasteReader:
         self.cell, self.dark_below, self.digits = digits if digits is not None else load_digits()
         t = template if template is not None else load_png(TEMPLATE)
         self.template = _grey(t, 0, 0)
+        faded = _grey(load_png(FADED), 0, 0) if template is None else self.template
         self._bands = []
         for y0 in range(0, ICON, BAND):
             cells = [(r, c) for r in range(y0, min(ICON, y0 + BAND)) for c in range(ICON)
@@ -88,7 +92,7 @@ class HasteReader:
             mean = sum(tv) / len(tv)
             var = sum((v - mean) ** 2 for v in tv) / len(tv)
             if var > 25:  # a band with some of the figure in it
-                self._bands.append((cells, tv, var))
+                self._bands.append((cells, tv, [faded[r][c] for r, c in cells], var))
 
     def score(self, frame, slot):
         x = slot * ICON
@@ -98,9 +102,10 @@ class HasteReader:
             return 0.0
         g = _grey(frame, x, BAR_Y)
         total = weight = 0.0
-        for cells, tv, var in self._bands:
-            r = _ncc(tv, [g[r][c] for r, c in cells])
-            total += (r if r is not None else 0.0) * var
+        for cells, full, faded, var in self._bands:
+            seen = [g[r][c] for r, c in cells]
+            if max(seen) - min(seen) >= FLAT:
+                total += max(_ncc(full, seen) or 0.0, _ncc(faded, seen) or 0.0) * var
             weight += var
         return total / weight if weight else 0.0
 

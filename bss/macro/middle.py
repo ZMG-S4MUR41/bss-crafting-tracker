@@ -404,6 +404,9 @@ def walk_to_middle(look, step, tries=4):
                 moved.append((x, y))
             why = ""
             break
+        if moved and found and found.why == "too few edges seen" and math.hypot(*found.middle) <= NEAR:
+            why = ""  # where the last look sent it, this one sees the same middle; from here an edge is hidden
+            break
         if far < 1 or far > FAR:
             why = "no flowers seen" if found is None else found.why or "too far off"
             break

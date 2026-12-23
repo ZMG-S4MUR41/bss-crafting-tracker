@@ -194,6 +194,15 @@ class WalkingThere(unittest.TestCase):
         self.assertEqual(self.steps, [(0.0, 7), (0.0, -7)])
         self.assertEqual(self.walk((1, 1), lambda x, y: None)[1:], (1, "no flowers seen"))
 
+    def test_a_hidden_edge_in_the_middle_does_not_send_it_back(self):
+        """2026-12-23, Bamboo: walked 4 tiles to the middle, saw it under its feet but one edge less, and went back."""
+        looks = iter((place(1, -4), place(0, 0, "too few edges seen", ("left", "right"))))
+        off, n, why = self.walk((-1, 4), lambda x, y: next(looks))
+        self.assertEqual((off, n, why, self.at), ((1, -4), 2, "", [0, 0]))
+        # but not without a sure look before it
+        self.assertEqual(self.walk((0, 0), lambda x, y: place(0, 0, "too few edges seen", ("left",)))[1:],
+                         (1, "too few edges seen"))
+
     def test_it_gives_up_after_a_few_tries(self):
         _off, n, why = self.walk((0, 0), lambda x, y: place(6, 0))
         self.assertEqual((n, why, self.at), (4, "not there after 4 looks", [0, 0]))

@@ -4,7 +4,7 @@ import unittest
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
 from bss.core.png import load_png
-from bss.macro.buffs import BAR_Y, DIGITS, ICON, TEMPLATE, HasteReader, LiveSpeed
+from bss.macro.buffs import BAR_Y, DIGITS, FADED, ICON, TEMPLATE, HasteReader, LiveSpeed
 from bss.macro.movement import SpeedModel, Walker
 from bss.macro.routes import RouteRunner, validate
 
@@ -55,6 +55,25 @@ class Haste(unittest.TestCase):
             paste(buf, self.icon, 2)
             draw_digit(buf, 2, digit)
             self.assertEqual(self.reader.stacks(Frame(W, H, bytes(buf))), want, digit)
+
+    def test_icon_that_runs_out_is_read_to_the_end(self):
+        """2026-12-23, Bamboo: x6 half faded read as no Haste, and the walk home went far past the ramp."""
+        faded = load_png(FADED)
+        for gone in range(0, ICON - 6, 4):  # rows from the top that are see-through
+            rows = [(faded if y < gone else self.icon).bgra[y * ICON * 4:(y + 1) * ICON * 4] for y in range(ICON)]
+            buf = blank()
+            paste(buf, Frame(ICON, ICON, b"".join(map(bytes, rows))), 5)
+            draw_digit(buf, 5, "6")
+            self.assertEqual(self.reader.stacks(Frame(W, H, bytes(buf))), 6, gone)
+
+    def test_a_wall_behind_the_bar_is_not_haste(self):
+        """Its shades differ by a little, and a little can look like anything."""
+        faint = bytearray(self.icon.bgra)
+        for i in range(0, len(faint), 4):
+            faint[i:i + 3] = [60 + v // 32 for v in faint[i:i + 3]]
+        buf = blank()
+        paste(buf, Frame(ICON, ICON, bytes(faint)), 7)
+        self.assertEqual(self.reader.stacks(Frame(W, H, bytes(buf))), 0)
 
     def test_colourful_icon_is_not_haste(self):
         buf = blank()
