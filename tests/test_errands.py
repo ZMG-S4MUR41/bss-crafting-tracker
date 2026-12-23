@@ -57,6 +57,13 @@ def dialog_frame(edge=520):
     return f.with_rect(250, edge, 500, 25, errands.DIALOG_BRIGHT)
 
 
+def health_frame(full, w=1920, h=1009, ground=(20, 150, 20)):
+    """The game with its health bar at that share, as measured in an Ant Challenge."""
+    f = Frame.solid(w, h, ground).with_rect(w - 137, 9, 122, 21, (10, 14, 10)).with_rect(w - 135, 12, 119, 16, (60, 81, 73))
+    colour = (107, 240, 69) if full > 0.5 else (240, 190, 60) if full > 0.25 else (235, 60, 50)
+    return f.with_rect(w - 135, 12, round(118 * full), 16, colour)
+
+
 def amulet_frame():
     f = Frame.solid(W, H, GRASS)
     return f.with_rect(320, 380, 150, 40, errands.KEEP_RED).with_rect(500, 380, 150, 40, errands.REPLACE_GREEN)
@@ -986,6 +993,36 @@ class Ants(Case):
         self.assertEqual(rig.keys.events[-1][1:], ("lmb", "up"))
         self.assertEqual(rig.ctx.controller.held, set())
         self.assertNotIn("reset_to_hive", rig.trips)
+
+    def test_reading_the_health_bar(self):
+        for full in (0.98, 0.8, 0.55, 0.3, 0.1):
+            for ground in (GRASS, (235, 235, 240), (230, 200, 60), (90, 170, 235)):
+                self.assertAlmostEqual(errands.health(health_frame(full, ground=ground)), full, delta=0.03)
+        for ground in (GRASS, (235, 235, 240), (230, 200, 60), (5, 5, 5)):  # no bar: nothing is missing
+            if ground != (5, 5, 5):
+                self.assertEqual(errands.health(Frame.solid(1920, 1009, ground)), 1.0)
+
+    def test_the_tool_rests_while_health_is_low(self):
+        """The pollen it collects calls more ants: after a hit it waits until the health is back."""
+        rig = self.rig(self.READY, **self.ON)
+        began, seen = [], []
+
+        def frames():
+            if rig.at != "ant_stand":
+                return Frame.solid(1920, 1009, GRASS)
+            began or began.append(rig.clock.now())
+            t = rig.clock.now() - began[0]
+            full = 1.0 if t < 30 else min(1.0, 0.6 + (t - 30) / 100)  # one hit, 1 % a second back
+            seen.append((full, "lmb" in rig.ctx.controller.held))
+            return health_frame(full) if full < 1 else Frame.solid(1920, 1009, GRASS)
+        rig.frames = frames
+        self.assertTrue(ant_challenge(rig.ctx))
+        self.assertEqual(rig.downs("lmb"), 2)
+        said = rig.said("ants")[0]
+        self.assertEqual(said["rests"], 1)
+        self.assertAlmostEqual(said["lowest_health"], 0.6, delta=0.04)
+        self.assertTrue(all(not held for full, held in seen if 0.63 < full < 0.93))
+        self.assertEqual(rig.ctx.controller.held, set())
 
     def test_any_failure_lets_go_of_the_button(self):
         rig = self.rig(self.READY, **self.ON)

@@ -914,9 +914,38 @@ def ant_challenge(ctx):
     return bool(trip(ctx, "ant_challenge", act))
 
 
+def health(frame):
+    """How full the health bar in the top right corner is, 0 to 1. The game shows it only while some is missing:
+    no bar is 1. Measured 2026-12-23: 120 pixels wide, right-anchored, a black edge round it, the full part one flat
+    colour (green to red)."""
+    W = frame.width
+    if W < 300 or frame.height < 40:
+        return 1.0
+    if any(max(frame.pixel(W - dx, 10)) > 45 for dx in range(28, 125, 8)):  # its black upper edge
+        return 1.0
+    full = frame.pixel(W - 131, 20)
+    if max(full) - min(full) < 90:
+        return 0.0
+    n = 0
+    for x in range(W - 135, W - 16):
+        if any(abs(a - b) > 40 for a, b in zip(frame.pixel(x, 20), full)):
+            if x < W - 131:  # the round end
+                continue
+            break
+        n = x - (W - 135) + 1
+    return min(1.0, n / 118)
+
+
+REST, GO_ON = 0.85, 0.97  # shares of full health; see fight()
+
+
 def fight(ctx, stand, hold_s=300, after_s=60):
     """Swing the tool at the ants until the challenge is over: 5 minutes at most, then up to a minute more for
-    the amulet choice to show. Returns how it ended (see _Watch.over; None: nothing said so)."""
+    the amulet choice to show. Returns how it ended (see _Watch.over; None: nothing said so).
+
+    The pollen the tool collects calls the next wave of ants. Swinging all the time brought them faster than the bees
+    could beat them: five of six fights were lost after 85 to 116 of the 300 s (2026-12-23). A hit costs a fifth
+    to a third of the health, and about 1 % a second comes back, but three fights ended at one blow from 64 to 77 %; so below REST the tool rests until GO_ON."""
     c = ctx.controller
     c.wait(0.5)
     ctx.walker.zoom(10)  # see the field (2026-12-23: a camera close up at the first press stayed so)
@@ -930,18 +959,26 @@ def fight(ctx, stand, hold_s=300, after_s=60):
         ctx.aim_mouse()
     watch = _Watch(ctx)
     start = c.clock.now()
-    over = None
+    over, swinging, rests, lowest = None, True, 0, 1.0
     c.down("lmb")
     try:
         while over is None and c.clock.now() - start < hold_s:
             c.wait(1.0)
             over = watch.over()
+            lowest = min(lowest, watch.health)
+            if swinging and watch.health < REST:
+                c.up("lmb")
+                swinging, rests = False, rests + 1
+            elif not swinging and watch.health >= GO_ON:
+                c.down("lmb")
+                swinging = True
     finally:
         c.up("lmb")
     while over is None and c.clock.now() - start < hold_s + after_s:
         c.wait(1.0)
         over = watch.over()
-    note(ctx, "ants", seconds=round(c.clock.now() - start), ended=over or "time")
+    note(ctx, "ants", seconds=round(c.clock.now() - start), ended=over or "time", rests=rests,
+         lowest_health=round(lowest, 2))
     if over == "amulet":
         keep_amulet(ctx)
     return over
@@ -952,12 +989,15 @@ class _Watch:
 
     def __init__(self, ctx):
         self.ctx, self.looks, self.text, self.left = ctx, 0, None, False
+        self.health = 1.0  # at the last look
 
     def over(self):
         """"amulet", "back at the hive", "prompt", or None while it goes on."""
         ctx = self.ctx
         self.looks += 1
         frame = ctx.frame()
+        if frame is not None:
+            self.health = health(frame)
         if frame is not None and (choice_open(frame) or self.looks % 3 == 0 and see_amulet(ctx, frame)[0]):
             return "amulet"
         if self.looks % 3 != 1:  # reading takes a moment: not every second

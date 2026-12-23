@@ -194,9 +194,31 @@ class Claim(unittest.TestCase):
         self.assertEqual((slot, taps), (4, []))
 
     def test_goes_on_to_the_middle_of_the_pad(self):
-        for text in ("Make Honey", "Claim Hive"):  # its prompt begins at the edge
-            _slot, _taps, walker = self.sweep(2, text)
-            self.assertEqual(walker.moves[-3:], [(("a",), 1), (("a",), 1), (("a",), rj.PAD_ZONE_EDGE)])
+        for text in ("Make Honey", "Claim Hive"):
+            for seen_at, middle, more in ((2, 4, (("a",), 2)), (3, 4, None), (5, 4, None), (6, 4, (("d",), 2)),
+                                          (21, 23.2, (("a",), 2.2)), (50, 52, (("a",), 2))):
+                slot, _taps, walker = self.sweep(seen_at, text)
+                away = sum(t if k == ("a",) else -t for k, t in walker.moves[5:])
+                self.assertAlmostEqual(away, middle, 5, (text, seen_at))
+                if more:
+                    self.assertEqual(walker.moves[-1], more)
+
+    def test_a_walk_to_the_ramp_that_did_not_happen_is_done_again(self):
+        """2026-12-23: just after a respawn the character stood still on its pad, so its hive was "0 tiles" away."""
+        walker, looks = Walker(), []
+        runs = lambda: sum(1 for k, t in walker.moves if k == ("d",) and t > 60)
+        steps = lambda: sum(1 for k, t in walker.moves if k == ("a",) and t == 1)
+        ocr = FakeOcr(lambda box: [line("Make Honey")] if box == "PROMPT" and (runs() < 2 or steps() >= 2) else [])
+        slot = rj.claim_hive(walker, ocr, frame, lambda k, s: None, press=False, log=looks.append)
+        self.assertEqual((slot, runs(), steps()), (1, 2, 2))
+        self.assertIn("walking there again", looks[0])
+
+    def test_steps_back_when_the_middle_was_not_there(self):
+        walker = Walker()
+        ocr = FakeOcr(lambda box: [line("Make Honey")] if box == "PROMPT" and walker.moves[-1] == (("a",), 1) and
+                      sum(1 for k, t in walker.moves if k == ("a",)) == 2 else [])
+        self.assertEqual(rj.claim_hive(walker, ocr, frame, lambda k, s: None, press=False, log=lambda m: None), 1)
+        self.assertEqual(walker.moves[-2:], [(("a",), 2.0), (("d",), 2.0)])
 
     def test_trade_prompts_are_passed(self):
         slot, taps, _ = self.sweep(12, "Send Trade Request to Sigmaper41")
