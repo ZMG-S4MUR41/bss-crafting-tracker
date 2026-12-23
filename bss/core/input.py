@@ -87,6 +87,12 @@ def _load_user32():
     return u
 
 
+def find_game(user32):
+    """The game's window, or None. Roblox's message boxes are called "Roblox" too, and one of them on top of the game
+    was taken for it (2026-12-23): so by the kind of window first."""
+    return user32.FindWindowW("WINDOWSCLIENT", "Roblox") or user32.FindWindowW(None, "Roblox")
+
+
 def _load_winmm():
     try:
         return ctypes.WinDLL("winmm")
@@ -223,7 +229,7 @@ def roblox_window_ok(hwnd_provider=None, user32=None):
         return state["u"]
 
     def find_roblox():
-        return u32().FindWindowW(None, "Roblox")
+        return find_game(u32())
 
     provider = hwnd_provider or find_roblox
 

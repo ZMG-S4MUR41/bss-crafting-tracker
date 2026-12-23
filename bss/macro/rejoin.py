@@ -5,9 +5,9 @@ it reads the dialog with OCR, clicks its Reconnect button (found by reading the 
 button still works), and if there is no button, or Roblox isn't open at all, starts Bee Swarm
 Simulator with a roblox:// link. Then it waits until the game's top bar (honey count) can be read.
 
-natro_claim() is Natro Macro's way to a hive (nm_claimHiveSlot, GPL-3.0): look at the six slots from where
-you spawn, pick a free one by colour and walk Natro's measured path to it. If that doesn't end on a
-"Claim Hive" prompt, claim_hive() finds one.
+face_hives() turns the camera until the hive wall is in the picture: the game starts it any way round.
+natro_claim() then goes to a hive that the wall shows to be free, on Natro Macro's measured path from where
+you spawn (nm_claimHiveSlot, GPL-3.0). If that doesn't end on a "Claim Hive" prompt, claim_hive() finds one.
 
 claim_hive() walks along the hive row from the cannon end reading the E prompt at each pad and
 claims the first free one ("Claim Hive"). Every other prompt it passes ("Send Trade Request to ..."
@@ -250,10 +250,86 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
     return None
 
 
-# Natro's nm_claimHiveSlot, nm_detectHiveSlots and slotMove (submacros/natro_macro.ahk, GPL-3.0,
-# NatroTeam/NatroMacro commit 094f9c7). Keys are for a camera facing the hives, as you spawn.
-SLOT_X = (0.9013, 0.7007, 0.4954, 0.3046, 0.1021, 0.0561)
-SLOT_Y = (0, 0, 0, 0, 0, 0.6985)
+# The hive wall as seen from the spawn point with the camera all the way out (measured 2026-12-23, by day and by night,
+# all eight ways round): between the six hives stand five dark posts, evenly apart. Looking any other way there are
+# never three like that. The panels between them tell nothing: each has the colour its player chose.
+POST_ROWS = (0.055, 0.065, 0.075, 0.085, 0.095, 0.105)
+POST_WIDE = (14, 75)     # pixels at 1009 high, as all of these
+POST_APART = (185, 240)  # 211 from the spawn point, 195 from 2 tiles behind it
+PAD_Y = (372, 420)
+ARROW = 60  # pixels of the game's red arrow on a pad: 124-540 on free ones, at most 9 on others
+
+
+def hive_wall(frame):
+    """{slot: x in the picture} when the camera faces the hives from the spawn point, else None."""
+    w, h, b = frame.width, frame.height, frame.bgra
+    posts, wide = [], 0
+    for x in range(int(w * 0.1), int(w * 0.95), 6):
+        dark = 0
+        for row in POST_ROWS:
+            i = (int(h * row) * w + x) * 4
+            blue, green, red = b[i], b[i + 1], b[i + 2]
+            dark += 35 < red < 115 and 0.45 * red < green < 0.86 * red and blue < 0.62 * red and blue < green
+        if dark >= 5:
+            wide += 6
+        elif wide:
+            if POST_WIDE[0] <= wide * 1009 / h <= POST_WIDE[1]:
+                posts.append(x - 3 - wide / 2)
+            wide = 0
+    row = []
+    for a in posts:
+        for c in posts:
+            line, apart = [a, c], c - a
+            if not POST_APART[0] <= apart * 1009 / h <= POST_APART[1]:
+                continue
+            while True:
+                after = [x for x in posts if abs(x - line[-1] - apart) <= 0.13 * apart]
+                if not after:
+                    break
+                line.append(after[0])
+            row = max(row, line, key=len)
+    if len(row) < 3:
+        return None
+    apart = (row[-1] - row[0]) / (len(row) - 1)
+    ahead = min(((a + c) / 2 for a, c in zip(row, row[1:])), key=lambda x: abs(x - w / 2))  # slot 3, from the spawn point
+    return {slot: round(ahead + (3 - slot) * apart) for slot in range(1, 7)}
+
+
+def free_slots(frame, wall):
+    """The slots of hive_wall() with the tip of the game's red arrow on their pad: hives nobody has. Slot 5's pad is
+    mostly hidden behind a board."""
+    w, b, k = frame.width, frame.bgra, frame.height / 1009
+    out = []
+    for slot, x in wall.items():
+        tip = 0
+        for y in range(int(PAD_Y[0] * k), int(PAD_Y[1] * k)):
+            for i in range((y * w + max(0, int(x - 45 * k))) * 4, (y * w + min(w, int(x + 45 * k))) * 4, 4):
+                tip += b[i + 2] >= 230 and b[i + 1] <= 60 and b[i] <= 40
+        if tip >= ARROW * k * k:
+            out.append(slot)
+    return out
+
+
+def face_hives(walker, frame_source, log=print, wait=time.sleep):
+    """After joining: the camera all the way out, tilted as the routes want it and turned to the hives. Returns the
+    free slots, or None when no way round shows the hives (then it faces as it did)."""
+    walker.tilt(5)
+    walker.tilt(-4)
+    walker.zoom(10)
+    for turn in (4, 1, 1, 1, 2, 1, 1, 5):  # it faces them or the other way; the last turn is back to the start
+        for _ in range(2):
+            wait(0.4)
+            frame = frame_source()
+            wall = hive_wall(frame) if frame is not None else None
+            if wall:
+                return free_slots(frame, wall)
+        walker.rotate(turn)
+    log("claim_hive: the hives are nowhere in sight")
+    return None
+
+
+# Natro's nm_claimHiveSlot and slotMove (submacros/natro_macro.ahk, GPL-3.0, NatroTeam/NatroMacro commit 094f9c7).
+# Keys are for a camera facing the hives, from where you spawn.
 SLOT_WALKS = (
     ((4, "d"), (20, "d", "w")),
     ((13, "w", "d"), (6, "w")),
@@ -264,35 +340,9 @@ SLOT_WALKS = (
 )
 
 
-def free_slots(frame):
-    """Slots (1 = cannon end) whose spot has the reddish tint of an unclaimed hive."""
-    W, H, b = frame.width, frame.height, frame.bgra
-    left, top, w, h = W / 2 - H * 0.4, H * 0.25, H * 0.8, H * 0.1
-    out = []
-    for slot, (fx, fy) in enumerate(zip(SLOT_X, SLOT_Y), 1):
-        x, y = min(W - 1, max(0, int(left + w * fx))), min(H - 1, int(top + h * fy))
-        blue, green, red = b[(y * W + x) * 4:(y * W + x) * 4 + 3]
-        if red > green + 7 and red > blue + 7:
-            out.append(slot)
-    return out
-
-
-def natro_claim(walker, ocr, frame_source, tap, prefer=None, log=print, wait=time.sleep):
-    """Claim a free hive from the spawn point. Returns its slot, or None if it didn't end on "Claim Hive"
-    (E is pressed on nothing else). The camera ends facing the hives."""
-    for _ in range(5):
-        walker.tilt(1)
-        walker.zoom(-1)
-    free = []
-    for _ in range(4):
-        wait(0.1)
-        frame = frame_source()
-        free = free_slots(frame) if frame is not None else []
-        if free:
-            break
-        walker.rotate(4)  # looking the other way: turn round (after the fourth look: back to the start)
-    walker.tilt(-4)
-    walker.zoom(5)
+def natro_claim(walker, ocr, frame_source, tap, free, prefer=None, log=print, wait=time.sleep):
+    """Claim one of the free slots from the spawn point, the camera facing the hives. Returns its slot, or None if it
+    didn't end on "Claim Hive" (E is pressed on nothing else)."""
     if not free:
         log("claim_hive: no free slot seen from the spawn point")
         return None
@@ -301,9 +351,12 @@ def natro_claim(walker, ocr, frame_source, tap, prefer=None, log=print, wait=tim
     for tiles, *keys in SLOT_WALKS[slot - 1]:
         walker.walk(tiles, *keys)
     wait(0.5)
-    if "claim hive" not in prompt_text(ocr, frame_source()).lower():
-        log(f"claim_hive: no \"Claim Hive\" at slot {slot}")
-        return None
-    tap("e", 0.1)
-    log(f"claim_hive: claimed slot {slot}")
-    return slot
+    for tiles, key in ((3, "a"), (6, "d"), (3, "a")):  # the way to slot 5 ended beside its pad (2026-12-22)
+        if "claim hive" in prompt_text(ocr, frame_source()).lower():
+            tap("e", 0.1)
+            log(f"claim_hive: claimed slot {slot}")
+            return slot
+        walker.walk(tiles, key)
+        wait(0.3)
+    log(f"claim_hive: no \"Claim Hive\" at slot {slot}")
+    return None

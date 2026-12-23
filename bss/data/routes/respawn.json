@@ -1,0 +1,16 @@
+{
+  "name": "respawn",
+  "measured": true,
+  "note": "The first half of reset_to_hive, for a character without a hive: it comes back at the spawn point, the camera any way round.",
+  "lands": "spawn",
+  "facing": "any",
+  "params": [],
+  "steps": [
+    {"tap": {"key": "esc", "ms": 50}},
+    {"wait": 400},
+    {"tap": {"key": "r", "ms": 50}},
+    {"wait": 400},
+    {"tap": {"key": "enter", "ms": 50}},
+    {"wait": 6000}
+  ]
+}

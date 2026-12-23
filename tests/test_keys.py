@@ -465,6 +465,32 @@ class Rejoining(unittest.TestCase):
         with mock.patch.object(live, "rejoin", rejoin):
             self.assertRaises(StopRequested, live.back_in_game, ctx, None, None)
 
+    def back(self, finds):
+        """back_in_game where find_slot does this each time: a slot, or None for no hive found."""
+        from bss.macro import live
+        finds, self.did = list(finds), []
+
+        def find(ctx, ocr, drv, press):
+            self.did.append("look")
+            slot = finds.pop(0)
+            if slot is None:
+                raise live.HiveNotFound("none")
+            return slot
+        ctx = SimpleNamespace(log=lambda event, **info: self.did.append(event), state={},
+                              controller=SimpleNamespace(stop=threading.Event(), wait=lambda s: None),
+                              runner=SimpleNamespace(run=self.did.append))
+        with mock.patch.object(live, "rejoin", lambda *a, **k: True), mock.patch.object(live, "focus_game"), \
+                mock.patch.object(live, "find_slot", find):
+            live.back_in_game(ctx, None, None)
+
+    def test_no_hive_found_is_not_the_end(self):
+        """2026-12-23: the whole run ended when the way to a hive led somewhere else."""
+        from bss.macro import live
+        self.back([None, 4])
+        self.assertEqual(self.did, ["disconnected", "look", "warn", "respawn", "look", "hive"])
+        self.assertRaises(live.HiveNotFound, self.back, [None, None, None])
+        self.assertEqual(self.did.count("respawn"), 2)
+
     def test_every_run_listens(self):
         from bss.macro import live
         self.assertEqual(live.run.__wrapped__.__name__, "run")

@@ -37,7 +37,7 @@ from bss.macro.middle import FieldSight
 from bss.macro.movement import SpeedModel, Walker
 from bss.macro.routes import RouteFailed, RouteRunner
 from bss.macro.fieldcheck import current_field, feed_lines, fields_here, sprinkler_refusal
-from bss.macro.rejoin import claim_hive, natro_claim, prompt_box_text, prompt_text, rejoin
+from bss.macro.rejoin import claim_hive, face_hives, natro_claim, prompt_box_text, prompt_text, rejoin
 from bss.macro.guard import ShopGuard
 from bss.macro.sprinkler import SprinklerSight, spin
 from bss.macro.stopping import stoppable
@@ -94,7 +94,10 @@ def find_slot(ctx, ocr, drv, press, claim=True):
     say = lambda m: ctx.log("hive", message=m)  # noqa: E731
     slot = None
     if press:
-        slot = natro_claim(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, prefer=ctx.runner.hive_slot,
+        free = face_hives(ctx.walker, drv.game_frame, log=say, wait=ctx.controller.wait)
+        if free is None:  # walking along a row that isn't there only leads away from the spawn point
+            raise HiveNotFound("couldn't see the hives")
+        slot = natro_claim(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, free, prefer=ctx.runner.hive_slot,
                            log=say, wait=ctx.controller.wait)
     mine = lambda: ctx.detect("hive_banner") is True  # noqa: E731
     if not press:
@@ -162,7 +165,15 @@ def back_in_game(ctx, ocr, drv):
         raise RuntimeError("couldn't get back into the game")
     focus_game(drv)
     ctx.controller.wait(5)  # let the character and camera settle after loading
-    slot = find_slot(ctx, ocr, drv, press=True)
+    for tries_left in (2, 1, 0):
+        try:
+            slot = find_slot(ctx, ocr, drv, press=True)
+            break
+        except HiveNotFound as e:
+            if not tries_left:
+                raise
+            ctx.log("warn", message=f"{e}; again from the spawn point")
+            ctx.runner.run("respawn")  # without a hive the character comes back there
     ctx.log("hive", slot=slot)
     ctx.state.update(need_convert=True)  # the bag is kept across servers
 

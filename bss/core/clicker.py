@@ -10,7 +10,7 @@ import threading
 import time
 from ctypes import wintypes
 
-from bss.core.input import SendInputBackend, _load_user32, high_resolution_timer
+from bss.core.input import SendInputBackend, _load_user32, find_game, high_resolution_timer
 
 HOLD_S = 0.03  # how long the button is down, or half the pace: two pictures of a game that runs at 60 a second
 BUTTON = "lmb"
@@ -20,7 +20,7 @@ LOOK_S = 0.1  # at least so often it asks whether it still may, also between two
 def not_over_the_game(user32=None):
     """Why a click now wouldn't land in the game, or "". On any other window it could press something there."""
     u = user32 or _user32()
-    game = u.FindWindowW(None, "Roblox")
+    game = find_game(u)
     if not game or u.GetForegroundWindow() != game:
         return "Roblox isn't in front"
     at = wintypes.POINT()

@@ -4,6 +4,7 @@ import atexit
 import ctypes
 import gc
 import threading
+import types
 import unittest
 from unittest import mock
 
@@ -310,6 +311,19 @@ class WindowTests(InputTestCase):
         self.assertFalse(ok())
         u.foreground, u.roblox = 0, 0
         self.assertFalse(ok())
+
+    def test_a_message_box_of_the_same_name_is_not_the_game(self):
+        """2026-12-23: Roblox's "Failed to download ..." box lay over the game and was taken for it."""
+        windows = {"#32770": 8, "WINDOWSCLIENT": 5}  # the box is on top, so it's the first of that name
+
+        def find(cls, title):
+            return next((h for c, h in windows.items() if cls in (None, c)), None)
+        user32 = types.SimpleNamespace(FindWindowW=find)
+        self.assertEqual(inp.find_game(user32), 5)
+        del windows["#32770"], windows["WINDOWSCLIENT"]
+        self.assertIsNone(inp.find_game(user32))
+        windows["ApplicationFrameWindow"] = 9  # the Microsoft Store's Roblox
+        self.assertEqual(inp.find_game(user32), 9)
 
     def test_factory_loads_nothing(self):
         inp.roblox_window_ok()

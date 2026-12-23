@@ -8,6 +8,8 @@ import zlib
 from ctypes import wintypes
 from pathlib import Path
 
+from bss.core.input import find_game
+
 
 def write_png(path, width, height, bgra):
     """Save 32-bit BGRA pixels as an RGB PNG using only the standard library."""
@@ -103,7 +105,7 @@ class ScreenDriver:
         u = self.u
         u.FindWindowW.restype = ctypes.c_void_p
         u.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
-        hwnd = u.FindWindowW(None, "Roblox")
+        hwnd = find_game(u)
         if not hwnd or u.IsIconic(ctypes.c_void_p(hwnd)):
             return None
         rect, origin = wintypes.RECT(), wintypes.POINT(0, 0)
@@ -118,7 +120,7 @@ class ScreenDriver:
         u = self.u
         u.FindWindowW.restype = ctypes.c_void_p
         u.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
-        hwnd = u.FindWindowW(None, "Roblox")
+        hwnd = find_game(u)
         return hwnd if hwnd and u.IsIconic(ctypes.c_void_p(hwnd)) else None
 
     def unminimize(self):

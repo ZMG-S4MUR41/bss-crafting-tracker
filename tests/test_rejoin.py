@@ -1,8 +1,12 @@
 import types
 import unittest
+from pathlib import Path
 
 from bss.core.contracts import Frame, StopRequested
+from bss.core.png import load_png
 from bss.macro import rejoin as rj
+
+PICTURES = Path(__file__).parent / "pictures"
 
 
 def frame(w=1920, h=1009):
@@ -229,25 +233,64 @@ class Claim(unittest.TestCase):
         self.assertEqual((slot, taps), (2, []))
 
 
-class NatroClaim(unittest.TestCase):
-    """Natro's way: see a free slot from the spawn point, walk its path, claim only on the prompt."""
+def hives(name):
+    """The parts of a recorded picture from the spawn point that hive_wall and free_slots look at (of the pads only
+    what is red), in a whole one."""
+    part = load_png(PICTURES / f"hives_{name}.png")
+    w, h, row = part.width, 1009, part.width * 4
+    data = bytearray(Frame.solid(w, h, (70, 160, 80)).bgra)
+    for i, y in enumerate([int(h * at) for at in rj.POST_ROWS] + list(range(*rj.PAD_Y))):
+        data[y * row:(y + 1) * row] = part.bgra[i * row:(i + 1) * row]
+    return Frame(w, h, bytes(data))
 
-    def claim(self, free, prompt="Claim Hive", prefer=None):
-        from bss.core.contracts import Frame
-        from bss.macro import rejoin
-        W, H = 1920, 1009
-        buf = bytearray(b"\x40\x80\x40\xff" * (W * H))
-        for slot in free:
-            x = int(W / 2 - H * 0.4 + H * 0.8 * rejoin.SLOT_X[slot - 1])
-            y = int(H * 0.25 + H * 0.1 * rejoin.SLOT_Y[slot - 1])
-            buf[(y * W + x) * 4:(y * W + x) * 4 + 3] = b"\x30\x30\x60"
-        frame = Frame(W, H, bytes(buf))
-        self.walks, self.taps, self.turns = [], [], []
-        walker = types.SimpleNamespace(tilt=lambda n: None, zoom=lambda n: None, rotate=self.turns.append,
-                                       walk=lambda t, *k: self.walks.append((t, *k)))
-        return rejoin.natro_claim(walker, lambda crop: {"lines": [{"text": prompt}]}, lambda: frame,
-                                  lambda *a: self.taps.append(a[0]), prefer=prefer, log=lambda m: None,
-                                  wait=lambda s: None)
+
+class Hives(unittest.TestCase):
+    """After joining, the camera may face any way (2026-12-23: the fields, and the character's own brown bag was taken
+    for a sign of a free hive behind it: the run walked into Sunflower and ended there)."""
+
+    def test_the_free_ones_by_day_and_by_night_and_whatever_colours_the_others_have(self):
+        for name, free in (("day", [1, 4]), ("night", [1, 4]), ("colours", [6])):
+            frame = hives(name)
+            self.assertEqual(rj.free_slots(frame, rj.hive_wall(frame)), free, name)
+
+    def test_the_slots_are_counted_from_the_one_straight_ahead(self):
+        self.assertAlmostEqual(rj.hive_wall(hives("night"))[3], 960, delta=10)
+
+    def test_the_other_way_there_is_no_wall(self):
+        self.assertIsNone(rj.hive_wall(hives("behind")))
+
+    def look(self, faces):
+        """face_hives with the camera `faces` turns away from the hives; None: they never show."""
+        there, away, at = hives("day"), hives("behind"), [faces or 0]
+        walker = types.SimpleNamespace(tilt=lambda n: None, zoom=lambda n: None,
+                                       rotate=lambda n: at.__setitem__(0, (at[0] + n) % 8))
+        free = rj.face_hives(walker, lambda: there if at[0] == 0 and faces is not None else away,
+                             log=lambda m: None, wait=lambda s: None)
+        return free, at[0]
+
+    def test_it_turns_until_it_sees_them(self):
+        for faces in range(8):
+            self.assertEqual(self.look(faces), ([1, 4], 0), faces)
+
+    def test_nowhere_in_sight(self):
+        self.assertEqual(self.look(None), (None, 0))
+
+    def test_a_picture_missing_for_a_moment(self):
+        pictures = [None, hives("day")]
+        walker = types.SimpleNamespace(tilt=lambda n: None, zoom=lambda n: None, rotate=self.fail)
+        self.assertEqual(rj.face_hives(walker, lambda: pictures.pop(0), wait=lambda s: None), [1, 4])
+
+
+class NatroClaim(unittest.TestCase):
+    """Natro's paths from the spawn point to a free slot; claimed only on the prompt."""
+
+    def claim(self, free, prompts=("Claim Hive",), prefer=None):
+        prompts = list(prompts)
+        self.walks, self.taps = [], []
+        walker = types.SimpleNamespace(walk=lambda t, *k: self.walks.append((t, *k)))
+        return rj.natro_claim(walker, lambda crop: {"lines": [{"text": prompts.pop(0) if prompts else ""}]}, frame,
+                              lambda *a: self.taps.append(a[0]), free, prefer=prefer, log=lambda m: None,
+                              wait=lambda s: None)
 
     def test_goes_to_the_first_free_slot(self):
         self.assertEqual(self.claim([3, 5]), 3)
@@ -257,14 +300,18 @@ class NatroClaim(unittest.TestCase):
     def test_prefers_the_old_slot(self):
         self.assertEqual(self.claim([3, 5], prefer=5), 5)
 
+    def test_a_few_tiles_beside_the_pad(self):
+        self.assertEqual(self.claim([3], ["", "", "Claim Hive"]), 3)
+        self.assertEqual(self.walks[2:], [(3, "a"), (6, "d")])
+
     def test_presses_nothing_on_another_prompt(self):
-        self.assertIsNone(self.claim([6], prompt="Send Trade Request to someone"))
+        self.assertIsNone(self.claim([6], ["Send Trade Request to someone"] * 3))
         self.assertEqual(self.taps, [])
+        self.assertEqual(self.walks[3:], [(3, "a"), (6, "d"), (3, "a")])  # back where the way ended
 
     def test_no_free_slot(self):
         self.assertIsNone(self.claim([]))
         self.assertEqual(self.walks, [])
-        self.assertEqual(sum(self.turns) % 8, 0)  # facing the hives again, as the row scan after it expects
 
 
 if __name__ == "__main__":
