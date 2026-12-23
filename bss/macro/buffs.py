@@ -27,6 +27,7 @@ TEMPLATE = ICONS / "haste.png"
 DIGITS = ICONS / "count_digits.json"
 MIN_TEXT = 20    # dark outline pixels in the count cell for there to be a count at all
 MAX_DIGIT_DIST = 30  # mismatched pixels (of 224) to still take the nearest digit
+HIDDEN_S = 0.6       # an icon behind an effect is missing for a moment: two looks nearer together say the same
 
 
 def _grey(frame, x, y):
@@ -150,6 +151,8 @@ class LiveSpeed:
 
     A long walk (up to 89 tiles, 13 s) can outlast its Haste. on_the_way() looks during it, on a thread of its own
     so that the keys keep their time; background grabs the screen for it (None: no such looks).
+
+    While it gathers, lookout.Lookout reads the buffs off the pictures it takes anyway and hands them to noted().
     """
 
     def __init__(self, model, grab, reader, min_gap_s=1.0, now=time.monotonic, log=None, background=None,
@@ -160,6 +163,7 @@ class LiveSpeed:
         self._last = None
         self._candidate = None  # the previous look's stacks
         self._since = 0.0       # when that look was
+        self._agreed = None     # the last look that showed the speed in use
         self._looking = False   # a look on the way is still going on
         self._late = None       # (how much faster, since when): a change the walk hasn't counted yet
 
@@ -192,15 +196,44 @@ class LiveSpeed:
             n = self.reader.stacks(grab())
         except Exception:
             return
+        change = self._believe(n, t)
+        if change:
+            before, since, _agreed = change
+            self._late = self.model.speed() - before, since
+
+    def _believe(self, n, t, more_at_once=False):
+        """n stacks seen at t. When that changes the speed: (the speed before, when they were first seen, when the old
+        ones were last seen or None)."""
         # One look can miss the icon behind field effects (2026-12-21 on Sunflower: 6, 0, 6 within
         # seconds, 122 changes in 37 minutes). Change the speed only when two looks in a row agree.
         candidate, since, self._candidate, self._since = self._candidate, self._since, n, t
-        if n != self.model.haste_stacks and n == candidate:
+        more = more_at_once and n > self.model.haste_stacks
+        if more and n != candidate:
+            since = t
+        if n == self.model.haste_stacks:
+            self._agreed = t
+        elif n == candidate or more:
             if self.log:
                 self.log("haste", stacks=n)
-            before = self.model.speed()
+            before, agreed, self._agreed = self.model.speed(), self._agreed, t
             self.model.haste_stacks = n
-            self._late = self.model.speed() - before, since
+            return before, since, agreed
+        return None
+
+    def noted(self, n, t):
+        """Stacks somebody else read off a picture of time t. When that changes the speed: (how many times as fast,
+        since when about), for the steps counted at the old speed meanwhile; else None. More Haste is believed at once:
+        an icon can be hidden but nothing else looks like it, and nobody stands still meanwhile (seven stacks more are
+        five tiles a second further than counted, over the field's edge). Less is, as ever, at the second look."""
+        if n is None or n == self._candidate and n < self.model.haste_stacks and t - self._since < HIDDEN_S:
+            return None
+        self._last = t
+        change = self._believe(n, t, more_at_once=True)
+        if not change:
+            return None
+        before, since, agreed = change
+        # It changed some time between the last picture with the old one and the first with the new one
+        return self.model.speed() / before, since if agreed is None else since - min(1.0, max(0.0, since - agreed)) / 2
 
     def __call__(self):
         return self.model.speed()

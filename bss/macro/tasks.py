@@ -11,12 +11,15 @@ from dataclasses import replace
 from bss.core.contracts import StopRequested
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
 from bss.macro.engine import Task, TaskFailed
-from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Paced, fit, round_about
+from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Paced, WalkingHands, fit, round_about
 from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
 from bss.macro.quests import handed_in
 from bss.macro.routes import RouteError, RouteFailed
 from bss.macro.sprinkler import LOST_S, Track, spin
+
+
+AT_HIVE = "back at the hive"  # why a round is broken off, see GatherTask.told
 
 
 def note(ctx, event, **info):
@@ -54,11 +57,15 @@ class GatherTask(Task):
     watch (quests.QuestWatch): the quest menu stays open while it gathers, and is looked at every few seconds. Once
     the objective is done it leaves, in the middle of a round if need be. The menu is opened and closed only with
     nothing held, and is closed before the walk home.
+
+    ctx.lookout (lookout.Lookout), when there is one and the field's size is known, does the looking while the character
+    walks: it stops neither for a look at the sprinkler nor at the end of a round. Without one it stands still for that.
     """
 
     priority = 1
     CENTRED = 8.0  # tiles; see natro_start
     SAY_S = 60     # between two lines in the log about how far the objective is
+    ASTRAY_S = 12  # seconds the feed has to name only other fields: near an edge it does so for a moment
     REACH = 6.0    # tiles a round should have on every side; closer to the edge it goes round a point further in
 
     def __init__(self, field, route_to, route_back=None, pattern="snake", size="M", reps=3,
@@ -68,6 +75,9 @@ class GatherTask(Task):
                  half=None, watch=None, middle=(0.0, 0.0), centre=False):
         self.field = field
         self.watch, self.menu_open = watch, False
+        self.lookout, self.tilts = None, False
+        self.feed_at = self.bag_at = self.other_since = None  # what the lookout read last, see told
+        self.full, self.zoomed_at = 0, 0.0
         self.said, self.say_next = None, 0.0  # the progress last logged, and when the next may be
         # An imported pattern (ahk) runs the way Natro runs it: turn the camera to how Natro arrives (view,
         # presses to the right), walk to the sprinkler spot (tiles right and forward in that view), place
@@ -146,6 +156,7 @@ class GatherTask(Task):
             self.place_sprinkler(ctx)
         start = clock.now()
         try:
+            self.look_out(ctx)
             self.open_menu(ctx)
             cycles, reason, bag = self.rounds(ctx)
             note(ctx, "gathered", task=self.name, cycles=cycles, reason=reason, bag=bag,
@@ -157,6 +168,8 @@ class GatherTask(Task):
         except Exception:
             self.clear_menu(ctx)
             raise
+        finally:
+            self.stop_looking(ctx)
         if reason == "run time" and bag is not None and bag < self.home_min_pct:
             note(ctx, "home", how="stayed in the field", bag=bag, why="run over, bag nearly empty")
             turn_back(ctx)
@@ -172,11 +185,13 @@ class GatherTask(Task):
         cycles, reason = 0, "time"
         self.elsewhere = 0
         while True:
-            if ctx.detect("disconnected") is True:
+            if not self.knows("disconnected") and ctx.detect("disconnected") is True:
                 raise TaskFailed("disconnected")
             why = self.one_cycle(ctx)
             cycles += 1
-            if why:
+            if why == AT_HIVE:
+                self.check_back_at_hive(ctx)
+            elif why:
                 if cycles == 1:  # the way home starts from the field it is in, whatever the quest says. That pollen
                     self.check_field(ctx)  # comes in (check_gathering) is clear when an objective got done by it
                 return cycles, why, read_bag(ctx)
@@ -192,9 +207,9 @@ class GatherTask(Task):
                     self.find_again(ctx)
                 elif self.track.last_seen < began and clock.now() - self.track.last_seen > 30:
                     self.check_gathering(ctx)  # not one glimpse of the sprinkler lately: still in the field?
-                if cycles > 1:
+                if cycles > 1 and not self.lookout:  # which reads it all the time, see told
                     self.check_field(ctx, quiet=True)  # the feed names the field: every round, not only the first
-            bag = read_bag(ctx)
+            bag = self.bag_now(ctx)
             if self.watch and self.watch.done:
                 reason = self.watch.done
                 break
@@ -211,6 +226,8 @@ class GatherTask(Task):
             if self.check and not self.menu_open and clock.now() - checked >= self.check_s:
                 checked = clock.now()
                 why = self.check(ctx)
+                if self.lookout:
+                    self.track.mark(None)  # its pictures meanwhile showed the menu that this opens
                 if why:
                     reason = why
                     break
@@ -227,6 +244,109 @@ class GatherTask(Task):
                     continue
                 break
         return cycles, reason, bag
+
+    # -- looks while it walks
+    def look_out(self, ctx):
+        self.feed_at = self.bag_at = self.other_since = None
+        self.full, self.zoomed_at = 0, ctx.controller.clock.now()
+        make = getattr(ctx, "lookout", None)
+        self.lookout = make() if make and self.leash else None
+
+    def stop_looking(self, ctx):
+        out, self.lookout = self.lookout, None
+        if not out:
+            return
+        out.stop()
+        note(ctx, "looks", pictures=out.taken, seen=out.seen, late_ms=out.late)
+        if out.error:
+            note(ctx, "warn", task=self.name, message=f"a look while walking failed ({out.error})")
+
+    def knows(self, name, seconds=10):
+        """What the lookout read in the last seconds, as (when, what), or None."""
+        return self.lookout.fact(name, within=seconds) if self.lookout else None
+
+    def bag_now(self, ctx):
+        bag = self.knows("bag", 30)  # behind an effect it can't be read for a while
+        return bag[1] if bag else read_bag(ctx)
+
+    def told(self, ctx):
+        """What the lookout read lately: a reason to leave, or None. Fails when the connection or the field is gone."""
+        out = self.lookout
+        if not out:
+            return None
+        lost, hive = self.knows("disconnected"), self.knows("hive")
+        if lost and lost[1] is True:
+            raise TaskFailed("disconnected")
+        out.doubtful = self.track.unseen(ctx.controller.clock.now()) > 8
+        if out.doubtful and hive and hive[1] is True:
+            return AT_HIVE
+        feed = out.fact("fields", newer_than=self.feed_at)
+        if feed:
+            self.astray(ctx, *feed)
+        bag = out.fact("bag", newer_than=self.bag_at)
+        if bag:  # one reading alone may be wrong
+            self.bag_at, self.full = bag[0], self.full + 1 if bag[1] >= self.until_pct else 0
+        return "bag full" if self.full >= 2 else None
+
+    def astray(self, ctx, when, names):
+        """The feed at that time named these fields: fails when it has been only others for a while (check_field)."""
+        self.feed_at = when
+        if not names:
+            return
+        self.leash_in(0.0 if self.field in names else 3.0)
+        if self.field in names:
+            self.other_since = None
+        elif self.other_since is None:
+            self.other_since = when
+            note(ctx, "field", here=names[0])
+        elif when - self.other_since >= self.ASTRAY_S:
+            ctx.state["field_here"] = names[0]
+            raise TaskFailed(f"landed in {names[0]}, not {self.field}")
+
+    def look_for_it(self, ctx, goal, seconds=1.5):
+        """The camera was tilted all round (Pine Tree's Kettle), so nothing was seen: one picture after the other on the
+        way back to the round's start, and there for a moment more."""
+        now = ctx.controller.clock.now
+        hands = self.hands(ctx)
+        hands.walk_to(goal)
+        until = now() + seconds
+        while now() < until and self.track.last_seen < self.round_began and not self.lookout.asleep():
+            hands.rest(0.1)
+
+    def carry_on(self, ctx, fresh=15):
+        """hold_place with a lookout: the count is as good as it gets, so there is nothing to stand still for, and the
+        first steps of the next round make up for where this one ended (WalkingHands.join)."""
+        now, track = ctx.controller.clock.now, self.track
+        if track.last_seen < self.round_began:
+            if self.tilts:
+                self.look_for_it(ctx, self.home)
+            if track.unseen(now()) > (90 if self.tilts else 20) and now() - self.zoomed_at > 60:
+                self.zoomed_at = now()
+                ctx.walker.zoom(10)  # the camera may have come closer (hold_place)
+                track.mark(None)  # and pictures from before would be read with the wrong distance
+        unseen = track.unseen(now())
+        cut = spin(self.leash.cut, -self.leash.turns)
+        end = self.home[0] + self.lap[0] + cut[0], self.home[1] + self.lap[1] + cut[1]
+        short = self.left_short(unseen)
+        if short and self.centred and unseen > 6:
+            track.x, track.y = end[0] + short[0], end[1] + short[1]
+        x, y = track.place
+        dx, dy = self.home[0] - x, self.home[1] - y
+        if self.sure and not self.leash.pulled and unseen <= 6:
+            self.held_back = [*self.held_back, (x - end[0], y - end[1])][-2:]
+        note(ctx, "round", ended=(round(-dx, 1), round(-dy, 1)), sprinkler=f"seen {unseen:.0f} s ago",
+             **self.leash.report())
+        if not self.centred and unseen > fresh:
+            dx, dy = self.leash.free((dx, dy))  # hold_place says why
+        self.next_round(ctx)
+        self.begin_from((x + dx, y + dy))
+
+    def begin_from(self, goal):
+        """The round now begun starts from there, seen from the sprinkler, wherever the character still stands."""
+        leash = self.leash
+        here = leash.field(self.track.place)
+        leash.want = list(leash.field(leash.inside(goal)))
+        leash.cut = [a - b for a, b in zip(here, leash.want)]
 
     # -- the quest menu, open while it gathers
     def menu_is(self, ctx, shown):
@@ -301,14 +421,16 @@ class GatherTask(Task):
         of where the character stands. Where trees or walls hold it back that is only good after a glimpse of the
         sprinkler in the last few seconds; else the round is finished first, whose end is known (hold_place). A pattern
         that leans on the field's edges counts steps into them that weren't walked: a glimpse just now, then."""
-        if not self.watch.done:
-            return None
+        why = self.watch.done if self.watch else None
+        why = why or self.told(ctx)
+        if not why or why == AT_HIVE:
+            return why
         if self.ahk:
             unseen = self.track.unseen(ctx.controller.clock.now())
             if not self.leash and not self.centred or unseen > within and self.left_short(unseen) or \
                     self.leash and self.leash.walls and unseen > 2:
                 return None
-        return self.watch.done
+        return why
 
     def check_field(self, ctx, quiet=False):
         """The message feed names the fields pollen comes from ("+Honey (from Rose Field)"). Near an edge bees
@@ -365,6 +487,8 @@ class GatherTask(Task):
     def realign(self, ctx):
         """Get back to the pattern's start: from the sprinkler, else along the fences (realign_route)."""
         if self.sprinkler_key and getattr(ctx, "sprinkler", None):
+            if self.lookout and (self.ahk or self.track.unseen(ctx.controller.clock.now()) < 15):
+                return  # the count is right as it is, and told() asks whether this is still the field
             if self.ahk:  # hold_place keeps it in place; with the sprinkler long unseen, is this still a field?
                 if self.track.last_seen is None or ctx.controller.clock.now() - self.track.last_seen > 60:
                     self.check_back_at_hive(ctx)
@@ -438,6 +562,9 @@ class GatherTask(Task):
         field where the wall ends (2026-12-21: across Mushroom into the giant mushroom's stem; down the ramp
         beside Rose). A pattern that needs its wall is only put right after a glimpse in the last `fresh`
         seconds: walking into walls makes the count alone wrong."""
+        if self.lookout and not self.lookout.asleep():
+            self.carry_on(ctx, fresh)
+            return
         now = ctx.controller.clock.now
         off, cut = None, (0.0, 0.0)
         blind = self.track.last_seen is None or self.track.last_seen < self.round_began
@@ -594,6 +721,7 @@ class GatherTask(Task):
                               invert_lr=self.setup.invert_lr)
         mx, my = r.middle
         self.lap = (r.x, r.y)  # from a round's start to its end, with nothing in the way
+        self.tilts = bool(r.keys & {"pageup", "pagedown"})
         self.held_back = []  # how far short of that things in the way leave it, from the last two rounds seen
         self.centred = math.hypot(mx, my) <= self.CENTRED
         self.home = (-mx, -my) if self.centred else (0.0, 0.0)
@@ -784,7 +912,9 @@ class GatherTask(Task):
                 c.up("lmb")
 
     def hands(self, ctx):
-        leave = (lambda: self.leave_now(ctx)) if self.watch else None
+        leave = (lambda: self.leave_now(ctx)) if self.watch or self.lookout else None
+        if self.leash and self.lookout:
+            return WalkingHands(ctx.walker, self.track, self.leash, leave, self.lookout)
         return LeashedHands(ctx.walker, self.track, self.leash, leave) if self.leash else \
             Hands(ctx.walker, self.track, leave)
 
@@ -800,6 +930,10 @@ class GatherTask(Task):
                 raise
         elif self.leash:
             run_pattern(self.hands(ctx), self.directions, self.moves)
+            if self.lookout:
+                self.leash.new_round()
+                self.begin_from(self.goal())
+                return
             if math.dist(self.track.place, self.goal()) > 1.5:  # steps were cut, or a glimpse showed it elsewhere
                 self.go(ctx, self.goal())
             self.leash.new_round()
@@ -823,7 +957,26 @@ class GatherTask(Task):
     def go_home(self, ctx, bag=None):
         ctx.state["field_here"] = self.field
         self.to_leaving_spot(ctx)
+        self.look_again(ctx)
         walk_home(ctx, bag=bag)
+
+    def look_again(self, ctx, looks=4):
+        """On the leaving spot: the look before the walk there (to_leaving_spot) may have shown the sprinkler far from
+        where it was counted, which one look alone doesn't settle. From another place a second one does."""
+        track = self.track
+        if not track or not track.doubt:
+            return
+        spot = [a - b for a, b in zip(self.leave_from, self.stands)]
+        x, y = spot[0] - track.x, spot[1] - track.y
+        track.x, track.y = spot
+        track.doubt = track.doubt[0] + x, track.doubt[1] + y
+        if math.hypot(x, y) < 2:  # from the same place it would only be seen again
+            self.go(ctx, (spot[0] + (4 if spot[0] < 0 else -4), spot[1]))
+        for _ in range(looks):
+            if track.glance(ctx.controller.clock.now(), force=True):
+                break
+            ctx.controller.wait(0.2)
+        self.step(ctx, spot[0] - track.x, spot[1] - track.y)
 
 
 def turn(ctx, presses):
@@ -838,7 +991,7 @@ def turn_back(ctx):
     """Back to the way the routes expect: facing away from the hives."""
     if ctx.state.get("turned"):
         turn(ctx, -ctx.state["turned"])
-        ctx.controller.wait(0.2)
+        ctx.controller.wait(0.1)  # what is read next must show the camera turned
     ctx.state["turned"] = 0
 
 

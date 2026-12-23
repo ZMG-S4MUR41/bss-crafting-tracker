@@ -439,7 +439,9 @@ class Hands:
         self.zoomed = self.zoomed or key in ("i", "o")
         if key in self.turned:
             self.turned[key] += times
-        self.c.tap(key, 0.05, times=times, gap=0.05)
+            self.walker.camera(key, times)
+        else:
+            self.c.tap(key, 0.05, times=times, gap=0.05)
         self._tell_turn(key, times)
 
     def _tell_turn(self, key, times):
@@ -474,7 +476,7 @@ class Hands:
                 n -= 8
             if n:
                 key = plus if n > 0 else minus
-                self.c.tap(key, 0.05, times=abs(n), gap=0.05)
+                self.walker.camera(key, abs(n))
                 self._tell_turn(key, abs(n))
         self.turned = dict.fromkeys(t, 0)
 
