@@ -617,11 +617,23 @@ class QuestMenu:
         self.driver.wheel(*over, 30)
         self.wait(0.5)
         pages, last = [], None
-        for _ in range(self.max_pages):
+
+        def look():  # at the end the same screen again, but for a slip here and there
             lines = self.lines()
-            texts = [_shape(t) for _y, t in lines]  # at the end the same screen again, but for a slip here and there
-            if texts == last:
-                break
+            return lines, [_shape(t) for _y, t in lines]
+        for _ in range(self.max_pages):
+            lines, texts = look()
+            if texts == last or not texts:
+                # The end, or the game hung and didn't scroll yet (2026-12-23: only the first screen was read, and the
+                # quest below it missed for 18 minutes). Wait before scrolling again, or a late one skips a screen.
+                self.wait(1.2)
+                lines, texts = look()
+                if texts == last or not texts:
+                    self.driver.wheel(*over, -5)
+                    self.wait(0.8)
+                    lines, texts = look()
+                    if texts == last or not texts:
+                        break
             last = texts
             pages.append(parse_page(lines))
             if only and self._passed(merge(pages), only):

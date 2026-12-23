@@ -3,6 +3,7 @@
 import threading
 import types
 import unittest
+from unittest import mock
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
 from bss.macro import quests as q
@@ -542,6 +543,36 @@ class Menu(unittest.TestCase):
     def test_gives_up(self):
         self.assertIsNone(self.read(99)[0])
 
+    def scroll(self, late=0, lost=0):
+        """Three screens. late: looks after the first scroll that still show the old one; lost: scrolls that do nothing."""
+        pages = [[(10, f"Mother Bear: Test {'ABC'[i]}"), (46, f"Use {i + 1} Oil."), (62, "0/9")] for i in range(3)]
+        frame, at = Frame(1, 1, bytes(4)), {"page": 0, "late": late, "lost": lost, "moved": False}
+
+        def wheel(_x, _y, notches):
+            if notches > 0:
+                at["page"] = 0
+            elif at["lost"]:
+                at["lost"] -= 1
+            else:
+                at["page"], at["moved"] = min(2, at["page"] + 1), True
+        driver = types.SimpleNamespace(game_frame=lambda: types.SimpleNamespace(height=1009, crop=lambda *a: frame),
+                                       game_window=lambda: (1, 100, 50, 1920, 1009), click=lambda *a: None, wheel=wheel)
+
+        def ocr(_crop):
+            page = at["page"]
+            if at["moved"] and at["late"]:
+                at["late"] -= 1
+                page = 0
+            return {"width": 306, "lines": [{"text": t, "words": [{"x": 0, "y": y, "h": 14}]} for y, t in pages[page]]}
+        with mock.patch.object(q.QuestMenu, "_second_lines", lambda *a: []):
+            return [x.title for x in q.QuestMenu(driver, ocr, lambda s: None).read()]
+
+    def test_a_slow_or_lost_scroll_is_not_the_end_of_the_menu(self):
+        whole = [f"Mother Bear: Test {x}" for x in "ABC"]
+        for hitch in ({}, {"late": 1}, {"lost": 1}):
+            with self.subTest(hitch):
+                self.assertEqual(self.scroll(**hitch), whole)
+
 
 class Working(unittest.TestCase):
     def task(self, quests, fail=False):
@@ -576,6 +607,17 @@ class Working(unittest.TestCase):
         t = self.task(lambda: next(looks))
         t.run(self.ctx)
         self.assertEqual(self.went[0][2], "quest objective done")
+
+    def test_a_quest_that_went_missing_is_looked_for_again(self):
+        looks = iter([menu(), menu(), menu()[1:], menu(), menu()])
+        t = self.task(lambda: next(looks))
+        t.run(self.ctx)
+        t.look(self.ctx)
+        self.assertEqual([x.title for x in t.quests], [x.title for x in menu()])
+        gone = [menu()[1:], menu()[1:]]  # twice: it really is gone
+        t.read = lambda ctx, only=None: gone.pop(0)
+        t.look(self.ctx)
+        self.assertEqual((len(t.quests), gone), (len(menu()) - 1, []))
 
     def test_nothing_to_do_gathers_in_the_chosen_field(self):
         t = self.task(lambda: [])

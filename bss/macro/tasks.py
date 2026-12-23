@@ -804,6 +804,12 @@ class QuestTask(Task):
 
     def look(self, ctx):
         quests = self.read(ctx)
+        # An unfinished quest doesn't go away by itself: look again before believing that
+        gone = {q.title for q in self.quests if not q.done} - {q.title for q in quests or []}
+        if quests is not None and gone:
+            again = self.read(ctx)
+            if again and len(again) >= len(quests):
+                quests = again
         if quests is None:
             note(ctx, "warn", task=self.name, message="couldn't read the quest menu")
             return False
