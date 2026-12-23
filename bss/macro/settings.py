@@ -12,6 +12,7 @@ import shutil
 from dataclasses import asdict, dataclass, fields as dataclass_fields
 from pathlib import Path
 
+from bss.core.hotkey import VK_KEYS
 from bss.macro.ahk import SIZES, AhkError, AhkPattern
 from bss.macro.engine import load_fields
 from bss.macro.leash import MARGIN, fit
@@ -23,6 +24,8 @@ PATTERN_DIR = HERE / "bss_patterns"
 NATRO_FIELDS = Path(__file__).resolve().parent.parent / "data" / "natro_fields.json"
 SPOTS = ("Center", "Upper Left", "Upper", "Upper Right", "Right", "Lower Right", "Lower", "Lower Left", "Left")
 GIVERS = ("Black Bear", "Brown Bear", "Bucko Bee", "Honey Bee", "Polar Bear", "Riley Bee")  # quests without end
+CLICK_MS = (20, 10000)
+SPARE_KEYS = ("F6", "F7", "F10", "F5", "Insert", "Home", "Pause")
 MS_TO_TILES = 18 / 4 / 1000  # Natro's sprinkler distances are walking times at movespeed 18
 
 DEFAULTS = {
@@ -36,6 +39,8 @@ DEFAULTS = {
     "speed": 27.0,
     "hive_slot": None,        # None: the macro finds it
     "minutes": 60,
+    "keys": {"start": "F6", "stop": "F7", "clicker": "F10"},  # not F1 to F4, which Natro uses
+    "click_ms": 100,          # the autoclicker: from one click to the next
     "sprinkler_key": "1",
     "fields": {},
     "rotation": [],           # mode field: these fields in turn, each for its own setup's minutes; [] = only "field"
@@ -108,6 +113,7 @@ def load(path=None):
     for k in ("quests", "rotation", "auto_quests"):
         s[k] = [x for x in s[k] if isinstance(x, str)]
     s["sprinkler_key"] = safe_sprinkler_key(s["sprinkler_key"])
+    s["keys"] = own_keys(s["keys"])
     return s
 
 
@@ -116,11 +122,26 @@ def _fits(value, default, key):
         return value is None or isinstance(value, (int, float)) and not isinstance(value, bool)
     if key in ("hive_slot", "sprinkler_key"):
         return value is None or isinstance(value, int if key == "hive_slot" else str)
+    if key == "click_ms":
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and CLICK_MS[0] <= value <= CLICK_MS[1]
     if key == "every_minutes":
         return isinstance(value, (int, float)) and not isinstance(value, bool) and 5 <= value <= 1440
     if isinstance(default, bool) or isinstance(value, bool):
         return isinstance(value, bool) and isinstance(default, bool)
     return isinstance(value, (int, float) if isinstance(default, (int, float)) else type(default))
+
+
+def own_keys(keys, scan=None):
+    """The macro's keys with every key used once. What isn't a key, or is the scan key or another one's, is replaced by
+    the one it has by default or else a free one."""
+    out = {}
+    for name in DEFAULTS["keys"]:
+        if isinstance(keys.get(name), str) and keys[name] in VK_KEYS and keys[name] not in (scan, *out.values()):
+            out[name] = keys[name]
+    for name, usual in DEFAULTS["keys"].items():
+        if name not in out:
+            out[name] = next(k for k in (usual, *SPARE_KEYS) if k not in (scan, *out.values()))
+    return {name: out[name] for name in DEFAULTS["keys"]}
 
 
 def safe_sprinkler_key(key):

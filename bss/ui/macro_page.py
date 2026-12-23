@@ -5,9 +5,11 @@ alters some words or colours updates those (macro_follow); one that adds or move
 it was (macro_redraw).
 
 The macro itself runs as its own program (python -m bss.macro run) with the settings saved here, so a busy
-window never upsets its timing. Bringing any window in front of Roblox, this one included, ends a run.
+window never upsets its timing. The stop key and the button end a run (see stopping.py), and so does bringing any
+window in front of Roblox, this one included.
 """
 
+import os
 import subprocess
 import sys
 import threading
@@ -16,8 +18,10 @@ import tkinter as tk
 from dataclasses import asdict, replace
 from tkinter import filedialog, messagebox
 
+from bss.core.clicker import AutoClicker, not_over_the_game
+from bss.core.hotkey import VK_KEYS, HotKey, cue
 from bss.macro import settings as macro_settings
-from bss.macro import webhook
+from bss.macro import stopping, webhook
 from bss.macro.ahk import SIZES
 from bss.macro.engine import load_fields
 from bss.paths import HERE
@@ -36,6 +40,9 @@ USES_UP = {"glue": "Uses up one Gumdrop from your inventory each time."}
 PICTURES = {"blueberry": "Blueberry", "strawberry": "Strawberry", "glue": "Glue", "ant_pass": "Ant Pass"}
 OWN_TIME, FIXED_TIME = "The field's own time", "A fixed time"
 QUEST_MINUTES = 10  # what a fixed time starts at
+KEYS = (("start", "Start the macro"), ("stop", "Stop the macro"), ("clicker", "Autoclicker"))
+KEY_DOES = {"start": "starts the macro", "stop": "stops the macro", "clicker": "switches the autoclicker",
+            "scan": "scans your inventory"}
 NEWS = (("run", "Start and end", "What it is going to do, and how much honey it made."),
         ("honey", "Honey reports", "Honey so far and per hour."),
         ("quests", "Quests", "Finished, turned in, new, and the ones that need you."),
@@ -142,13 +149,28 @@ class MacroPage:
 
     # The tabs and what builds each. The names are also what navigate("Macro", ...) opens; PARTS are further down one
     MACRO_TABS = {"What to do": "macro_do_tab", "Quests": "macro_quests_tab", "Collect on the way": "macro_collect_tab",
-                  "Gather patterns": "macro_pattern_tab", "Getting around": "macro_travel_tab", "Discord": "macro_discord_tab",
-                  "Log": "macro_log_tab"}
+                  "Gather patterns": "macro_pattern_tab", "Getting around": "macro_travel_tab", "Keys": "macro_keys_tab",
+                  "Discord": "macro_discord_tab", "Log": "macro_log_tab"}
     MACRO_PARTS = {"Which quests first": "Quests", "Quest givers": "Quests", "Ants": "Quests",
-                   "Import patterns": "Gather patterns"}
+                   "Import patterns": "Gather patterns", "Autoclicker": "Keys"}
 
     def macro_init(self):
         self.macro = tidy(macro_settings.load(), load_fields())
+        keys = macro_settings.own_keys(self.macro["keys"], self.hotkey_var.get())
+        if keys != self.macro["keys"]:  # the scan key was there first
+            self.macro["keys"] = keys
+            try:
+                macro_settings.save(self.macro)  # a run in a terminal has the same keys then
+            except OSError:
+                pass
+        self.macro_hotkeys = {"start": HotKey(lambda: self.events.put(("macro_key", time.monotonic()))),
+                              "stop": HotKey(self.macro_stop), "clicker": HotKey(self.macro_click_key)}
+        self.macro_key_said = {}  # a key's name -> why the one you chose for it can't be
+        self.clicker = AutoClicker(lambda: self.macro["click_ms"] / 1000, self.macro_why_no_clicks, self.macro_click_off)
+        self.macro_click_said = ""  # why the autoclicker went off, or didn't go on
+        self.macro_ending = None  # the run that was asked to stop
+        self.macro_stopped = 0.0  # when that was, for a start key that was pressed before it and is heard after it
+        self.macro_words, self.macro_turned = "", 0.0  # what the button says, and since when
         self.macro_process = None
         self.macro_log = []
         self.macro_ran = ""  # since when the macro runs, or how the last run ended
@@ -302,6 +324,9 @@ class MacroPage:
                 self.macro_segments.destroy()
             self.macro_segments = Segments(self.macro_tab_row, [(t, t) for t in tabs], self.macro_tab,
                                            self.macro_pick_tab)
+            for button in self.macro_segments.buttons.values():  # closer together: all eight fit in the smallest window
+                button.pads = 10, button.pads[1]
+                button._render()
             self.macro_segments.pack(side="left")
         self.macro_show_tab()
 
@@ -358,7 +383,7 @@ class MacroPage:
         for w in tools.winfo_children():
             if type(w) is tk.Label:
                 w.configure(font=B(10), fg=MUTED)
-        self.macro_button = Btn(tools, "Start the macro", self.macro_start, "primary")
+        self.macro_button = Btn(tools, "Start the macro", self.macro_press, "primary")
         self.macro_button.pack(side="left")
 
     def macro_summary_block(self, head):
@@ -377,11 +402,15 @@ class MacroPage:
 
     def macro_how(self):
         """What to know before the start, and how to stop it."""
+        start, stop = ((self.macro["keys"][k] if self.macro_key_works(k) else "") for k in ("start", "stop"))
+        how = f"press {stop} or click any other window" if stop else "click any other window"
+        if self.macro_stopping():
+            return "It is stopping: it lets go of every key at once, and ends in a few seconds."
         if self.macro_running():
-            return (f"{self.macro_ran} To stop it sooner, click any other window, such as this one: it lets go of every "
-                    "key and ends.")
-        return ("Close Natro or pause it first, or the two will fight over your character. To stop the macro, click any "
-                "other window.")
+            return f"{self.macro_ran} To stop it sooner, {how}: it lets go of every key and ends."
+        return ("Close Natro or pause it first, or the two will fight over your character. "
+                + (f"{start} starts the macro, in the game too. To stop it, {how}." if start else
+                   f"To stop the macro, {how}."))
 
     def macro_show_state(self):
         """Whether it runs: in the sidebar, the top bar and the summary."""
@@ -390,9 +419,13 @@ class MacroPage:
             self.nav_note("Macro", *(("On", HONEY) if on else ()))
         if self.macro_button is None or not self.macro_button.winfo_exists():
             return
-        self.macro_button.configure(text="Running" if on else "Start the macro")
-        self.macro_button.set_kind("tab on" if on else "primary")
-        tk.Label.configure(self.macro_button, cursor="" if on else "hand2", takefocus=0 if on else 1)
+        ending = self.macro_stopping()
+        words = "Stopping\u2026" if ending else "Stop the macro" if on else "Start the macro"
+        if words != self.macro_words:
+            self.macro_words, self.macro_turned = words, time.monotonic()
+        self.macro_button.configure(text=words)
+        self.macro_button.set_kind("danger" if on else "primary")
+        self.macro_button.enable(not ending)
         self.macro_card.paint(outline=HONEY if on else None)
         self.macro_refresh()
 
@@ -643,6 +676,65 @@ class MacroPage:
         Btn(side, "Import patterns\u2026", self.macro_import).pack(anchor="w", pady=(12, 0))
         Btn(side, "Import everything from Natro\u2026", self.macro_import_natro,
             tip="All its patterns, and how each field is set up.").pack(anchor="w", pady=(8, 0))
+
+    # ---- tab: keys
+
+    def macro_keys_tab(self, wrap):
+        boxes = {}
+
+        def pick(name, key):
+            taken = self.key_taken(key, name)
+            self.macro_key_said = {name: f"{key} already {taken}. Choose another key."} if taken else {}
+            if taken:
+                boxes[name].var.set(self.macro["keys"][name])
+            else:
+                self.macro_set("keys", {**self.macro["keys"], name: key})
+                self.apply_hotkey(quiet=True)
+            self.macro_refresh()
+        for i, (name, text) in enumerate(KEYS):
+            row = self.macro_row(wrap, line=i > 0)
+            boxes[name] = self.macro_choice(row, text, self.macro["keys"][name], VK_KEYS,
+                                            lambda key, n=name: pick(n, key), 8)
+            self.macro_follow(self.macro_text(row, "", 0, side="left", expand=True),
+                              lambda n=name: self.macro_key_state(n))
+        self.macro_follow(self.macro_text(wrap, "", 12), lambda: {
+            "text": f"Your scan key is {self.hotkey_var.get()}. You can change it on the Scan page. Natro Macro uses F1 "
+                    "to F4."})
+        self.anchor("Macro", "Autoclicker", self.section(wrap, "Autoclicker"))
+        self.macro_follow(self.macro_text(wrap, "", 0), self.macro_click_state)
+        self.macro_text(wrap, "It clicks wherever your pointer is, shop buttons included.", 4, CREAM)
+        row = self.macro_row(wrap, pad=12)
+        low, high = macro_settings.CLICK_MS
+        self.macro_number(row, "One click every", self.macro["click_ms"], lambda v: self.macro_set("click_ms", v),
+                          "milliseconds", low=low, high=high, whole=True)
+        self.macro_follow(self.macro_text(row, "", 0, side="left", expand=True), lambda: {
+            "text": f"That is {1000 / self.macro['click_ms']:.3g} clicks a second. The fastest is {low} milliseconds."})
+        self.macro_follow(self.macro_text(wrap, "", 0), lambda: {
+            "text": "It never moves the pointer. It switches itself off when Roblox isn't in front any more, and stays "
+                    f"off while the macro runs. {self.macro['keys']['stop']} switches it off too."})
+
+    def key_taken(self, key, but=None):
+        """What this key does already, as one of the tracker's four; None: nothing. but: the one it is for."""
+        ours = {"scan": self.hotkey_var.get(), **self.macro["keys"]}
+        return next((KEY_DOES[name] for name, k in ours.items() if k == key and name != but), None)
+
+    def macro_key_works(self, name):
+        """A run that was started in a terminal while the tracker was closed has the stop key itself."""
+        return self.macro_hotkeys[name].ok or name == "stop" and stopping.run_is_on() and not self.macro_running()
+
+    def macro_key_state(self, name):
+        if name in self.macro_key_said:
+            return {"text": self.macro_key_said[name], "fg": BERRY}
+        if self.macro_key_works(name):
+            return {"text": "Works while the game is in front.", "fg": LEAF}
+        return {"text": "Another program has this key, so it does nothing here. Choose a different one.", "fg": BERRY}
+
+    def macro_click_state(self):
+        key = self.macro["keys"]["clicker"]
+        if self.clicker.on:
+            return {"text": f"It is on. {key} switches it off.", "fg": HONEY}
+        why = f", because {self.macro_click_said}" if self.macro_click_said else ""
+        return {"text": f"It is off{why}. {key} switches it on in the game.", "fg": MUTED}
 
     # ---- tab: Discord
 
@@ -990,34 +1082,133 @@ class MacroPage:
     def macro_running(self):
         return self.macro_process is not None and self.macro_process.poll() is None
 
-    def macro_start(self):
-        if self.macro_running() or not self.macro_save():
-            return  # not saved: it would run with other switches than the page shows
+    def macro_stopping(self):
+        return self.macro_ending is not None and self.macro_ending is self.macro_process and self.macro_running()
+
+    def macro_press(self):
+        """The button. A press right after its words changed was meant for the ones before: a double click, or a run
+        that ended by itself just as you wanted to stop it."""
+        if time.monotonic() - self.macro_turned > 1:
+            self.macro_stop() if self.macro_running() else self.macro_start()
+
+    def macro_start(self, asked=None):
+        """Start a run. Returns whether it did. asked: when that was, if not now."""
+        if self.macro_running():
+            return False
+        asked = asked or time.monotonic()
+        if self.scanning or self.macro_busy:
+            self.set_status("The game is being read. Start the macro when that is done.")
+            return False
+        if not self.macro_save():
+            return False  # it would run with other switches than the page shows
+        signal = stopping.Signal()  # before the run, so that no stop comes too early for it
+        if signal.there_before:
+            signal.close()
+            self.set_status("The macro already runs in another window. " + (
+                f"{self.macro['keys']['stop']} stops it." if self.macro_key_works("stop") else "Stop it there first."))
+            return False
+        self.clicker.off()
+        try:
+            self.macro_process = subprocess.Popen(
+                [sys.executable, "-u", "-m", "bss.macro", "run"], cwd=HERE, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                env={**os.environ, stopping.BY_TRACKER: "1"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError:
+            signal.close()
+            raise
         self.macro_log = []
-        self.macro_process = subprocess.Popen(
-            [sys.executable, "-u", "-m", "bss.macro", "run"], cwd=HERE, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
         def follow(process):
             for line in process.stdout:
                 if "  haste " not in line and process is self.macro_process:
                     self.events.put(("macro_line", line.rstrip()))
             process.wait()
+            if process.returncode:  # it didn't end as it should: it may have left keys down
+                stopping.let_go()
+            signal.close()
             self.events.put(("macro_end", process))
-        threading.Thread(target=follow, args=(self.macro_process,), daemon=True).start()
+        self.macro_reader = threading.Thread(target=follow, args=(self.macro_process,), daemon=True)
+        self.macro_reader.start()
+        cue("start")
         self.set_status("The macro is running.")
         begin, end = (time.strftime("%H:%M", time.localtime(time.time() + s)) for s in (0, self.macro["minutes"] * 60))
         self.macro_ran, self.macro_failed = f"Since {begin}, until about {end}.", False
         self.macro_show_state()
-        self.macro_pick_tab("Log")
+        if self.macro_frames and self.macro_box.winfo_exists():
+            self.macro_pick_tab("Log")
+        else:
+            self.macro_tab = "Log"  # started with the key before the page was ever built
         self.macro_redraw()
+        if self.macro_stopped > asked:  # the stop key, while this was on its way
+            self.macro_stop()
+        return True
+
+    def macro_stop(self):
+        """Stop the run that is on, however it was started, and the autoclicker. The stop key calls this from a thread
+        of its own, so that it works while the window is busy: nothing here may touch the window."""
+        self.macro_stopped = time.monotonic()
+        there, clicking, process = stopping.stop_run(), self.clicker.on, self.macro_process
+        if there or clicking:
+            cue("stop" if there else "off")
+        self.clicker.off()
+        if self.macro_running() and self.macro_ending is not process:
+            self.macro_ending = process
+            threading.Thread(target=stopping.see_it_end, args=(process,), daemon=True).start()
+        self.events.put(("macro_stopping", None))
+
+    def macro_start_key(self, pressed):
+        """As the button, but nothing while something else is on, or when the stop key was pressed after it."""
+        if self.macro_running() or stopping.run_is_on() or self.scanning or pressed < self.macro_stopped:
+            return
+        self.commit()
+        if not self.macro_start(pressed):
+            cue("no")
+
+    def macro_close(self):
+        """The tracker closes, and its run ends first: without somebody who reads what it says it breaks off at its next
+        line, up to a minute later."""
+        self.clicker.off()
+        if self.macro_running():
+            self.root.withdraw()
+            self.macro_stop()
+            stopping.see_it_end(self.macro_process)
+            self.macro_reader.join(1)
+
+    def macro_why_no_clicks(self):
+        if self.macro_running() or stopping.run_is_on():
+            return "the macro is running and holds the button itself"
+        return "a scan is on" if self.scanning else not_over_the_game()
+
+    def macro_click_key(self):
+        """The autoclicker's key, on a thread of its own."""
+        why = self.clicker.toggle()
+        cue("no" if why else "on" if self.clicker.on else "off")
+        self.events.put(("macro_clicker", why))
+
+    def macro_click_off(self, why):
+        """It went off by itself; from its own thread."""
+        cue("off")
+        self.events.put(("macro_clicker", why))
 
     def macro_event(self, kind, value):
         """Called by the app's event loop for macro_* events."""
         if kind == "macro_line":
             self.macro_log.append(value)
             self.macro_show_log()
+            return
+        if kind == "macro_key":
+            self.macro_start_key(value)
+            return
+        if kind == "macro_clicker":
+            self.macro_click_said = value
+            self.set_status(f"The autoclicker is off, because {value}." if value else
+                            f"The autoclicker is {'on' if self.clicker.on else 'off'}.")
+            self.macro_refresh()
+            return
+        if kind == "macro_stopping":
+            if self.macro_stopping():
+                self.set_status("Stopping the macro\u2026")
+            self.macro_show_state()
             return
         if kind == "macro_webhook":
             self.macro_hook_busy = False
@@ -1032,11 +1223,16 @@ class MacroPage:
         elif kind == "macro_end":
             if value is not self.macro_process:
                 return  # an earlier run's end, told late
-            self.macro_failed, at = value.returncode != 0, time.strftime("%H:%M")
+            asked = value is self.macro_ending
+            self.macro_failed, at = value.returncode != 0 and not asked, time.strftime("%H:%M")
             self.set_status("The macro ended with an error; see its page." if self.macro_failed else
                             "The macro has stopped.")
             self.macro_ran = f"The macro ended with an error at {at}. The last lines say why." if self.macro_failed \
-                else f"The macro stopped at {at}."
+                else f"The macro stopped at {at}." + (" It didn't end by itself, so its program was closed."
+                                                      if value.returncode else "")
+            self.macro_click_said = ""  # "the macro is running" isn't true any more
+            if not asked:
+                cue("stop")
             self.macro_show_state()
             self.macro_show_log()
             return

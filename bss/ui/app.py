@@ -41,6 +41,8 @@ from bss.ui.shell import Shell
 from bss.ui.theme import BG
 from bss.ui.widgets import Icons, tip_for
 
+KEYS_AGAIN_MS = 10_000
+
 
 class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPage, ScanPage, MacroPage):
     """The window. What is on screen is in shell.py and in the page modules; here are your numbers, scanning,
@@ -60,6 +62,7 @@ class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPag
         self.inv, self.chosen, quests, goal, settings = self.load()
         self.quest_counts = quests["counts"]  # repeatable quest giver -> quests completed
         self.quest_ticks = quests["done"]  # set of "giver|questline|quest" ticked off
+        self.quest_mark = quests["mark"]  # the last of the macro's quests that is in these numbers (handed_in.py)
         self.history = settings.pop("_history", [])  # [{"t": epoch seconds, "inv": {item: count}}], oldest first
         self.quest_giver = "Black Bear"
         self.buy_gumdrops_var = tk.BooleanVar(value=settings.get("buy_gumdrops", False))
@@ -92,7 +95,9 @@ class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPag
         self.apply_hotkey(quiet=True)
         self.refresh_sidebar()
         self.root.after(150, self.poll_events)
+        self.root.after(KEYS_AGAIN_MS, self.retry_hotkeys)
         self.navigate("Goals", record=False)
+        self.watch_handed_in()
         theme.tint_title_bar(root)  # this shows the window, so it comes last
 
     def quests_done(self):
@@ -104,15 +109,39 @@ class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPag
         goal = self.goal_var.get()
         return [goal] if goal in self.chosen else list(self.chosen)
 
-    def apply_hotkey(self, quiet=False):
-        self.hotkey_ok = self.hotkey.start(self.hotkey_var.get())
+    def apply_hotkey(self, quiet=False, again=False):
+        """Ask Windows for the scan key and the macro's keys. One that another program has leaves the others working.
+        again: only for those that didn't work."""
+        keys = {self.hotkey: self.hotkey_var.get(),
+                **{hotkey: self.macro["keys"][name] for name, hotkey in self.macro_hotkeys.items()}}
+        wanted = [hotkey for hotkey in keys if not (again and hotkey.ok)]
+        for hotkey in wanted:  # all of them first: two may have changed places
+            hotkey.stop()
+        for hotkey in wanted:
+            hotkey.start(keys[hotkey])
+        self.hotkey_ok = self.hotkey.ok
         if not quiet:
             self.schedule_save()
-            self.refresh_sidebar()
-            self.touch("Scan")
-            if self.current == "Scan":
-                self.refresh_page()
+            self.show_hotkey()
         return self.hotkey_ok
+
+    def show_hotkey(self):
+        self.refresh_sidebar()
+        self.touch("Scan")
+        if self.current == "Scan":
+            self.refresh_page()
+
+    def retry_hotkeys(self):
+        """A key that another program had works as soon as that one is closed."""
+        works = self.hotkey_ok
+        try:
+            if not all(hotkey.ok for hotkey in (self.hotkey, *self.macro_hotkeys.values())):
+                self.apply_hotkey(quiet=True, again=True)
+                self.macro_refresh()
+                if self.hotkey_ok != works:
+                    self.show_hotkey()
+        finally:
+            self.root.after(KEYS_AGAIN_MS, self.retry_hotkeys)
 
     def scan_countdown(self, seconds=3, whole=False):
         if self.scanning:
@@ -269,7 +298,7 @@ class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPag
     def load(self):
         inv = dict(DEFAULT_INVENTORY)
         chosen, goal, settings = list(DEFAULT_GOALS), ALL_GOALS, {}
-        quests = {"counts": {}, "done": set()}
+        quests = {"counts": {}, "done": set(), "mark": None}
         if SAVE_FILE.exists():
             try:
                 saved = json.loads(SAVE_FILE.read_text(encoding="utf-8"))
@@ -281,6 +310,9 @@ class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPag
                 q = saved.get("quests") or {}
                 quests["counts"] = {g: max(0, int(v)) for g, v in (q.get("counts") or {}).items() if g in COUNTERS}
                 quests["done"] = {t for t in (q.get("done") or []) if isinstance(t, str)}
+                mark = q.get("mark") if isinstance(q.get("mark"), dict) else {}
+                if isinstance(mark.get("id"), str) and isinstance(mark.get("t"), (int, float)):
+                    quests["mark"] = mark
                 # older save files only had a tick for the 250 quests
                 old = dict(saved.get("quests_done") or {})
                 if saved.get("bucko_done"):
@@ -342,7 +374,7 @@ class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPag
             self.root.after_cancel(self.save_job)
             self.save_job = None
         data = {"inventory": self.inv, "goals": self.chosen,
-                "quests": {"counts": self.quest_counts, "done": sorted(self.quest_ticks)},
+                "quests": {"counts": self.quest_counts, "done": sorted(self.quest_ticks), "mark": self.quest_mark},
                 "goal": self.goal_var.get(), "history": self.history[-HISTORY_KEEP:],
                 "settings": {"hotkey": self.hotkey_var.get(), "minimize": self.minimize_var.get(),
                              "mode": self.mode_var.get(), "steps": self.scroll_steps(),
@@ -372,7 +404,9 @@ class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPag
                 "Your last changes aren't saved", "bss_progress.json couldn't be written. If you close the tracker "
                 "now, your last changes are lost.", icon="warning", parent=self.root):
             return
-        self.hotkey.stop()
+        self.macro_close()
+        for hotkey in (self.hotkey, *self.macro_hotkeys.values()):
+            hotkey.stop()
         self.close_window()
 
 

@@ -3,9 +3,12 @@ changes when you make more of something. Like test_shell, it runs in a program o
 
 import os
 import subprocess
+import tempfile
 import tkinter as tk
 import unittest
+import uuid
 import sys
+from pathlib import Path
 from unittest import mock
 
 from bss.tracker.data import DEFAULT_INVENTORY, ITEMS, RECIPES
@@ -36,6 +39,9 @@ class Pages(unittest.TestCase):
             p = mock.patch(target)
             p.start()
             cls.addClassCleanup(p.stop)
+        p = mock.patch("bss.tracker.handed_in.FILE", Path(tempfile.gettempdir()) / uuid.uuid4().hex)
+        p.start()
+        cls.addClassCleanup(p.stop)
         from bss.ui.app import App
         cls.app = App(cls.root)
         cls.addClassCleanup(cls.app.hotkey.stop)
