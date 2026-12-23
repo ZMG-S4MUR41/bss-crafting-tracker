@@ -235,6 +235,25 @@ class FocusGuardTests(InputTestCase):
         self.assertEqual(guard.held, set())
         self.assertEqual(ctrl.held, set())
 
+    def test_a_stop_stays_a_stop_when_windows_takes_no_key_ups(self):
+        for how in ("focus", "stop"):
+            u, focused = FakeUser32(), [True]
+            inner = self.backend(u)
+            ctrl = Controller(inp.FocusGuard(inner, lambda: focused[0]), FakeClock())
+            ctrl.down("w")
+            u.result = 0
+            if how == "focus":
+                focused[0] = False
+            else:
+                ctrl.stop.set()
+            with self.assertRaises(StopRequested):
+                ctrl.check_stop()
+            ctrl.release_all()  # the end of a run: nothing more to raise
+            self.assertEqual(inner.held, {"w"})
+            u.result = None
+            inner.release_all()  # its exit hook
+            self.assertEqual(u.keys()[-1], ("w", "up"))
+
     def test_focus_lost_on_press_clears_controller_keys(self):
         u = FakeUser32()
         clock = FakeClock()

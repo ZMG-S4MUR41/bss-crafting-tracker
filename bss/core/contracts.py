@@ -121,7 +121,10 @@ class Controller:
         """Raise StopRequested (keys released) if stop was pressed or the backend's own check fails,
         e.g. FocusGuard.check() when the game window is no longer in front during a long hold."""
         if self.stop.is_set():
-            self.release_all()
+            try:
+                self.release_all()
+            except OSError:  # see FocusGuard.check
+                self.held.clear()
             raise StopRequested()
         check = getattr(self.backend, "check", None)
         if check:

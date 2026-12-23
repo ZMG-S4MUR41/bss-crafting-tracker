@@ -186,7 +186,10 @@ class FocusGuard(KeyBackend):
     def check(self):
         """Raise FocusLost (after releasing held keys) if the game window isn't in front."""
         if not self.window_ok():
-            self.release_all()
+            try:
+                self.release_all()
+            except OSError:  # Windows takes no key-ups on a lock screen: the inner backend keeps them to try again
+                pass
             raise FocusLost("game window is not in front")
 
     def key_down(self, key):
