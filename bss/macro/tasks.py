@@ -12,10 +12,12 @@ from bss.core.contracts import StopRequested
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
 from bss.macro.engine import Task, TaskFailed
 from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Paced, WalkingHands, fit, round_about
+from bss.macro.middle import walk_to_middle
 from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
 from bss.macro.quests import handed_in
 from bss.macro.routes import RouteError, RouteFailed
+from bss.macro.settings import field_flowers
 from bss.macro.sprinkler import LOST_S, Track, spin
 
 
@@ -709,8 +711,11 @@ class GatherTask(Task):
         ctx.walker.zoom(10)  # all the way out: the sprinkler's distance is worked out for that
         turn(ctx, self.view)
         ctx.controller.wait(0.2)
-        self.step(ctx, 0, self.spot[1])
-        self.step(ctx, self.spot[0], 0)
+        if self.find_middle(ctx):
+            self.step(ctx, *(s - m for s, m in zip(self.spot, self.field_middle)))
+        else:
+            self.step(ctx, 0, self.spot[1])
+            self.step(ctx, self.spot[0], 0)
         turn(ctx, self.setup.turns)
         ctx.controller.wait(0.2)
         sight = getattr(ctx, "sprinkler", None) if self.sprinkler_key else None
@@ -734,6 +739,37 @@ class GatherTask(Task):
             self.put_on_leash(ctx, r)
         self.go(ctx, self.home)
         self.next_round(ctx)
+
+    def find_middle(self, ctx, turned=0):
+        """Walk to the field's middle as the picture shows it: True when it stands there. A way in may end 20 tiles from
+        where it did the last time (2026-12-23, Pumpkin), so steps counted from its end can't be trusted. All that
+        follows, the way home too, goes by field_middle, which is then where it stands: about there when it came from
+        beside the field and isn't sure any more. Else not sure: nothing changes, and the steps are counted.
+        turned: the camera, in presses to the right of the field's arrival view."""
+        sight = getattr(ctx, "field_sight", None)
+        if not sight or not self.sprinkler_key:
+            return False
+        ctx.walker.zoom(10)  # as in natro_start
+        flowers = field_flowers(self.field)
+
+        def turn_and_wait(presses):
+            turn(ctx, presses)
+            ctx.controller.wait(0.3)
+
+        def step(right, ahead):
+            x, y = spin((right, ahead), -turned)
+            self.step(ctx, 0, y)
+            self.step(ctx, x, 0)
+            ctx.controller.wait(0.3)
+        off, looks, why = walk_to_middle(lambda: sight.look(flowers, turn_and_wait, turned), step)
+        if why:
+            went = f"walked {off} into it from beside it" if any(off) else "steps are counted"
+            note(ctx, "warn", task=self.name, message=f"the middle of {self.field} wasn't found in the picture ({why}): "
+                                                      f"{went}, the sprinkler may stand off the middle")
+            return any(off)
+        note(ctx, "middle", field=self.field, was_off=off, looks=looks,
+             counted=tuple(round(v, 1) for v in spin(self.field_middle, turned)))
+        return True
 
     def put_on_leash(self, ctx, r):
         """The sprinkler stands: where in the field is that, and how far may a round (r, rehearsed) go from it?"""
@@ -872,8 +908,9 @@ class GatherTask(Task):
     def built_in_start(self, ctx):
         """A built-in pattern in a field of known size: the sprinkler goes in the field's middle, and the rounds go
         round it."""
-        self.step(ctx, 0, self.field_middle[1])
-        self.step(ctx, self.field_middle[0], 0)
+        if not self.find_middle(ctx, -self.view):
+            self.step(ctx, 0, self.field_middle[1])
+            self.step(ctx, self.field_middle[0], 0)
         sight = getattr(ctx, "sprinkler", None) if self.sprinkler_key else None
         self.track, now = Track(sight, self.place_and_see(ctx, sight)), ctx.controller.clock.now
         self.track.last_seen = now()  # as in natro_start

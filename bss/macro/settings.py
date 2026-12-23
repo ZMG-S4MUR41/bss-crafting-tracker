@@ -207,6 +207,13 @@ def seen_field(field):
     return {k: tuple(d[k]) for k in ("half", "middle") if k in d}
 
 
+def field_flowers(field):
+    """What middle.find needs to know a field by its flowers: size, mix, play and round_."""
+    d = json.loads(NATRO_FIELDS.read_text(encoding="utf-8"))["fields"][field]
+    return {"size": tuple(d["flowers"]), "mix": tuple(d["mix"]), "play": tuple(d.get("play", (0, 0))),
+            "round_": bool(d.get("round"))}
+
+
 def fitted_spot(field, setup, pattern, centred=8.0):
     """sprinkler_walk moved toward the field's middle, just so far that a round of the pattern (which goes
     round the spot, see GatherTask.natro_start) stays inside the field. Patterns that need a wall (their
