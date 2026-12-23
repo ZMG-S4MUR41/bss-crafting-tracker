@@ -462,7 +462,8 @@ class RecipesPage:
         amounts = {f"For {g}": n - have for g, n in goals.items() if n > have}
         in_all = self.recipe_crafts.get(item, 0)  # also what goes into other things on the way
         if in_all and self.chosen and list(amounts.values()) != [in_all]:
-            amounts["For all goals" if len(self.chosen) > 1 else f"For {self.chosen[0]}"] = in_all
+            every = "For both goals" if len(self.chosen) == 2 else "For all goals"
+            amounts[every if len(self.chosen) > 1 else f"For {self.chosen[0]}"] = in_all
         for text, n in (*([("As many as I can", can)] if can else ()), *amounts.items()):
             Btn(self.recipe_amounts, f"{text} ({n:,})", lambda n=n: self.set_qty(n), padx=12, pady=6)
         self.recipe_amounts.arrange()

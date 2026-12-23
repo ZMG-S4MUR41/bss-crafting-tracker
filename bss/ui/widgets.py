@@ -29,6 +29,11 @@ from bss.ui.theme import (  # noqa: F401  (pages take these from here too)
 )
 
 
+def counted(n, what):
+    """"1 item", "2 items"."""
+    return f"{n:,} {what}{'' if n == 1 else 's'}"
+
+
 def item_color(name):
     if name in ITEM_COLORS:
         return ITEM_COLORS[name]

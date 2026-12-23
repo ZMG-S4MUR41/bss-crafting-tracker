@@ -87,6 +87,12 @@ def short(n):
     return f"{n:,.0f}"
 
 
+def lasted(seconds):
+    """A time in whole minutes, in words."""
+    minutes = round(seconds / 60)
+    return "less than a minute" if minutes < 1 else f"{minutes} minute{'' if minutes == 1 else 's'}"
+
+
 def save_run(summary, folder=None):
     """Write the run's summary to bss_macro_runs/run_<time>.json; returns the path."""
     folder = Path(folder or RUNS_DIR)

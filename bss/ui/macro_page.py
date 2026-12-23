@@ -23,7 +23,7 @@ from bss.macro.engine import load_fields
 from bss.paths import HERE
 from bss.ui.widgets import (
     B, BERRY, BG, CREAM, EDGE, FAINT, FIELD, G, GLYPH, H, HONEY, LEAF, MUTED, PAGE_PAD, PAGE_WIDTH, S, WAX, Btn, Card,
-    Choice, Entry, Radio, Segments, Switch, Words, clickable, walk,
+    Choice, Entry, Radio, Segments, Switch, Words, clickable, counted, walk,
 )
 
 LOG_LINES = 300
@@ -255,7 +255,7 @@ class MacroPage:
         saved = self.macro_save()
         self.macro_refresh()
         if saved:
-            self.set_status(f"{field}: gathers for {value:g} minutes now." if key == "minutes" else
+            self.set_status(f"{field}: gathers for {lasts(value)} now." if key == "minutes" else
                             f"{field}: {key.replace('_', ' ')} is now {value}.")
 
     # ---- the page
@@ -978,11 +978,11 @@ class MacroPage:
                                  "folder that holds Natro's patterns and settings folders.", parent=self.root)
             return
         self.macro_save()
-        self.macro_told(results, f" and the setups of {len(done)} fields")
+        self.macro_told(results, f" and the setups of {counted(len(done), 'field')}")
 
     def macro_told(self, results, more):
         bad = [f"{n}: {why}" for n, why in results if why]
-        self.set_status(f"Imported {len(results) - len(bad)} patterns{more}.")
+        self.set_status(f"Imported {counted(len(results) - len(bad), 'pattern')}{more}.")
         if bad:
             messagebox.showwarning("Some patterns weren't imported", "\n".join(bad), parent=self.root)
         self.macro_redraw()
@@ -1025,7 +1025,7 @@ class MacroPage:
             return
         if kind == "macro_quests":
             self.macro_quests, self.macro_busy = value, False
-            self.set_status(f"Found {len(value)} quests.")
+            self.set_status(f"Found {counted(len(value), 'quest')}.")
         elif kind == "macro_error":
             self.macro_busy = False
             self.set_status(f"Couldn't read your quests: {value}")

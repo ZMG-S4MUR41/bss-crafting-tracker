@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from bss.core.contracts import StopRequested
-from bss.macro.session import short
+from bss.macro.session import lasted, short
 
 GROUPS = ("run", "honey", "quests", "fields", "problems")
 HONEY, GREEN, RED, BLUE = 0xF5B82E, 0x57B368, 0xD9534F, 0x5B9BD5  # the stripe beside a message
@@ -218,11 +218,6 @@ def send_test(address, ping_id="", send=post):
 
 # -- a run
 
-def lasted(seconds):
-    minutes = round(seconds / 60)
-    return "less than a minute" if minutes < 1 else f"{minutes} minute{'' if minutes == 1 else 's'}"
-
-
 def about(settings):
     """What a run with these settings does, in a few sentences."""
     turns = settings["rotation"]
@@ -234,7 +229,7 @@ def about(settings):
         out.append(f"Collects from these dispensers: {', '.join(collects)}.")
     if settings["mode"] == "quests" and settings["auto_quests"]:
         out.append(f"Turns quests in for {', '.join(settings['auto_quests'])}.")
-    return " ".join([*out, f"Stops after {settings['minutes']:g} minutes."])
+    return " ".join([*out, f"Stops after {lasted(settings['minutes'] * 60)}."])
 
 
 class Notifier:
@@ -381,12 +376,14 @@ class Notifier:
         if "quests" not in self.groups:
             return
         action, giver, worked = info.get("action"), plain(info.get("giver")), info.get("worked")
-        if action == "turn_in" and worked:
-            self._put(embed(f"Turned in to {giver}", plain(self.quest or ""), GREEN))
-        elif action == "turn_in" and self._again(("turn_in", giver)) is not None:
+        if action == "turn_in" and not worked and self._again(("turn_in", giver)) is not None:
             self._put(embed(f"Couldn't turn in to {giver}", f"{plain(self.quest or '')}\nIt tries again later."))
         elif action == "ant" and worked:
             self._put(embed("Fought the Ant Challenge", plain(self.quest or ""), GREEN))
+
+    def _on_handed_in(self, info):
+        if "quests" in self.groups:
+            self._put(embed(f"Turned in to {plain(info.get('giver'))}", plain(info.get("quest")), GREEN))
 
     def _on_fail(self, info):
         task, error = str(info.get("task")), str(info.get("error"))
@@ -467,12 +464,12 @@ class Notifier:
         elif s and s["result"] == "no tasks":
             title, text = "The macro stopped", "Everything it had to do failed too often."
         elif s and s["minutes"] >= self.minutes - 0.1:
-            title, text = "The macro is done", f"Its {self.minutes:g} minutes are up."
+            title, text = "The macro is done", f"Its time is up: {lasted(self.minutes * 60)}."
         else:
             title, text = "The macro stopped", "You stopped it, or another window came in front of Roblox."
         with self._lock:
             if self._lost_some:
-                text += f"\n{self._lost_some} messages couldn't be sent."
+                text += f"\n{self._lost_some} message{'' if self._lost_some == 1 else 's'} couldn't be sent."
         fields = []
         if s:
             ev, measured = s["events"], s["measured_seconds"]

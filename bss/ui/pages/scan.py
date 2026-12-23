@@ -45,6 +45,7 @@ from bss.ui.widgets import (
     WAX,
     WAX_HI,
     Words,
+    counted,
     draw_badge,
     mix,
     round_rect,
@@ -456,7 +457,7 @@ class ScanPage:
         for k, h in list(enumerate(self.history))[-8:][::-1]:
             when = self.when_text(h["t"])
             if k == 0:
-                HistoryRow(parent, when, plain=f"First scan saved: {len(h['inv'])} items").pack(fill="x")
+                HistoryRow(parent, when, plain=f"First scan saved: {counted(len(h['inv']), 'item')}").pack(fill="x")
                 continue
             before = {}  # compare each item with the last scan that had it
             for older in self.history[:k]:
@@ -565,7 +566,7 @@ class ScanPage:
                 added.append(name)
             except tk.TclError:
                 skipped.append(f.name)
-        msg = f"Added pictures for {len(added)} items."
+        msg = f"Added pictures for {counted(len(added), 'item')}."
         if skipped:
             msg += f"\n\nThese files didn't match an item name: {', '.join(skipped[:12])}"
         messagebox.showinfo("Pictures imported", msg, parent=self.root)

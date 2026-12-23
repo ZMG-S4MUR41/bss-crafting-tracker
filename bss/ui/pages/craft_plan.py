@@ -48,6 +48,7 @@ from bss.ui.widgets import (
     Switch,
     WAX,
     Words,
+    counted,
     draw_badge,
     on_click,
     round_rect,
@@ -210,7 +211,7 @@ class CraftPlanPage:
         if len(self.chosen) == 1:
             self.label(tools, f"Plan for {self.chosen[0]}", B(10), MUTED).pack(side="left")
         elif self.chosen:
-            every = f"All {len(self.chosen)} goals"
+            every = "Both goals" if len(self.chosen) == 2 else f"All {len(self.chosen)} goals"
             now = self.goal_var.get() if self.goal_var.get() in self.chosen else every
             Choice(tools, [every] + self.chosen, now, lambda v: self.set_goal(ALL_GOALS if v == every else v),
                    width=17, font=B(10)).pack(side="left")
@@ -565,7 +566,7 @@ class CraftPlanPage:
         tickets = self.inv.get("Ticket", 0)
         rows, total = shopping(p.short, tickets, self.rj_price, self.ticket_price)
         if rows:
-            price = [f"{total['tickets_needed']:,} tickets"] if total["tickets_needed"] else []
+            price = [counted(total["tickets_needed"], "ticket")] if total["tickets_needed"] else []
             price += [f"{short_number(total['honey'])} honey"] if total["honey"] else []
             sold = {r["item"] for r in rows} | {"Honey"}
             rest = [i for i, _n in sorted(p.short.items(), key=lambda kv: -kv[1]) if i not in sold]
@@ -579,11 +580,11 @@ class CraftPlanPage:
         missing = total["tickets_to_buy"]
         line = tk.Frame(box, bg=BG)
         line.pack(fill="x", pady=(16, 0))
-        text, color = f"You have {tickets:,} tickets.", CREAM
+        text, color = f"You have {counted(tickets, 'ticket')}.", CREAM
         if rows and missing:
-            text = f"You have {tickets:,} tickets, so {missing:,} more to earn or buy."
+            text = f"You have {counted(tickets, 'ticket')}, so {missing:,} more to earn or buy."
         elif rows:
-            text, color = f"You have {tickets:,} tickets, which is enough.", LEAF
+            text, color = f"You have {counted(tickets, 'ticket')}, which is enough.", LEAF
         self.label(line, text, B(11), color).pack(side="left")
         Btn(line, "Change", lambda: self.navigate("Inventory", "Ticket"), "quiet").pack(side="left", padx=(6, 0))
         if missing and not total["ticket_price_known"]:
@@ -598,7 +599,7 @@ class CraftPlanPage:
         else:
             note = (f"Now you blend {blended:,}. That takes {blend_time(blended)} and {blended * 3:,} each of "
                     "Pineapple, Strawberry and Blueberry. In the Gumdrop Shop they cost "
-                    f"{math.ceil(blended / 3):,} tickets.")
+                    f"{counted(math.ceil(blended / 3), 'ticket')}.")
         self.gumdrops_note.configure(text=note)
 
     def shop_row(self, parent, r):
