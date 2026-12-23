@@ -17,7 +17,8 @@ from bss.macro.buffs import LiveSpeed
 from bss.macro.leash import Leash, WalkingHands
 from bss.macro.lookout import Lookout
 from bss.macro.movement import TAP_S, TURN_S, SpeedModel, Walker
-from bss.macro.sprinkler import Track, spin
+from bss.macro.sprinkler import SETTLED, Track, spin
+from bss.macro.tasks import GatherTask
 from tests import test_leash
 from tests.test_leash import Gathering, World, gather
 
@@ -229,6 +230,28 @@ class Pictures(unittest.TestCase):
         self.assertAlmostEqual(self.track.rescale(1.5, 1.0)[1], SPEED * 0.2)
 
 
+    def jump(self):
+        self.walk("w", 1.0, 0.0)
+        for t in (0.2, 0.9):  # 5 tiles beside the count: believed at the second one
+            self.track.take([(5.0, SPEED * t)], t)
+        self.assertAlmostEqual(self.track.maybe(1.0)[0], -5)
+
+    def test_the_place_before_a_jump_is_given_up_when_the_sprinkler_never_shows_there(self):
+        self.jump()
+        for i in range(SETTLED):
+            self.assertIsNotNone(self.track.maybe(1.0))
+            self.track.mark(2.0 + i)
+            self.track.take([self.track.place], 2.0 + i)
+        self.assertIsNone(self.track.maybe(20.0))
+
+    def test_and_kept_while_one_shows_there_too(self):
+        self.jump()
+        x, y = self.track.place
+        for i in range(3 * SETTLED):
+            self.track.mark(2.0 + i)
+            self.track.take([(x, y), (x - 5, y)] if i % 4 == 0 else [(x, y)], 2.0 + i)
+        self.assertAlmostEqual(self.track.maybe(30.0)[0], -5)
+
     def test_no_picture_from_before_a_walk_nobody_timed(self):
         for other in (lambda: self.track.moved(("w",), 3), lambda: self.track.turned(1), lambda: self.track.mark(None)):
             self.setUp()
@@ -371,12 +394,44 @@ class Walking(unittest.TestCase):
         self.assertAlmostEqual(self.track.y, 6, delta=0.1)
         self.assertLess(self.clock.now(), (11 + 7 + 0.5) / SPEED)  # nothing there and back
 
+    def test_the_camera_is_never_tilted(self):
+        h = self.hands()
+        AhkPattern("nm_CameraRotation(\"up\", 4)\nnm_Walk(3, FwdKey)").run(h)
+        self.assertEqual({key for _t, key, _way in self.keys.events}, {"w"})
+        self.assertEqual(self.track.tilt, 0)
+
     def test_after_a_missed_turn_it_turns_more_slowly(self):
         h = self.hands()
         self.track.turn_lost = 1
         h.heed()
         self.assertEqual((self.track.turn_lost, h.walker.turn_s, self.keys.events), (0, TAP_S, []))
         self.assertIn(("turn_lost", {"presses": 1}), self.said)
+
+
+class RoundEnds(unittest.TestCase):
+    """tasks.GatherTask.carry_on: where the last rounds left off short of where they are counted to."""
+
+    def end(self, held_back, seen):
+        """A round begun at 10 s ends at 30 s, the sprinkler last seen at `seen`. Returns where it is counted then."""
+        clock = FakeClock()
+        clock.sleep(30)
+        task = GatherTask.__new__(GatherTask)
+        task.track, task.lookout = Track(object(), (1.0, 2.0)), Film(clock.now)
+        task.track.last_seen, task.round_began, task.zoomed_at = 30.0, 10.0, 30.0
+        task.leash = Leash((30.0, 30.0), task.track, clock.now)
+        task.track.last_seen = seen
+        task.home, task.lap, task.centred, task.sure, task.held_back = (0.0, 0.0), (1.0, 2.0), True, False, held_back
+        task.carry_on(types.SimpleNamespace(controller=types.SimpleNamespace(clock=clock)))
+        return task.track.place
+
+    def test_a_glimpse_in_the_round_has_put_the_count_right(self):
+        self.assertEqual(self.end([(-8.0, 0.0), (-9.0, 0.0)], seen=20.0), (1.0, 2.0))
+
+    def test_not_one_glimpse_and_a_tree_every_round(self):
+        self.assertEqual(self.end([(-8.0, 0.0), (-9.0, 0.0)], seen=8.0), (-7.5, 2.0))
+
+    def test_one_round_alone_may_have_been_counted_wrong(self):
+        self.assertEqual(self.end([(0.5, 0.0), (-9.0, 0.0)], seen=8.0), (1.0, 2.0))
 
 
 class Threads(unittest.TestCase):
@@ -499,7 +554,7 @@ class Stay(Gathering):
         w = self.stay(text=text, seen=0.3)
         self.assertIsNone(w.failed)
         self.assertEqual((w.out, w.tilt), (0, 0))
-        self.assertGreater(w.films[0].seen, 10)  # on the way back to the start
+        self.assertGreater(w.films[0].seen, 80)  # it is walked without the tilt, so all pictures count
 
     def test_the_lookout_ends_with_the_stay(self):
         w = self.stay(minutes=2, home=True, setup={"minutes": 2})

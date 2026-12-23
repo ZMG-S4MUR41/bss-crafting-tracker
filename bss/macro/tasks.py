@@ -75,7 +75,7 @@ class GatherTask(Task):
                  half=None, watch=None, middle=(0.0, 0.0), centre=False):
         self.field = field
         self.watch, self.menu_open = watch, False
-        self.lookout, self.tilts = None, False
+        self.lookout = None
         self.feed_at = self.bag_at = self.other_since = None  # what the lookout read last, see told
         self.full, self.zoomed_at = 0, 0.0
         self.said, self.say_next = None, 0.0  # the progress last logged, and when the next may be
@@ -303,32 +303,21 @@ class GatherTask(Task):
             ctx.state["field_here"] = names[0]
             raise TaskFailed(f"landed in {names[0]}, not {self.field}")
 
-    def look_for_it(self, ctx, goal, seconds=1.5):
-        """The camera was tilted all round (Pine Tree's Kettle), so nothing was seen: one picture after the other on the
-        way back to the round's start, and there for a moment more."""
-        now = ctx.controller.clock.now
-        hands = self.hands(ctx)
-        hands.walk_to(goal)
-        until = now() + seconds
-        while now() < until and self.track.last_seen < self.round_began and not self.lookout.asleep():
-            hands.rest(0.1)
-
     def carry_on(self, ctx, fresh=15):
         """hold_place with a lookout: the count is as good as it gets, so there is nothing to stand still for, and the
         first steps of the next round make up for where this one ended (WalkingHands.join)."""
         now, track = ctx.controller.clock.now, self.track
-        if track.last_seen < self.round_began:
-            if self.tilts:
-                self.look_for_it(ctx, self.home)
-            if track.unseen(now()) > (90 if self.tilts else 20) and now() - self.zoomed_at > 60:
-                self.zoomed_at = now()
-                ctx.walker.zoom(10)  # the camera may have come closer (hold_place)
-                track.mark(None)  # and pictures from before would be read with the wrong distance
+        if track.last_seen < self.round_began and track.unseen(now()) > 20 and now() - self.zoomed_at > 60:
+            self.zoomed_at = now()
+            ctx.walker.zoom(10)  # the camera may have come closer (hold_place)
+            track.mark(None)  # and pictures from before would be read with the wrong distance
         unseen = track.unseen(now())
         cut = spin(self.leash.cut, -self.leash.turns)
         end = self.home[0] + self.lap[0] + cut[0], self.home[1] + self.lap[1] + cut[1]
-        short = self.left_short(unseen)
-        if short and self.centred and unseen > 6:
+        # A glimpse in this round has put right what a tree took before it, and then this would do so once more. And one
+        # round alone may only have been counted wrong (2026-12-23, pretend Bamboo: 13 tiles over the edge by that)
+        short = self.left_short(LOST_S) if track.last_seen < self.round_began else None
+        if short and self.centred:
             track.x, track.y = end[0] + short[0], end[1] + short[1]
         x, y = track.place
         dx, dy = self.home[0] - x, self.home[1] - y
@@ -721,7 +710,6 @@ class GatherTask(Task):
                               invert_lr=self.setup.invert_lr)
         mx, my = r.middle
         self.lap = (r.x, r.y)  # from a round's start to its end, with nothing in the way
-        self.tilts = bool(r.keys & {"pageup", "pagedown"})
         self.held_back = []  # how far short of that things in the way leave it, from the last two rounds seen
         self.centred = math.hypot(mx, my) <= self.CENTRED
         self.home = (-mx, -my) if self.centred else (0.0, 0.0)
