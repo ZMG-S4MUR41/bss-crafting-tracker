@@ -57,9 +57,9 @@ class Rig:
         self.detect = detect or Detector()
         self.runner = RouteRunner(self.c, self.walker, self.detect, hive_slot, folder=self.folder)
 
-    def run(self, name="t"):
+    def run(self, name="t", *part):
         try:
-            self.runner.run(name)
+            self.runner.run(name, *part)
         finally:
             self.tmp.cleanup()
 
@@ -226,6 +226,19 @@ class Running(unittest.TestCase):
             rig.run("a")
         self.assertIn("a -> b -> c -> a", str(cm.exception))
         self.assertEqual(rig.backend.events, [])  # caught before any key went down
+
+    def test_only_some_of_its_steps(self):
+        """The rest of a way home whose first steps were walked another way."""
+        steps = [{"walk": {"tiles": 1, "keys": [key]}} for key in "wasd"]
+        for part, walked in (((), "wasd"), ((2,), "sd"), ((1, 2), "a"), ((0, 1), "w"), ((4,), "")):
+            rig = Rig([route(*steps)])
+            rig.run("t", *part)
+            self.assertEqual("".join(rig.downs()), walked)
+        rig = Rig([route(*steps, {"strafe_until": {"keys": ["a"], "detector": "hive_prompt", "max_s": 2}})],
+                  detect=Detector(hive_prompt=[False]))
+        with self.assertRaises(RouteFailed) as cm:
+            rig.run("t", 3)
+        self.assertEqual(cm.exception.index, 4)  # counted from the route's first step all the same
 
     def test_confirm_fails_with_on_fail(self):
         rig = Rig([route({"wait": 100}, {"confirm": {"detector": "in_field", "timeout_s": 2,

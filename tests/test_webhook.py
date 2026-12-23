@@ -251,6 +251,20 @@ class Said(unittest.TestCase):
                                          ("Back on Rose", "")))
         self.assertIn("9 more like this", second[1])
 
+    def test_the_coconut_crab(self):
+        n = self.notifier(groups=only("problems", "fields"), ping_id=ME)
+        n.event("start", {"task": "gather Coconut"})
+        n.event("round", {})
+        n.event("crab", {"field": "Coconut", "sign": "its tag", "hours": 2, "message": "the Coconut Crab is here: leaving"})
+        self.assertIsNone(n.here)  # for the next message about the honey
+        came, ping = n._waiting[-1][:2]
+        self.assertEqual((came["color"], ping), (HONEY, False))  # the macro deals with it by itself
+        self.assertEqual(self.said(n), [("Arrived in Coconut", ""), (
+            "The Coconut Crab came", "The macro leaves the Coconut field and stays away from it for 2 hours.")])
+        n = self.notifier(groups=only("fields", "quests", "honey", "run"))
+        n.event("crab", {"field": "Coconut", "hours": 2})
+        self.assertEqual(self.said(n), [])
+
     def test_events_never_raise(self):
         n = self.notifier()
         for name in [m[4:] for m in dir(n) if m.startswith("_on_")]:

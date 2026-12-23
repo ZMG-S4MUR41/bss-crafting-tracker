@@ -6,6 +6,7 @@ import unittest
 
 from bss.core.contracts import Frame, StopRequested
 from bss.macro import quests as q
+from bss.macro.crab import Crab
 
 GREEN = (142, 222, 102)  # one of the colours a finished box goes through
 
@@ -550,6 +551,12 @@ class Looks(unittest.TestCase):
         self.assertRaises(StopRequested, w.open)
         w.close()
         self.assertEqual(self.menu.calls, ["show"])
+
+    def test_so_does_the_coconut_crab_but_then_the_menu_is_closed(self):
+        w = self.watch(Crab())
+        self.assertRaises(Crab, w.open)
+        w.close()
+        self.assertEqual((self.menu.calls, self.said), (["show", "hide"], []))
 
 
 class Thread(unittest.TestCase):

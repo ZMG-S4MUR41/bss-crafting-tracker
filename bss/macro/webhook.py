@@ -425,6 +425,11 @@ class Notifier:
     def _on_died(self, _info):
         self._problem("died", "Died", "The pollen in the bag is lost. The macro goes on from the hive.", HONEY)
 
+    def _on_crab(self, info):
+        self.here = self.going = None  # nothing else says that it left
+        self._problem("crab", "The Coconut Crab came", f"The macro leaves the {plain(info.get('field'))} field and stays "
+                                                       f"away from it for {info.get('hours')} hours.", HONEY)
+
     def _on_off_field(self, info):
         by = info.get("by")
         self.off_told = self._problem("off_field", f"Walked off {plain(self.here or 'the field')}", (

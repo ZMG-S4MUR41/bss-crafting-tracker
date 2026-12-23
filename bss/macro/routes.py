@@ -343,16 +343,17 @@ class RouteRunner:
             elif kind == "strafe_until" and args.get("fallback_route"):
                 self.route(args["fallback_route"])  # must exist; it runs at most once, so may loop back
 
-    def run(self, name):
+    def run(self, name, first=0, end=None):
+        """first, end: only these of its steps, as in steps[first:end]."""
         self.check(name)
-        self._run(name)
+        self._run(name, first, end)
 
-    def _run(self, name):
+    def _run(self, name, first=0, end=None):
         route = self.route(name)
         self.log.append(f"route {name}")
         self._running.append(name)
         try:
-            for i, step in enumerate(route["steps"]):
+            for i, step in list(enumerate(route["steps"]))[first:end]:
                 kind, args = normalise_step(step)
                 getattr(self, f"_do_{kind}")(name, i, step, args)
         finally:

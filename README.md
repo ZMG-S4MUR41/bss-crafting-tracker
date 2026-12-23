@@ -133,6 +133,8 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   made for a corner or a wall. Switch it off on the Gather patterns tab to use each field's own spot instead.
   Where the middle is it sees in the picture, by the field's flowers and edges (`bss/macro/middle.py`): it walks there
   and looks again before the one press. Not sure, it counts the steps from where the way in ends and warns in the log.
+- **Coconut Crab**: when it comes, the macro runs out of the Coconut field by the way home at once, and for the next 2
+  hours it gathers in other fields: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).
 - **Discord**: messages about a run in a channel of yours: start and end, honey so far, quests, fields, problems (with
   a ping, if you like). Set it up on the Macro page's Discord tab. The webhook's address is a secret; it is kept in
   `bss_macro_settings.json` on this computer only.

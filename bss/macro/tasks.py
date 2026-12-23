@@ -10,6 +10,7 @@ from dataclasses import replace
 
 from bss.core.contracts import StopRequested
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
+from bss.macro.crab import FIELD as CRABS_FIELD, JUMP, WAY_HOME, Crab, Steps, left_alone, way_out
 from bss.macro.died import Died, expected, has_died
 from bss.macro.engine import Task, TaskFailed
 from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Paced, WalkingHands, fit, round_about
@@ -99,6 +100,7 @@ class GatherTask(Task):
         self.next_search, self.search_wait = 0.0, 60
         self.silent, self.last_bag = 0, None  # rounds in a row without a sign of this field; the bag after the last
         self.arrived, self.home = False, (0.0, 0.0)
+        self.steps = None  # crab.Steps, while the Coconut Crab may come
         self.elsewhere = 0  # rounds in a row the feed named only other fields
         # check(ctx), every check_minutes: a reason to leave the field (a quest objective is done), or None
         self.check, self.check_s = check, check_minutes * 60
@@ -144,13 +146,24 @@ class GatherTask(Task):
             raise TaskFailed(f"{self.pattern} doesn't fit inside {self.field}; use a smaller size")
         if fits is None and not self.ahk:
             note(ctx, "warn", task=self.name, message="field size unmeasured; pattern not checked against it")
-        clock = ctx.controller.clock
         ctx.state["where"] = "arriving"  # the route's last step confirms arrival (bag starts filling)
         self.arrived = False
         self.track = self.leash = None  # of the last visit
         ctx.runner.run(self.route_to)
         ctx.state["where"] = "field"
         ctx.state["field_here"] = self.field
+        self.watch_for_crab(ctx)
+        try:
+            self.gather(ctx)
+        except Crab:
+            self.flee(ctx)
+        finally:
+            self.watch_no_more(ctx)
+            self.stop_looking(ctx)
+
+    def gather(self, ctx):
+        """The stay in the field, and the way home."""
+        clock = ctx.controller.clock
         if self.ahk:
             self.natro_start(ctx)
         elif self.half:
@@ -168,16 +181,61 @@ class GatherTask(Task):
         except StopRequested:  # stopped, or Roblox isn't in front: no click any more, the menu stays as it is
             self.leave_menu(ctx)
             raise
+        except Crab:  # first away from it, see flee
+            raise
         except Exception:
             self.clear_menu(ctx)
             raise
-        finally:
-            self.stop_looking(ctx)
+        self.stop_looking(ctx)
         if reason == "run time" and bag is not None and bag < self.home_min_pct:
             note(ctx, "home", how="stayed in the field", bag=bag, why="run over, bag nearly empty")
             turn_back(ctx)
             return
         self.go_home(ctx, bag)
+        ctx.state["need_convert"] = True
+
+    # -- the Coconut Crab (crab.py)
+    def watch_for_crab(self, ctx):
+        """From the end of the way into its field until the way home begins. In any other field nothing is done here."""
+        crabs = getattr(ctx, "crabs", None)
+        if crabs and self.field == CRABS_FIELD:
+            self.steps = Steps(ctx.controller, ctx.walker.speed_fn, self.view, ctx.state.get("turned", 0), self.counted)
+            crabs.begin(self.steps)
+
+    def watch_no_more(self, ctx):
+        if self.steps:
+            self.steps = None
+            ctx.crabs.end()
+
+    def counted(self):
+        """Where in the field the rounds' own count has the character, on the arrival view; None before there is one."""
+        if not (self.track and self.leash):
+            return None
+        place = self.leash.field(self.track.place)
+        return place if self.ahk else spin(place, -self.view)  # a built-in pattern's is in our own way of facing
+
+    def flee(self, ctx):
+        """Out of the field from wherever the character stands, by the end of the way home that jumps off it. What else
+        a stay ends with takes seconds, so that comes after."""
+        steps = self.steps
+        self.watch_no_more(ctx)
+        ctx.state.update(turned=steps.turned % 8, field_here=self.field)  # a turn may have been broken off half way
+        try:
+            turn_back(ctx)
+            for keys, tiles in way_out(steps.place):
+                ctx.walker.walk(tiles, *keys)
+            ctx.runner.run(WAY_HOME, JUMP, JUMP + 1)
+        except StopRequested:
+            self.leave_menu(ctx)
+            raise
+        except Died:  # walk_home goes on from the hive
+            pass
+        self.stop_looking(ctx)
+        self.clear_menu(ctx, getattr(ctx, "hide_menu", None))  # the check of a quest may have been reading it
+        ctx.walker.tilt(steps.pressed["pagedown"] - steps.pressed["pageup"])
+        if steps.pressed["i"]:  # a pattern had zoomed in
+            ctx.walker.zoom(10)
+        walk_home(ctx, done=JUMP + 1)
         ctx.state["need_convert"] = True
 
     def rounds(self, ctx):
@@ -387,11 +445,11 @@ class GatherTask(Task):
             self.watch.drop()
             self.menu_is(ctx, False)
 
-    def clear_menu(self, ctx):
+    def clear_menu(self, ctx, hide=None):
         """Something went wrong, and recover walks home next: the menu has to go first, as it covers a part of what that
         walk looks at. Not without a connection (there is nothing to click, and the new server starts without a menu),
-        nor when that is a click into another window."""
-        if not self.watch:
+        nor when that is a click into another window. hide: closes it when it wasn't the watch that had it open."""
+        if not self.watch and not hide:
             return
         closed = False
         try:
@@ -399,6 +457,8 @@ class GatherTask(Task):
             ctx.controller.check_stop()
             if ctx.detect("disconnected") is not True:
                 self.close_menu(ctx)
+                if hide:
+                    hide()
                 closed = True
         except StopRequested:
             raise
@@ -750,14 +810,23 @@ class GatherTask(Task):
             self.step(ctx, 0, y)
             self.step(ctx, x, 0)
             ctx.controller.wait(0.3)
-        off, looks, why = walk_to_middle(lambda: sight.look(flowers, turn_and_wait, turned), step)
+        counted = spin(self.field_middle, turned)
+        before = self.steps and self.steps.place
+
+        def look():
+            found = sight.look(flowers, turn_and_wait, turned)
+            if self.steps and found and found.sure:  # the crab comes just when it looks and walks there
+                self.steps.place = tuple(a - b for a, b in zip(counted, found.middle))
+            return found
+        off, looks, why = walk_to_middle(look, step)
+        if self.steps:
+            self.steps.place = before if why and not any(off) else counted
         if why:
             went = f"walked {off} into it from beside it" if any(off) else "steps are counted"
             note(ctx, "warn", task=self.name, message=f"the middle of {self.field} wasn't found in the picture ({why}): "
                                                       f"{went}, the sprinkler may stand off the middle")
             return any(off)
-        note(ctx, "middle", field=self.field, was_off=off, looks=looks,
-             counted=tuple(round(v, 1) for v in spin(self.field_middle, turned)))
+        note(ctx, "middle", field=self.field, was_off=off, looks=looks, counted=tuple(round(v, 1) for v in counted))
         return True
 
     def put_on_leash(self, ctx, r):
@@ -984,6 +1053,7 @@ class GatherTask(Task):
         ctx.state["field_here"] = self.field
         self.to_leaving_spot(ctx)
         self.look_again(ctx)
+        self.watch_no_more(ctx)
         walk_home(ctx, bag=bag)
 
     def look_again(self, ctx, looks=4):
@@ -1023,7 +1093,7 @@ def turn_back(ctx):
 
 class RotationTask(Task):
     """Several fields in turn, each for its own gather time, home in between (Natro's field slots). A field
-    that fails is tried again on its next turn; the others carry on meanwhile."""
+    that fails is tried again on its next turn; the others carry on meanwhile. One to stay away from is left out."""
 
     name = "fields in turn"
     priority = 1
@@ -1036,9 +1106,32 @@ class RotationTask(Task):
         return not ctx.state.get("need_convert")
 
     def run(self, ctx):
-        gather = self.gathers[self.at % len(self.gathers)]
-        self.at += 1
+        away = left_alone(ctx)
+        for _ in self.gathers:
+            gather = self.gathers[self.at % len(self.gathers)]
+            self.at += 1
+            if gather.field not in away:
+                break
         note(ctx, "turn", field=gather.field, minutes=gather.max_s / 60)
+        gather.run(ctx)
+
+
+class OneFieldTask(Task):
+    """One field for the whole run, and another one for as long as the first is to be left alone."""
+
+    priority = 1
+
+    def __init__(self, gather, meanwhile):
+        self.gather, self.meanwhile, self.name = gather, meanwhile, gather.name
+
+    def ready(self, ctx):
+        return self.gather.ready(ctx)
+
+    def run(self, ctx):
+        gather = self.gather
+        if gather.field in left_alone(ctx):
+            gather = self.meanwhile
+            note(ctx, "turn", field=gather.field, minutes=gather.max_s / 60)
         gather.run(ctx)
 
 
@@ -1057,7 +1150,9 @@ class QuestTask(Task):
     make_watch(quest title, objective): the quests.QuestWatch that keeps the menu open during a stay for that
     objective. Without one, and when it gives up, check() reads the whole menu every 3 minutes.
 
-    errand(ctx): why to go home for something else now (a dispenser is ready), or None."""
+    errand(ctx): why to go home for something else now (a dispenser is ready), or None.
+
+    meanwhile: the field instead of the chosen one for as long as that is to be left alone."""
 
     name = "quests"
     priority = 1
@@ -1068,10 +1163,10 @@ class QuestTask(Task):
     TELL_S = 900   # a talk in an earlier run: by then the player may have handed the quest in, and counted it
 
     def __init__(self, read, plan, make_gather, fallback, minutes=10, mob_minutes=3, trips=None, auto=(),
-                 stuck=None, make_watch=None, errand=None):
+                 stuck=None, make_watch=None, errand=None, meanwhile=None):
         self.read, self.plan, self.make_gather, self.make_watch = read, plan, make_gather, make_watch
         self.trips, self.auto, self.stuck, self.errand = trips or {}, set(auto), stuck, errand
-        self.fallback, self.minutes, self.mob_minutes = fallback, minutes, mob_minutes
+        self.fallback, self.meanwhile, self.minutes, self.mob_minutes = fallback, meanwhile, minutes, mob_minutes
         self.quests, self.told = [], set()
         self.stays = {}  # (quest, objective) -> [how far it was at the last start, starts without progress, aside until]
         # Left as done by the watch, which goes by the boxes' colours too. Listed as unfinished all the same, by the
@@ -1208,8 +1303,9 @@ class QuestTask(Task):
         """What to do now for a quest, going by the last look at the menu and by the time."""
         now = ctx.controller.clock.now()
         # Longer each time: every try of a field that can't be reached ends the stay in the chosen field
-        ctx.state["quest_blocked"] = {f for f, (n, t) in self.field_failures.items()
-                                      if n >= 2 and now - t < min(4 * 3600, self.FORGIVE_S * 2 ** (n - 2))}
+        ctx.state["quest_blocked"] = left_alone(ctx) | {
+            f for f, (n, t) in self.field_failures.items()
+            if n >= 2 and now - t < min(4 * 3600, self.FORGIVE_S * 2 ** (n - 2))}
         return self.plan(self.without_stalled(now), ctx)
 
     def called_away(self, ctx, since):
@@ -1245,8 +1341,10 @@ class QuestTask(Task):
         while plan is not None and getattr(plan, "action", "gather") == "gather" and self.getting_nowhere(ctx, plan):
             plan = self.next_plan(ctx)
         if plan is None:
-            note(ctx, "quest", message="nothing to do for a quest right now", field=self.fallback)
             field, minutes = self.fallback, self.minutes
+            if field in left_alone(ctx):
+                field = self.meanwhile or field
+            note(ctx, "quest", message="nothing to do for a quest right now", field=field)
         elif getattr(plan, "action", "gather") != "gather":
             self.trip(ctx, plan)
             return
@@ -1281,7 +1379,9 @@ class QuestTask(Task):
                 self.stays.pop(self._key(plan.quest, plan.objective), None)  # that was no stay
             raise
         self.field_failures.pop(field, None)
-        if plan is not None and plan.objective.kind == "mob":  # fought: not back there before it respawns
+        if field in left_alone(ctx):  # it had to run from there: that was no stay
+            self.stays.pop(key, None)
+        elif plan is not None and plan.objective.kind == "mob":  # fought: not back there before it respawns
             ctx.state.setdefault("mob_visits", {})[(plan.objective.mob, field)] = ctx.controller.clock.now()
 
 
@@ -1439,23 +1539,24 @@ def after_death(ctx, bag=None, respawn_s=10):
     return how
 
 
-def walk_home(ctx, bag=None):
+def walk_home(ctx, bag=None, done=0):
     """_walk_home, or when the character has died or dies on the way: on from the hive."""
     if not has_died(ctx):
         try:
-            return _walk_home(ctx, bag)
+            return _walk_home(ctx, bag, done=done)
         except Died:
             pass
     return after_death(ctx, bag)
 
 
-def _walk_home(ctx, bag=None, ask_feed=True):
+def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     """Get back to the hive pad by walking. A reset empties the bag and the user doesn't want them,
     so it's the last resort: lost (no known field to walk back from) tries home_approach first; if that
     or the field's walk fails, escape moves (unstick) and home_approach again; a reset only after that.
     Already on the pad: nothing to do. In a known field (state["field_here"], from the route taken or
     the message feed): that field's walk-home route, which ends by finding "Make Honey" on the row and
-    falls back to home_approach (line up on the hive walls and the ramp, look again)."""
+    falls back to home_approach (line up on the hive walls and the ramp, look again). done: how many of that
+    route's steps are walked already."""
     turn_back(ctx)  # a pattern may have turned the camera
     if at_hive(ctx.detect):
         ctx.state["where"] = "hive"
@@ -1469,7 +1570,10 @@ def _walk_home(ctx, bag=None, ask_feed=True):
     ctx.state["where"] = "walking"
     for name in names:
         try:
-            ctx.runner.run(name)
+            if done:
+                ctx.runner.run(name, done)
+            else:
+                ctx.runner.run(name)
         except (RouteFailed, RouteError) as e:
             note(ctx, "warn", message=f"walk home {name} failed ({e})")
             continue

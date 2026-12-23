@@ -26,6 +26,7 @@ from bss.core.capture import ScreenDriver
 from bss.core.input import make_controller, high_resolution_timer, roblox_window_ok
 from bss.core.ocr_service import OcrService
 from bss.core.vision import load_profile
+from bss.macro.crab import FIELD as CRABS_FIELD, Crab, CrabWatch, left_alone, stand_in
 from bss.macro.detect import Detect
 from bss.macro.died import DeathWatch, expected, shows_death
 from bss.macro.session import HoneyMeter, read_honey, save_run, short
@@ -46,7 +47,8 @@ from bss.macro import quests as questlog
 from bss.macro import settings as macro_settings
 from bss.macro.webhook import Notifier
 from bss.tracker import handed_in
-from bss.macro.tasks import ConvertTask, GatherTask, QuestTask, RotationTask, at_hive, orient_at_hive, recover, reset_to_hive, walk_home
+from bss.macro.tasks import (ConvertTask, GatherTask, OneFieldTask, QuestTask, RotationTask, at_hive, orient_at_hive,
+                             recover, reset_to_hive, walk_home)
 
 
 def focus_game(drv):
@@ -363,7 +365,7 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
                                                            check=check),
             fallback=settings["field"], minutes=settings["quest_minutes"], trips=trips_for(ctx),
             auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings),
-            make_watch=make_watch, errand=dispenser_ready if wanted else None))
+            make_watch=make_watch, errand=dispenser_ready if wanted else None, meanwhile=stand_in(settings)))
         return tasks
     turns = [f for f in settings["rotation"] if f in fields]
     if len(turns) > 1:
@@ -371,6 +373,12 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         return tasks
     if wanted:  # one field for the whole run, but home when a dispenser is ready
         gather.check, gather.stay, gather.check_s = dispenser_ready, True, 600
+    if settings["field"] == CRABS_FIELD:
+        def back(ctx):
+            return (dispenser_ready(ctx) if wanted else None) or (
+                None if left_alone(ctx) else f"back to {CRABS_FIELD}")
+        gather = OneFieldTask(gather, gather_task(settings, stand_in(settings), names, fields, click=click, check=back,
+                                                  stay=True))
     tasks.append(gather)
     return tasks
 
@@ -439,7 +447,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         """Read the honey counter (the middle of 3 reads) for honey per hour; never stops the run."""
         try:
             v = read_honey(lambda: ctx.detect.value("honey"), ctx.controller.wait)
-        except StopRequested:
+        except (StopRequested, Crab):
             raise
         except Exception as e:  # a reading is only for the log
             log("warn", message=f"honey not read ({type(e).__name__}: {e})")
@@ -470,9 +478,15 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     with notifier, OcrService() as ocr, contextlib.closing(SpareOcr()) as spare_ocr, \
             contextlib.closing(SpareOcr()) as field_ocr, high_resolution_timer(), \
             ShopGuard(read_prompt, stop, log=log) as guard, \
-            DeathWatch(lambda: death_look(field_ocr, ctx.controller.clock), log=log) as deaths:
+            DeathWatch(lambda: death_look(field_ocr, ctx.controller.clock), log=log) as deaths, \
+            CrabWatch(lambda: ScreenDriver().game_frame, log=log, now=ctx.controller.clock.now) as crabs:
         ctx.guard = guard
-        ctx.deaths, ctx.controller.interrupt = deaths, deaths.check
+        ctx.deaths, ctx.crabs = deaths, crabs
+
+        def interrupt():
+            deaths.check()  # first: who has died needn't run from anything any more
+            crabs.check()
+        ctx.controller.interrupt = interrupt
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
         ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
         ctx.field_sight = FieldSight(drv.game_frame)
@@ -507,6 +521,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         wire_errands(ctx, settings, drv, ocr)
         menu = questlog.QuestMenu(CheckedMouse(drv, ctx.controller.check_stop), ocr, ctx.controller.wait,
                                   log=lambda m: write("warn", message=m), always_close=True)
+        ctx.hide_menu = menu.hide
 
         def make_watch(title, objective):
             # write, not log: that the menu doesn't stay open only makes a stay end later, which is no news for Discord

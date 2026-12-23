@@ -18,6 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from bss.core.contracts import Frame, StopRequested
+from bss.macro.crab import Crab
 from bss.macro.fieldcheck import GAME_NAMES
 from bss.tracker.data import QUESTLINES
 
@@ -927,11 +928,14 @@ class QuestWatch:
         self.gave_up, self.lost = True, False
 
     def _quietly(self, act):
-        """The menu's trouble isn't the gathering's. A stop goes through."""
+        """The menu's trouble isn't the gathering's. A stop goes through, and so does the Coconut Crab: then the menu is
+        closed once the character is out of there."""
         try:
             return act()
         except StopRequested:
             self.drop()
+            raise
+        except Crab:
             raise
         except Exception as e:
             self.log("warn", task="quest watch", message=f"quest menu: {type(e).__name__}: {e}")
