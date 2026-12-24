@@ -101,7 +101,7 @@ class Where(unittest.TestCase):
         self.near((3, -14), 0, 4, tiles=3)
 
     def test_what_stands_in_front_of_the_field_says_nothing(self):
-        self.near((3, -2), 0, box=(0.35, 0.3, 0.6, 0.7))
+        self.near((3, -2), 4, box=(0.0, 0.55, 1.0, 1.0), tiles=2)  # the field goes on behind it
 
     def test_with_one_side_hidden(self):
         """Bees, a tree or a planter at the edge: the rest still tells, only less sharply."""

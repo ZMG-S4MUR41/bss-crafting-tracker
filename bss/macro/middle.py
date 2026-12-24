@@ -5,8 +5,9 @@ the Cactus field in front of it), so steps counted from there can't find the mid
 how well every place in and round the field fits what is seen. Here the character looks round until only one place is
 left, and walks from there to the middle.
 
-Tried on 94 looks round in 16 fields (December 2026), each with a map made without the pictures of its own visit: 83 were
-sure, half of them to within 0.5 tiles, and all but one to within 1.8. That one, in a yellow haze, was 4.8 off.
+Tried on 94 looks round in 16 fields (December 2026), each with a map made without the pictures of its own visit: 82 were
+sure, half of them to within 0.5 tiles and all to within 1.8.
+A sure look does not prove that it is the right field, as some look alike: the field check in tasks.py tells that.
 
 Places are (x, y) in tiles, x right and y ahead on the field's arrival view, whichever way the camera looks.
 """
@@ -26,6 +27,7 @@ AGREES = 25        # points the middle may be behind the best place in the one p
 # taken then halves what that walk was off: from 1.1 tiles to 0.55 on average.)
 PULL, PULL_AGAIN = 0.5, 8
 NEAR = 2.0         # tiles; a step no longer than that needs no second look
+WORST = 250        # no one picture counts more points than that against a place: it may be the one that misleads
 MIX_OFF, ENOUGH = 0.22, 100  # how far the flowers' colours may be from the field's own, told from so many points
 TRIES = 3
 
@@ -67,11 +69,13 @@ class FieldSight:
                 picture, view = outline.Seen(frame, closer), (turned + way) % 8
                 seen.append((view, picture.flowers))
                 fits = outline.fits(picture, ground, view)
+                least = max(fits) - WORST
+                fits = [max(least, p) for p in fits]
                 points = [a + b for a, b in zip(points, fits)] if points else fits
             if points and (way == WAYS[1] and len(seen) == 2 or way == WAYS[-1]):
                 found = _judge(points, seen, ground, expected)
             if again and points and way in (WAYS[0], WAYS[-1]) and not (found and found.sure):
-                behind = max(points) - max(points[k] for k in there)
+                behind = max(points) - max((points[k] for k in there), default=-math.inf)
                 if behind <= (AGREES if way == WAYS[0] else CLOSE):
                     found = _from(_likeliest(points, expected, PULL_AGAIN))
             if found and found.sure:

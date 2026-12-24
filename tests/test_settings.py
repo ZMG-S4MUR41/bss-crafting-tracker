@@ -119,6 +119,21 @@ class Fitted(unittest.TestCase):
         self.assertEqual(st.fitted_spot("Mushroom", s, AhkPattern("nm_Walk(40, RightKey)")),
                          st.sprinkler_walk("Mushroom", s))
 
+    def test_but_never_beside_the_field(self):
+        """Found by a review on 2026-12-24: most of Pumpkin's spots were in the Cactus field in front of it."""
+        from bss.macro.ahk import AhkPattern
+        wall = AhkPattern("nm_Walk(40, RightKey)")
+        for field in load_fields():
+            (wide, long), (x, y) = st.field_half(field), st.field_middle(field)
+            for spot in st.SPOTS:
+                for distance in range(11):
+                    right, ahead = st.fitted_spot(field, st.FieldSetup(pattern="x", sprinkler=spot, distance=distance), wall)
+                    self.assertLess(abs(right - x), wide - 1, (field, spot, distance))
+                    self.assertLess(abs(ahead - y), long - 1, (field, spot, distance))
+
+    def test_stump_is_round(self):
+        self.assertEqual(st.field_half("Stump"), (10, 10))  # a square that lies within it, not the 27 x 25 round it
+
 
 class Saved(Folder):
     def test_round_trip_and_damage(self):

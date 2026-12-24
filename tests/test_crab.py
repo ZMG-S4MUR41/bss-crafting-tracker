@@ -567,6 +567,17 @@ class Stays(Field):
             self.assertLess(math.dist(w.counted, w.at), 1)
             self.assertLess(w.left - w.noticed, 9)
 
+    def test_after_looks_that_were_not_sure(self):
+        """The character goes to the likeliest place. Where the steps had it before is as far off as the way in was."""
+        def prepare(world, ctx):
+            ctx.field_sight = types.SimpleNamespace(look=lambda *_a: Found((-world.x, -world.y), "more than one place fits"))
+        for start in ((-9, -3), (6, 5)):
+            quiet = self.stay(minutes=1, prepare=prepare, start=start)
+            placed = next(t for t, key in quiet.keys if key == "1")
+            w = self.stay(placed + 0.3, prepare=prepare, start=start)
+            self.assertLess(math.dist(w.counted, w.at), 1)
+            self.assertLess(w.left - w.noticed, 9)
+
     def test_late_in_a_long_stay(self):
         """Every step is a little off. The rounds put that right by the sprinkler: by its steps alone the character would
         be taken to be 3 to 5 tiles from where it is by then, and run past the lane."""
@@ -660,13 +671,14 @@ class Stays(Field):
 
             def astray(ctx):
                 if world.clock.now() > 20 and not world.astray:
-                    world.astray = True
+                    world.astray = world.clock.now()
                     raise TaskFailed("landed in Pepper, not Coconut")
                 return told(ctx)
-            world.astray, world.task.told = False, astray
+            world.astray, world.task.told = None, astray
             world.menu.close = lambda: ctx.controller.wait(1.5) or close()
-        for comes in (20.3, 20.8, 21.3):
-            w = self.stay(comes, prepare=prepare)
+        astray = self.stay(minutes=1, prepare=prepare).astray
+        for after in (0.3, 0.8, 1.3):
+            w = self.stay(astray + after, prepare=prepare)
             self.assertTrue(w.astray)
             self.out_of_it(w)
             self.assertEqual(w.menu.names, ["open", "drop", "close"])

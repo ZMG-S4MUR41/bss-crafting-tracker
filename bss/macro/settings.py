@@ -193,14 +193,15 @@ def field_middle(field):
 def fitted_spot(field, setup, pattern, centred=8.0):
     """sprinkler_walk moved toward the field's middle, just so far that a round of the pattern (which goes
     round the spot, see GatherTask.natro_start) stays inside the field. Patterns that need a wall (their
-    middle is further than `centred` from their start) keep the setup's own spot."""
+    middle is further than `centred` from their start) keep the setup's own spot, unless it lies beside the field:
+    in front of Pumpkin stands Cactus, and the sprinkler went there."""
     right, fwd = sprinkler_walk(field, setup)
     r = pattern.rehearse(size=setup.size, reps=setup.reps, invert_fb=setup.invert_fb, invert_lr=setup.invert_lr)
-    mx, my = r.middle
-    if math.hypot(mx, my) > centred:
-        return right, fwd
     (x, y), (mx, my) = field_half(field), field_middle(field)
-    return fit((right, fwd), r.box, r.middle, setup.turns, (mx - x, my - y, mx + x, my + y))
+    edges = mx - x, my - y, mx + x, my + y
+    if math.hypot(*r.middle) > centred:  # only the spot itself has to be in the field
+        return fit((right, fwd), (0, 0, 0, 0), (0, 0), 0, edges)
+    return fit((right, fwd), r.box, r.middle, setup.turns, edges)
 
 
 def leave_from(field, setup, spot):

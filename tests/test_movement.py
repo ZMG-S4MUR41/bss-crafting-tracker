@@ -158,6 +158,22 @@ class Camera(unittest.TestCase):
                 looks_down = max(-80, min(80, looks_down + {"pageup": 15, "pagedown": -15}[key]))
             self.assertEqual(looks_down, TILT)
 
+    def test_level_however_slow_the_game_runs(self):
+        """It adds up the presses of a frame before it holds the camera at the end of its way."""
+        for frames in (8, 15, 24, 30, 45, 60, 144):
+            for late in range(10):
+                c, backend, walker = recording()
+                walker.level()
+                in_frame = {}
+                for t, key, e in backend.events:
+                    if e == "down":
+                        n = int(t * frames + late / 10)
+                        in_frame[n] = in_frame.get(n, 0) + {"pageup": 15, "pagedown": -15}[key]
+                looks_down = 22.9
+                for n in sorted(in_frame):
+                    looks_down = max(-80, min(80, looks_down + in_frame[n]))
+                self.assertEqual(looks_down, TILT, (frames, late))
+
     def test_sim_yaw_turns_walk(self):
         c, sim, walker = simulated(20)
         walker.rotate(2)  # 90 degrees right: forward is now +x

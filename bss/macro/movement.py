@@ -20,6 +20,7 @@ TURN_S = 0.02
 # (Walker.level, 20 degrees) is this many presses of Page Up from the one end and this many whole ones of Page Down from
 # the other; pressed on, it stays at the end.
 TILT_UP, TILT_DOWN = 4, 6
+TILT_PAUSE_S = 0.15  # longer than a frame of the game, however slow it runs
 MIN_WAIT_S = 1e-4  # smallest wait in a walk, so float rounding can't stall the clock
 
 # Buff multipliers used by the speed model and by from_entered_speed.
@@ -219,8 +220,11 @@ class Walker:
 
     def level(self):
         """The camera looking down as camera.py has it: up to where it goes no further, straight over the character,
-        and four presses back. A respawn leaves it at 22.9 degrees, joining the game at 20, a player anywhere."""
+        and four presses back. A respawn leaves it at 22.9 degrees, joining the game at 20, a player anywhere.
+        The game adds up what is pressed within one frame before it looks how far the camera may go. So without a pause
+        the last press up could swallow the first one down (2026-12-23: in two of five times the camera ended at 35)."""
         self.tilt(TILT_UP + TILT_DOWN + 1)
+        self.controller.wait(TILT_PAUSE_S)
         self.tilt(-TILT_UP)
 
     def jump(self):
