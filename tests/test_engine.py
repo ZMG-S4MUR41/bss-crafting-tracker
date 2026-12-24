@@ -66,6 +66,16 @@ class EngineTests(unittest.TestCase):
         self.assertEqual([t for e, t in events if e == "rest"], [3, 104, 205])
         self.assertEqual([t for e, t in events if e == "done"], [306])
 
+    def test_a_failure_after_hours_of_work_is_none_in_a_row(self):
+        """A stay in the field for as long as the run goes on, and the connection is lost every few hours."""
+        for seconds, rests in ((7200, 0), (60, 6)):
+            ctx, events = make_ctx(), []
+            stay = Counting("gather", fail_times=99, seconds=1, max_failures=3)
+            stay.rest_s, stay.run = 600, lambda ctx, s=seconds: (ctx.controller.clock.sleep(s), Counting.run(stay, ctx))
+            Engine(ctx, [stay], log=lambda ev, **i: events.append((ev, i.get("failures")))).run(max_tasks=8)
+            self.assertEqual(len([e for e, _n in events if e == "rest"]), rests)
+            self.assertEqual([n for e, n in events if e == "fail"], [1] * 8 if not rests else list(range(1, 9)))
+
     def test_all_skipped_ends(self):
         ctx = make_ctx()
         self.assertEqual(Engine(ctx, [Counting("bad", fail_times=99, max_failures=2)]).run(), "no tasks")

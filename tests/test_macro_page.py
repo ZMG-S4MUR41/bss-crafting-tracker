@@ -17,6 +17,7 @@ from bss.macro import settings as macro_settings
 from bss.macro import stopping
 from bss.macro.engine import load_fields
 from bss.macro.quests import Quest, rank
+from bss.macro.session import uptime
 from bss.ui.macro_page import (DISPENSERS, FIXED_TIME, GIVERS, LOG_LINES, NEWS, OWN_TIME, is_set_up, move_quest,
                                summary, tidy)
 from bss.ui.widgets import B, BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry, walk
@@ -953,6 +954,15 @@ class Page(unittest.TestCase):
         self.assertEqual(self.uptimes(), ["Total uptime", "1d 4h 33m", "Last session", "2h 2m"])
         self.tick()
         self.assertIsNone(app.macro_tick_job)  # nothing ticks any more
+
+    def test_the_total_when_it_starts_with_the_key(self):
+        """Before the page was ever open: nothing has read the files yet."""
+        self.past.return_value = (7200.0, 60.0)
+        process = self.start_run()
+        self.happen("macro_uptime")
+        self.assertEqual(uptime(self.app.macro_uptime.read()[0]), "2h 0m")
+        process.poll.return_value = 0
+        self.happen("macro_end")
 
     def test_no_runs_yet(self):
         self.app.navigate("Macro", "Log")
