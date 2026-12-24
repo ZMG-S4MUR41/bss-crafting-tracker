@@ -60,6 +60,7 @@ OTHERS = {"gtq-black": ("gtq_black", "quest_giver"), "gtq-brown": ("gtq_brown", 
           "gtc-antpass": ("gtc_ant_pass", "dispenser"), "gtc-gluedis": ("gtc_glue", "dispenser"),
           "gtc-blueberrydis": ("gtc_blueberry", "dispenser"),
           "gtc-strawberrydis": ("gtc_strawberry", "dispenser"),
+          "gtc-clock": ("gtc_clock", "dispenser"),
           "gtb-blue": ("gtb_blue", "booster"), "gtb-red": ("gtb_red", "booster"),
           "gtb-mountain": ("gtb_mountain", "booster")}
 

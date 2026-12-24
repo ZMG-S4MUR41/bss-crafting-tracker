@@ -1,7 +1,7 @@
 {
  "note": "What the E prompt says at each place errands.py walks to. \"seen\" is what it said in the game on 2026-12-22 (false: not read yet). A dispenser on cooldown says 'Use the Blueberry Dispenser (3:59:56)' in a red box without the E key; a booster's hasn't been read yet. words: every group needs one of its words in the prompt (compared by letters, with room for an OCR slip); a word another place is known by means it isn't this one; full / none / busy: groups that mean there is nothing to collect / no Ant Pass to use / another player is in there. wait: the usual seconds until the next time. sources: what the expected text rests on.",
  "never": ["trade", "request", "send", "shop", "buy", "purchase", "robux", "ticket", "cost", "price", "pay", "donate", "hive", "make", "making", "cannon", "portal", "robo", "memory"],
- "alias": {"tickets": "ticket", "passes": "pass", "gumdrop": "gumdrops"},
+ "alias": {"tickets": "ticket", "passes": "pass", "gumdrop": "gumdrops", "block": "black", "clack": "clock"},
  "neutral": ["the", "your", "you", "with", "from", "have", "has", "cannot", "can", "this", "that", "bear", "bee", "gifted", "field", "top", "fire", "enter", "start", "stop", "open", "leave", "claim", "honey", "spend", "inside", "enough", "ready", "next", "use", "dispenser"],
  "waiting": ["cooldown", "wait", "available", "later"],
  "places": {
@@ -50,6 +50,11 @@
    "words": [["free"], ["ant", "pass"]], "full": [["already", "max", "maximum", "more"], ["ant", "pass"]],
    "wait": 7200, "seen": "You Already Have 10 or More Ant Passes",
    "sources": "Existance and Fuzzy Macro look for 'use' or 'free'. Natro's pictures passcooldown and passfull show the letters 'Fre' and 'Alr'. The paid one next to it says 'Spend 10 Tickets to Use the Ant Pass Dispenser' (a comment in Fuzzy Macro): refused. Wait: Natro, 2 h"
+  },
+  "wealth_clock": {
+   "route": "gtc_clock", "expect": "Use the Wealth Clock; on cooldown with (45:10) behind it",
+   "words": [["wealth", "clock"]], "wait": 3600, "seen": false,
+   "sources": "Existance Macro looks for 'use'; the rest is a guess from the name (either word is enough, no other prompt we know has one). Natro only looks for the E button. The wiki: free, 1 to 5 tickets, needs 5 kinds of bees; the hour starts again when you leave the game. Wait: Natro, 1 h"
   },
   "ant_challenge": {
    "route": "gtc_ant_pass", "onward": "ant_to_challenge", "stand": "ant_stand",

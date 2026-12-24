@@ -35,9 +35,11 @@ END = 10 ** 6  # further down than any tab goes
 MOVES = {"cannon": "Cannon and parachute", "walk": "Walking"}
 GIVERS = macro_settings.GIVERS
 DISPENSERS = (("blueberry", "Blueberries", "Every 4 hours"), ("strawberry", "Strawberries", "Every 4 hours"),
-              ("glue", "Glue", "Every 22 hours"), ("ant_pass", "Ant Pass", "Every 2 hours"))
+              ("glue", "Glue", "Every 22 hours"), ("ant_pass", "Ant Pass", "Every 2 hours"),
+              ("wealth_clock", "Wealth Clock", "Every hour"))
 USES_UP = {"glue": "Uses up one Gumdrop from your inventory each time."}
-PICTURES = {"blueberry": "Blueberry", "strawberry": "Strawberry", "glue": "Glue", "ant_pass": "Ant Pass"}
+PICTURES = {"blueberry": "Blueberry", "strawberry": "Strawberry", "glue": "Glue", "ant_pass": "Ant Pass",
+            "wealth_clock": "Ticket"}
 OWN_TIME, FIXED_TIME = "The field's own time", "A fixed time"
 QUEST_MINUTES = 10  # what a fixed time starts at
 KEYS = (("start", "Start the macro"), ("stop", "Stop the macro"), ("clicker", "Autoclicker"))
@@ -138,7 +140,7 @@ def summary(s):
         out = [f"Gathers in {words([f'{turns[0]} for {lasts(minutes(turns[0]))}', *rest])}, in turn."]
     else:
         out = [f"Gathers in {s['field']} for {lasts(minutes(s['field']))} at a time."]
-    collects = [{"glue": "glue", "ant_pass": "Ant Passes"}.get(key, name.lower())
+    collects = [{"glue": "glue", "ant_pass": "Ant Passes", "wealth_clock": "tickets"}.get(key, name.lower())
                 for key, name, _every in DISPENSERS if s["dispensers"][key]]
     return (out + ([f"Collects {words(collects)} on the way."] if collects else [])
             + (["Sends messages to your Discord channel."] if s["webhook"]["on"] else []))

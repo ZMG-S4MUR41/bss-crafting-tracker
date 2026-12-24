@@ -518,7 +518,9 @@ class CommandLine(unittest.TestCase):
     def test_givers_and_dispensers(self):
         s = self.run_with("--auto-quests", "bucko bee, Riley Bee", "--dispensers", "blueberry, ant pass")
         self.assertEqual(s["auto_quests"], ["Bucko Bee", "Riley Bee"])
-        self.assertEqual(s["dispensers"], {"blueberry": True, "strawberry": False, "glue": False, "ant_pass": True})
+        self.assertEqual(s["dispensers"], {"blueberry": True, "strawberry": False, "glue": False, "ant_pass": True,
+                                            "wealth_clock": False})
+        self.assertTrue(self.run_with("--dispensers", "Wealth Clock")["dispensers"]["wealth_clock"])
 
     def test_a_misspelled_name_stops_it(self):
         with self.assertRaises(SystemExit):

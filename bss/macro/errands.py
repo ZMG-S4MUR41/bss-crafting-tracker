@@ -49,7 +49,7 @@ MOST_RETRY_S = 4 * 3600  # it doubles with every trip in a row that didn't, up t
 NO_GUMDROP_S = 3600   # none in the inventory: no need to look again soon
 MAX_WAIT_S = 24 * 3600  # no errand waits longer than 22 h
 SHORT_WAY_BEES = 25   # Natro's HiveBees > 25 ways
-DISPENSERS = ("ant_pass", "blueberry", "strawberry", "glue")
+DISPENSERS = ("wealth_clock", "ant_pass", "blueberry", "strawberry", "glue")  # of several ready ones the first here
 
 
 # ------------------------------------------------------------------ when each errand is due
@@ -230,6 +230,11 @@ def data():
 
 def places():
     return data()["places"]
+
+
+def spoken(name):
+    """A dispenser's name in a sentence. The Wealth Clock isn't called a dispenser."""
+    return name.replace("_", " ") + ("" if name == "wealth_clock" else " dispenser")
 
 
 def usual_wait(name):

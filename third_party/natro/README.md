@@ -10,7 +10,8 @@ What comes from Natro:
 - `paths/gtf-*.ahk`, `paths/wf-*.ahk`: the walk to and from each field, unchanged.
 - `paths/gtq-*.ahk`: the way to the quest givers Black Bear, Brown Bear, Bucko Bee, Honey Bee, Polar Bear and
   Riley Bee, unchanged.
-- `paths/gtc-*.ahk`: the way to the Ant Pass, Glue, Blueberry and Strawberry dispensers, unchanged.
+- `paths/gtc-*.ahk`: the way to the Ant Pass, Glue, Blueberry and Strawberry dispensers and to the
+  Wealth Clock, unchanged.
 - `paths/gtb-*.ahk`: the way to the blue, red and Mountain Top field boosters, unchanged.
 - `bss/data/routes/natro/`: those paths converted into this project's route files by
   `tools/natro_convert.py` (our camera faces away from the hives, so the directions are rewritten;

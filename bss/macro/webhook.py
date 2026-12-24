@@ -226,7 +226,7 @@ def about(settings):
            else f"Gathers in {where}."]
     collects = [name.replace("_", " ") for name, on in settings["dispensers"].items() if on]
     if collects:
-        out.append(f"Collects from these dispensers: {', '.join(collects)}.")
+        out.append(f"Collects from these when they are ready: {', '.join(collects)}.")
     if settings["mode"] == "quests" and settings["auto_quests"]:
         out.append(f"Turns quests in for {', '.join(settings['auto_quests'])}.")
     return " ".join([*out, f"Stops after {lasted(settings['minutes'] * 60)}."])
