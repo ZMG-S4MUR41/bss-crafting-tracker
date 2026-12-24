@@ -1,169 +1,108 @@
 {
- "note": "From Natro Macro (GPL-3.0, commit 094f9c7). heading: which way Natro's camera faces when its path reaches the field, in degrees clockwise from facing away from the hives (tools/natro_convert.py). length_ms, width_ms: how far nm_setSprinkler walks toward the front or side for a sprinkler distance of 10, in ms at movespeed 18 (1 ms = 0.0045 tiles). middle: where the middle of the field is, in tiles right and ahead of the place where the path ends, on that view; half: half its width and length. Both read off the game's own pictures of 2026-12-22 (the flowers in them are 1 tile apart), good to about a tile. seen: which sides those pictures show; the others go by the number of flowers players give for the field, which fitted every side seen. \"not seen\": no picture; half goes by the number of flowers alone and is still to be checked in the game. flowers: how many flowers wide and long it is, mix: its red, blue and white flowers as shares, play: by how many flowers the size may be wrong, round: it is no rectangle; all from pictures up to 2026-12-23, for finding the middle in a picture (bss/macro/middle.py).",
+ "note": "From Natro Macro (GPL-3.0, commit 094f9c7). heading: which way Natro's camera faces when its path reaches the field, in degrees clockwise from facing away from the hives (tools/natro_convert.py). length_ms, width_ms: how far nm_setSprinkler walks toward the front or side for a sprinkler distance of 10, in ms at movespeed 18 (1 ms = 0.0045 tiles). middle: where the middle of the field is, in tiles right and ahead of the place where the path ends, on that view: the average of the ways in of December 2026, read off the game's pictures (bss/macro/outline.py); a single way in can end many tiles off. half: Stump is round, and this is the square that lies inside it. How big the fields are is in field_maps.json.",
  "fields": {
   "Sunflower": {
    "heading": 270,
    "length_ms": 1250,
    "width_ms": 2000,
-   "middle": [-0.5, -2],
-   "seen": "all four sides",
-   "flowers": [33, 20],
-   "mix": [0.11, 0.13, 0.76]
+   "middle": [0.2, -2]
   },
   "Dandelion": {
    "heading": 90,
    "length_ms": 2500,
    "width_ms": 1000,
-   "flowers": [18, 36],
-   "mix": [0.03, 0.09, 0.88],
-   "play": [0, 4]
+   "middle": [-3.9, 0.6]
   },
   "Mushroom": {
    "heading": 0,
    "length_ms": 1250,
    "width_ms": 1750,
-   "middle": [1.5, 2.5],
-   "half": [16, 11],
-   "seen": "all four sides",
-   "flowers": [32, 22],
-   "mix": [0.48, 0.04, 0.48]
+   "middle": [1.9, 2.4]
   },
   "Blue Flower": {
    "heading": 90,
    "length_ms": 2750,
    "width_ms": 750,
-   "middle": [3, 0.5],
-   "half": [8.5, 21.5],
-   "seen": "both sides and the near end",
-   "flowers": [17, 43],
-   "mix": [0.02, 0.48, 0.5]
+   "middle": [-0.2, 2]
   },
   "Clover": {
    "heading": 180,
    "length_ms": 2000,
    "width_ms": 1500,
-   "flowers": [27, 31],
-   "mix": [0.19, 0.28, 0.53],
-   "play": [1, 1]
+   "middle": [1.3, 1.3]
   },
   "Strawberry": {
    "heading": 270,
    "length_ms": 1500,
    "width_ms": 2000,
-   "middle": [4, -0.5],
-   "half": [13, 11],
-   "seen": "all four sides",
-   "flowers": [26, 22],
-   "mix": [0.55, 0.03, 0.42]
+   "middle": [3.3, -0.2]
   },
   "Spider": {
    "heading": 0,
    "length_ms": 2000,
    "width_ms": 2000,
-   "half": [14, 11],
-   "seen": "all four sides",
-   "flowers": [28, 22],
-   "mix": [0, 0.02, 0.98]
+   "middle": [-0.2, -3.5]
   },
   "Bamboo": {
    "heading": 90,
    "length_ms": 3000,
    "width_ms": 1250,
-   "half": [8.5, 19.5],
-   "seen": "not seen",
-   "flowers": [18, 39],
-   "mix": [0.01, 0.45, 0.54],
-   "play": [0, 1]
+   "middle": [3, -6]
   },
   "Pineapple": {
    "heading": 0,
    "length_ms": 1750,
    "width_ms": 3000,
-   "middle": [0, 0.5],
-   "half": [16, 11.5],
-   "seen": "both sides and the far end",
-   "flowers": [32, 23],
-   "mix": [0.04, 0.06, 0.9]
+   "middle": [1, -1]
   },
   "Stump": {
    "heading": 90,
    "length_ms": 1500,
    "width_ms": 1500,
-   "middle": [2, 2],
-   "half": [10, 10],
-   "seen": "both sides and the far end; it is round, 12.5 to its edge: a square that lies inside",
-   "flowers": [27, 26],
-   "mix": [0.07, 0.63, 0.3],
-   "round": true
+   "middle": [1, 1.5],
+   "half": [10, 10]
   },
   "Cactus": {
    "heading": 180,
    "length_ms": 1500,
    "width_ms": 2500,
-   "middle": [1.5, 2.5],
-   "half": [16.5, 9],
-   "seen": "near and far end and the right side",
-   "flowers": [33, 18],
-   "mix": [0.38, 0.32, 0.3]
+   "middle": [1.6, 3.2]
   },
   "Pumpkin": {
    "heading": 0,
    "length_ms": 1500,
    "width_ms": 2500,
-   "middle": [-0.5, 8],
-   "half": [16.5, 8.5],
-   "seen": "all four sides",
-   "flowers": [33, 17],
-   "mix": [0.18, 0.15, 0.67]
+   "middle": [0.5, 9.5]
   },
   "Pine Tree": {
    "heading": 0,
    "length_ms": 2500,
    "width_ms": 1750,
-   "middle": [-1.5, -1],
-   "half": [11.5, 15.5],
-   "seen": "both sides and the far end",
-   "flowers": [23, 31],
-   "mix": [0.01, 0.67, 0.32]
+   "middle": [-1.5, -0.8]
   },
   "Rose": {
    "heading": 270,
    "length_ms": 2500,
    "width_ms": 1500,
-   "middle": [-1.5, 1],
-   "half": [10, 16],
-   "seen": "near and far end and the right side",
-   "flowers": [20, 32],
-   "mix": [0.65, 0.03, 0.32]
+   "middle": [-1.5, -0.3]
   },
   "Mountain Top": {
    "heading": 180,
    "length_ms": 2250,
    "width_ms": 1500,
-   "half": [12, 14],
-   "seen": "not seen",
-   "flowers": [25, 28],
-   "mix": [0.35, 0.34, 0.31]
+   "middle": [-0.3, -0.8]
   },
   "Coconut": {
    "heading": 180,
    "length_ms": 1500,
    "width_ms": 2250,
-   "middle": [-2.5, 0.5],
-   "half": [15, 10.5],
-   "seen": "near and far end and the right side",
-   "flowers": [30, 21],
-   "mix": [0.04, 0.05, 0.91]
+   "middle": [-2.5, 0.5]
   },
   "Pepper": {
    "heading": 270,
    "length_ms": 1500,
    "width_ms": 2250,
-   "half": [13.5, 10.5],
-   "seen": "not seen",
-   "flowers": [27, 21],
-   "mix": [0.76, 0.01, 0.23],
-   "play": [3, 0]
+   "middle": [-0.8, -1.2]
   }
  }
 }

@@ -6,18 +6,18 @@
       "travel": [
         "walk"
       ],
-      "length": 34,
-      "width": 22,
-      "measured": "2026-12-20: walked across at movespeed 27 in the top-down view (5.0 s long, 3.25 s wide at 6.74 tiles/s); about +-1 tile"
+      "length": 33,
+      "width": 20,
+      "measured": "December 2026: its flowers counted in pictures"
     },
     "Dandelion": {
       "colour": "white",
       "travel": [
         "walk"
       ],
-      "length": 17,
-      "width": 40,
-      "measured": "2026-12-20: walked across at movespeed 27 (about 40 left-right, 17 front-back from the hive side); about +-2 tiles"
+      "length": 18,
+      "width": 36,
+      "measured": "December 2026: its flowers counted in pictures"
     },
     "Mushroom": {
       "colour": "red",

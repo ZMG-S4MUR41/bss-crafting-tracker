@@ -131,8 +131,9 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   is still in that field.
 - **Sprinkler in the middle**: the sprinkler goes in the middle of the field and every pattern goes round it, also one
   made for a corner or a wall. Switch it off on the Gather patterns tab to use each field's own spot instead.
-  Where the middle is it sees in the picture, by the field's flowers and edges (`bss/macro/middle.py`): it walks there
-  and looks again before the one press. Not sure, it counts the steps from where the way in ends and warns in the log.
+  Where the middle is it sees in the picture: it knows a map of every field and of what is round it, and the character
+  stands where map and picture agree best (`bss/macro/outline.py`, `bss/macro/middle.py`). It walks to the middle and
+  looks again before the one press. Not sure, it goes to the likeliest place and warns in the log.
 - **Coconut Crab**: when it comes, the macro runs out of the Coconut field by the way home at once, and for the next 2
   hours it gathers in other fields: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).
 - **Discord**: messages about a run in a channel of yours: start and end, honey so far, quests, fields, problems (with

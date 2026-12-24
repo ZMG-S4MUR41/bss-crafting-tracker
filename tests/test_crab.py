@@ -526,12 +526,12 @@ class Stays(Field):
         seen, before = [], 0
 
         def prepare(world, ctx):
-            def look(flowers, turn, turned=0):
+            def look(field, turn, turned, counted, again):
                 for _ in range(4):
                     turn(2)
                 world.advance()
                 seen.append(world.clock.now())
-                return Found((-world.x, -world.y), ("left", "far"), 0.8, None, "", flowers["size"])
+                return Found((-world.x, -world.y))
             ctx.field_sight = types.SimpleNamespace(look=look)
         quiet = self.stay(minutes=1, prepare=prepare, start=(-1.5, 1.0))
         begins, placed = (next(t for t, key in quiet.keys if key == first) for first in ("period", "1"))
@@ -550,13 +550,20 @@ class Stays(Field):
         self.assertEqual(before, 5)
 
     def test_after_a_middle_that_was_not_there(self):
-        """The first look is sure of itself, but where that leads there are no flowers: back again, and so is the count."""
+        """The first look is sure of itself but wrong. The next one, from where that led, isn't, and so is the count."""
+        looks = []
+
         def prepare(world, ctx):
-            found = [Found((-6.0, -4.0), ("left", "far"), 0.8, None, "", (33, 17))]
-            ctx.field_sight = types.SimpleNamespace(look=lambda flowers, turn, turned=0: found.pop() if found else None)
-        unsure = next(t for t, e in self.stay(prepare=prepare, minutes=1).times if e == "warn")
-        for i in range(3):
-            w = self.stay(unsure + 0.1 + i, prepare=prepare)
+            looks.clear()
+
+            def look(field, turn, turned, counted, again):
+                world.advance()
+                looks.append(world.clock.now())
+                return Found((-6.0, -4.0) if len(looks) == 1 else (-world.x, -world.y))
+            ctx.field_sight = types.SimpleNamespace(look=look)
+        self.stay(prepare=prepare, minutes=1)
+        for comes in [looks[1] + 0.1 + i for i in range(3)]:
+            w = self.stay(comes, prepare=prepare)
             self.assertLess(math.dist(w.counted, w.at), 1)
             self.assertLess(w.left - w.noticed, 9)
 

@@ -573,7 +573,7 @@ class Kept(unittest.TestCase):
         self.assertEqual(GatherTask("Rose", "gtf_rose", field_info={"length": 30, "width": 20}).half, (10, 15))
 
     def test_measured_fields_are_turned_to_natros_view(self):
-        self.assertEqual(st.field_half("Sunflower"), (17, 11))  # 34 long and 22 wide, seen a quarter round
+        self.assertEqual(st.field_half("Sunflower"), (16.5, 10))  # 33 long and 20 wide, seen a quarter round
         self.assertEqual(FieldSetup().turns, 0)
 
 

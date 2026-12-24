@@ -1,227 +1,189 @@
-"""Finding a field's middle in the picture: drawn grounds, seen the way the game's camera sees them, and whole starts of
-a gather with a pretend character that ends up somewhere else than the macro thinks."""
+"""Finding a field's middle: real looks round in Clover and Pine Tree (December 2026, only the six kinds of colour are
+kept of them), what is made of a look, and whole starts of a gather with a pretend character that ends up somewhere else
+than the macro thinks."""
 
 import functools
 import math
 import types
 import unittest
-import unittest.mock
+from pathlib import Path
 
 from bss.core.contracts import Frame
+from bss.core.png import load_png
 from bss.macro import settings as st
-from bss.macro.camera import view
-from bss.macro.middle import FieldSight, Found, Ground, find, flower_size, walk_to_middle
+from bss.macro.middle import CLOSE, FieldSight, Found, _judge, walk_to_middle
+from bss.macro.outline import AWAY, PLACES, field_map
 from tests import test_leash
 
-W, H = 960, 504
-HORIZON, GROUND, SCALE, CAMERA = view()
-COLOURS = {"red": (200, 40, 40), "blue": (60, 80, 230), "white": (220, 235, 215)}  # r, g, b
-GRASS, FLOOR, GREEN = (110, 170, 60), (110, 110, 112), (40, 140, 60)
-PUMPKIN, CACTUS = st.field_flowers("Pumpkin"), st.field_flowers("Cactus")
+PICTURES = Path(__file__).parent / "pictures"
+CLOVER, PINE_TREE = (7.4, 9.2), (5.1, 7.3)  # where the middles were, by the flowers counted in the full pictures
 
 
-def flower(i, j, mix):
-    share = (i * 7919 + j * 104729 + i * j * 31) % 97 / 97
-    return COLOURS["red" if share < mix[0] else "blue" if share < mix[0] + mix[1] else "white"]
+@functools.lru_cache(None)
+def shot(field, way):
+    return load_png(PICTURES / f"{field}_{way}.png")
 
 
-@functools.lru_cache(maxsize=None)
-def picture(fields, turns=0, size=1.0):
-    """What the game shows of fields ((middle, flowers wide and long, mix, round), ...), all from the character's place
-    on the arrival view, with the camera turned. size: a camera pushed in shows the flowers that much bigger."""
-    data = bytearray(4 * W * H)
-    a = math.radians(45 * turns)
-    cos, sin = math.cos(a), math.sin(a)
-    for py in range(H):
-        far = GROUND * H / (py - HORIZON * H) if py > HORIZON * H else 99
-        for px in range(W):
-            colour = FLOOR
-            if far < 60:
-                sx, sy = (px - W / 2) * far / (SCALE * H) / size, (far - CAMERA) / size
-                x, y = sx * cos + sy * sin, sy * cos - sx * sin
-                for (mx, my), (wide, long), mix, round_ in fields:
-                    fx, fy = x - mx + wide / 2, y - my + long / 2
-                    if not (0 <= fx < wide and 0 <= fy < long):
-                        continue
-                    if round_ and math.hypot((x - mx) / wide, (y - my) / long) > 0.5:
-                        continue
-                    i, j = int(fx), int(fy)
-                    colour = flower(i, j, mix) if math.hypot(fx - i - 0.5, fy - j - 0.5) < 0.33 else GREEN
-            n = 4 * (py * W + px)
-            data[n:n + 4] = bytes((colour[2], colour[1], colour[0], 255))
-    return Frame(W, H, data)
-
-
-def laid(field, at):
-    return at, field["size"], field["mix"], field["round_"]
-
-
-def seen(fields, look_for, turns=(0,), size=1.0):
-    ground = Ground()
-    for t in turns:
-        ground.look(picture(fields, t, size), t, size)
-    return find(ground, **look_for)
-
-
-class InThePicture(unittest.TestCase):
-    def near(self, found, middle, tiles=1.0):
-        self.assertTrue(found.sure, found)
-        self.assertLessEqual(math.dist(found.middle, middle), tiles, found)
-
-    def test_a_field_seen_whole(self):
-        self.near(seen((laid(PUMPKIN, (0.5, 9.5)),), PUMPKIN), (0.5, 9.5))
-
-    def test_a_round_one(self):
-        stump = st.field_flowers("Stump")
-        self.near(seen((laid(stump, (1.5, 2.0)),), stump), (1.5, 2.0))
-
-    def test_two_edges_are_enough(self):
-        self.near(seen((laid(PUMPKIN, (10.5, -4.5)),), PUMPKIN), (10.5, -4.5))
-
-    def test_the_field_next_door_is_told_by_its_flowers(self):
-        # as in the game's picture of 2026-12-23: in Cactus, with Pumpkin right in front
-        both = (laid(CACTUS, (0.5, -8.0)), laid(PUMPKIN, (0.5, 11.5)))
-        self.near(seen(both, PUMPKIN, (0, 4)), (0.5, 11.5))
-        self.near(seen(both, CACTUS, (0, 4)), (0.5, -8.0))
-
-    def test_only_the_other_field(self):
-        found = seen((laid(CACTUS, (0.5, 5.0)),), PUMPKIN)
-        self.assertFalse(found.sure)
-        self.assertEqual(found.step, (0.0, 0.0))
-
-    def test_no_edge_in_sight_is_not_a_middle(self):
-        big = ((0.5, 0.0), (80, 80), PUMPKIN["mix"], False)
-        found = seen((big,), PUMPKIN)
-        self.assertFalse(found.sure)
-        self.assertEqual(found.step, (0.0, 0.0))
-
-    def test_one_edge_tells_the_way_there_only(self):
-        found = seen((laid(PUMPKIN, (0.5, -5.5)),), PUMPKIN)
-        self.assertFalse(found.sure)
-        self.assertEqual(found.step[0], 0.0)
-        self.assertAlmostEqual(found.step[1], -5.5, delta=1)
-
-    def test_no_field_at_all(self):
-        self.assertIsNone(seen((), PUMPKIN))
-
-    def test_a_camera_pushed_in(self):
-        frame = picture((laid(CACTUS, (0.5, -2.0)),), 0, 1.6)
-        self.assertAlmostEqual(flower_size(frame), 1.6, delta=0.05)
-        self.assertEqual(flower_size(picture((laid(PUMPKIN, (0.5, 9.5)),))), 1.0)
-
-    def test_the_other_ways_only_when_needed_and_back_again(self):
-        fields = (laid(PUMPKIN, (0.5, -5.5)),)
-        camera = types.SimpleNamespace(at=0, turns=0)
+class LookingRound(unittest.TestCase):
+    def look(self, field, pictures, turned=0, **kw):
+        """pictures(way): what the camera shows, `way` presses to the right of the arrival view."""
+        at, self.turns = [turned], []
 
         def turn(presses):
-            camera.at, camera.turns = camera.at + presses, camera.turns + 1
-        sight = FieldSight(lambda: picture(fields, camera.at % 8))
-        self.near(sight.look(PUMPKIN, turn), (0.5, -5.5))
-        self.assertGreater(camera.turns, 0)
-        self.assertEqual(camera.at % 8, 0)
-        fields, camera.turns = (laid(PUMPKIN, (0.5, 9.5)),), 0
-        self.near(sight.look(PUMPKIN, turn), (0.5, 9.5))
-        self.assertEqual((camera.turns, camera.at % 8), (2, 0))  # somewhere to walk to: looked at from behind as well
+            self.turns.append(presses)
+            at[0] += presses
+        found = FieldSight(lambda: pictures(at[0] % 8)).look(field, turn, turned, **kw)
+        self.assertEqual(at[0], turned)  # looking where it looked before
+        return found
 
-    def test_what_shows_from_one_side_only_is_not_walked_to(self):
-        """2026-12-23: bubbles in Blue Flower and a tree in Pine Tree looked like edges, up to 25 tiles off."""
-        at = [0]
-        sight = FieldSight(lambda: picture((laid(PUMPKIN, (0.5, 9.5) if at[0] % 8 == 0 else (0.5, -1.5)),), at[0] % 8))
-        found = sight.look(PUMPKIN, lambda presses: at.__setitem__(0, at[0] + presses))
-        self.assertTrue(found is None or found.step == (0.0, 0.0) or abs(found.step[1] + 1.5) <= 2, found)
+    def near(self, found, middle):
+        self.assertTrue(found.sure, found)
+        self.assertLess(math.dist(found.middle, middle), 1, found)
 
-    def test_flowers_of_unknown_size_tell_nothing(self):
-        with unittest.mock.patch("bss.macro.middle.flower_size", return_value=None):
-            sight = FieldSight(lambda: picture((laid(PUMPKIN, (0.5, 9.5)),)))
-            self.assertIsNone(sight.look(PUMPKIN, lambda presses: None))
+    def clover(self, way):
+        return shot("clover", way)
 
-    def test_every_field_has_its_flowers_and_they_fit_its_size(self):
-        for field in st.load_fields():
-            f, half = st.field_flowers(field), st.field_half(field)
-            self.assertAlmostEqual(sum(f["mix"]), 1, delta=0.02, msg=field)
-            if field not in ("Clover", "Stump"):  # Clover: a guess; Stump: a square that lies inside
-                for flowers, play, h in zip(f["size"], f["play"], half):
-                    self.assertLessEqual(abs(flowers - 2 * h), play + 4, field)
+    def pine_tree(self, way):
+        return shot("pine_tree", way)
+
+    def test_two_ways_are_enough(self):
+        self.near(self.look("Pine Tree", self.pine_tree), PINE_TREE)  # with a tree behind the camera in one of them
+        self.assertEqual(self.turns, [4, -4])
+
+    def test_the_others_when_these_show_too_little(self):
+        # a planter and a leaf hide the field one way, and what is right behind the camera the other
+        self.near(self.look("Clover", self.clover), CLOVER)
+        self.assertEqual(self.turns, [4, -2, 4, -6])
+
+    def test_with_the_camera_turned(self):
+        for turned in (2, 4, -2):
+            self.near(self.look("Clover", self.clover, turned), CLOVER)
+
+    def test_one_picture_after_walking_there(self):
+        """It is enough, and puts right what the walk there was off."""
+        for off in ((0, 0), (1.2, 0), (0, -1.2), (-0.9, 0.9)):
+            counted = PINE_TREE[0] + off[0], PINE_TREE[1] + off[1]
+            found = self.look("Pine Tree", self.pine_tree, counted=counted, again=True)
+            self.assertEqual((found.sure, self.turns), (True, []))
+            self.assertLess(math.dist(found.middle, PINE_TREE), 0.9)
+
+    def test_all_of_them_when_that_is_somewhere_else(self):
+        self.near(self.look("Pine Tree", self.pine_tree, counted=(0.0, 0.0), again=True), PINE_TREE)
+        self.assertEqual(self.turns, [4, -4])
+
+    def test_another_field(self):
+        for field, pictures in (("Pine Tree", self.clover), ("Pumpkin", self.clover), ("Rose", self.pine_tree)):
+            found = self.look(field, lambda way: pictures(way if pictures == self.clover else way // 4 * 4))
+            self.assertFalse(found and found.sure, (field, found))
+
+    def test_nothing_to_see(self):
+        for frame in (None, Frame(960, 504, bytes(4 * 960 * 504))):
+            self.assertIsNone(self.look("Clover", lambda way: frame))
+            self.assertIsNone(self.look("Clover", lambda way: frame, again=True))
 
 
-def place(x, y, why="", sides=("left", "far"), size=(33, 17)):
-    return Found((x, y), sides, 0.8, None, why, size)
+class Deciding(unittest.TestCase):
+    CLOVER = [(0, [(2, 3, [round(400 * share) for share in field_map("Clover").mix])])]  # the field's own flowers
 
+    def judge(self, *peaks, seen=CLOVER, expected=(0, 0)):
+        """peaks: ((x, y), points). Each tile away from one costs 30 points."""
+        points = [max(p - 30 * math.dist(at, place) for at, p in peaks) for place in PLACES]
+        return _judge(points, seen, field_map("Clover"), expected)
 
-class AfterAllFourSides(unittest.TestCase):
-    """What the four looks gave in the game on 2026-12-23, beside what the picture from above showed."""
+    def test_one_place(self):
+        found = self.judge(((4, -7), 300))
+        self.assertTrue(found.sure)
+        self.assertLess(math.dist(found.middle, (-4, 7)), 0.1)
+        self.assertTrue(self.judge(((4, -7), 300), ((-9, 0), 299 - CLOSE)).sure)
 
-    def found(self, middle, sides, full, why, size):
-        return Found(middle, sides, full, (0.2, 0.2, 0.6), why, size).after_all_sides()
+    def test_between_two_tiles(self):
+        found = self.judge(((4, -7), 300), ((5, -7), 300))
+        self.assertTrue(found.sure)
+        self.assertLess(math.dist(found.middle, (-4.5, 7)), 0.1)
 
-    def test_a_small_doubt_is_let_go(self):
-        for f in (self.found((-0.5, 2.5), ("right", "far"), 0.74, "flowers go on past the left edge", (31, 31)),
-                  self.found((0.5, -2.0), ("right", "far"), 0.94, "flowers go on past the near edge", (33, 20)),
-                  self.found((-2.0, -6.0), ("left", "near", "right", "far"), 0.92, "flowers show past the far edge", (28, 22)),
-                  self.found((-4.0, 0.0), ("left", "far"), 0.93, "flowers go on past the right edge", (18, 38))):
-            self.assertTrue(f.sure and f.likely, f)
-            self.assertEqual(f.step, f.middle)
+    def test_two_places_it_takes_the_one_the_steps_are_for(self):
+        for expected, middle in (((3, -5), (-4, 7)), ((-6, 1), (9, 0))):
+            found = self.judge(((4, -7), 300), ((-9, 0), 290), expected=expected)
+            self.assertEqual(found.why, "more than one place fits")
+            self.assertLess(math.dist(found.middle, middle), 1)
 
-    def test_a_big_one_is_not(self):
-        for f in (self.found((-1.5, 3.5), ("right",), 0.66, "nothing grows at the far edge", (23, 31)),  # Pine Tree, 4 off
-                  self.found((4.5, 4.5), ("left",), 0.7, "flowers go on past the far edge", (31, 33)),
-                  self.found((0.5, 14.0), ("left", "near"), 0.9, "flowers go on past the far edge", (33, 17)),
-                  self.found((0.5, 2.0), ("left", "near"), 0.9, "other flowers", (33, 17)),
-                  self.found((0.5, 2.0), ("left", "near"), 0.9, "seen from one side only", (33, 17))):
-            self.assertFalse(f.sure or f.likely, f)
+    def test_other_flowers(self):
+        self.assertEqual(self.judge(((4, -7), 300), seen=[(0, [(2, 3, (300, 50, 50))])]).why, "other flowers")
+        self.assertTrue(self.judge(((4, -7), 300), seen=[(0, [(2, 3, (60, 10, 10))])]).sure)  # too few to tell
+        # those beside the field don't count: from (4, -7) a spot 22 tiles to the right of the camera is in it one way
+        for way, why in ((0, ""), (2, ""), (4, ""), (6, "other flowers")):
+            seen = self.CLOVER + [(way, [(22, 3, (900, 50, 50))])]
+            self.assertEqual(self.judge(((4, -7), 300), seen=seen).why, why, way)
+
+    def test_the_best_place_may_be_further_off_still(self):
+        self.assertEqual(self.judge(((AWAY, 0), 300)).why, "too far off")
+
 
 class WalkingThere(unittest.TestCase):
-    def walk(self, start, look):
-        self.at, self.steps = list(start), []
+    def walk(self, start, *looks, counted=None):
+        """start: where it begins, from the middle. looks: what each gives, made of where the middle is from there."""
+        at, looks, self.asked, self.steps = list(start), iter(looks), [], []
+
+        def look(counted, again):
+            self.asked.append((counted, again))
+            return next(looks)(-at[0], -at[1])
 
         def step(x, y):
-            self.at = [self.at[0] + x, self.at[1] + y]
+            at[0], at[1] = at[0] + x, at[1] + y
             self.steps.append((x, y))
-        return walk_to_middle(lambda: look(-self.at[0], -self.at[1]), step)
+        told = walk_to_middle(look, step, counted or (-start[0], -start[1]))
+        self.at = tuple(at)
+        return told
+
+    @staticmethod
+    def right(x, y):
+        return Found((x, y))
+
+    @staticmethod
+    def doubt(x, y):
+        return Found((x, y), "more than one place fits")
+
+    @staticmethod
+    def nothing(x, y):
+        return None
 
     def test_it_looks_again_after_walking(self):
-        off, looks, why = self.walk((3, -16), place)
-        self.assertEqual((off, looks, why, self.at), ((-3, 16), 2, "", [0, 0]))
+        self.assertEqual(self.walk((3, -16), self.right, self.right, counted=(0, 5)), ((-3, 16), 2, ""))
+        self.assertEqual((self.at, self.asked), ((0, 0), [((0, 5), False), ((0.0, 0.0), True)]))
+
+    def test_not_after_a_small_step(self):
+        self.assertEqual(self.walk((1.2, -0.9), self.right), ((-1.2, 0.9), 1, ""))
+        self.assertEqual(self.walk((0.2, 0.3), self.right), ((0, 0), 1, ""))
+        self.assertEqual(self.steps, [])
 
     def test_a_first_look_that_was_wrong(self):
-        looks = iter((lambda x, y: place(x + 9, y), place, place))
-        _off, n, why = self.walk((3, -16), lambda x, y: next(looks)(x, y))
-        self.assertEqual((n, why, self.at), (3, "", [0, 0]))
+        self.assertEqual(self.walk((3, -16), lambda x, y: Found((x + 9, y)), self.right, self.right)[1:], (3, ""))
+        self.assertEqual(self.at, (0, 0))
 
-    def test_not_sure_puts_it_back_where_it_was(self):
-        looks = iter((place(0, 7, "too few edges seen", ("far",)), place(5, 5, "a gap across it")))
-        _off, n, why = self.walk((3, -16), lambda x, y: next(looks))
-        self.assertEqual((n, why, self.at), (2, "a gap across it", [3, -16]))
-        self.assertEqual(self.steps, [(0.0, 7), (0.0, -7)])
-        self.assertEqual(self.walk((1, 1), lambda x, y: None)[1:], (1, "no flowers seen"))
+    def test_not_sure_it_goes_to_the_likeliest_place_and_looks_from_there(self):
+        self.assertEqual(self.walk((3, -16), self.doubt, self.right)[1:], (2, ""))
+        self.assertEqual(self.asked[1], ((0.0, 0.0), False))
+        self.assertEqual(self.walk((3, -16), self.doubt, self.doubt), ((-3, 16), 2, "more than one place fits"))
+        self.assertEqual(self.at, (0, 0))
 
-    def test_a_hidden_edge_in_the_middle_does_not_send_it_back(self):
+    def test_nothing_seen_it_goes_by_the_steps(self):
+        self.assertEqual(self.walk((3, -16), self.nothing, self.right, self.right, counted=(-3, 10))[1:], (3, ""))
+        self.assertEqual(self.steps, [(-3, 10), (0, 6)])
+        self.assertEqual(self.walk((0, 0), self.nothing), ((0, 0), 1, "no field seen"))
+
+    def test_nothing_seen_after_a_sure_look(self):
+        """Then something is in the way: it walked there and is there."""
+        self.assertEqual(self.walk((3, -16), self.right, self.nothing), ((-3, 16), 2, ""))
+
+    def test_it_never_walks_back(self):
         """2026-12-23, Bamboo: walked 4 tiles to the middle, saw it under its feet but one edge less, and went back."""
-        looks = iter((place(1, -4), place(0, 0, "too few edges seen", ("left", "right"))))
-        off, n, why = self.walk((-1, 4), lambda x, y: next(looks))
-        self.assertEqual((off, n, why, self.at), ((1, -4), 2, "", [0, 0]))
-        looks = iter((place(1, -4), place(0, -1, "flowers go on past the far edge", ("right",))))
-        self.assertEqual(self.walk((-1, 4), lambda x, y: next(looks))[1:], (2, ""))
-        looks = iter((place(1, -4), place(0, -1, "other flowers", ("right",))))
-        self.assertEqual((self.walk((-1, 4), lambda x, y: next(looks))[1:], self.at), ((2, "other flowers"), [-1, 4]))
-        # but not without a sure look before it
-        self.assertEqual(self.walk((0, 0), lambda x, y: place(0, 0, "too few edges seen", ("left",)))[1:],
-                         (1, "too few edges seen"))
+        for second in (self.right, self.doubt, self.nothing):
+            self.walk((3, -16), self.right, second)
+            self.assertEqual(self.at, (0, 0))
 
     def test_it_gives_up_after_a_few_tries(self):
-        _off, n, why = self.walk((0, 0), lambda x, y: place(6, 0))
-        self.assertEqual((n, why, self.at), (4, "not there after 4 looks", [0, 0]))
-
-    def test_from_beside_the_field_it_walks_in_first(self):
-        self.assertEqual(place(0, 14, "flowers go on past the far edge", ("left", "near")).step, (0, 14))
-        self.assertEqual(place(0, 4, "flowers go on past the far edge", ("left", "near")).step, (0.0, 0.0))
-        self.assertEqual(place(0, 14, "other flowers", ("left", "near")).step, (0.0, 0.0))
-        self.assertEqual(place(0, 14, "a gap across it", ("left", "far")).step, (0.0, 0.0))
-
-    def test_not_sure_any_more_inside_it_does_not_go_back_beside_the_field(self):
-        looks = iter((place(-1, 16, "a gap across it", ("near",)), place(5, 5, "a gap across it")))
-        off, n, why = self.walk((0, -16), lambda x, y: next(looks))
-        self.assertEqual((off, n, why, self.at), ((-1, 16), 2, "a gap across it", [-1, 0]))
+        looks = [lambda x, y: Found((6.0, 0.0))] * 3
+        self.assertEqual(self.walk((0, 0), *looks), ((18, 0), 3, "not there after 3 looks"))
 
 
 class AWholeStart(unittest.TestCase):
@@ -235,14 +197,18 @@ class AWholeStart(unittest.TestCase):
             task = world.task
             arrival = 0 if task.ahk else st.natro_field(field)[0]  # the world is laid out on the view the task runs in
 
-            def see(flowers, turn, turned=0):
+            def see(where, turn, turned=0, counted=None, again=False):
+                self.assertEqual(where, field)
                 self.looks += 1
                 world.advance()
                 x, y = -world.x, -world.y
                 a = math.radians(45 * arrival)
                 x, y = x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a)
                 self.assertEqual(turned % 8, -arrival % 8)
-                return look(x, y) if look else place(x, y, size=flowers["size"])
+                if self.looks == 1:  # what the steps say is wrong by as much as the way in was
+                    off = [a - b for a, b in zip(counted, (x, y))]
+                    self.assertAlmostEqual(math.hypot(*off), math.hypot(*start))
+                return look(x, y) if look else Found((x, y))
             ctx.field_sight = types.SimpleNamespace(look=see)
             self.leaving = task.to_leaving_spot
 
@@ -286,22 +252,21 @@ class AWholeStart(unittest.TestCase):
                     own = [max(-h, min(h, v)) for v, h in zip(own, w.half)]
                     self.assertLess(math.dist(self.left_from, own), 3)
 
-    def test_from_the_field_in_front(self):
-        def look(x, y):  # sure of nothing but which side the field is on, then of nothing at all
-            return place(x, y, "a gap across it", ("near",) if y > 10 else ())
-        w = self.gather("Pumpkin", (3.0, -14.0), look)  # counted steps would end 14 short: outside it
+    def test_not_sure_goes_to_the_likeliest_place_and_says_so(self):
+        w = self.gather("Pumpkin", (3.0, -14.0), lambda x, y: Found((x, y), "other flowers"))
         self.assertEqual(w.presses, 1)
-        self.assertLess(math.hypot(*w.sprinkler), 2)
+        self.assertLess(math.hypot(*w.sprinkler), 2)  # by the steps it would have ended 14 short: outside the field
         self.assertNotIn("middle", [e for e, _i in w.events])
-        self.assertTrue(any("into it from beside it" in i["message"] for e, i in w.events if e == "warn"))
+        warned = [i["message"] for e, i in w.events if e == "warn"]
+        self.assertTrue(any("not sure where the middle of Pumpkin is (other flowers)" in m for m in warned), warned)
 
-    def test_not_sure_counts_the_steps_and_says_so(self):
-        w = self.gather("Pumpkin", (0.0, 0.0), lambda x, y: place(x, y, "too few flowers seen"))
-        self.assertEqual((w.presses, self.looks), (1, 1))
+    def test_nothing_seen_counts_the_steps_and_says_so(self):
+        w = self.gather("Pumpkin", (0.0, 0.0), lambda x, y: None)
+        self.assertEqual(w.presses, 1)
         self.assertLess(math.hypot(*w.sprinkler), 2)  # the path ended where it should
         self.assertNotIn("middle", [e for e, _i in w.events])
         warned = [i["message"] for e, i in w.events if e == "warn"]
-        self.assertTrue(any("wasn't found in the picture (too few flowers seen)" in m for m in warned), warned)
+        self.assertTrue(any("(no field seen)" in m for m in warned), warned)
 
 
 if __name__ == "__main__":

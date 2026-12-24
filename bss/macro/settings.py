@@ -14,8 +14,8 @@ from pathlib import Path
 
 from bss.core.hotkey import VK_KEYS
 from bss.macro.ahk import SIZES, AhkError, AhkPattern
-from bss.macro.engine import load_fields
 from bss.macro.leash import MARGIN, fit
+from bss.macro.outline import field_size
 from bss.macro.patterns import PATTERNS
 from bss.paths import HERE
 
@@ -179,39 +179,15 @@ def sprinkler_walk(field, setup):
     return right, fwd
 
 
-# Natro's full sprinkler distance is about half way from a field's middle to its edge: times 1.95 it gives
-# the two fields measured by walking (Sunflower 22 x 34, Dandelion 17 x 40 tiles) to within 2 tiles.
-EDGE = 1.95
-
-
 def field_half(field):
-    """(half the field's width, half its length) in tiles, on Natro's arrival view: as measured (fields.json, from
-    our own way of facing), else as seen in pictures (natro_fields.json), else worked out from Natro's distances."""
-    view, length, width = natro_field(field)
-    info = load_fields().get(field, {})
-    if info.get("length") and info.get("width"):
-        across, along = info["width"] / 2, info["length"] / 2
-        return (along, across) if view % 4 == 2 else (across, along)
-    return seen_field(field).get("half") or (width * EDGE, length * EDGE)
+    """(half the field's width, half its length) in tiles, on Natro's arrival view."""
+    half = json.loads(NATRO_FIELDS.read_text(encoding="utf-8"))["fields"][field].get("half")
+    return tuple(half or (n / 2 for n in field_size(field)))
 
 
 def field_middle(field):
-    """The field's middle in tiles (right, ahead) from where the path ends, on Natro's arrival view. Where no picture
-    shows it, the path is taken to end there."""
-    return tuple(seen_field(field).get("middle", (0.0, 0.0)))
-
-
-def seen_field(field):
-    """What pictures of the game show of a field's size and place: {"half": (x, y), "middle": (x, y)}, or less."""
-    d = json.loads(NATRO_FIELDS.read_text(encoding="utf-8"))["fields"][field]
-    return {k: tuple(d[k]) for k in ("half", "middle") if k in d}
-
-
-def field_flowers(field):
-    """What middle.find needs to know a field by its flowers: size, mix, play and round_."""
-    d = json.loads(NATRO_FIELDS.read_text(encoding="utf-8"))["fields"][field]
-    return {"size": tuple(d["flowers"]), "mix": tuple(d["mix"]), "play": tuple(d.get("play", (0, 0))),
-            "round_": bool(d.get("round"))}
+    """The field's middle in tiles (right, ahead) from where the path ends, on Natro's arrival view."""
+    return tuple(json.loads(NATRO_FIELDS.read_text(encoding="utf-8"))["fields"][field]["middle"])
 
 
 def fitted_spot(field, setup, pattern, centred=8.0):

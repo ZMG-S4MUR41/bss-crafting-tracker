@@ -97,10 +97,9 @@ class Fitted(unittest.TestCase):
         # 2026-12-22: the way into Pumpkin ends at its near edge, and the game refused a sprinkler there
         (_x, ahead), (_wide, long) = st.field_middle("Pumpkin"), st.field_half("Pumpkin")
         self.assertLess(abs(ahead - long), 1.5)
-        for field in st.load_fields():
+        for field in load_fields():
             (x, y), (wide, long) = st.field_middle(field), st.field_half(field)
-            self.assertTrue(abs(x) <= wide and abs(y) <= long, field)  # every way in ends in its field
-        self.assertEqual(st.field_middle("Clover"), (0.0, 0.0))  # no picture of it
+            self.assertTrue(abs(x) <= wide and abs(y) <= long + 1, field)  # every other way in ends in its field
 
     def test_where_to_leave_from_in_the_patterns_view(self):
         s = st.FieldSetup(pattern="x", sprinkler="Upper", distance=10)  # its spot is `length` tiles ahead
@@ -110,9 +109,9 @@ class Fitted(unittest.TestCase):
         x, y = st.leave_from("Rose", s, (0, length - 2))
         self.assertAlmostEqual(x, -2)
         self.assertAlmostEqual(y, 0)
-        # Pumpkin begins half a tile before where the path ends: a spot 7 nearer would lie in the field next door
+        # Pumpkin begins a tile further on than the path goes: a spot 7 nearer would lie in the field next door
         s = st.FieldSetup(pattern="x", sprinkler="Lower", distance=10)
-        self.assertAlmostEqual(st.leave_from("Pumpkin", s, (0, 0))[1], 8 - 8.5)
+        self.assertAlmostEqual(st.leave_from("Pumpkin", s, (0, 0))[1], 9.5 - 8.5)
 
     def test_a_pattern_that_needs_its_wall_keeps_its_spot(self):
         from bss.macro.ahk import AhkPattern
@@ -199,7 +198,7 @@ class Travel(unittest.TestCase):
 
     def test_a_built_in_pattern_goes_there_too(self):
         task = gather_task(st.load(Path("nowhere.json")), "Strawberry", route_names(), load_fields())
-        x, y = st.field_middle("Strawberry")  # 4 to the right for Natro, who arrives looking left: ahead of us
+        x, y = st.field_middle("Strawberry")  # 3 to the right for Natro, who arrives looking left: ahead of us
         self.assertAlmostEqual(math.dist(task.field_middle, (-y, x)), 0)
         self.assertEqual(task.leave_from, (-task.field_middle[0], -task.field_middle[1]))  # where the path ended
 

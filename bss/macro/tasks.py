@@ -19,7 +19,6 @@ from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
 from bss.macro.quests import handed_in
 from bss.macro.routes import RouteError, RouteFailed
-from bss.macro.settings import field_flowers
 from bss.macro.sprinkler import LOST_S, Track, spin
 
 
@@ -790,15 +789,14 @@ class GatherTask(Task):
         self.next_round(ctx)
 
     def find_middle(self, ctx, turned=0):
-        """Walk to the field's middle as the picture shows it: True when it stands there. A way in may end 20 tiles from
-        where it did the last time (2026-12-23, Pumpkin), so steps counted from its end can't be trusted. All that
-        follows, the way home too, goes by field_middle, which is then where it stands: about there when it came from
-        beside the field and isn't sure any more. Else not sure: nothing changes, and the steps are counted.
+        """Walk to the field's middle as the picture shows it (middle.py). A way in may end 20 tiles from where it did the
+        last time (2026-12-23, Pumpkin), so the steps counted from its end are gone by only when the picture doesn't
+        tell. All that follows, the way home too, goes by field_middle, which is then where the character stands, as
+        well as anybody knows. False when it can't look round, and then it hasn't walked either.
         turned: the camera, in presses to the right of the field's arrival view."""
         sight = getattr(ctx, "field_sight", None)
         if not sight or not self.sprinkler_key:
             return False
-        flowers = field_flowers(self.field)
 
         def turn_and_wait(presses):
             turn(ctx, presses)
@@ -811,22 +809,20 @@ class GatherTask(Task):
             self.step(ctx, x, 0)
             ctx.controller.wait(0.3)
         counted = spin(self.field_middle, turned)
-        before = self.steps and self.steps.place
 
-        def look():
-            found = sight.look(flowers, turn_and_wait, turned)
+        def look(left, again):
+            found = sight.look(self.field, turn_and_wait, turned, left, again)
             if self.steps and found and found.sure:  # the crab comes just when it looks and walks there
                 self.steps.place = tuple(a - b for a, b in zip(counted, found.middle))
             return found
-        off, looks, why = walk_to_middle(look, step)
+        off, looks, why = walk_to_middle(look, step, counted)
         if self.steps:
-            self.steps.place = before if why and not any(off) else counted
+            self.steps.place = counted
         if why:
-            went = f"walked {off} into it from beside it" if any(off) else "steps are counted"
-            note(ctx, "warn", task=self.name, message=f"the middle of {self.field} wasn't found in the picture ({why}): "
-                                                      f"{went}, the sprinkler may stand off the middle")
-            return any(off)
-        note(ctx, "middle", field=self.field, was_off=off, looks=looks, counted=tuple(round(v, 1) for v in counted))
+            note(ctx, "warn", task=self.name, message=f"not sure where the middle of {self.field} is ({why}): walked "
+                                                      f"{off}, the sprinkler may stand off it")
+        else:
+            note(ctx, "middle", field=self.field, was_off=off, looks=looks, counted=tuple(round(v, 1) for v in counted))
         return True
 
     def put_on_leash(self, ctx, r):
