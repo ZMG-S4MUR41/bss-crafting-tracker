@@ -61,6 +61,9 @@
    "wait": 200
   },
   {
+   "wait": 400
+  },
+  {
    "strafe_until": {
     "keys": [
      "s"
@@ -68,6 +71,7 @@
     "detector": "portal_prompt",
     "max_s": 1.0,
     "step_tiles": 1,
+    "settle_ms": 300,
     "both_ways": true,
     "fallback_route": "hq_to_portal"
    }

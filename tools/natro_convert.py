@@ -69,6 +69,7 @@ OTHERS = {"gtq-black": ("gtq_black", "quest_giver"), "gtq-brown": ("gtq_brown", 
 # In the Blue HQ the shop's prompt begins right in front of the portal's. A step too far (2026-12-24, 3 of 12 times) and
 # the way home was lost: back first, then as far the other way
 TO_THE_PORTAL = {"strafe_until": {"keys": ["s"], "detector": "portal_prompt", "max_s": 1.0, "step_tiles": 1,
+                                  "settle_ms": 300,
                                   "both_ways": True, "fallback_route": "hq_to_portal"}}
 KEY_OFFSET = {"FWD": 0, "RIGHT": 90, "BACK": 180, "LEFT": 270}
 # compass degrees (0 = away from the hives) -> our keys
@@ -333,7 +334,7 @@ class Converter:
                 before = [s for s in self.steps if "wait" not in s]  # Polar turns the camera first and waits
                 at_cannon = before[-1:] == [{"route": "natro_cannon"}]
                 if not at_cannon:
-                    self.steps.append(TO_THE_PORTAL)
+                    self.steps += [{"wait": 400}, TO_THE_PORTAL]  # what shows before is still from the walk there
                 self.steps.append({"interact": {"detector": "cannon_prompt" if at_cannon else "portal_prompt",
                                                 "wait_ms": 0}})
             elif what != "up":

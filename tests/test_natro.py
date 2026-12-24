@@ -106,7 +106,7 @@ class Convert(unittest.TestCase):
 
     def test_e_only_through_a_checked_prompt(self):
         steps, _ = self.run_text('send("{" SC_E " down}")\nSleep(50)\nsend("{" SC_E " up}")')
-        self.assertEqual(steps[1], {"interact": {"detector": "portal_prompt", "wait_ms": 0}})
+        self.assertEqual(steps[2], {"interact": {"detector": "portal_prompt", "wait_ms": 0}})
 
     def test_the_portal_is_looked_for_beside_the_shop(self):
         """The Blue HQ's shop prompt begins right in front of the portal's (2026-12-24: 5 tiles too far, way home lost)."""
