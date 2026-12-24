@@ -405,6 +405,7 @@ class Runs(Window):
         self.until(lambda: app.macro_button.cget("text") == "Stopping\u2026")
         self.assertEqual((app.macro_pause_button.enabled, app.macro_paused()), (False, False))
         self.assertIn("stopping", app.status.cget("text").lower())
+        self.assertTrue(app.macro_uptime.still)  # its clock does until it has ended
         self.started[0].end()
         self.until(lambda: app.macro_button.cget("text") == "Start the macro")
         self.assertFalse(app.macro_pause_button.enabled)
@@ -428,8 +429,29 @@ class Runs(Window):
         self.until(lambda: app.macro_pause_button.cget("text") == "Pause")
         with mock.patch.object(stopping, "cue"):
             stopping.toggle_pause()
-        self.started[0].over.put("   12.3s  paused    message=still paused: a shop is open. Leave it first\n")
+        self.started[0].over.put("     12.3s  paused    message=still paused: a shop is open. Leave it first\n")
         self.until(lambda: app.macro_pause_button.cget("text") == "Continue")
+        self.assertTrue(app.macro_uptime.still)
+        with mock.patch.object(stopping, "cue"):
+            stopping.toggle_pause()
+        self.started[0].over.put(" 123456.7s  continued paused_for=5 s\n")
+        self.until(lambda: app.macro_pause_button.cget("text") == "Pause")
+
+    def test_a_pause_puts_the_time_limit_off(self):
+        self.settings["minutes"] = 600
+        app = self.open()
+        app.navigate("Macro")
+        clock = mock.Mock(wraps=time, time=mock.Mock(return_value=1.8e9))
+        with mock.patch.object(self.page_module, "time", clock):
+            app.macro_start()
+            until = lambda seconds: f", until about {time.strftime('%H:%M', time.localtime(1.8e9 + seconds))}. To stop it"
+            self.assertIn(until(36000), app.macro_how_label.cget("text"))
+            self.press("pause")
+            self.until(lambda: app.macro_paused() and app.macro_uptime.still)
+            clock.time.return_value += 1800
+            self.press("pause")
+            self.until(lambda: not app.macro_uptime.still)
+            self.assertIn(until(37800), app.macro_how_label.cget("text"))
 
     def test_a_run_in_a_terminal_can_be_paused_from_here(self):
         app = self.open()

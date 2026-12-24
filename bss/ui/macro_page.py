@@ -192,7 +192,8 @@ class MacroPage:
         self.macro_process = None
         self.macro_log = []
         self.macro_ran = ""  # since when the macro runs, or how the last run ended
-        self.macro_ends = False  # whether the run that is on has a time limit
+        self.macro_began, self.macro_until = 0.0, None  # when the last run started, and its time limit ends, if any
+        self.macro_still_since = 0.0  # when its last pause began
         self.macro_limit = self.macro["minutes"] or LIMIT_MINUTES  # what the time limit is when it is switched on
         self.macro_uptime, self.macro_tick_job = UptimeShown(), None
         self.macro_failed = False
@@ -435,7 +436,7 @@ class MacroPage:
             return (f"It is paused, and every key is up: do what you like. {goes_on} lets it go on. If you walked or "
                     f"turned the camera, it goes on from the hive. {stop or 'Stop the macro'} ends it.")
         if self.macro_running():
-            return (f"{self.macro_ran} To stop it{' sooner' if self.macro_ends else ''}, {how}: it lets go of every "
+            return (f"{self.macro_ran} To stop it{' sooner' if self.macro_until else ''}, {how}: it lets go of every "
                     "key and ends. " + (f"{pause} pauses it." if pause else "Pause lets it wait for you."))
         limit = self.macro["minutes"]
         return ("Close Natro or pause it first, or the two will fight over your character. "
@@ -444,11 +445,23 @@ class MacroPage:
                    f"It stops after {lasts(limit)}. To stop it sooner, {how}.")
                 + (f" {pause} pauses it." if pause else ""))
 
+    def macro_since(self):
+        """Since when the run is on, and until when if it has a time limit."""
+        began, until = self.macro_began, self.macro_until
+        day = until is None or until - began >= 24 * 3600
+        return f"Since {moment(began, day)}{f', until about {moment(until, day)}' if until else ''}."
+
     def macro_show_state(self):
         """Whether it runs: in the sidebar, the top bar and the summary."""
         on = self.macro_running()
-        if on and self.macro_uptime.still != self.macro_paused():
-            self.macro_uptime_still(self.macro_paused())
+        still = on and stopping.is_paused()  # not macro_paused: a run stopped in a pause stands still until it ends
+        if on and self.macro_uptime.still != still:
+            self.macro_uptime_still(still)
+            if still:
+                self.macro_still_since = time.time()
+            elif self.macro_until:  # the time limit doesn't count the pause
+                self.macro_until += time.time() - self.macro_still_since
+                self.macro_ran = self.macro_since()
         if "Macro" in getattr(self, "nav", {}):
             self.nav_note("Macro", *(("Paused" if self.macro_paused() else "On", HONEY) if on else ()))
         if self.macro_button is None or not self.macro_button.winfo_exists():
@@ -1298,9 +1311,9 @@ class MacroPage:
         self.macro_reader.start()
         cue("start")
         self.set_status("The macro is running.")
-        limit, now = self.macro["minutes"], time.time()
-        self.macro_ends, day = limit is not None, limit is None or limit >= 24 * 60
-        self.macro_ran = f"Since {moment(now, day)}{f', until about {moment(now + limit * 60, day)}' if limit else ''}."
+        limit, self.macro_began = self.macro["minutes"], time.time()
+        self.macro_until = self.macro_began + limit * 60 if limit else None
+        self.macro_ran = self.macro_since()
         self.macro_failed = False
         if self.macro_tick_job is None:
             self.macro_uptime_tick()
@@ -1393,7 +1406,7 @@ class MacroPage:
             if self.macro_uptime.heard(value):
                 self.macro_show_uptime()
             self.macro_show_log()
-            if value[10:].startswith(("paused ", "continued ")):  # it can stay paused, say: a shop is open
+            if value.split()[1:2] in (["paused"], ["continued"]):  # it can stay paused, say: a shop is open
                 self.macro_show_state()
             return
         if kind == "macro_pausing":
