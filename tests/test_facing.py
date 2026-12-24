@@ -167,10 +167,19 @@ class Way(unittest.TestCase):
             self.no_hives(foot + [[(-30, ahead, 0.3), (30, ahead, 0.3), (30, ahead, 8), (-30, ahead, 8)]])
         self.no_hives([[(-4, 8, -0.6), (4, 8, -0.6), (4, 8, 4), (-4, 8, 4)]])  # nor is a short one any
 
-    def no_hives(self, wall):
+    def test_a_yellow_wall_that_leans_from_the_eight_ways(self):
+        """One line of it fits the nearest way too, but at other heights all along. In one view the camera is behind it."""
+        ends = [-30, *(x for thing in (-19, -14, -8, -3, 0, 5, 9, 13, 18) for x in (thing, thing + 1)), 30]
+        wall = [[(a, 12.8, -0.6), (b, 12.8, -0.6), (b, 12.8, 0.4), (a, 12.8, 0.4)] for a, b in zip(ends[::2], ends[1::2])]
+        wall.append([(-30, 12.8, 0.3), (30, 12.8, 0.3), (30, 12.8, 8), (-30, 12.8, 8)])
+        for lean in (-7, 4, 10, 18):
+            sin, cos = math.sin(math.radians(lean)), math.cos(math.radians(lean))
+            self.no_hives([[(x * cos - y * sin, x * sin + y * cos, z) for x, y, z in part] for part in wall], 7)
+
+    def no_hives(self, wall, seen=8):
         views = [draw(wall, way) for way in range(8)]
-        for way, view in enumerate(views):
-            self.assertGreater(facing._comb(view).count(1), 2_000, way)  # it is in the picture
+        shown = [facing._comb(view).count(1) > 2_000 for view in views]
+        self.assertGreaterEqual(sum(shown), seen, shown)  # it is in the pictures
         for near in (True, False):
             for at in range(8):
                 with self.subTest(near=near, at=at):

@@ -9,15 +9,17 @@ One picture can mislead: between two hives the sides of the combs look level fro
 turn count together, for the hives must then show in those ways where they would be.
 
 A yellow wall beside a field has level edges along it too, and bees, tokens and flowers before its foot cut them as short
-as a comb's. But they all lie on one or two lines, the edges of combs on many.
+as a comb's. But they all lie on one or two lines, the edges of combs on many. Such a wall needn't stand along one of the
+eight ways, so the lines are counted for each direction it could have.
 
 Tried on 2026-12-24 with the pictures of 33 places along the hives, beginning each of the eight ways: right 248 times,
 never wrong, and nothing 16 times (between two pads, at the wall and 3 tiles from it). Asked as off the pad (near=False):
 right 213 times, never wrong, nothing 51 times. Asked like that, none of 9 places beyond the end of the row and of 100 in
 the fields was taken for one at the hives, but most of those in the fields have pictures of only four of the eight ways.
-Drawn yellow walls with things before them aren't taken for hives either. One with several level stripes, cut up like
-that, still would be; whether a field has such a wall isn't known. In the pictures at the hives something held the camera
-at half its distance; hives drawn as they look with it all the way out are told too, even one alone.
+Drawn yellow walls with things before them, turned any way, aren't taken for hives either. One with several level
+stripes, or two of them one above the other, cut up like that, still would be; whether a field has such walls isn't known.
+In the pictures at the hives something held the camera at half its distance; hives drawn as they look with it all the way
+out are told too, even one alone.
 """
 
 import math
@@ -37,6 +39,7 @@ ENOUGH, AHEAD = 100, 2  # ... and so many after a whole turn
 # Pieces lie on different lines this far apart: pixels where the lines are level, else degrees as seen from the point
 # they all run to
 LINE, LINE_TURNED = 8, 1
+LEANS = 22         # degrees a wall may lean from a way at most: beyond half an eighth it is nearer to the next one
 LINES = 4          # so many a picture must have to count: a plain wall has two, its foot and its top
 SHOWS = 40         # points of one picture that count as seeing the hives in it
 HEIGHT = 1009
@@ -141,24 +144,42 @@ def _lines(places):
     return count
 
 
+def _many_lines(fits, way, side):
+    """Whether the pieces (x, height under the horizon) that fit a way lie on many lines, however the wall they are on
+    leans from that way: along one that leans a little a single line still fits, but goes up or down on its way."""
+    for lean in range(-LEANS, LEANS + 1):
+        near = math.tan(math.radians(45 * (way - 4) + lean)) / side  # 1 / x of the point the wall's lines run to
+        if way == 4:  # far off: their heights in the middle of the picture
+            places = [up / (1 - x * near) * HEIGHT / LINE for x, up in fits if x * near != 1]
+        else:
+            places = [math.degrees(math.atan2(up, x - 1 / near) % math.pi) / LINE_TURNED for x, up in fits]
+        if _lines(places) < LINES:
+            return False
+    return True
+
+
 def points(edges, tilt=TILT):
     """How well a picture fits each of the eight ways, counted in presses to the right of the routes' way (which has
     the hives in the camera's back, so 4 looks straight at them). Those that show no hives have 0, and so have those
     whose fitting pieces lie on too few different lines: also on the pad, where it costs no answer."""
     t = math.radians(tilt)
     horizon, side = 0.5 - LENS * math.tan(t), LENS / math.cos(t)
-    n, fits = 0, {way: [] for way in range(2, 7)}  # by the way: which line each fitting piece lies on
+    n, fits, out = 0, {way: [] for way in range(2, 7)}, [0.0] * 8  # by the way: where the fitting pieces are
     for x, y, slope in edges:
         up = y - horizon
         if abs(up) * HEIGHT < HORIZON:
             continue
         n += 1
         if abs(slope) < NEAR:
-            fits[4].append(y * HEIGHT / LINE)
+            fits[4].append((x, up))
         for way, along in ((3, x + side), (5, x - side), (2 if x > 0 else 6, x)):  # from the point its lines run to
             if along and abs(slope - up / along) < NEAR:
-                fits[way].append(math.degrees(math.atan(up / along)) / LINE_TURNED)
-    return [_points(len(fits[way]), n) if way in fits and _lines(fits[way]) >= LINES else 0.0 for way in range(8)]
+                fits[way].append((x, up))
+    for way, places in fits.items():
+        sure = _points(len(places), n)
+        if sure and _many_lines(places, way, side):
+            out[way] = sure
+    return out
 
 
 class HiveSight:
