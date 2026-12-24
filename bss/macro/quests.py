@@ -160,6 +160,7 @@ class Quest:
     name: str
     objectives: list = dc_field(default_factory=list)
     boxes: int = None  # how many objectives the menu shows for it; None: the next heading wasn't on the same screen
+    aside: int = 0  # how many objectives were read but left out here (tasks.QuestTask.without_stalled)
 
     @property
     def title(self):
@@ -168,13 +169,13 @@ class Quest:
     @property
     def unread(self):
         """Objectives that are in the menu but couldn't be read."""
-        return max(0, (self.boxes or 0) - len(self.objectives))
+        return max(0, (self.boxes or 0) - len(self.objectives) - self.aside)
 
     @property
     def done(self):
         if any(_talk_to(o.text) is not None for o in self.objectives):
             return True
-        return bool(self.objectives) and all(o.done for o in self.objectives) and not self.unread
+        return bool(self.objectives) and all(o.done for o in self.objectives) and not (self.unread or self.aside)
 
     @property
     def turn_in_to(self):
@@ -1099,7 +1100,7 @@ def lacks_quest(quests, giver):
         return min(_slips(_shape(giver), name) for name in names) <= len(giver) // 2
     if any(q.turn_in_to == giver or q.turn_in_to is None and could_be_theirs(q) for q in quests):
         return False
-    return any(q.turn_in_to and q.objectives and not q.unread for q in quests)
+    return any(q.turn_in_to and (q.objectives or q.aside) and not q.unread for q in quests)
 
 
 def handed_in(quests, giver, name):

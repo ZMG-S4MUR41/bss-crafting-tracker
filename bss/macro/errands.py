@@ -1157,3 +1157,4 @@ class DispenserTask(Task):
         name = self.next(ctx)
         if name:
             note(ctx, "dispenser", what=name, result=collect(ctx, name))
+            ctx.state["dispenser_done"] = True  # for QuestTask.run
