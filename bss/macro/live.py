@@ -31,7 +31,7 @@ from bss.macro.detect import Detect
 from bss.macro.died import DeathWatch, expected, shows_death
 from bss.macro.session import HoneyMeter, read_honey, save_run, short
 from bss.macro.dryrun import route_names
-from bss.macro.engine import Engine, TaskFailed, load_fields
+from bss.macro.engine import Engine, load_fields
 from bss.macro.facing import HiveSight
 from bss.macro.buffs import HasteReader, LiveSpeed
 from bss.macro.lookout import Lookout
@@ -48,8 +48,8 @@ from bss.macro import quests as questlog
 from bss.macro import settings as macro_settings
 from bss.macro.webhook import Notifier
 from bss.tracker import handed_in
-from bss.macro.tasks import (ConvertTask, GatherTask, OneFieldTask, QuestTask, RotationTask, at_hive, orient_at_hive,
-                             recover, reset_to_hive, walk_home)
+from bss.macro.tasks import (ConvertTask, GatherTask, OneFieldTask, QuestTask, RotationTask, at_hive, on_pad,
+                             orient_at_hive, recover, reset_to_hive, walk_home)
 
 
 def focus_game(drv):
@@ -111,6 +111,7 @@ def find_slot(ctx, ocr, drv, press, claim=True):
     if slot is None:
         raise HiveNotFound("couldn't find or claim a hive")
     ctx.runner.hive_slot = slot
+    ctx.state["slot_unknown"] = False
     ctx.controller.wait(1.5)
     ctx.walker.rotate(4)  # the row was walked facing the hives, so this is the routes' way
     ctx.walker.zoom_out()
@@ -125,33 +126,47 @@ def find_slot(ctx, ocr, drv, press, claim=True):
     return slot
 
 
-def on_pad(ctx, looks=3):
-    """Whether the character stands on its own hive pad: the "Make Honey" prompt, or with an (almost)
-    empty bag the hive's banner, which shows instead of the prompt. Looks a few times: either can take
-    a moment to appear."""
-    for i in range(looks):
-        if at_hive(ctx.detect):
-            return True
-        if i < looks - 1:
-            ctx.controller.wait(0.7)
-    return False
+def rescan_slot(ctx, ocr, drv):
+    """Walk the hive row reading the E prompt (never pressing it); on "Make Honey" that slot is
+    yours: use it from now on. The character ends on the pad."""
+    say = lambda m: ctx.log("hive", message=m)  # noqa: E731
+    slot = claim_hive(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, facing_hives=False, press=False, log=say,
+                      mine_only=True, is_mine=lambda: ctx.detect("hive_banner") is True)
+    if slot is None:
+        return False
+    if slot != ctx.runner.hive_slot and not ctx.state.get("slot_unknown"):
+        say(f"your hive is slot {slot}, not {ctx.runner.hive_slot}: using {slot}")
+    ctx.runner.hive_slot = slot
+    ctx.state["slot_unknown"] = False
+    return True
+
+
+def go_to_hive(ctx, ocr, drv):
+    """The run's start: onto the own pad with the camera the routes' way, and find out the pad's slot if it isn't
+    known (state["slot_unknown"])."""
+    search = ctx.state.get("slot_unknown")
+    own = on_pad(ctx)
+    if own:  # already on the pad: no reset, just face the routes' way
+        face_the_routes_way(ctx)
+    else:
+        ctx.log("start", task="walk_home")
+        walk_home(ctx)
+    ctx.state["where"] = "hive"
+    if ctx.state.get("slot_unknown"):  # still: the way home may have walked along the row for it already
+        find_slot_at_start(ctx, ocr, drv, own)
+    if search:
+        ctx.log("hive", slot=ctx.runner.hive_slot)
 
 
 @expected
 def face_the_routes_way(ctx):
     """On the pad at the start: turn the camera the way the routes expect. When that can't be told, a reset puts it
-    right, after making honey of what is in the bag."""
+    right, which makes honey of what is in the bag first."""
     ctx.log("start", task="orient_at_hive")
     try:
         return orient_at_hive(ctx)
     except RouteFailed as e:
         ctx.log("warn", message=f"camera: {e}; resetting")
-    ctx.walker.walk(6, "w")  # orient_at_hive ends a step nearer to where it thought the wall is
-    try:
-        if on_pad(ctx):
-            ConvertTask().run(ctx)
-    except TaskFailed as e:
-        ctx.log("warn", message=f"not converted before the reset: {e}")
     reset_to_hive(ctx)
 
 
@@ -530,19 +545,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             return frame is not None and blessing_in(feed_lines(frame, ocr))
         ctx.blessed = blessed
         ctx.runner = RouteRunner(ctx.controller, ctx.walker, ctx.detect, hive_slot=hive_slot or 1)
-        def rescan_slot():
-            """Walk the hive row reading the E prompt (never pressing it); on "Make Honey" that slot is
-            yours: use it from now on. The character ends on the pad."""
-            slot = claim_hive(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, facing_hives=False,
-                              press=False, log=lambda m: log("hive", message=m), mine_only=True,
-                              is_mine=lambda: ctx.detect("hive_banner") is True)
-            if slot is None:
-                return False
-            if slot != ctx.runner.hive_slot:
-                log("hive", message=f"your hive is slot {slot}, not {ctx.runner.hive_slot}: using {slot}")
-            ctx.runner.hive_slot = slot
-            return True
-        ctx.rescan_slot = rescan_slot
+        ctx.state["slot_unknown"] = hive_slot is None
+        ctx.rescan_slot = lambda: rescan_slot(ctx, ocr, drv)
 
         def recover_or_rejoin(ctx):
             if drv.minimized():  # nothing to read, but not closed: the player put it away, which stops the macro
@@ -581,15 +585,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
                 back_in_game(ctx, ocr, drv)
             else:
                 menu.hide()  # a run stopped while it gathered for a quest left it open, over the left of the picture
-                own = on_pad(ctx)
-                if own:  # already on the pad: no reset, just face the routes' way
-                    face_the_routes_way(ctx)
-                else:
-                    log("start", task="walk_home")
-                    walk_home(ctx)
-                ctx.state["where"] = "hive"
-                if hive_slot is None:
-                    log("hive", slot=find_slot_at_start(ctx, ocr, drv, own))
+                go_to_hive(ctx, ocr, drv)
             take_honey(ctx, meter, start, "start")
             ctx.result = engine.run(max_tasks=None)
         except StopRequested:

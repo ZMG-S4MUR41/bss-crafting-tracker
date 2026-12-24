@@ -294,7 +294,7 @@ class Running(unittest.TestCase):
         self.assertEqual(downs[:3], ["esc", "r", "enter"])
         # turned until the view went dark, and back from a look at the next way
         self.assertEqual((downs.count("comma"), downs.count("period")), (3, 1))
-        self.assertEqual(det.calls, {"facing_away_from_hive": 4})
+        self.assertEqual(det.calls, {"hive_prompt": 1, "facing_away_from_hive": 4})  # its pad first
 
 
 

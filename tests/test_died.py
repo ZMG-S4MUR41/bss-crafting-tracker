@@ -186,9 +186,18 @@ class WayHome(Rig):
         ctx.controller.wait(60)  # and that was all
 
     def test_beside_the_pad_it_lines_up_and_does_not_ask_the_feed(self):
-        ctx = self.rig(on_pad=False)
+        ctx, asked = self.rig(on_pad=False), []
+        ctx.walker.zoom_out = lambda: None
+        ctx.hive_sight = types.SimpleNamespace(way=lambda turn, near: asked.append(near) or 0)
         self.assertEqual(tasks.walk_home(ctx), "home_approach")
-        self.assertEqual([name for _t, name in self.ran], ["wf_pumpkin", "orient_at_hive", "home_approach"])
+        self.assertEqual([name for _t, name in self.ran], ["wf_pumpkin", "home_approach"])
+        self.assertEqual(asked, [False])  # the pad wasn't seen, so one view that looks like the hives isn't enough
+
+    def test_not_back_in_time_a_dark_view_is_not_believed(self):
+        """Its pad was never seen, so it may still be in the field: one way can be as dark there as inside the hive."""
+        ctx = self.rig(on_pad=False)
+        self.assertEqual(tasks.walk_home(ctx), "reset")
+        self.assertEqual([name for _t, name in self.ran], ["wf_pumpkin", "reset_to_hive"])
 
     def test_a_reset_only_when_the_direction_cannot_be_told(self):
         ctx = self.rig(on_pad=False, clear=False)

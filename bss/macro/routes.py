@@ -28,7 +28,7 @@ Step kinds and their fields (* = required):
                 ["ms", n]; k is "space" or move keys joined by "+" ("w+a"). Held keys are let go at the end
   interact      detector*, on_fail, wait_ms, hold (keys that go down with E and stay down for the next step)
                 press E only if the detector confirms the prompt on screen (never blind), then wait
-  confirm       detector*, timeout_s*, on_fail, poll_ms
+  confirm       detector* ("a|b": either one), timeout_s*, on_fail, poll_ms
   orient        detector*, max_turns, presses, good, min_score, settle_ms, on_fail
                 turn the camera step by step and stop on the direction where the detector's score
                 (a number 0..1) is highest; used after a reset, when the camera's direction varies
@@ -610,7 +610,7 @@ class RouteRunner:
         poll = args.get("poll_ms", self.POLL_MS) / 1000
         end = c.clock.now() + args["timeout_s"]
         while True:
-            seen = self.detect(detector)
+            seen = self._seen(detector)
             if seen is True:
                 return
             if seen is None:
