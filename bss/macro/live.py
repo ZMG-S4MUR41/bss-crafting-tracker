@@ -38,7 +38,7 @@ from bss.macro.lookout import Lookout
 from bss.macro.middle import FieldSight
 from bss.macro.movement import SpeedModel, Walker
 from bss.macro.routes import RouteFailed, RouteRunner
-from bss.macro.fieldcheck import current_field, feed_lines, fields_here, sprinkler_refusal
+from bss.macro.fieldcheck import blessing_in, current_field, feed_lines, fields_here, sprinkler_refusal
 from bss.macro.rejoin import claim_hive, face_hives, natro_claim, prompt_box_text, prompt_text, rejoin
 from bss.macro.guard import ShopGuard
 from bss.macro.sprinkler import SprinklerSight, spin
@@ -346,7 +346,7 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
     """The tasks for these settings: always converting, then what was chosen on the Macro page. gather is the
     task for settings["field"]; read_quests(only=None) reads the quest menu; make_watch: see QuestTask."""
     from bss.macro import errands
-    tasks = [ConvertTask()]
+    tasks = [ConvertTask(balloon=settings["balloon"])]
     wanted = [name for name, on in settings["dispensers"].items() if on]
     if wanted:
         tasks.append(errands.DispenserTask())
@@ -481,7 +481,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     def log(event, **info):
         write(event, **info)
         notifier.event(event, info)
-        if event in ("converted", "gathering", "gathered"):  # gathering: staying out with a near-empty bag
+        if event in ("converted", "balloon", "gathering", "gathered"):  # gathering: staying out, bag near empty
             take_honey(ctx, meter, start, event)
     ctx.log = log
 
@@ -518,6 +518,11 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.field_here = lambda: current_field(drv.game_frame(), ocr)
         ctx.fields_here = lambda: fields_here(drv.game_frame(), ocr)
         ctx.sprinkler_refused = lambda: sprinkler_refusal(feed_lines(drv.game_frame(), ocr))
+
+        def blessed():
+            frame = drv.game_frame()
+            return frame is not None and blessing_in(feed_lines(frame, ocr))
+        ctx.blessed = blessed
         ctx.runner = RouteRunner(ctx.controller, ctx.walker, ctx.detect, hive_slot=hive_slot or 1)
         def rescan_slot():
             """Walk the hive row reading the E prompt (never pressing it); on "Make Honey" that slot is
@@ -552,6 +557,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
                         recover=recover_or_rejoin, log=log)
         limit = minutes * 60
         ctx.deadline = ctx.controller.clock.now() + limit - (time.perf_counter() - start)  # gathering stops here
+        if settings["balloon"]:  # nobody knows when the balloon was converted before this run
+            ctx.state["balloon_at"] = ctx.controller.clock.now()
         real_pick = engine.pick
         def pick():  # out of time: end the run instead of idling
             if ctx.state.get("needs_you"):  # something only the player can answer is open on the screen

@@ -151,8 +151,8 @@ class MacroPage:
     MACRO_TABS = {"What to do": "macro_do_tab", "Quests": "macro_quests_tab", "Collect on the way": "macro_collect_tab",
                   "Gather patterns": "macro_pattern_tab", "Getting around": "macro_travel_tab", "Keys": "macro_keys_tab",
                   "Discord": "macro_discord_tab", "Log": "macro_log_tab"}
-    MACRO_PARTS = {"Which quests first": "Quests", "Quest givers": "Quests", "Ants": "Quests",
-                   "Import patterns": "Gather patterns", "Autoclicker": "Keys"}
+    MACRO_PARTS = {"Hive balloon": "What to do", "Which quests first": "Quests", "Quest givers": "Quests",
+                   "Ants": "Quests", "Import patterns": "Gather patterns", "Autoclicker": "Keys"}
 
     def macro_init(self):
         self.macro = tidy(macro_settings.load(), load_fields())
@@ -457,6 +457,17 @@ class MacroPage:
             self.macro_between_block(wrap, fields)
         else:
             self.macro_field_block(wrap, fields)
+        self.macro_balloon_block(wrap)
+
+    def macro_balloon_block(self, wrap):
+        self.anchor("Macro", "Hive balloon", self.section(wrap, "At the hive"))
+        self.macro_switch(self.macro_row(wrap), "Convert the hive balloon too", self.macro["balloon"],
+                          lambda on: self.macro_set("balloon", on)).pack(side="left")
+        one_field = self.macro["mode"] == "field" and len(self.macro_fields()) == 1
+        self.macro_text(wrap, "It stays at the hive up to 10 minutes longer, until the balloon is used up. That brings "
+                              "the Balloon Blessing." + (" When the last time was over 45 minutes ago, it comes home with "
+                                                         "an almost empty bag too." if one_field else ""), 0,
+                        padx=(54, 0))
 
     def macro_field_block(self, wrap, fields):
         """The fields to gather in, in turn, each with its own time."""

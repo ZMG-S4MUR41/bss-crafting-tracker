@@ -51,13 +51,14 @@ class Summary(unittest.TestCase):
     def test_summary_counts_events_and_saves(self):
         ctx = types.SimpleNamespace(result="stopped", events=[
             (1, "gathered", {}), (2, "converted", {}), (3, "home", {"how": "wf_sunflower"}),
-            (4, "gathered", {}), (5, "home", {"how": "reset"}), (6, "converted", {})])
+            (4, "gathered", {}), (5, "home", {"how": "reset"}), (6, "converted", {}),
+            (7, "balloon", {"seconds": 80.0, "how": "banner"})])
         m = HoneyMeter()
         m.add(0, 2_000_000_000_000)
         m.add(3600, 2_008_000_000_000)
         s = run_summary(ctx, m, "Sunflower", 3700)
         self.assertEqual(s["events"]["gathered"], 2)
-        self.assertEqual(s["events"]["home_reset"], 1)
+        self.assertEqual((s["events"]["home_reset"], s["events"]["balloon"]), (1, 1))
         text = summary_text(s)
         self.assertIn("2 gather cycles", text)
         self.assertIn("8.00B per hour", text)

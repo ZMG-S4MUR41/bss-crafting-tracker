@@ -235,7 +235,8 @@ class Page(unittest.TestCase):
             for w in self.widgets():
                 if isinstance(w, tk.Checkbutton):
                     if w.cget("text") not in [name for _key, name, _text in NEWS]:  # they do nothing while it is off
-                        on = w.cget("text") == "Sprinkler in the middle of the field"  # it uses nothing up
+                        on = w.cget("text") in ("Sprinkler in the middle of the field",  # they use nothing up
+                                                "Convert the hive balloon too")
                         self.assertEqual(w.var.get(), on, w.cget("text"))
                 elif isinstance(w, Entry):
                     self.leave(w)  # tabbed through, not changed
@@ -257,6 +258,21 @@ class Page(unittest.TestCase):
             self.assertEqual(self.saved.call_args.args[0], self.app.macro)
             box.invoke()
             self.assertEqual(self.app.macro, defaults(mode="quests"), text)
+
+    def test_the_hive_balloon(self):
+        for changes, comes_home in (({"mode": "field"}, True), ({"rotation": ["Sunflower", "Rose"]}, False),
+                                    ({"mode": "quests", "rotation": []}, False)):
+            self.open(**changes)
+            box, = self.named("Convert the hive balloon too", tk.Checkbutton)
+            self.assertTrue(box.var.get())
+            said = next(t for t in self.texts() if "brings the Balloon Blessing" in t)
+            self.assertEqual("over 45 minutes ago" in said, comes_home, changes)
+            box.invoke()
+            self.assertIs(self.app.macro["balloon"], False)
+            self.assertIs(self.saved.call_args.args[0]["balloon"], False)
+            box.invoke()
+            self.assertIs(self.app.macro["balloon"], True)
+        self.assertIn("Hive balloon", self.app.SECTIONS["Macro"])  # so the search finds it
 
     def test_givers_add_up(self):
         self.open(mode="quests")

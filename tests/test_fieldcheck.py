@@ -4,7 +4,7 @@ import unittest
 
 from bss.core.contracts import Controller, FakeClock, RecordingBackend
 from bss.macro.engine import TaskFailed
-from bss.macro.fieldcheck import field_in_line, lines_field
+from bss.macro.fieldcheck import blessing_in, field_in_line, lines_field
 from bss.macro.tasks import GatherTask
 
 
@@ -75,6 +75,21 @@ class Refusals(unittest.TestCase):
         self.assertEqual(sprinkler_refusal(["You must be standing in a field to build a Sprinkler,"]), "field")
         self.assertEqual(sprinkler_refusal(["Cannot place sprinklers this close to eachother."]), "close")
         self.assertIsNone(sprinkler_refusal(["+553 Honey (from Mushroom Field)"]))
+
+
+class Blessing(unittest.TestCase):
+    def test_the_games_own_words_and_slips(self):
+        for lines in (["+12 Honey", "The hive balloon granted you x4 of Balloon Blessing!"],
+                      ["The hive balloon refreshed your Balloon Blessing!"],
+                      ["The hive balloon granted you", "x12 of Balloon Blessing!"],
+                      ["The hive ba11oon grant3d you xl of Ba1loon B1essing"],
+                      ["he hive baloon refrcshed your Baloon Blesing!"]):
+            self.assertTrue(blessing_in(lines), lines)
+
+    def test_not_what_comes_meanwhile(self):
+        for lines in ([], ["+1,234,567 Honey (from Hive Balloon)"], ["Your Balloon Blessing has run out"],
+                      ["The hive balloon", "+553 Honey (from Mushroom Field)"], ["Granted you x2 of Cloud Blessing"]):
+            self.assertFalse(blessing_in(lines), lines)
 
 
 class NextDoor(unittest.TestCase):

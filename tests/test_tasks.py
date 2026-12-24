@@ -5,10 +5,12 @@ import types
 import unittest
 from unittest import mock
 
-from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
+from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend, StopRequested
 from bss.core.vision import DEFAULT_PROFILE, profile_from_dict
-from bss.macro import dryrun
+from bss.macro import dryrun, live
+from bss.macro import settings as st
 from bss.macro.detect import Detect
+from bss.macro.died import DeathWatch, Died
 from bss.macro.engine import TaskFailed
 from bss.macro.routes import RouteFailed
 from bss.macro.tasks import ConvertTask, GatherTask, orient_at_hive, walk_home
@@ -34,6 +36,16 @@ class DryRun(unittest.TestCase):
         self.assertEqual(ctx.controller.held, set())
         gathered = [i for _t, e, i in ctx.events if e == "gathered"]
         self.assertTrue(all(g["reason"] == "bag full" for g in gathered))
+
+    def test_with_a_balloon_over_the_hive(self):
+        ctx = dryrun.run(minutes=12, field="Sunflower", balloon_pct_s=1.0)
+        balloons = [i for _t, e, i in ctx.events if e == "balloon"]
+        self.assertGreaterEqual(len(balloons), 2)
+        for b in balloons:  # as much as in the bag: 95 at 4 a second
+            self.assertEqual((b["how"], b["used_up"]), ("banner", True))
+            self.assertAlmostEqual(b["seconds"], 24, delta=3)
+        self.assertNotIn("fail", [e for _t, e, _i in ctx.events])
+        self.assertEqual((ctx.result, ctx.controller.held), ("stopped", set()))
 
     def test_walk_home_that_fails_escapes_instead_of_resetting(self):
         # Blue Flower's way home goes through a portal; the dry run never shows its prompt, so E isn't
@@ -232,6 +244,232 @@ class Tasks(unittest.TestCase):
             ConvertTask(stall_s=10).run(ctx)
         self.assertFalse(ctx.state["converting"])
         self.assertTrue(ctx.state["need_convert"])
+
+
+class HivePad(RecordingBackend):
+    """The player's pad with a bag and a balloon over the hive, both in seconds of making honey. E begins and ends it;
+    down while it is being made fails the test."""
+
+    def __init__(self, bag=2.0, balloon=30.0):
+        super().__init__(FakeClock())
+        self.bag, self.balloon, self.making, self.last = bag, balloon, False, 0.0
+        self.honey, self.feed_until, self.presses, self.said = 10 ** 12, -1.0, [], []
+        self.answers, self.asked, self.works, self.goes_on, self.tells = {}, [], True, True, True
+        self.ctx = types.SimpleNamespace(state={"where": "hive", "need_convert": True}, blessed=self.blessed,
+                                         log=lambda e, **i: self.said.append((e, i)))
+        self.ctx.controller = Controller(self, self.clock, threading.Event())
+        self.ctx.detect = types.SimpleNamespace(value=self.value)
+
+    def advance(self):
+        now = self.clock.now()
+        dt, self.last = now - self.last, now
+        if self.making and self.goes_on:
+            made = min(dt, self.bag + self.balloon)
+            self.honey += int(made * 10 ** 6)
+            had, left = self.balloon, max(0.0, made - self.bag)
+            self.bag, self.balloon = max(0.0, self.bag - made), self.balloon - left
+            if not self.bag + self.balloon:
+                self.making = False
+                if had and self.tells:
+                    self.feed_until = now + 8
+
+    def value(self, name):
+        self.advance()
+        self.asked.append((round(self.clock.now(), 1), name))
+        if name in self.answers:
+            answer = self.answers[name]
+            return answer() if callable(answer) else answer
+        something = self.bag + self.balloon > 0
+        return {"backpack_empty": self.bag <= 0, "hive_converting": self.making, "honey": self.honey,
+                "hive_prompt": something,  # "Stop Making Honey" is near enough to "Make Honey"
+                "hive_banner": not something, "disconnected": False}.get(name)
+
+    def blessed(self):
+        self.advance()
+        self.asked.append((round(self.clock.now(), 1), "feed"))
+        return self.clock.now() < self.feed_until
+
+    def key_down(self, key):
+        super().key_down(key)
+        self.advance()
+        if self.making:
+            raise AssertionError("E pressed on Stop Making Honey")
+        self.presses.append(round(self.clock.now()))
+        self.making = self.works
+
+    def convert(self, balloon=True):
+        ConvertTask(balloon=balloon).run(self.ctx)
+        return next((i for e, i in self.said if e == "balloon"), None)
+
+
+class Balloon(unittest.TestCase):
+    """2026-12-24: the bag was empty after a second and the macro left, so the balloon was never used up and there was no
+    Balloon Blessing."""
+
+    def ended(self, pad, how, used_up, after, delta=2.5):
+        info = pad.convert()
+        self.assertEqual((info["how"], info["used_up"]), (how, used_up))
+        self.assertAlmostEqual(info["seconds"], after, delta=delta)
+        self.assertEqual([e for e, _i in pad.said], ["converted", "balloon"])
+        self.assertEqual((pad.ctx.state["need_convert"], pad.ctx.state["converting"]), (False, False))
+        self.assertAlmostEqual(pad.ctx.state["balloon_at"], pad.clock.now(), delta=0.1)
+        self.assertEqual(pad.ctx.controller.held, set())
+
+    def test_stays_until_the_banner(self):
+        pad = HivePad(balloon=100)
+        self.ended(pad, "banner", True, 100)
+        self.assertEqual(len(pad.presses), 1)
+        self.assertEqual(dict(pad.said)["converted"]["how"], "bar")
+
+    def test_off_it_leaves_with_the_empty_bag(self):
+        pad = HivePad(balloon=100)
+        self.assertIsNone(pad.convert(balloon=False))
+        self.assertLess(pad.clock.now(), 4)
+        self.assertNotIn("balloon_at", pad.ctx.state)
+
+    def test_nothing_in_the_balloon(self):
+        for bag in (0, 3):
+            pad = HivePad(bag=bag, balloon=0)
+            pad.answers["backpack_empty"] = None  # the banner ends it
+            self.assertIsNone(pad.convert())
+            self.assertLess(pad.clock.now(), 6)
+            self.assertIn("balloon_at", pad.ctx.state)
+
+    def test_the_message_ends_it(self):
+        pad = HivePad(balloon=60)
+        pad.answers.update(hive_banner=False, hive_prompt=True, hive_converting=lambda: bool(pad.presses))
+        self.ended(pad, "blessing", True, 60, delta=5)
+
+    def test_an_old_message_does_not_count(self):
+        pad = HivePad(balloon=60)
+        pad.feed_until = 11
+        self.ended(pad, "banner", True, 60)
+
+    def test_no_prompt_any_more(self):
+        pad = HivePad(balloon=60)
+        pad.answers["hive_banner"], pad.tells = None, False
+        self.ended(pad, "no prompt", True, 68, delta=3)
+
+    def test_a_prompt_missed_now_and_then(self):
+        pad = HivePad(balloon=60)
+        seen = lambda: pad.making and pad.clock.now() % 10 > 6  # noqa: E731
+        pad.answers.update(hive_converting=seen, hive_prompt=lambda: not pad.presses or seen())
+        self.ended(pad, "banner", True, 60)
+
+    def test_make_honey_is_pressed_again(self):
+        pad = HivePad(balloon=60)
+        stopped = []
+
+        def making():
+            if pad.clock.now() > 20 and not stopped:  # something broke it off
+                stopped.append(1)
+                pad.making = False
+            return pad.making
+        pad.answers["hive_converting"] = making
+        self.ended(pad, "banner", True, 62, delta=4)
+        self.assertEqual(len(pad.presses), 2)
+
+    def test_not_on_one_reading_nor_on_none(self):
+        """One look that lost the "Stop", or that couldn't be read, is no reason to press E."""
+        pad = HivePad(balloon=60)
+        looks = []
+
+        def misread():
+            looks.append(1)
+            return pad.making and {0: False, 1: None, 2: None}.get(len(looks) % 5, True)
+        pad.answers["hive_converting"] = misread
+        self.ended(pad, "banner", True, 60)
+        self.assertEqual(len(pad.presses), 1)
+
+    def test_e_only_three_times(self):
+        pad = HivePad(bag=0)
+        pad.works = False
+        self.ended(pad, "E didn't help", False, 8, delta=3)
+        self.assertEqual(len(pad.presses), 1 + 3)
+
+    def test_at_most_ten_minutes(self):
+        self.ended(HivePad(balloon=5000), "time", False, 600)
+
+    def test_no_more_honey(self):
+        pad = HivePad(balloon=500)
+        pad.answers["honey"] = lambda: 10 ** 12 + min(int(pad.clock.now()), 100)
+        self.ended(pad, "no more honey", False, 145, delta=6)
+
+    def test_honey_that_cannot_be_read_or_is_misread(self):
+        def seldom():  # once at the beginning, not for a minute, and then first a digit short
+            now = pad.clock.now()
+            return pad.honey if now < 10 or now > 75 else pad.honey // 10 if now > 70 else None
+        for honey in (None, seldom):
+            pad = HivePad(balloon=200)
+            pad.answers["honey"] = honey
+            self.ended(pad, "banner", True, 200)
+
+    def test_the_slow_looks_are_every_few_seconds(self):
+        pad = HivePad(balloon=100)
+        self.ended(pad, "banner", True, 100)
+        for name in ("honey", "feed", "disconnected"):
+            self.assertLessEqual(sum(n == name for _t, n in pad.asked), 28, name)
+
+    def test_not_past_the_runs_end(self):
+        pad = HivePad(balloon=100)
+        pad.ctx.deadline = 40
+        self.ended(pad, "run time", False, 38)
+        self.assertLess(pad.clock.now(), 42)
+
+    def test_a_lost_connection(self):
+        pad = HivePad(balloon=300)
+        pad.making = True
+        pad.answers["disconnected"] = lambda: pad.clock.now() > 30
+        for name in ("hive_converting", "hive_prompt", "hive_banner"):
+            pad.answers[name] = lambda n=name: False if pad.clock.now() > 30 else n != "hive_banner"
+        with self.assertRaisesRegex(TaskFailed, "^disconnected$"):
+            pad.convert()
+        self.assertLess(pad.clock.now(), 40)
+        self.assertFalse(pad.ctx.state["converting"])
+
+    def test_a_stop_and_a_death(self):
+        pad = HivePad(balloon=300)
+        pad.answers["honey"] = lambda: pad.ctx.controller.stop.set()
+        with self.assertRaises(StopRequested):
+            pad.convert()
+        pad = HivePad(balloon=300)
+        watch = DeathWatch(None, now=pad.clock.now)
+        pad.ctx.controller.interrupt = watch.check
+        pad.answers["honey"] = lambda: setattr(watch, "died", True)
+        with self.assertRaises(Died):
+            pad.convert()
+        self.assertFalse(pad.ctx.state["converting"])
+
+    def test_the_setting(self):
+        for on in (True, False):
+            settings = {**st.DEFAULTS, "balloon": on}
+            self.assertIs(live.make_tasks(bare_ctx(None), settings, None, (), {}, None)[0].balloon, on)
+        self.assertIs(ConvertTask().balloon, False)  # before a trip or a reset only the bag matters
+
+
+class HomeForTheBalloon(unittest.TestCase):
+    def stay(self, balloon_at, minutes=100, **kw):
+        """When a stay of the whole run, with a near-empty bag, ended and why."""
+        ctx = bare_ctx(None)
+        clock = ctx.controller.clock
+        ctx.detect = type("D", (), {"value": lambda s, n: 3.0 if n == "backpack_pct" else False,
+                                    "__call__": lambda s, n: s.value(n)})()
+        ctx.deadline = minutes * 60
+        if balloon_at is not None:
+            ctx.state["balloon_at"] = balloon_at
+        task = GatherTask("Rose", "gtf_rose", max_minutes=15, **kw)
+        with mock.patch.multiple(task, one_cycle=lambda ctx: clock.sleep(30), check_field=mock.DEFAULT,
+                                 check_gathering=mock.DEFAULT):
+            _cycles, reason, _bag = task.rounds(ctx)
+        return round(clock.now() / 60), reason
+
+    def test_after_45_minutes(self):
+        self.assertEqual(self.stay(0), (45, "time to convert the hive balloon"))
+        self.assertEqual(self.stay(600), (60, "time to convert the hive balloon"))  # at the end of a period
+
+    def test_only_with_a_time_to_go_by(self):
+        self.assertEqual(self.stay(None), (100, "run time"))
+        self.assertEqual(self.stay(0, minutes=40), (40, "run time"))
 
 
 class DetectAdapter(unittest.TestCase):

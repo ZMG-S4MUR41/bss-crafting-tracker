@@ -23,6 +23,7 @@ from bss.macro.sprinkler import LOST_S, Track, spin
 
 
 AT_HIVE = "back at the hive"  # why a round is broken off, see GatherTask.told
+BALLOON_AGAIN_S = 2700  # the Balloon Blessing runs out after about an hour: home for one after 45 minutes
 
 
 def note(ctx, event, **info):
@@ -296,7 +297,10 @@ class GatherTask(Task):
             if clock.now() - period >= self.max_s:
                 # A tool that makes honey as it gathers keeps the bag near empty: a walk home would
                 # convert almost nothing (2026-12-21: 0-5% after 15 minutes). Stay while the run goes on.
-                if self.stay and deadline is not None and bag is not None and bag < self.home_min_pct:
+                stay = self.stay and deadline is not None and bag is not None and bag < self.home_min_pct
+                if stay and balloon_waits(ctx):
+                    reason = "time to convert the hive balloon"
+                elif stay:
                     note(ctx, "gathering", task=self.name, message=f"bag only {bag:g}%: staying out", cycles=cycles)
                     period = clock.now()
                     self.check_field(ctx)  # still in the right field after the drift of a long stay?
@@ -1391,6 +1395,12 @@ def at_hive(detect):
     return any(detect(name) is True for name in ("hive_prompt", "hive_banner", "hive_converting"))
 
 
+def balloon_waits(ctx):
+    """Whether the hive's balloon was last converted long ago (state["balloon_at"]; not kept when that is off)."""
+    at = ctx.state.get("balloon_at")
+    return at is not None and ctx.controller.clock.now() - at >= BALLOON_AGAIN_S
+
+
 class ConvertTask(Task):
     """At the hive: press E on "Make Honey" and wait until the bag is empty.
 
@@ -1399,6 +1409,8 @@ class ConvertTask(Task):
     once the hive's balloon is used up too: until then the pad says "Stop Making Honey" over an empty bag
     (2026-12-23: a minute lost with a bag that was empty after a second, as the text "0/73,365,338" couldn't be
     read either). With none of them readable for fallback_s it is taken to be done.
+
+    balloon: then stay for the hive's balloon too, see convert_balloon.
     """
 
     name = "convert"
@@ -1407,9 +1419,17 @@ class ConvertTask(Task):
 
     FULL_S = 150  # a bag can hold several times what fits (435M/73M at the hive: 35 s until it read less than full)
 
-    def __init__(self, empty_pct=2, max_minutes=6, fallback_s=60, poll_s=1.0, stall_s=20):
+    # convert_balloon
+    BALLOON_S = 600  # at most, as Natro
+    GONE_S = 8     # so long no prompt of the pad: there is nothing left to make honey of
+    STILL_S = 45   # so long no more honey: it isn't being made
+    LOOK_S = 4     # between two looks at the feed and the honey, which take longer than the prompt
+    FEED_S = 12    # a message is gone from the feed after that (died.py: 3 to 11 seconds)
+    PRESSES = 3
+
+    def __init__(self, empty_pct=2, max_minutes=6, fallback_s=60, poll_s=1.0, stall_s=20, balloon=False):
         self.empty_pct, self.max_s, self.fallback_s = empty_pct, max_minutes * 60, fallback_s
-        self.poll_s, self.stall_s = poll_s, stall_s
+        self.poll_s, self.stall_s, self.balloon = poll_s, stall_s, balloon
 
     def ready(self, ctx):
         return bool(ctx.state.get("need_convert"))
@@ -1433,6 +1453,7 @@ class ConvertTask(Task):
             if ctx.detect.value("hive_banner") is True:
                 ctx.state["need_convert"] = False
                 note(ctx, "converted", seconds=0, how="already empty")
+                self.balloon_done(ctx)
                 return
             raise TaskFailed("not on the hive pad (no Make Honey prompt); E not pressed")
         ctx.state["converting"] = True
@@ -1467,6 +1488,74 @@ class ConvertTask(Task):
             ctx.state["converting"] = False
         note(ctx, "converted", seconds=round(c.clock.now() - start, 1), how=how)
         ctx.state["need_convert"] = False
+        if self.balloon and how != "banner":  # that one says the balloon is used up too
+            self.convert_balloon(ctx)
+        self.balloon_done(ctx)
+
+    def balloon_done(self, ctx):
+        """Used up or only tried: the next time is 45 minutes from now, see GatherTask.rounds."""
+        if self.balloon:
+            ctx.state["balloon_at"] = ctx.controller.clock.now()
+
+    def convert_balloon(self, ctx):
+        """The bag is empty, and the game goes on by itself with the pollen in the balloon over the hive. Only when that
+        is used up too does it give the Balloon Blessing. What is left when this gives up stays in the balloon."""
+        c, value = ctx.controller, ctx.detect.value
+        blessed = getattr(ctx, "blessed", None) or (lambda: False)
+        deadline = getattr(ctx, "deadline", None)
+        start = seen = rose = c.clock.now()  # seen: a prompt of the pad; rose: the honey
+        look, honey, offers, presses = start + self.LOOK_S, None, 0, 0
+        ctx.state["converting"] = True
+        try:
+            old = start + self.FEED_S if blessed() else start  # until then a message in the feed is an earlier one
+            while True:
+                now = c.clock.now()
+                if deadline is not None and now >= deadline:
+                    done, how = False, "run time"
+                    break
+                if now - start >= self.BALLOON_S:
+                    done, how = False, "time"
+                    break
+                if value("hive_banner") is True:
+                    done, how = True, "banner"
+                    break
+                making = value("hive_converting")
+                offered = making is not True and value("hive_prompt") is True
+                if making is True or offered:
+                    seen = now
+                offers = offers + 1 if offered and making is False else 0  # not being able to read it is a no
+                gone = now - seen >= self.GONE_S
+                if offers >= 2:  # "Make Honey": it isn't being made, and E starts it
+                    if presses == self.PRESSES:
+                        done, how = False, "E didn't help"
+                        break
+                    c.tap("e", 0.05)
+                    presses, offers = presses + 1, 0
+                    seen = rose = c.clock.now()
+                    if blessed():
+                        old = seen + self.FEED_S
+                elif now >= look or gone or offers == 1:
+                    look = now + self.LOOK_S
+                    if value("disconnected") is True:  # that dialog covers the prompt too
+                        raise TaskFailed("disconnected")
+                    if now >= old and blessed():
+                        done, how = True, "blessing"
+                        break
+                    count = value("honey")
+                    if count is not None:
+                        if honey is None or count > honey:
+                            rose = now
+                        elif count == honey and now - rose >= self.STILL_S:
+                            done, how = False, "no more honey"
+                            break
+                        honey = count  # also when it is less: it never is, so this one or the last was misread
+                    if gone:
+                        done, how = True, "no prompt"
+                        break
+                c.wait(self.poll_s)
+        finally:
+            ctx.state["converting"] = False
+        note(ctx, "balloon", seconds=round(c.clock.now() - start, 1), how=how, used_up=done)
 
 
 TURNED_S = 0.35  # from turning the camera until the picture shows it
