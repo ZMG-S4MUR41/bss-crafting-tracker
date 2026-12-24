@@ -1,0 +1,191 @@
+"""A run without an end: live.run as a whole with a made-up game, time that only passes in the test, and nothing that
+could press a key; and what must still be there after days."""
+
+import contextlib
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from bss.core.capture import ScreenDriver
+from bss.core.contracts import Controller, FakeClock, RecordingBackend, StopRequested
+from bss.core.input import stay_awake
+from bss.macro import errands, live, session, webhook
+from bss.macro import settings as macro_settings
+from bss.macro.engine import Task, TaskFailed, load_fields
+from bss.macro.session import past_runs
+from bss.macro.tasks import OneFieldTask
+from tests.test_ocr_service import FakeProc, OcrService
+
+DAY = 86400
+
+
+def settings(**changes):
+    return {**json.loads(json.dumps(macro_settings.DEFAULTS)), "hive_slot": 3, **changes}
+
+
+class Work(Task):
+    """Ten minutes of something. After `until` seconds it is stopped, as with the key."""
+
+    name, priority, rest_s = "gather Sunflower", 1, 600
+
+    def __init__(self, until, does=None):
+        self.until, self.does, self.runs = until, does, 0
+
+    def run(self, ctx):
+        self.runs += 1
+        ctx.controller.clock.sleep(600)
+        if ctx.controller.clock.now() >= self.until:
+            ctx.controller.stop.set()
+        if self.does:
+            self.does(self, ctx)
+
+
+class Run(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder, self.clock, self.lines = Path(folder.name), FakeClock(1000), []
+        (self.folder / "run_20260101_000000.json").write_text('{"minutes": 60}', encoding="utf-8")
+
+    def go(self, task, **changes):
+        """live.run without its ear for the stop key. Returns ctx."""
+        stop = threading.Event()
+
+        def controller(**_kw):
+            return Controller(RecordingBackend(self.clock), self.clock, stop)
+        still = lambda *_a, **_k: contextlib.nullcontext(mock.MagicMock())  # noqa: E731
+        with mock.patch.multiple(
+                live, ScreenDriver=mock.MagicMock(), focus_game=lambda drv: True, make_controller=controller,
+                OcrService=still, ShopGuard=still, DeathWatch=still, CrabWatch=still, high_resolution_timer=still,
+                stay_awake=still, Detect=mock.MagicMock(), bring_back=mock.Mock(), take_honey=mock.Mock(),
+                wire_errands=mock.Mock(), make_tasks=lambda *_a, **_k: [task],
+                run_name=lambda: "run_20260102_000000.json"), \
+                mock.patch.object(session, "RUNS_DIR", self.folder), \
+                mock.patch.object(live.questlog, "QuestMenu", mock.MagicMock()):
+            return live.run.__wrapped__(settings(**changes), stop=stop,
+                                        print_fn=lambda line, flush=False: self.lines.append(line))
+
+    def uptimes(self):
+        return [line for line in self.lines if "  uptime  " in line]
+
+    def test_it_goes_on_until_it_is_stopped(self):
+        ctx = self.go(Work(1000 + 5 * DAY))
+        self.assertIsNone(ctx.deadline)
+        self.assertEqual((ctx.result, ctx.summary["minutes"]), ("stopped", 5 * 1440))
+        said = self.uptimes()
+        self.assertEqual(said[0], "      0.0s  uptime    total=1h 0m, session=0m")
+        self.assertEqual(said[-1], " 432000.0s  uptime    total=5d 1h 0m, session=5d 0h 0m")
+        self.assertEqual(len({line.index("s  ") for line in self.lines if "s  " in line}), 1)  # the columns stay
+        self.assertLessEqual(len(ctx.events.last), 200)
+        self.assertEqual(past_runs(self.folder), ((60 + 5 * 1440) * 60, 5 * DAY))  # one file, and not counted twice
+
+    def test_a_time_limit_ends_it(self):
+        task = Work(10 ** 9)
+        ctx = self.go(task, minutes=60)
+        self.assertEqual((ctx.deadline, task.runs, ctx.result), (1000 + 3600, 6, "stopped"))
+
+    def test_its_file_is_there_while_it_runs(self):
+        """Windows restarts for an update: all but the last minutes count."""
+        seen = []
+
+        def look(task, ctx):
+            ctx.uptime.look()  # what its thread does every two seconds
+            seen.append(sorted(p.name for p in self.folder.glob("run_*")))
+            seen.append(json.loads((self.folder / seen[-1][-1]).read_text(encoding="utf-8")))
+        ctx = self.go(Work(1000 + 1800, look))
+        self.assertEqual([len(names) for names in seen[::2]], [2, 2, 2])
+        self.assertEqual([(s["minutes"], s["result"]) for s in seen[1::2]],
+                         [(10, "running"), (20, "running"), (30, "running")])
+        self.assertEqual(seen[-1]["started"], ctx.summary["started"])
+        last = json.loads((self.folder / seen[-2][-1]).read_text(encoding="utf-8"))
+        self.assertEqual((last["minutes"], last["result"]), (30, "stopped"))
+
+    def test_time_that_stands_still_does_not_count(self):
+        """A pause: the run's clock stops, whatever the computer's does."""
+        ctx = self.go(Work(1000 + 1200), minutes=60)
+        self.assertEqual(ctx.summary["minutes"], 20)
+        self.assertEqual(ctx.deadline - 1000, 3600)
+
+    def test_failures_alone_never_end_it(self):
+        def fails(task, ctx):
+            if not ctx.controller.stop.is_set():
+                raise TaskFailed("lost")
+        task = Work(1000 + 4 * 3600, fails)
+        ctx = self.go(task)
+        self.assertEqual(ctx.result, "stopped")
+        self.assertGreater(task.runs, 10)  # after 5 of them it rests in between
+
+    def test_the_quest_menu_cannot_be_closed_at_the_start(self):
+        ctx, menu = mock.Mock(), mock.Mock()
+        menu.hide.side_effect = OSError("no picture")
+        live.close_menu(ctx, menu)
+        ctx.log.assert_called_once()
+        menu.hide.side_effect = StopRequested
+        self.assertRaises(StopRequested, live.close_menu, ctx, menu)
+
+    def test_the_messages_know_the_uptimes(self):
+        made = []
+
+        class Listening(webhook.Notifier):
+            def __init__(self, *args, **kw):
+                super().__init__(*args, **kw)
+                made.append(self)
+        with mock.patch.object(live, "Notifier", Listening):
+            self.go(Work(1000 + 7200))
+        self.assertEqual(made[0]._uptimes(), [("Total uptime", "3h 0m"), ("This session", "2h 0m")])
+
+
+class Lasting(unittest.TestCase):
+    def test_every_task_is_tried_again_after_a_rest(self):
+        """With one left out for good after a few failures, a run could come to stand on the pad, or end."""
+        fields, names = load_fields(), live.route_names()
+        every = dict.fromkeys(errands.DISPENSERS, True)
+        ctx = mock.Mock(state={})
+        for changes in ({}, {"field": "Coconut"}, {"rotation": ["Sunflower", "Rose"]}, {"mode": "quests"}):
+            s = settings(**changes, dispensers=every)
+            gather = live.gather_task(s, s["field"], names, fields)
+            tasks = live.make_tasks(ctx, s, gather, names, fields, lambda only=None: [])
+            self.assertGreaterEqual(len(tasks), 3)
+            for task in tasks:
+                self.assertTrue(task.rest_s, task.name)
+        self.assertTrue(OneFieldTask.rest_s)
+
+    def test_an_ocr_worker_that_dies_comes_back(self):
+        procs = []
+
+        def start(*_a, **_k):
+            procs.append(FakeProc(lambda req: {"lines": [{"text": f"worker {len(procs)}"}]}))
+            return procs[-1]
+        ocr = OcrService(popen=start)
+        spare = live.SpareOcr(lambda: ocr)
+        self.addCleanup(spare.close)
+        for n in (1, 2, 3):
+            self.assertEqual(spare("x.png")["lines"][0]["text"], f"worker {n}")
+            procs[-1].kill()  # between two reads
+        self.assertEqual(spare("x.png")["lines"][0]["text"], "worker 4")
+        procs[-1].write = mock.Mock(side_effect=BrokenPipeError)  # and just as it is asked
+        self.assertIsNone(spare("x.png"))
+        self.assertEqual(spare("x.png")["lines"][0]["text"], "worker 5")
+
+    def test_a_picture_that_fails_leaves_nothing_behind(self):
+        """Windows gives a program 10,000 of these handles, and then it draws nothing any more."""
+        for take in (lambda d: d.grab(0, 0, 4, 4), lambda d: d.grab_window(1, 4, 4)):
+            drv = ScreenDriver.__new__(ScreenDriver)
+            drv.u, drv.g = mock.MagicMock(), mock.MagicMock()
+            with mock.patch("bss.core.capture.ctypes.create_string_buffer", side_effect=MemoryError):
+                self.assertRaises(MemoryError, take, drv)
+            for given_back in (drv.g.DeleteObject, drv.g.DeleteDC, drv.u.ReleaseDC):
+                given_back.assert_called_once()
+
+    def test_the_computer_stays_awake_as_long_as_it_runs(self):
+        k = mock.Mock()
+        with stay_awake(k):
+            self.assertEqual(k.SetThreadExecutionState.call_args.args[0].value, 0x80000003)
+        self.assertEqual(k.SetThreadExecutionState.call_args.args[0].value, 0x80000000)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -313,6 +313,7 @@ class RouteRunner:
     POLL_MS = 50
     SETTLE_MS = 150
     OVERSHOOT_BACK_TILES = 0.5
+    MOST_LOG = 2000  # lines kept of it: a run can last for days
 
     def __init__(self, controller, walker, detect, hive_slot=1, folder=ROUTES_DIR):
         if not 1 <= hive_slot <= 6:
@@ -346,6 +347,7 @@ class RouteRunner:
     def run(self, name, first=0, end=None):
         """first, end: only these of its steps, as in steps[first:end]."""
         self.check(name)
+        del self.log[:-self.MOST_LOG]
         self._run(name, first, end)
 
     def _run(self, name, first=0, end=None):

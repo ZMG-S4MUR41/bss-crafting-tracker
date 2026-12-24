@@ -12,11 +12,13 @@ from pathlib import Path
 from tkinter import ttk
 from unittest import mock
 
+from bss.core.contracts import FakeClock
 from bss.macro import settings as macro_settings
 from bss.macro import stopping
 from bss.macro.engine import load_fields
 from bss.macro.quests import Quest, rank
-from bss.ui.macro_page import DISPENSERS, FIXED_TIME, GIVERS, NEWS, OWN_TIME, is_set_up, move_quest, summary, tidy
+from bss.ui.macro_page import (DISPENSERS, FIXED_TIME, GIVERS, LOG_LINES, NEWS, OWN_TIME, is_set_up, move_quest,
+                               summary, tidy)
 from bss.ui.widgets import B, BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry, walk
 
 REAL_LOAD = macro_settings.load
@@ -122,7 +124,7 @@ class Page(unittest.TestCase):
         for target, kw in (("bss.ui.app.App.save", {}), ("bss.macro.settings.save", {}),
                            ("bss.ui.app.App.apply_hotkey", {}), ("bss.ui.macro_page.cue", {}),
                            ("bss.macro.stopping.NAME", {"new": "Local\\bss_test_" + uuid.uuid4().hex}),
-                           ("bss.macro.stopping.let_go", {}),
+                           ("bss.macro.stopping.let_go", {}), ("bss.ui.macro_page.past_runs", {}),
                            ("bss.tracker.handed_in.FILE", {"new": Path(tempfile.gettempdir()) / uuid.uuid4().hex}),
                            ("bss.macro.settings.load", {"side_effect": defaults})):
             p = mock.patch(target, **kw)
@@ -130,16 +132,34 @@ class Page(unittest.TestCase):
             cls.addClassCleanup(p.stop)
         cls.saved = started["bss.macro.settings.save"]
         cls.let_go = started["bss.macro.stopping.let_go"]
+        cls.past = started["bss.ui.macro_page.past_runs"]
+        cls.past.return_value = (0.0, None)
         from bss.ui.app import App
         cls.app = App(cls.root)
         cls.addClassCleanup(cls.app.hotkey.stop)
 
     def setUp(self):
+        self.addCleanup(self.stop_ticking)
+        for thread in threading.enumerate():
+            if thread.name == "past runs":
+                thread.join(5)
+        while not self.app.events.empty():
+            self.app.events.get()
+        self.past.return_value = (0.0, None)
         self.app.macro_init()
         self.app.navigate("Goals")
         self.app.touch("Macro")  # it was built with the settings of the test before
         self.app.macro_show_state()
         self.saved.reset_mock()
+
+    def stop_ticking(self):
+        if self.app.macro_tick_job is not None:
+            self.root.after_cancel(self.app.macro_tick_job)
+
+    def tick(self):
+        """As when its time has come: only one is ever waiting."""
+        self.stop_ticking()
+        self.app.macro_uptime_tick()
 
     # ---- finding things the way a person does: by the words on them
 
@@ -650,10 +670,33 @@ class Page(unittest.TestCase):
         self.assertEqual((self.app.macro["hive_bees"], self.after("Bees in your hive", Entry).get()), (50, "50"))
         self.type(self.after("Movespeed", Entry), "31.5")
         self.assertEqual(self.app.macro["speed"], 31.5)
-        self.type(self.after("Stop after", Entry), "90")
-        self.assertEqual(self.app.macro["minutes"], 90)
         self.pick(self.after("Travel", Choice), "Walking")
         self.assertEqual(self.app.macro["move"], "walk")
+
+    def limit_box(self):
+        found = [w for w in self.widgets() if getattr(w, "macro_key", None) == ("number", "limit")]
+        return found[0] if found else None
+
+    def test_it_runs_until_you_stop_it_unless_there_is_a_time_limit(self):
+        self.open()
+        switch = lambda: self.named("Stop by itself after a time", tk.Checkbutton)[0]  # noqa: E731
+        how = lambda: self.app.macro_how_label.cget("text")  # noqa: E731
+        self.assertIsNone(self.app.macro["minutes"])
+        self.assertIsNone(self.limit_box())
+        self.assertIn("It runs until you stop it.", self.texts())
+        self.assertIn("It runs until you stop it: ", how())
+        switch().invoke()
+        self.redrawn()
+        self.assertEqual((self.app.macro["minutes"], self.limit_box().get()), (60, "60"))
+        self.type(self.limit_box(), "90")
+        self.assertEqual(self.app.macro["minutes"], 90)
+        self.assertIn("It stops after 90 minutes. To stop it sooner, ", how())
+        switch().invoke()
+        self.redrawn()
+        self.assertEqual((self.app.macro["minutes"], self.limit_box()), (None, None))
+        switch().invoke()
+        self.redrawn()
+        self.assertEqual(self.app.macro["minutes"], 90)  # as it was
 
     def test_scrolling_past_a_choice_does_not_change_it(self):
         self.open()
@@ -745,8 +788,8 @@ class Page(unittest.TestCase):
         self.assertIn("squares", [w.cget("text") for w in self.widgets() if isinstance(w, Btn)])
 
     def test_impossible_numbers_show_and_go(self):
-        self.open()
-        box = self.after("Stop after", Entry)
+        self.open(minutes=60)
+        box = self.limit_box()
         for text, bad in (("0", True), ("x", True), ("", False), ("12", False)):
             box.delete(0, "end")
             box.insert(0, text)
@@ -830,7 +873,9 @@ class Page(unittest.TestCase):
                 self.assertEqual(self.app.nav["Macro"].tone, HONEY)
                 self.app.navigate("Goals")  # the rest of it happens while you look at something else
                 process.poll.return_value = code
-                told = [self.app.events.get(timeout=5) for _ in range(2)]
+                told = []
+                while not told or told[-1][0] != "macro_end":
+                    told += [t for t in [self.app.events.get(timeout=5)] if t[0] != "macro_uptime"]
                 self.assertEqual([kind for kind, _value in told], ["macro_line", "macro_end"])  # haste isn't shown
                 self.assertFalse(stopping.run_is_on())
                 self.assertEqual(self.let_go.called, code != 0)  # it broke off: it may have left keys down
@@ -841,6 +886,84 @@ class Page(unittest.TestCase):
                 shows(False)
                 self.assertEqual(self.app.macro_log_label.cget("text"), "  1.0s  start     task=x")
                 self.assertIn(end, self.app.macro_log_state.cget("text"))
+
+    def start_run(self, *lines):
+        process = mock.Mock(stdout=iter(lines), returncode=0)
+        process.poll.return_value = None
+        with mock.patch("subprocess.Popen", return_value=process):
+            self.app.macro_start()
+        return process
+
+    def happen(self, *kinds):
+        """Until these have come from the other threads."""
+        for kind in kinds:
+            told = None
+            while told != kind:
+                told, value = self.app.events.get(timeout=5)
+                self.app.macro_event(told, value)
+
+    def test_how_long_it_says_it_runs(self):
+        for limit, said, sooner in ((None, r"Since \w+day, \d\d:\d\d\. To stop it, ", False),
+                                    (90, r"Since \d\d:\d\d, until about \d\d:\d\d\. To stop it sooner, ", True),
+                                    (2880, r"Since \w+day, \d\d:\d\d, until about \w+day, \d\d:\d\d\. ", True)):
+            self.open(minutes=limit)
+            process = self.start_run()
+            self.assertRegex(self.app.macro_how_label.cget("text"), "^" + said)
+            process.poll.return_value = 0
+            self.happen("macro_end")
+
+    def uptimes(self):
+        """What stands over the log, or None when nothing does."""
+        if not self.app.macro_uptime_row.winfo_manager():
+            return None
+        return [w.cget("text") for w in self.app.macro_uptime_words]
+
+    def test_the_uptime_over_the_log(self):
+        app, clock = self.app, FakeClock(50)
+        app.macro_uptime.now = clock.now
+        self.past.return_value = (95400.0, 1800.0)
+        self.open()
+        self.assertIsNone(self.uptimes())  # only over the log
+        app.macro_pick_tab("Log")
+        self.happen("macro_uptime")
+        self.assertEqual(self.uptimes(), ["Total uptime", "1d 2h 30m", "Last session", "30m"])
+        self.past.reset_mock()
+        process = self.start_run("      0.0s  uptime    total=1d 2h 31m, session=0m\n")
+        self.assertEqual(self.uptimes(), ["Total uptime", "1d 2h 30m", "This session", "0m"])
+        self.assertIsNotNone(app.macro_tick_job)
+        self.happen("macro_line")
+        for seconds, total, session in ((59, "1d 2h 31m", "0m"), (1, "1d 2h 32m", "1m"), (7200, "1d 4h 32m", "2h 1m")):
+            clock.sleep(seconds)
+            self.tick()
+            self.assertEqual(self.uptimes(), ["Total uptime", total, "This session", session])
+        app.macro_uptime_still()
+        clock.sleep(6000)
+        self.tick()
+        self.assertEqual(self.uptimes()[3], "2h 1m")
+        app.macro_uptime_still(False)
+        app.macro_event("macro_line", "   7260.0s  uptime    total=1d 4h 33m, session=2h 2m")
+        self.assertEqual(self.uptimes(), ["Total uptime", "1d 4h 33m", "This session", "2h 2m"])
+        self.past.assert_not_called()  # no file is read while it runs
+        app.macro_pick_tab("Keys")
+        self.assertIsNone(self.uptimes())
+        app.macro_pick_tab("Log")
+        self.past.return_value = (102780.0, 7320.0)
+        process.poll.return_value = 0
+        self.happen("macro_end", "macro_uptime")
+        self.assertEqual(self.uptimes(), ["Total uptime", "1d 4h 33m", "Last session", "2h 2m"])
+        self.tick()
+        self.assertIsNone(app.macro_tick_job)  # nothing ticks any more
+
+    def test_no_runs_yet(self):
+        self.app.navigate("Macro", "Log")
+        self.happen("macro_uptime")
+        self.assertIsNone(self.uptimes())
+
+    def test_days_of_log(self):
+        self.app.navigate("Macro", "Goals")
+        for i in range(LOG_LINES + 200):
+            self.app.macro_event("macro_line", f"{i}")
+        self.assertEqual((len(self.app.macro_log), self.app.macro_log[-1]), (LOG_LINES, str(LOG_LINES + 199)))
 
     def test_an_earlier_runs_end_is_ignored(self):
         self.app.navigate("Macro")

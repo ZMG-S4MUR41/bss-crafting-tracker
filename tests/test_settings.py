@@ -152,12 +152,25 @@ class Saved(Folder):
             path.write_text(text, encoding="utf-8")
             self.assertIs(st.load(path)["balloon"], on, text)
 
+    def test_a_time_limit_is_kept_and_nothing_else_is_one(self):
+        """No limit unless somebody set one: an older file has a number."""
+        self.assertIsNone(st.DEFAULTS["minutes"])
+        path = self.root / "s.json"
+        for text, limit in (('{}', None), ('{"minutes": 720}', 720), ('{"minutes": null}', None),
+                            ('{"minutes": 0}', None), ('{"minutes": NaN}', None),
+                            ('{"minutes": Infinity}', None), ('{"minutes": true}', None)):
+            path.write_text(text, encoding="utf-8")
+            self.assertEqual(st.load(path)["minutes"], limit, text)
+        st.save({**st.DEFAULTS, "minutes": None}, path)
+        self.assertIsNone(st.load(path)["minutes"])
+
     def test_wrong_kinds_of_values_are_dropped(self):
         f = self.root / "s.json"
         f.write_text('{"fields": null, "quests": "x", "colour_fields": [], "minutes": "1", "speed": 30, '
                      '"only_listed": 1, "sprinkler_key": "3"}')
         s = st.load(f)
-        self.assertEqual((s["fields"], s["quests"], s["minutes"], s["speed"], s["only_listed"]), ({}, [], 60, 30, False))
+        self.assertEqual((s["fields"], s["quests"], s["minutes"], s["speed"], s["only_listed"]),
+                         ({}, [], None, 30, False))
         self.assertEqual(s["sprinkler_key"], "1")  # slots 2-7 hold items
         self.assertIsNone(st.setup_for({"fields": {"Rose": {"size": "huge"}}}, "Rose"))
 

@@ -42,7 +42,7 @@ def let_go(ctrl):
 def rest(ctx, seconds):
     """Wait with nothing held, whether Roblox is in front or not (controller.wait wants it to be). The stop key ends it,
     and so does the run's end, which ends the run as well."""
-    ctrl, over = ctx.controller, getattr(ctx, "deadline", None)
+    ctrl, over = ctx.controller, getattr(ctx, "deadline", None)  # None: the run has no end
     end = ctrl.clock.now() + seconds
     while True:
         now = ctrl.clock.now()
@@ -60,7 +60,8 @@ class Task:
 
     priority: higher runs first.  cooldown_s: wait this long after it finishes before it's ready again.
     max_failures: after this many failures in a row it's skipped for the rest of the session, or with rest_s: left
-    alone that long, and so again after every further one.
+    alone that long, and so again after every further one. Every task of a real run has a rest_s: with all of them
+    skipped there would be nothing left to do, and the run would end.
     """
 
     name = "task"

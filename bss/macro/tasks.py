@@ -243,7 +243,7 @@ class GatherTask(Task):
     def rounds(self, ctx):
         """Round after round until there is a reason to leave: (rounds, the reason, the bag's fill)."""
         clock = ctx.controller.clock
-        deadline = getattr(ctx, "deadline", None)  # the run's end, on the controller's clock
+        deadline = getattr(ctx, "deadline", None)  # the run's end, on the controller's clock, if it has one
         period = aligned = checked = clock.now()
         cycles, reason = 0, "time"
         self.elsewhere = 0
@@ -300,7 +300,8 @@ class GatherTask(Task):
             if clock.now() - period >= self.max_s:
                 # A tool that makes honey as it gathers keeps the bag near empty: a walk home would
                 # convert almost nothing (2026-12-21: 0-5% after 15 minutes). Stay while the run goes on.
-                stay = self.stay and deadline is not None and bag is not None and bag < self.home_min_pct
+                # Its deadline is None when it has no end; without one at all this is no run, only this one stay.
+                stay = self.stay and hasattr(ctx, "deadline") and bag is not None and bag < self.home_min_pct
                 if stay and balloon_waits(ctx):
                     reason = "time to convert the hive balloon"
                 elif stay:

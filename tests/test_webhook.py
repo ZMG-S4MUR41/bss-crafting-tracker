@@ -186,7 +186,26 @@ class Said(unittest.TestCase):
             n.event("honey", {"why": "converted", "gained": f"{minute}B", "per_hour": "60B"})
         reports = [m[0] for m in n._waiting]
         self.assertEqual([r["fields"][0]["value"] for r in reports], ["30B", "60B", "90B"])
-        self.assertEqual({f["name"] for f in reports[0]["fields"]}, {"Honey gained", "Per hour", "Running for", "Field"})
+        self.assertEqual({f["name"] for f in reports[0]["fields"]}, {"Honey gained", "Per hour", "Total uptime",
+                                                                      "This session", "Field"})
+
+    def test_the_uptimes_in_a_report(self):
+        n = self.notifier(minutes=None, every_minutes=30, groups=only("honey"))
+        n.ran = mock.Mock(**{"total.return_value": 95760.0, "session.return_value": 24 * 60.0})
+        self.clock.sleep(1800)
+        n.event("honey", {"gained": "1B", "per_hour": "60B"})
+        fields = [(f["name"], f["value"]) for f in n._waiting[0][0]["fields"]]
+        self.assertEqual(fields[2:4], [("Total uptime", "1d 2h 36m"), ("This session", "24m")])
+
+    def test_what_it_remembers_does_not_grow(self):
+        n = self.notifier(groups=only("problems"))
+        for i in range(1000):
+            n.event("fail", {"task": f"gather {'x' * i}", "error": "lost"})
+            self.clock.sleep(1)
+        self.assertLessEqual(len(n._told), min(n.MOST_TOLD, 500))
+        n._waiting.clear()
+        n.event("fail", {"task": f"gather {'x' * 999}", "error": "lost"})
+        self.assertEqual(self.said(n), [])  # the latest are still known
 
     def test_honey_that_could_not_be_read_is_old(self):
         n = self.notifier(every_minutes=30, groups=only("honey"))
@@ -320,8 +339,9 @@ class Said(unittest.TestCase):
                 n.event(name, info)
 
     def test_how_it_ended(self):
-        def end(error=None, minutes=60.0, events=(), result="stopped", measured=1800, **hook):
-            n = self.notifier(**hook)
+        def end(error=None, minutes=60.0, events=(), result="stopped", measured=1800, end_after=60, **hook):
+            n = self.notifier(end_after, **hook)
+            n.ran = mock.Mock(**{"total.return_value": 52 * 3600, "session.return_value": 3600})
             for event, info in events:
                 n.event(event, info)
             n._waiting.clear()
@@ -332,9 +352,13 @@ class Said(unittest.TestCase):
         message, ping, picture, _at = end()
         self.assertEqual((message["title"], message["color"], ping, picture), ("The macro is done", GREEN, False, True))
         self.assertEqual({f["name"]: f["value"] for f in message["fields"]},
-                         {"Ran for": "60 minutes", "Honey gained": "5.00B", "Per hour": "10.00B", "Gathers": "4",
+                         {"Total uptime": "2d 4h 0m", "This session": "1h 0m", "Honey gained": "5.00B",
+                          "Per hour": "10.00B", "Gathers": "4",
                           "Converts": "3", "Resets": "1", "Failed tasks": "2"})
+        self.assertEqual([f["name"] for f in message["fields"]][:2], ["Total uptime", "This session"])
         self.assertIn("You stopped it", end(minutes=12)[0]["description"])
+        message = end(minutes=9000.0, end_after=None)[0]  # with no time limit
+        self.assertEqual((message["title"], "You stopped it" in message["description"]), ("The macro stopped", True))
         self.assertIn("A shop opened", end(minutes=12, events=[("shop", {})])[0]["description"])
         self.assertIn("amulet", end(minutes=12, events=[("needs_you", {"message": "amulet"})])[0]["description"])
         self.assertIn("failed too often", end(minutes=12, result="no tasks")[0]["description"])
@@ -349,7 +373,7 @@ class Said(unittest.TestCase):
 
     def test_what_it_is_going_to_do(self):
         s = settings()
-        self.assertEqual(webhook.about(s), "Gathers in Sunflower. Stops after 60 minutes.")
+        self.assertEqual(webhook.about(s), "Gathers in Sunflower. Runs until you stop it.")
         s.update(rotation=["Rose", "Clover", "Pepper"], minutes=90)
         s["dispensers"].update(ant_pass=True, wealth_clock=True)
         self.assertEqual(webhook.about(s), "Gathers in Rose, Clover and Pepper, in turn. Collects from these when they are "
