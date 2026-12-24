@@ -1,11 +1,11 @@
 """Works out from the picture where in the field the character stands, so that the sprinkler goes in the field's middle.
 
 A way in ends up to 20 tiles from where it ended the last time (2026-12-23, Pumpkin: the cannon flight came down in
-the Cactus field in front of it), so steps counted from there can't find the middle. The ground can: it is flat, the
-camera always has the same tilt, so every spot on screen is a spot on the ground, and a field is a rectangle full of
-flowers one tile apart on green. The ground round the character is cut into squares of a tile. A square with both green
-and flower colours in it is field, any other isn't. Then the rectangle of the field's known size is laid where it
-holds the most field and leaves the least right outside its edges.
+the Cactus field in front of it), so steps counted from there can't find the middle. The ground can: it is flat and
+the camera's place is known (camera.py), so every spot on screen is a spot on the ground, and a field is a rectangle
+full of flowers one tile apart on green. The ground round the character is cut into squares of a tile. A square with
+both green and flower colours in it is field, any other isn't. Then the rectangle of the field's known size is laid
+where it holds the most field and leaves the least right outside its edges.
 
 Places are (x, y) in tiles from the character, x right and y ahead on the field's arrival view, whichever way the
 camera looks.
@@ -14,12 +14,12 @@ camera looks.
 import math
 from dataclasses import dataclass, replace
 
-# The camera all the way out on a 1920x1009 game area, fitted on the flowers 2026-12-23: with these the squares come
-# out one tile wide and long, near and far, in ten fields. A spot `far` tiles in front of the camera and x beside it is
-# on screen at (middle + SCALE * x / far, HORIZON + GROUND / far), all as shares of the height.
+from bss.macro.camera import view
+
+# The camera all the way out and level: a spot `far` tiles in front of it and x beside it is on screen at
+# (middle + SCALE * x / far, HORIZON + GROUND / far), all as shares of the height, and the character CAMERA tiles off.
 HEIGHT = 1009
-HORIZON, GROUND, SCALE = 200 / HEIGHT, 5450 / HEIGHT, 778 / HEIGHT
-CAMERA = 16.0    # tiles from the camera to the character
+HORIZON, GROUND, SCALE, CAMERA = view()
 REACH = 36       # tiles looked at round the character
 NEAREST, FURTHEST = 6.0, 46.0  # tiles from the camera; further off a flower's colours run into the green
 POINTS = 4       # looked at along each side of a square

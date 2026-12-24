@@ -9,11 +9,12 @@ import unittest.mock
 
 from bss.core.contracts import Frame
 from bss.macro import settings as st
-from bss.macro.middle import (CAMERA, GROUND, HORIZON, SCALE, FieldSight, Found, Ground, find, flower_size,
-                              walk_to_middle)
+from bss.macro.camera import view
+from bss.macro.middle import FieldSight, Found, Ground, find, flower_size, walk_to_middle
 from tests import test_leash
 
 W, H = 960, 504
+HORIZON, GROUND, SCALE, CAMERA = view()
 COLOURS = {"red": (200, 40, 40), "blue": (60, 80, 230), "white": (220, 235, 215)}  # r, g, b
 GRASS, FLOOR, GREEN = (110, 170, 60), (110, 110, 112), (40, 140, 60)
 PUMPKIN, CACTUS = st.field_flowers("Pumpkin"), st.field_flowers("Cactus")
