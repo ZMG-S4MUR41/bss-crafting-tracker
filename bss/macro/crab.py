@@ -243,4 +243,4 @@ def left_alone(ctx):
 
 def stand_in(settings):
     """The field to gather in instead, meanwhile."""
-    return next((f for f in settings["rotation"] if f != FIELD), STAND_IN)
+    return next((f for f in settings["rotation"] if f not in (FIELD, settings["field"])), STAND_IN)

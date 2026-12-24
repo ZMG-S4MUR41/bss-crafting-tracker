@@ -820,7 +820,7 @@ class TwoHours(Field):
             self.clock.sleep(AWAY_S)
         self.assertEqual((task.stays, task.field_failures), ({}, {}))
         self.crabs_there = False
-        self.assertEqual(self.runs(task, 3), ["Coconut", "Coconut", st.DEFAULTS["field"]])
+        self.assertEqual(self.runs(task, 4), ["Coconut"] * 3 + [st.DEFAULTS["field"]])  # the third: nothing else to do
 
     def test_one_field_for_the_whole_run(self):
         task = self.task(field="Coconut")

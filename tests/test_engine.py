@@ -55,6 +55,15 @@ class EngineTests(unittest.TestCase):
         self.assertIn(("skip", "bad"), events)
         self.assertEqual(good.runs, 3)
 
+    def test_a_task_that_rests_is_never_out_for_good(self):
+        ctx, events = make_ctx(), []
+        bad = Counting("bad", 9, fail_times=5, max_failures=3)
+        bad.rest_s = 100
+        Engine(ctx, [bad], log=lambda ev, **i: events.append((ev, round(ctx.controller.clock.now())))).run(max_tasks=6)
+        self.assertEqual(bad.runs, 6)
+        self.assertEqual([t for e, t in events if e == "rest"], [3, 104, 205])
+        self.assertEqual([t for e, t in events if e == "done"], [306])
+
     def test_all_skipped_ends(self):
         ctx = make_ctx()
         self.assertEqual(Engine(ctx, [Counting("bad", fail_times=99, max_failures=2)]).run(), "no tasks")

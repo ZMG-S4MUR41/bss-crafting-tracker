@@ -45,7 +45,8 @@ def main(argv=None):
     r.add_argument("--ant-quests", action="store_true", help="use an Ant Pass for quests that need ants")
     r.add_argument("--quest-minutes", type=float, help="longest stay in a field for a quest (default: the field's own)")
     r.add_argument("--quests", help='work on these first, e.g. "Brown Bear, Riley Bee: Extraction"')
-    r.add_argument("--only-listed", action="store_true", help="leave quests not named in --quests alone")
+    r.add_argument("--only-listed", action="store_true", help="leave quests not named in --quests alone, but for those "
+                                                                 "of the --auto-quests givers")
     r.add_argument("--bloom-field", help="where to go for a quest that takes any petals")
     r.add_argument("--move", choices=("cannon", "walk"), help="how to travel where Natro has both ways")
     r.add_argument("--minutes", type=float, help="stop starting new tasks after this long")
@@ -177,7 +178,7 @@ def show_quests(settings):
     if found is None:
         print("Couldn't open the quest menu")
         return 1
-    for q in quests.rank(found, settings["quests"], settings["only_listed"]):
+    for q in quests.rank(found, settings["quests"], settings["only_listed"], settings["auto_quests"]):
         print(q.title + ("  (finished: turn it in)" if q.done else ""))
         for o in q.objectives:
             trip = {"ant": "Ant Challenge", "booster": f"{o.colour} field booster"}.get(o.kind)
@@ -185,9 +186,11 @@ def show_quests(settings):
                 or "not something it can do"
             print(f"    {o.text}  -> {where}")
     from bss.macro.errands import ErrandState
-    plan = quests.choose(found, settings, errands=ErrandState(), wall=time.time())
+    when = {"errands": ErrandState(), "wall": time.time()}
+    plan = quests.choose(found, settings, **when)
     what = plan and (plan.field or f"{plan.action.replace('_', ' ')} {plan.giver or plan.colour or ''}".strip())
-    print("Next:", f"{what} ({plan.why})" if plan else f"no quest to work on; gathering in {settings['field']}")
+    print("Next:", f"{what} ({plan.why})" if plan else f"no quest to work on; gathering in {settings['field']} "
+                                                     f"({quests.in_words(quests.waiting(found, settings, **when))})")
     return 0
 
 

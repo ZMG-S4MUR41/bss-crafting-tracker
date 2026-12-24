@@ -367,12 +367,12 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         ready = [name for name in wanted if ctx.errands.due(name, ctx.now())]
         return f"{ready[0].replace('_', ' ')} dispenser is ready" if ready else None
 
-    def plan(quests, ctx):
+    def plan(quests, ctx, ask=questlog.choose):
         left = errands.time_left(ctx)  # near the run's end no trip is started that would go on past it
         now = settings if left > errands.ANT_TRIP_S else {**settings, "ant_quests": False}
-        return questlog.choose(quests, now, ctx.controller.clock.now(), ctx.state.get("mob_visits"),
-                               blocked=ctx.state.get("quest_blocked", ()),
-                               errands=ctx.errands if left > errands.TRIP_S else None, wall=ctx.now())
+        return ask(quests, now, ctx.controller.clock.now(), ctx.state.get("mob_visits"),
+                   blocked=ctx.state.get("quest_blocked", ()),
+                   errands=ctx.errands if left > errands.TRIP_S else None, wall=ctx.now())
 
     if settings["mode"] == "quests":
         tasks.append(QuestTask(
@@ -380,7 +380,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
             make_gather=lambda f, mins, check: gather_in(f, minutes=mins, check=check),
             fallback=settings["field"], minutes=settings["quest_minutes"], trips=trips_for(ctx),
             auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings),
-            make_watch=make_watch, errand=dispenser_ready if wanted else None, meanwhile=stand_in(settings)))
+            make_watch=make_watch, errand=dispenser_ready if wanted else None, meanwhile=stand_in(settings),
+            waits=lambda quests, ctx: plan(quests, ctx, questlog.waiting)))
         return tasks
     turns = [f for f in settings["rotation"] if f in fields]
     if len(turns) > 1:

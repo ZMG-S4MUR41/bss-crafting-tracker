@@ -24,6 +24,7 @@ from bss.macro import settings as macro_settings
 from bss.macro import stopping, webhook
 from bss.macro.ahk import SIZES
 from bss.macro.engine import load_fields
+from bss.macro.quests import whose
 from bss.paths import HERE
 from bss.ui.widgets import (
     B, BERRY, BG, CREAM, EDGE, FAINT, FIELD, G, GLYPH, H, HONEY, LEAF, MUTED, PAGE_PAD, PAGE_WIDTH, S, WAX, Btn, Card,
@@ -122,15 +123,17 @@ def summary(s):
     def minutes(field):
         return read_setup(s, field).minutes
     if s["mode"] == "quests":
-        listed = s["quests"]
+        listed, givers = s["quests"], s["auto_quests"]
+        only = [listed[0] if len(listed) == 1 else f"the {len(listed)} quests on your list"] if listed else []
+        if givers:
+            only.append(f"the quests from {words(givers) if len(givers) < 4 else f'the {len(givers)} givers you switched on'}")
         if not s["only_listed"]:
             text = "Works on your quests" + (", the ones on your list first" if listed else "")
-        elif not listed:
-            text = "Works on no quests, because your list is empty"
+        elif not only:
+            text = "Works on no quests, because your list is empty and no quest giver is switched on"
         else:
-            text = f"Works only on {listed[0] if len(listed) == 1 else f'the {len(listed)} quests on your list'}"
-        out = [f"{text}, and gathers in {s['field']}"
-               f"{'' if s['only_listed'] and not listed else ' in between'}."]
+            text = f"Works only on {words(only)}"
+        out = [f"{text}, and gathers in {s['field']}{' in between' if only or not s['only_listed'] else ''}."]
     elif len(turns) > 4:
         out = [f"Gathers in {len(turns)} fields in turn, in each for its own time."]
     elif turns:
@@ -551,11 +554,13 @@ class MacroPage:
         read.enable(not self.macro_busy)
 
         def state(title):
+            giver = whose(title)
+            goes = giver in self.macro["auto_quests"]
             if known.get(title):
-                goes = title.split(": ")[0] in self.macro["auto_quests"]
                 return {"fg": LEAF, "text": "finished: it goes there to turn it in" if goes
                         else "finished: turn it in yourself"}
-            return {"fg": FAINT, "text": "" if title in known or not known else "not in your quest menu now"}
+            return {"fg": FAINT, "text": "" if title in known or not known else
+                    f"{giver}'s present quest is done in its place" if goes else "not in your quest menu now"}
         for i, title in enumerate(order, 1):
             row = self.macro_row(wrap, line=i > 1, pad=4)
             self.label(row, str(i), H(11), HONEY, width=2, anchor="w").pack(side="left", padx=(0, 8))
@@ -578,12 +583,13 @@ class MacroPage:
         if not known:
             self.macro_text(wrap, "Read your quests to see the others here." if order else
                             "Read your quests to see them here. With nothing on the list, the macro takes them in the "
-                            "game's own order.", 16 if order else 0)
+                            "game's own order, those from givers you switched on first.", 16 if order else 0)
         self.macro_switch(wrap, "Leave every other quest alone", self.macro["only_listed"],
                           lambda on: self.macro_set("only_listed", on)).pack(anchor="w", pady=(20, 0))
         self.macro_follow(self.macro_text(wrap, "", 0, padx=(54, 0)), lambda: {
-            "text": "Your list is empty, so it works on none." if self.macro["only_listed"]
-            and not self.macro["quests"] else "", "fg": BERRY})
+            "text": "Your list is empty and no quest giver is switched on, so it works on none.", "fg": BERRY}
+            if self.macro["only_listed"] and not self.macro["quests"] and not self.macro["auto_quests"] else {
+            "text": "Quests from the givers you switch on always count.", "fg": MUTED})
 
     def macro_giver_block(self, wrap):
         head = self.section(wrap, "Quest givers", first=True)

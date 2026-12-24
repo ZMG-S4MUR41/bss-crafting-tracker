@@ -46,6 +46,7 @@ DATA = Path(__file__).resolve().parent.parent / "data" / "errands.json"
 STATE_FILE = HERE / "bss_macro_state.json"
 RETRY_S = 600         # after a trip that didn't work out
 MOST_RETRY_S = 4 * 3600  # it doubles with every trip in a row that didn't, up to this
+QUEST_RETRY_S = 3600  # the same for a giver, a booster or the ants: a quest stands still meanwhile
 NO_GUMDROP_S = 3600   # none in the inventory: no need to look again soon
 MAX_WAIT_S = 24 * 3600  # no errand waits longer than 22 h
 SHORT_WAY_BEES = 25   # Natro's HiveBees > 25 ways
@@ -562,7 +563,8 @@ def _longer(ctx, what):
     """RETRY_S, and twice as long each time in a row this is asked for the same thing."""
     misses = ctx.state.setdefault("errand_misses", {})
     misses[what] = misses.get(what, 0) + 1
-    return min(MOST_RETRY_S, RETRY_S * 2 ** (misses[what] - 1))
+    most = MOST_RETRY_S if what.split("'")[0] in DISPENSERS else QUEST_RETRY_S
+    return min(most, RETRY_S * 2 ** (misses[what] - 1))
 
 
 def give_up(ctx, name):

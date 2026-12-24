@@ -401,9 +401,9 @@ class ForAQuest(unittest.TestCase):
         task = QuestTask(lambda ctx, only=None: [plan.quest],
                          lambda quests, ctx: plan if any(q.objectives for q in quests) else None, make_gather, "Sunflower",
                          make_watch=lambda title, objective: types.SimpleNamespace(done="quest objective done"))
-        for _ in range(3):
+        for _ in range(4):
             task.run(ctx)
-        self.assertEqual(watches, [True, False, False])
+        self.assertEqual(watches, [True, False, False, False])  # the third as there is nothing else to do
         self.assertGreater(task.stays[task._key(plan.quest, o)][2], 0)  # set aside for an hour
 
     def test_not_for_the_field_in_between(self):

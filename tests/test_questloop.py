@@ -1,5 +1,6 @@
 """The loop round the quests: fields in turn, turning in and carrying on, and what goes into a run."""
 
+import copy
 import json
 import tempfile
 import types
@@ -7,11 +8,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bss.core.contracts import FakeClock, StopRequested
-from bss.macro.engine import TaskFailed
+from bss.core.contracts import Controller, FakeClock, RecordingBackend, StopRequested
+from bss.macro import live
+from bss.macro.engine import Engine, TaskFailed, load_fields
 from bss.macro.errands import ErrandState
-from bss.macro.quests import NAME_LOST, Objective, Plan, Quest, parse_objective
-from bss.macro.tasks import GatherTask, QuestTask, RotationTask
+from bss.macro.quests import NAME_LOST, Objective, Plan, Quest, load_data, parse_objective
+from bss.macro.settings import DEFAULTS
+from bss.macro.tasks import ConvertTask, GatherTask, QuestTask, RotationTask
 
 
 def quest(giver, name, done=False, text="Collect 5 Pollen from the Rose Field."):
@@ -177,7 +180,7 @@ class HandedIn(unittest.TestCase):
         state = ErrandState(self.path)
         ctx = types.SimpleNamespace(
             state={}, log=lambda e, **i: self.events.append((e, i)), now=lambda: self.wall, errands=state,
-            controller=types.SimpleNamespace(clock=clock), handed_in=lambda *a: self.counted.append(a))
+            controller=types.SimpleNamespace(clock=clock, wait=clock.sleep), handed_in=lambda *a: self.counted.append(a))
 
         def turn_in(ctx, plan):
             if talks:
@@ -207,7 +210,8 @@ class HandedIn(unittest.TestCase):
         self.assertEqual(len(self.counted), 1)
 
     def test_no_look_right_after(self):
-        task, ctx = self.start([GOO, OTHER], None, None, [], [PICNIC, OTHER])
+        # each look that can't be read is taken three times
+        task, ctx = self.start([GOO, OTHER], *[None] * 6, [], [PICNIC, OTHER])
         for left in (3, 2, 1):
             self.assertEqual(self.counted, [])
             task.run(ctx)
@@ -304,7 +308,7 @@ class HandedIn(unittest.TestCase):
         with mock.patch.object(ErrandState, "_replace", side_effect=PermissionError):
             task.run(ctx)  # it never got into the file, so nothing can come back from there
         self.assertEqual(len(self.counted), 1)
-        task, ctx = self.start([GOO, OTHER], None, [PICNIC, OTHER])
+        task, ctx = self.start([GOO, OTHER], None, None, None, [PICNIC, OTHER])
         task.run(ctx)
         with mock.patch.object(ErrandState, "_replace", side_effect=PermissionError):
             task.run(ctx)
@@ -341,7 +345,8 @@ class LooksAgain(unittest.TestCase):
     def stay(self, plan, read=(OTHER,), minutes=45, errand=None, deadline=None, make_watch=None, step=180):
         """One stay, with a check every 3 minutes: (why it ended, after how long, how often the menu was read)."""
         clock, reads, out = FakeClock(), [], []
-        ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=clock), deadline=deadline)
+        ctx = types.SimpleNamespace(state={}, log=None, deadline=deadline,
+                                    controller=types.SimpleNamespace(clock=clock, wait=clock.sleep))
 
         def look(ctx, only=None):
             reads.append(only)
@@ -399,7 +404,7 @@ class LooksAgain(unittest.TestCase):
                 task.run(ctx)
             except TaskFailed:
                 pass
-        self.assertEqual(tries, [0, 0, 10, 30, 70, 150])
+        self.assertEqual(tries, [0, 0, 10, 30, 70, 130, 190])  # and then every hour
 
     def test_an_errand_that_nobody_does_ends_one_stay_only(self):
         """The engine leaves the dispensers out after five failures, and they stay ready."""
@@ -428,7 +433,17 @@ class LooksAgain(unittest.TestCase):
         self.assertEqual(self.stay(lambda now, ctx: rose if now > 1000 else None, minutes=20, deadline=1300)[0], None)
 
     def test_a_menu_that_could_not_be_read(self):
-        self.assertEqual(self.stay(lambda now, ctx: None, read=None), ("another look at the quest menu", 720, 1))
+        self.assertEqual(self.stay(lambda now, ctx: None, read=None), ("another look at the quest menu", 728, 3))
+
+    def test_a_menu_that_can_be_read_the_second_time(self):
+        for bad in (1, 2):
+            looks = [None] * bad + [[OTHER]]
+            rose = Plan("Rose", "Rose", OTHER, OTHER.objectives[0])
+            clock, went = FakeClock(), []
+            ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=clock, wait=clock.sleep))
+            QuestTask(lambda ctx, only=None: looks.pop(0), lambda quests, ctx: rose if quests else None,
+                      lambda f, m, c: types.SimpleNamespace(run=lambda ctx: went.append(f)), "Pine Tree").run(ctx)
+            self.assertEqual((went, looks, clock.now()), (["Rose"], [], 4 * bad))
 
     def test_a_dispenser_is_ready(self):
         for plan in (None, Plan("Rose", "Rose", OTHER, OTHER.objectives[0])):
@@ -492,6 +507,161 @@ class Stalled(unittest.TestCase):
 
     def test_not_while_it_goes_up(self):
         self.assertEqual(set(self.go(6, goo_goes_up=True)), {"Rose"})
+
+
+def nights_menu():
+    """2026-12-24, after both quests on the list were handed in: the next ones have other names."""
+    return [menu_quest("Bucko Bee", "Tour", "Collect 900 Blue Pollen. 5/900", "Defeat 6 Mantises. 0/6"),
+            menu_quest("Polar Bear", "Scorpion Salad", "Collect 900 Pollen from the Rose Field. 5/900",
+                       "Defeat 4 Scorpions. 0/4"),
+            menu_quest("Spirit Bear", "The Sky Over The Stump", "Collect 900 Pollen from the Stump Field. 5/900")]
+
+
+NIGHT = {"mode": "quests", "quests": ["Bucko Bee: Medley", "Polar Bear: Aromatic Pie"], "only_listed": True,
+         "auto_quests": ["Bucko Bee", "Polar Bear"], "field": "Pine Tree"}
+
+
+class Night(unittest.TestCase):
+    """A run as it is wired, with a menu that goes on like the game's. Only walking, talking and gathering are fakes."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.clock, self.events, self.stays, self.handed = FakeClock(), [], [], []
+        self.ctx = types.SimpleNamespace(
+            state={}, log=lambda e, **i: self.events.append((self.clock.now(), e, i)), now=lambda: 1e6 + self.clock.now(),
+            controller=Controller(RecordingBackend(self.clock), self.clock),
+            errands=ErrandState(Path(folder.name) / "state.json"))
+        self.menu, self.fails, self.fought = nights_menu(), set(), {}
+
+    def gather_task(self, settings, field, _names, _fields, minutes=None, check=None, **_kw):
+        def run(ctx):
+            if field in self.fails:
+                self.clock.sleep(60)
+                raise TaskFailed(f"no way to {field}")
+            began, why = self.clock.now(), None
+            while self.clock.now() - began < (minutes or 45) * 60 and why is None:
+                self.clock.sleep(180)
+                self.gathered(field)
+                why = check(ctx)
+            self.stays.append((field, began, self.clock.now(), why))
+        return types.SimpleNamespace(field=field, name=f"gather {field}", run=run, watch=None)
+
+    def gathered(self, field):
+        """Three minutes in a field: 300 pollen from there, and two of the mobs that guard it."""
+        there = {m for m, d in load_data()["mobs"].items() if field in d["fields"]
+                 and self.clock.now() - self.fought.get((m, field), -9e9) >= 60 * d["respawn"]}
+        self.fought.update({(m, field): self.clock.now() for m in there})
+        for q in self.menu:
+            for i, o in enumerate(q.objectives):
+                hit = o.mob in there if o.mob else o.field == field or o.colour == "blue" and field == "Pine Tree"
+                if hit and not o.done:
+                    have = min(o.need, o.have + (2 if o.mob else 300))
+                    q.objectives[i] = parse_objective(o.text.rpartition(" ")[0] + (
+                        " Complete!" if have >= o.need else f" {have}/{o.need}"))
+
+    def turn_in(self, ctx, plan):
+        self.clock.sleep(120)
+        self.handed.append(plan.quest.title)
+        i = next(i for i, q in enumerate(self.menu) if q.title == plan.quest.title)
+        self.menu[i] = next(q for q in nights_menu() if q.giver == plan.giver)
+        self.menu[i].name = "Tour" if len(self.handed) % 5 else "Goo"  # mostly the same one again
+        ctx.errands.talked(plan.giver, plan.quest.name, ctx.now())
+        ctx.errands.mark(f"giver:{plan.giver}", ctx.now())
+        return True
+
+    def play(self, hours, **changed):
+        settings = json.loads(json.dumps({**DEFAULTS, **NIGHT, **changed}))
+        with mock.patch.object(live, "gather_task", self.gather_task), \
+                mock.patch.object(live, "trips_for", lambda ctx: {"turn_in": self.turn_in}):
+            self.engine = Engine(self.ctx, live.make_tasks(self.ctx, settings, None, (), load_fields(),
+                                                           lambda only=None: copy.deepcopy(self.menu)),
+                                 log=self.ctx.log)
+            pick, stop = self.engine.pick, self.ctx.controller.stop
+            self.engine.pick = lambda: pick() if self.clock.now() < hours * 3600 else stop.set()
+            self.engine.run()
+            stop.clear()
+
+    def idle(self):
+        return [(i["field"], i["why"]) for _t, e, i in self.events if e == "quest" and "nothing" in str(i.get("message"))]
+
+    def test_the_next_quests_have_other_names(self):
+        self.play(13)
+        givers = [title.split(":")[0] for title in self.handed]
+        self.assertGreater(min(givers.count("Bucko Bee"), givers.count("Polar Bear")), 10)
+        self.assertNotIn("Stump", [field for field, *_rest in self.stays])  # the story quest stays alone
+        self.assertTrue(self.idle())
+        for field, why in self.idle():  # only while a mob is away or a giver was just talked to
+            self.assertEqual(field, "Pine Tree")
+            self.assertRegex(why, r" in \d+ min")
+            self.assertIn("Spirit Bear: The Sky Over The Stump: not on your list", why)
+
+    def test_the_stay_ends_when_the_mob_is_back(self):
+        self.menu = self.menu[1:]
+        self.play(0.5, auto_quests=["Polar Bear"])
+        self.assertEqual([field for field, *_rest in self.stays][:4], ["Rose", "Rose", "Pine Tree", "Rose"])
+        self.assertIn("Polar Bear: Scorpion Salad: Scorpion back in ", self.idle()[0][1])
+        (_f, _began, fought, _why), _pollen, (_f, _began, ended, why), *_rest = self.stays
+        self.assertIn("back to the quests: Polar Bear: Scorpion Salad - Defeat 4 Scorpions", why)
+        self.assertLess(ended - fought, 1200 + 180)  # until it is back, and a look every 3 minutes
+
+    def test_goo_that_never_comes(self):
+        """Two stays, one more as there is nothing else, and then one an hour."""
+        self.menu = [menu_quest("Bucko Bee", "Goo", "Collect 900 Goo from Blue Flowers. 0/900")]
+        with mock.patch.object(self, "gathered"):
+            self.play(10, auto_quests=["Bucko Bee"], colour_fields={**DEFAULTS["colour_fields"], "blue": "Bamboo"})
+        hours = [began / 3600 for field, began, _end, _why in self.stays if field == "Bamboo"]
+        self.assertEqual([round(h, 2) for h in hours[:3]], [0, 0.75, 1.5])
+        self.assertTrue(all(1 <= b - a <= 2 for a, b in zip(hours[2:], hours[3:])), hours)
+        self.assertGreater(len(hours), 6)
+        self.assertEqual({why for _field, why in self.idle()}, {"Bucko Bee: Goo: set aside, as it got no further"})
+
+    def test_what_gets_no_further_waits_while_a_mob_is_away(self):
+        self.menu = [menu_quest("Polar Bear", "X", "Defeat 6 Mantises. 0/6", "Collect 900 Pollen from the Rose Field. 5/900")]
+        with mock.patch.object(self, "gathered"):
+            self.play(2.6, auto_quests=["Polar Bear"])
+        self.assertEqual([f for f, *_rest in self.stays][:5], ["Pine Tree", "Pineapple", "Rose", "Pine Tree", "Pineapple"])
+        self.assertLessEqual([f for f, *_rest in self.stays].count("Rose"), 3)
+        self.assertIn("Mantis back in", self.idle()[0][1])
+
+    def test_the_chosen_field_cannot_be_reached(self):
+        self.menu, self.fails = [], {"Pine Tree"}
+        for rotation, instead in (([], "Pumpkin"), (["Pine Tree", "Clover"], "Clover")):
+            del self.stays[:]
+            self.play(self.clock.now() / 3600 + 3, rotation=rotation)
+            self.assertEqual({f for f, *_rest in self.stays}, {instead})
+            self.assertEqual(self.engine.skipped, set())
+
+    def test_nothing_can_be_reached_for_a_while(self):
+        """Left out for good after twelve failures, the macro stood on the pad for the rest of the run."""
+        self.fails = set(load_fields())
+        self.play(2)
+        self.assertIn("rest", [e for _t, e, _i in self.events])
+        self.fails = set()
+        self.play(4)
+        self.assertEqual(self.engine.skipped, set())
+        self.assertGreater(len(self.handed), 2)
+
+    def test_a_giver_whose_heading_is_not_read_is_looked_for_soon(self):
+        self.menu = [Quest("", "8uc o Be Goo", [parse_objective("Use 1 Oil. 0/1")], 1)]
+        self.play(0.1, quests=[], auto_quests=["Bucko Bee"])
+        (_field, began, ended, why), *_rest = self.stays
+        self.assertEqual((ended - began, why), (720, "another look at the quest menu"))
+        self.assertIn("Bucko Bee: no quest of his could be read", self.idle()[0][1])
+
+    def test_converting_is_tried_again_too(self):
+        """Nothing else is ready before the bag is empty, so three failures were the end of the quests as well."""
+        fails = [1] * 4
+
+        def run(task, ctx):
+            if fails:
+                fails.pop()
+                raise TaskFailed("not on the hive pad")
+            ctx.state["need_convert"] = False
+        self.ctx.state["need_convert"] = True
+        with mock.patch.object(ConvertTask, "run", run):
+            self.play(1)
+        self.assertEqual(self.stays[0][1], 2 * ConvertTask.rest_s)
 
 
 class CommandLine(unittest.TestCase):

@@ -32,7 +32,7 @@ DEFAULTS = {
     "mode": "field",          # field | quests
     "field": "Sunflower",
     "quests": [],             # which quests first: givers ("Brown Bear") or quests ("Riley Bee: Extraction"); [] = all
-    "only_listed": False,     # True: leave quests not in the list alone
+    "only_listed": False,     # True: leave quests not in the list alone, but for those of auto_quests' givers
     "bloom_field": "Sunflower",  # for "any petals" quests; nobody has published spawn rates per field
     "colour_fields": {"red": "Rose", "blue": "Pine Tree", "white": "Pineapple", "any": None},
     "move": "cannon",         # cannon | walk
