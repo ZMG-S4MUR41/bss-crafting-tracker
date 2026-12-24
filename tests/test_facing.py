@@ -20,6 +20,7 @@ from bss.macro.routes import RouteFailed
 
 PICTURES = Path(__file__).parent / "pictures"
 COMB, OTHER = (8, 184, 248), (60, 90, 60)  # blue, green, red
+CLOSE = 0.5  # tiles before the camera from where on things are drawn
 
 
 def picture(width, height, mask):
@@ -41,22 +42,26 @@ def pad(place):
 
 def draw(shapes, way, width=1280, height=672):
     """A picture of flat shapes, each four corners (right, ahead, up) in tiles from the character, seen `way` presses to
-    the right of the routes' way."""
+    the right of the routes' way. What reaches beside or behind the camera is cut off there."""
     turned, down = math.radians(45 * way), math.radians(TILT)
     sin, cos, mask = math.sin(down), math.cos(down), bytearray(width * height)
     for shape in shapes:
-        corners = []
+        seen, corners = [], []
         for x, y, z in shape:
-            across = x * math.cos(turned) - y * math.sin(turned)
             along = x * math.sin(turned) + y * math.cos(turned) + BACK * cos
             above = z - UP - BACK * sin
-            far = along * cos - above * sin
-            if far < 0.5:  # beside or behind the camera
-                break
-            corners.append((width / 2 + height * LENS * across / far,
-                            height * (0.5 - LENS * (along * sin + above * cos) / far)))
-        if len(corners) < len(shape):
+            seen.append((x * math.cos(turned) - y * math.sin(turned), along * sin + above * cos,
+                         along * cos - above * sin))
+        for a, b in zip(seen, seen[1:] + seen[:1]):
+            if a[2] >= CLOSE:
+                corners.append(a)
+            if (a[2] >= CLOSE) != (b[2] >= CLOSE):
+                part = (CLOSE - a[2]) / (b[2] - a[2])
+                corners.append([v + part * (w - v) for v, w in zip(a, b)])
+        if not corners:
             continue
+        corners = [(width / 2 + height * LENS * across / far, height * (0.5 - LENS * up / far))
+                   for across, up, far in corners]
         for row in range(max(0, math.ceil(min(y for _x, y in corners))),
                          min(height, math.floor(max(y for _x, y in corners)) + 1)):
             at = [x0 + (row - y0) * (x1 - x0) / (y1 - y0)
@@ -131,7 +136,7 @@ class Way(unittest.TestCase):
 
     def test_another_place_and_window(self):
         views = [draw(shapes, way) for way, shapes in enumerate(hives(2.4, 6))]
-        for at in range(0, 8, 3):
+        for at in range(8):
             for near in (True, False):
                 with self.subTest(at=at, near=near):
                     self.assertTrue(self.told(views, at, near)[1])
@@ -139,7 +144,7 @@ class Way(unittest.TestCase):
     def test_a_single_hive(self):
         """Hives nobody has taken show no comb, and then the edges are few, and short with the camera all the way out."""
         views = [draw(shapes, way, 1920, 1009) for way, shapes in enumerate(hives(0, 4.5, taken=[0], rows=5))]
-        for at in range(0, 8, 3):
+        for at in range(8):
             with self.subTest(at=at):
                 self.assertTrue(self.told(views, at)[1])
 
@@ -151,11 +156,50 @@ class Way(unittest.TestCase):
 
     def test_yellow_walls_are_no_hives(self):
         """Their edges run along the wall too, but on and on."""
-        wall = [[(-30, 8, z), (30, 8, z), (30, 8, z + 0.4), (-30, 8, z + 0.4)] for z in (1, 3, 5, 7)]
+        self.no_hives([[(-30, 8, z), (30, 8, z), (30, 8, z + 0.4), (-30, 8, z + 0.4)] for z in (1, 3, 5, 7)])
+
+    def test_things_before_a_yellow_wall_make_no_hives_of_it(self):
+        """They cut its foot into pieces as short as a comb's edges, but all of them lie on one line."""
+        for ahead, things in ((8, (-17, -9, -6, -2, 3, 7, 11, 16)), (12.8, (-19, -14, -8, -3, 0, 5, 9, 13, 18))):
+            ends = [-30, *(x for thing in things for x in (thing, thing + 1)), 30]
+            foot = [[(a, ahead, -0.6), (b, ahead, -0.6), (b, ahead, 0.4), (a, ahead, 0.4)]
+                    for a, b in zip(ends[::2], ends[1::2])]
+            self.no_hives(foot + [[(-30, ahead, 0.3), (30, ahead, 0.3), (30, ahead, 8), (-30, ahead, 8)]])
+        self.no_hives([[(-4, 8, -0.6), (4, 8, -0.6), (4, 8, 4), (-4, 8, 4)]])  # nor is a short one any
+
+    def test_a_yellow_wall_that_leans_from_the_eight_ways(self):
+        """One line of it fits the nearest way too, but at other heights all along. In one view the camera is behind it."""
+        ends = [-30, *(x for thing in (-19, -14, -8, -3, 0, 5, 9, 13, 18) for x in (thing, thing + 1)), 30]
+        wall = [[(a, 12.8, -0.6), (b, 12.8, -0.6), (b, 12.8, 0.4), (a, 12.8, 0.4)] for a, b in zip(ends[::2], ends[1::2])]
+        wall.append([(-30, 12.8, 0.3), (30, 12.8, 0.3), (30, 12.8, 8), (-30, 12.8, 8)])
+        for lean in (-7, 4, 10, 18):
+            sin, cos = math.sin(math.radians(lean)), math.cos(math.radians(lean))
+            self.no_hives([[(x * cos - y * sin, x * sin + y * cos, z) for x, y, z in part] for part in wall], 7)
+
+    def no_hives(self, wall, seen=8):
         views = [draw(wall, way) for way in range(8)]
-        self.assertGreater(sum(facing._comb(views[0])), 10_000)  # it is in the picture
+        shown = [facing._comb(view).count(1) > 2_000 for view in views]
+        self.assertGreaterEqual(sum(shown), seen, shown)  # it is in the pictures
         for near in (True, False):
-            self.assertIsNone(self.told(views, near=near)[0])
+            for at in range(8):
+                with self.subTest(near=near, at=at):
+                    self.assertIsNone(self.told(views, at, near)[0])
+
+    def test_edges_that_rise_and_that_fall(self):
+        """An edge is found at its highest pixel, which is the right end of one that rises to the right."""
+        for slope in (0.06, 0.2, 0.6):
+            for sign in (-1, 1):
+                mask = bytearray(1280 * 672)
+                for x in range(120):
+                    for y in range(400, 408):
+                        mask[1280 * (y + round(sign * slope * x)) + 500 + x] = 1
+                edges = facing.pieces(picture(1280, 672, mask))
+                self.assertGreaterEqual(len(edges), 40, (sign, slope))  # the upper and the lower edge
+                for x, y, seen in edges:
+                    self.assertAlmostEqual(seen, sign * slope, delta=0.06)
+                    from_start = x * 672 + 640 - 500
+                    self.assertAlmostEqual(min(abs(y * 672 - edge - sign * slope * from_start) for edge in (400, 408)), 0,
+                                           delta=3)
 
     def test_nothing_to_see(self):
         self.assertIsNone(self.told([None] * 8)[0])
@@ -178,6 +222,7 @@ class Way(unittest.TestCase):
             for x, y, seen in ((0, 5, 0), (300 * unit, 100 * unit, 0), (w - 1, h - 1, 0), (w - 300 * unit, h - 9, 0),
                                (w / 2, h - 9, 0), (w / 2, h / 2, 1), (0, h / 2, 1), (w - 1, h / 2, 1)):
                 self.assertEqual(comb[round(y) * w + int(x)], seen, (size, x, y))
+            self.assertEqual(facing.pieces(Frame.solid(*size, COMB[::-1])), [])  # its borders are no edges
 
 
 class Keys(RecordingBackend):
