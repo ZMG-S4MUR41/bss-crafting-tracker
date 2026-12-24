@@ -31,6 +31,8 @@ from bss.macro.session import lasted, short
 GROUPS = ("run", "honey", "quests", "fields", "problems")
 HONEY, GREEN, RED, BLUE = 0xF5B82E, 0x57B368, 0xD9534F, 0x5B9BD5  # the stripe beside a message
 FOLD_S = 600        # the same problem again within this long is counted, not sent
+FOLD_MOST_S = 3600  # for one that goes on, it doubles with every message up to this
+STUCK_AFTER = 3     # tries to get back to the hive that failed before the player reads of it
 WAITING = 50        # messages kept while Discord can't be reached; then the oldest go
 WAITS = (2, 5, 15, 40)  # seconds before each new try when the internet or Discord has a problem; then the last again
 FRESH_S = 20        # a message kept back longer gets no picture: it would show something else
@@ -259,8 +261,9 @@ class Notifier:
         self.here = self.going = None  # the field it is in, the one it is on its way to
         self.lost, self.loss_told = None, False  # when the connection went, and whether the player read of it
         self.off_told = False  # the player read that it walked off the field
+        self.stuck_told = False  # and that it can't get back to the hive
         self.honey, self.quest, self.stopped = {}, None, ""
-        self._told = {}  # what a problem is -> [when it was sent, how often again since]
+        self._told = {}  # what a problem is -> [when it was sent, how often again since, for how long it is folded]
         # the line to Discord
         self._lock = threading.RLock()  # events come from the shop guard's thread too
         self._news = threading.Condition(self._lock)
@@ -298,7 +301,8 @@ class Notifier:
         try:
             with self._lock:
                 self._take(event, info)
-                if self.now() - self.reported >= self.every_s:
+                # Not while the connection is gone: nothing changes, and all of it would come at once afterwards
+                if self.lost is None and self.now() - self.reported >= self.every_s:
                     self.reported = self.now()
                     self._report()
         except Exception:  # a message less, and the run goes on
@@ -385,9 +389,12 @@ class Notifier:
         if "quests" in self.groups:
             self._put(embed(f"Turned in to {plain(info.get('giver'))}", plain(info.get("quest")), GREEN))
 
+    @staticmethod
+    def _reason(info):
+        return re.sub(r"^(TaskFailed|RouteFailed|HiveNotFound|RuntimeError): ", "", str(info.get("error")))
+
     def _on_fail(self, info):
-        task, error = str(info.get("task")), str(info.get("error"))
-        error = re.sub(r"^(TaskFailed|RouteFailed): ", "", error)
+        task, error = str(info.get("task")), self._reason(info)
         if self.here and "fields" in self.groups:
             self._put(embed(f"Left {plain(self.here)}", f"{plain(error)}.", BLUE))
         self.here = self.going = None
@@ -412,6 +419,17 @@ class Notifier:
             if self.loss_told:  # whoever read the one reads the other
                 self._put(embed("Back in the game", f"After {lasted(self.now() - self.lost)}.", GREEN))
             self.lost = None
+
+    def _on_not_back(self, info):
+        """Said once, when it takes long: a lost connection or a failed task was said already."""
+        if info.get("failures") == STUCK_AFTER:
+            self.stuck_told = self._problem("not_back", "Can't get back to the hive", (
+                f"{plain(self._reason(info))}\nIt goes on trying until the run's end, every few minutes."))
+
+    def _on_back(self, _info):
+        if self.stuck_told:
+            self._put(embed("Back at the hive", "The macro goes on.", GREEN))
+        self.stuck_told = False
 
     def _on_shop(self, _info):
         self.stopped = "A shop opened, so it let go of every key and stopped."
@@ -443,12 +461,15 @@ class Notifier:
         self.off_told = False
 
     def _again(self, what):
-        """None when the same was sent within FOLD_S, else how often it was kept back since."""
-        sent = self._told.get(what)
-        if sent and self.now() - sent[0] < FOLD_S:
-            sent[1] += 1
-            return None
-        self._told[what] = [self.now(), 0]
+        """None when the same was sent a short time ago (FOLD_S), else how often it was kept back since."""
+        sent, now, fold = self._told.get(what), self.now(), FOLD_S
+        if sent:
+            if now - sent[0] < sent[2]:
+                sent[1] += 1
+                return None
+            if now - sent[0] < 2 * sent[2]:  # it goes on: a task that rests ten minutes fails all night
+                fold = min(FOLD_MOST_S, 2 * sent[2])
+        self._told[what] = [now, 0, fold]
         return sent[1] if sent else 0
 
     def _problem(self, what, title, text, colour=RED):

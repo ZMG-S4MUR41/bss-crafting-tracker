@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from bss.core import clicker, hotkey
-from bss.core.contracts import KEYS, Controller, RecordingBackend, StopRequested
+from bss.core.contracts import KEYS, Controller, RealClock, RecordingBackend, StopRequested
 from bss.core.input import INPUT_MOUSE, KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTUP
 from bss.macro import settings as st
 from bss.macro import stopping
@@ -456,9 +456,9 @@ class Rejoining(unittest.TestCase):
         """It used to wait up to 20 s at a time, and go on to click Reconnect after the stop."""
         from bss.macro import live
         stop = threading.Event()
-        ctx = SimpleNamespace(log=mock.Mock(), state={}, controller=SimpleNamespace(stop=stop))
+        ctx = SimpleNamespace(log=mock.Mock(), state={}, controller=SimpleNamespace(stop=stop, clock=RealClock()))
 
-        def rejoin(_drv, _ocr, log, sleep):
+        def rejoin(_drv, _ocr, log, sleep, again):
             sleep(0.01)
             stop.set()
             sleep(20)

@@ -1,0 +1,219 @@
+"""live.bring_back: onto the own pad again, first into the game if need be, however often it takes."""
+
+import types
+import unittest
+from unittest import mock
+
+from bss.core.contracts import StopRequested
+from bss.core.input import FocusLost
+from bss.macro import live, tasks
+from bss.macro.died import Died
+from bss.macro.engine import PAUSES, Engine, Task, TaskFailed
+from tests.test_whole_round import HiveRow
+
+
+class Back(unittest.TestCase):
+    def row(self, **kw):
+        row = HiveRow(**{"way": 3, "bag": 0.0, "where": "field", **kw})
+        row.minimized, row.window, row.lost_line = False, True, False
+        row.drv = types.SimpleNamespace(game_frame=lambda: None, minimized=lambda: row.minimized,
+                                        game_window=lambda: (1, 0, 0, 9, 9) if row.window else None)
+        row.ctx.rescan_slot = lambda: live.rescan_slot(row.ctx, None, row.drv)
+        row.ctx.deadline = 13 * 3600
+        seen = row.value
+        row.ctx.detect.value = lambda name: row.lost_line if name == "disconnected" else seen(name)
+        self.joins, self.again, self.fronts = [], [], []
+        for name, fake in (("rejoin", self.rejoin), ("focus_game", lambda drv: self.fronts.append(row.clock.now())),
+                           ("face_hives", lambda *_a, **_k: [4]), ("natro_claim", self.claim)):
+            patch = mock.patch.object(live, name, fake)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.online_at, self.game = 0, row
+        return row
+
+    def rejoin(self, _drv, _ocr, log, sleep, again):
+        """The real one's times: it gives up after three minutes."""
+        self.joins.append(round(self.game.clock.now()))
+        self.again.append(again)
+        for _ in range(60):
+            if self.game.clock.now() >= self.online_at:
+                self.game.lost_line, self.game.window = False, True
+                log("rejoin: in the game")
+                return True
+            sleep(3)
+        return False
+
+    def claim(self, *_args, **_kw):
+        self.game.way = 4
+        return 4
+
+    def bring_back(self, row):
+        live.bring_back(row.ctx, None, row.drv)
+
+    def paused(self, row):
+        return [(i["failures"], i["again_in"]) for e, i in row.log if e == "not_back"]
+
+    def test_the_internet_is_away_for_half_an_hour(self):
+        row = self.row(combs=True)
+        row.lost_line, self.online_at = True, 1800
+        self.bring_back(row)
+        self.assertEqual(self.paused(row), [(1, 60), (2, 120), (3, 240), (4, 300), (5, 300)])
+        self.assertEqual((len(self.joins), self.again), (6, [False] + [True] * 5))
+        self.assertGreaterEqual(min(b - a for a, b in zip(self.joins, self.joins[1:])), 180 + 60)
+        self.assertEqual([e for e, _i in row.log].count("disconnected"), 1)  # and one message to Discord
+        self.assertLess(row.clock.now(), 1800 + 180)
+        s = row.ctx.state
+        self.assertEqual((s["where"], s["facing_unknown"], s["need_convert"], s["away"]), ("hive", False, True, False))
+
+    def test_the_camera_cannot_be_told_after_the_hive_was_claimed(self):
+        row = self.row()
+        row.lost_line, row.dark_after_reset = True, False
+
+        def look(turn, near):
+            row.dark_after_reset = row.clock.now() > 2400
+            return HiveRow.look(row, turn, near)
+        row.ctx.hive_sight.way = look
+        self.bring_back(row)
+        self.assertEqual((row.blind, row.way, row.ctx.state["facing_unknown"]), (0, 0, False))
+        self.assertEqual(len(self.joins), 1)  # it has its hive: only the way home is tried again
+        self.assertLess(len(row.resets), 30)  # in 40 minutes; three in a row and then a pause
+        self.assertEqual([p for _n, p in self.paused(row)][:4], list(PAUSES))
+
+    def test_no_hive_in_sight_for_a_while(self):
+        row = self.row(combs=True)
+        row.lost_line = True
+        with mock.patch.object(live, "find_slot", side_effect=[live.HiveNotFound("none")] * 7 + [4]) as find, \
+                mock.patch.object(live, "on_pad", return_value=False):
+            self.bring_back(row)
+        self.assertEqual((find.call_count, self.paused(row), len(self.joins)), (8, [(1, 60), (2, 120)], 3))
+        self.assertEqual(row.ran.count("respawn"), 2 + 1 + 2 + 1 + 1)  # and first of all, when it looked here before
+        self.assertFalse(row.ctx.state["away"])
+
+    def test_a_hive_that_was_never_claimed(self):
+        """The E got lost, so resets bring it to the spawn point and to no pad."""
+        row, did = self.row(), []
+
+        def recover(ctx):
+            did.append("home")
+            raise TaskFailed("couldn't reset to the hive")
+        with mock.patch.object(live, "recover", recover), mock.patch.object(live, "on_pad", return_value=False), \
+                mock.patch.object(live, "back_in_game", side_effect=lambda *_a: did.append("claim")):
+            self.bring_back(row)
+        self.assertEqual(did, ["home", "home", "claim"])
+
+    def test_on_its_own_pad_after_all(self):
+        row = self.row(combs=True, away=True)
+        self.bring_back(row)
+        self.assertEqual((self.joins, row.said("hive", "slot"), row.ctx.runner.hive_slot), ([], [4], 4))
+        self.assertFalse(row.ctx.state["away"])
+
+    def test_the_stop_key_and_the_runs_end_during_a_pause(self):
+        for how in ("stop", "end", "minimised"):
+            row = self.row()
+            row.lost_line, self.online_at, at = True, 10 ** 6, 200  # in the first pause
+            real = row.clock.sleep
+
+            def sleep(s):
+                real(s)
+                if row.clock.now() >= at:
+                    if how == "stop":
+                        row.ctx.controller.stop.set()
+                    row.minimized = how == "minimised"
+            row.clock.sleep = sleep
+            if how == "end":
+                row.ctx.deadline = at
+            self.assertRaises(StopRequested, self.bring_back, row)
+            self.assertAlmostEqual(row.clock.now(), at, delta=1.1)
+
+    def test_the_runs_end_while_it_waits_for_the_game(self):
+        row = self.row()
+        row.lost_line, self.online_at, row.ctx.deadline = True, 10 ** 6, 100
+        self.assertRaises(StopRequested, self.bring_back, row)
+        self.assertAlmostEqual(row.clock.now(), 100, delta=0.1)
+        self.assertTrue(row.ctx.controller.stop.is_set())  # so the engine ends too
+
+    def test_a_click_into_another_window(self):
+        """Ends the run in a pause as well, but not while the game isn't back: then nothing is in front of anything."""
+        for lost in (False, True):
+            row = self.row()
+            row.dark_after_reset = False
+            row.lost_line, self.online_at = lost, 1000
+
+            def check():
+                if self.paused(row) and row.clock.now() < 900:
+                    raise FocusLost("game window is not in front")
+            row.check = check
+            if lost:
+                with mock.patch.object(live, "find_slot", side_effect=lambda *_a, **_k: 4):
+                    self.bring_back(row)
+            else:
+                self.assertRaises(StopRequested, self.bring_back, row)
+                self.assertEqual(len(self.paused(row)), 1)
+
+    def test_a_game_that_does_not_come_to_the_front(self):
+        row = self.row(combs=True)
+        row.lost_line = True
+
+        def check():
+            if len(self.fronts) < 3:
+                raise FocusLost("game window is not in front")
+        row.check = check
+        self.bring_back(row)
+        self.assertEqual(len(self.paused(row)), 2)
+        self.assertIn("didn't put it in front", row.said("not_back", "error")[0])
+
+    def test_a_death_during_a_pause(self):
+        row, deaths = self.row(), [Died("the character died")]
+
+        def interrupt():
+            if self.paused(row) and deaths:
+                raise deaths.pop()
+        row.ctx.controller.interrupt = interrupt
+        with mock.patch.object(live, "recover", side_effect=[TaskFailed("lost"), None]):
+            self.bring_back(row)
+        self.assertLess(row.clock.now(), 3)
+
+    def test_a_fault_in_the_macro_is_said_with_its_place(self):
+        row = self.row()
+        with mock.patch.object(live, "recover", side_effect=[KeyError("bag"), None]):
+            self.bring_back(row)
+        self.assertRegex(row.said("not_back", "error")[0], r"^KeyError: 'bag' \(\w+\.py, line \d+\)$")
+        self.assertEqual(row.said("back", "failures"), [1])
+
+    def test_the_run_goes_on_after_it(self):
+        """Through the engine, as in a run: the task that lost the connection is started again."""
+        row, runs = self.row(combs=True), []
+
+        class Work(Task):
+            def run(self, ctx):
+                runs.append(round(ctx.controller.clock.now()))
+                if len(runs) == 1:
+                    row.lost_line = True
+                    raise TaskFailed("disconnected")
+        self.online_at = 900
+        engine = Engine(row.ctx, [Work()], recover=lambda ctx: live.bring_back(ctx, None, row.drv), log=row.ctx.log)
+        self.assertEqual(engine.run(max_tasks=2), "max tasks")
+        self.assertGreater(runs[1], 900)
+
+    def test_the_run_uses_it(self):
+        self.assertIn("bring_back", live.run.__wrapped__.__code__.co_names)  # which itself needs the game
+
+    def test_a_way_home_that_fails_is_said(self):
+        row = self.row()
+        with mock.patch.object(tasks, "walk_home", side_effect=TaskFailed("lost")):
+            self.assertRaises(TaskFailed, tasks.recover, row.ctx)
+
+
+class Output(unittest.TestCase):
+    def test_a_sign_the_output_does_not_know(self):
+        got = []
+
+        def show(line, flush):
+            line.encode("cp1252")
+            got.append(line)
+        live.put_out(show, "read: \u0416 \u2713")
+        self.assertEqual(got, ["'read: \\u0416 \\u2713'"])
+
+
+if __name__ == "__main__":
+    unittest.main()

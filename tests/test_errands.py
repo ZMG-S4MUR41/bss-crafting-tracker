@@ -11,6 +11,7 @@ import threading
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend, StopRequested
 from bss.macro import errands
@@ -546,6 +547,19 @@ class Dispensers(Case):
         rig.errands.mark("ant_pass", rig.ctx.now(), wait=6947)
         errands.settle(rig.ctx, "ant_pass", "cooldown", None)
         self.assertAlmostEqual(self.left(rig, "ant_pass"), 6947, delta=1)
+
+    def test_an_unreadable_time_does_not_put_an_hourly_clock_off_for_hours(self):
+        rig, waits = self.rig(), []
+        for state in ["cooldown"] * 5 + ["ready"] + ["cooldown"] * 2:
+            if state == "ready":
+                with mock.patch.object(errands, "press_e"), mock.patch.object(errands, "read", return_value=("cooldown", None)):
+                    self.assertEqual(errands.settle(rig.ctx, "wealth_clock", state, None), "collected")
+                rig.clock.sleep(3601)
+                continue
+            errands.settle(rig.ctx, "wealth_clock", state, None)
+            waits.append(self.left(rig, "wealth_clock"))
+            rig.clock.sleep(waits[-1] + 1)
+        self.assertEqual(waits, [600, 1200, 1200, 1200, 1200, 600, 1200])  # collected: it begins anew
 
     def test_full_of_passes(self):
         rig = self.rig({"gtc_ant_pass": "You already have 10 Ant Passes"})

@@ -12,7 +12,7 @@ from bss.core.contracts import StopRequested
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
 from bss.macro.crab import FIELD as CRABS_FIELD, JUMP, WAY_HOME, Crab, Steps, left_alone, way_out
 from bss.macro.died import Died, expected, has_died
-from bss.macro.engine import Task, TaskFailed
+from bss.macro.engine import Task, TaskFailed, let_go
 from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Paced, WalkingHands, fit, round_about
 from bss.macro.middle import walk_to_middle
 from bss.macro.movement import Directions
@@ -67,6 +67,7 @@ class GatherTask(Task):
     """
 
     priority = 1
+    rest_s = 600   # left out for good, it stood on the pad for the rest of the night after half an hour of trouble
     CENTRED = 8.0  # tiles; see natro_start
     SAY_S = 60     # between two lines in the log about how far the objective is
     ASTRAY_S = 12  # seconds the feed has to name only other fields: near an edge it does so for a moment
@@ -1105,6 +1106,7 @@ class RotationTask(Task):
     name = "fields in turn"
     priority = 1
     max_failures = 12
+    rest_s = GatherTask.rest_s
 
     def __init__(self, gathers):
         self.gathers, self.at = list(gathers), 0
@@ -1127,6 +1129,7 @@ class OneFieldTask(Task):
     """One field for the whole run, and another one for as long as the first is to be left alone."""
 
     priority = 1
+    rest_s = GatherTask.rest_s
 
     def __init__(self, gather, meanwhile):
         self.gather, self.meanwhile, self.name = gather, meanwhile, gather.name
@@ -1405,7 +1408,7 @@ class QuestTask(Task):
 
     def run(self, ctx):
         # Errands come before this task. One that is still open after a stay ended for it isn't being done (the engine
-        # leaves a task out after 5 failures): not home for it again after every 10 minutes. Unless another one was done
+        # lets a task rest after 5 failures): not home for it again after every 10 minutes. Unless another one was done
         # instead, which got ready on the way home and goes first
         if ctx.state.pop("dispenser_done", False) or self.called and self.errand(ctx) != self.called:
             self.called = None
@@ -1541,7 +1544,9 @@ class ConvertTask(Task):
         if ctx.detect.value("hive_converting") is True:
             pass  # making honey already: E would stop it
         elif ctx.detect.value("hive_prompt") is True:
-            c.tap("e", 0.05)
+            # "Stop Making Honey" is near enough to that, and the look before it may have been misread: E would stop it
+            if ctx.detect.value("hive_converting") is not True:
+                c.tap("e", 0.05)
         else:
             # with an empty bag the pad shows the banner instead of the prompt: nothing to convert
             if ctx.detect.value("hive_banner") is True:
@@ -1620,6 +1625,10 @@ class ConvertTask(Task):
                 offered = making is not True and value("hive_prompt") is True
                 if making is True or offered:
                     seen = now
+                if offered and making is False:
+                    # The prompt's look takes "Stop Making Honey" for an offer too, and the look before it says False
+                    # when it found no words at all. So that one once more: E now could stop the honey
+                    making = value("hive_converting")
                 offers = offers + 1 if offered and making is False else 0  # not being able to read it is a no
                 gone = now - seen >= self.GONE_S
                 if offers >= 2:  # "Make Honey": it isn't being made, and E starts it
@@ -1711,10 +1720,11 @@ def honey_first(ctx):
     if not on_pad(ctx) or ctx.detect("hive_banner") is True:  # the banner: there is nothing in it
         return
     ctx.state["where"] = "hive"  # or ConvertTask would go home first, which ends in the reset
-    try:
-        ConvertTask().run(ctx)
-    except TaskFailed as e:
-        note(ctx, "warn", message=f"not converted before the reset: {e}")
+    for _ in range(2):  # a press of E can get lost, and nobody comes back for this honey
+        try:
+            return ConvertTask().run(ctx)
+        except TaskFailed as e:
+            note(ctx, "warn", message=f"not converted before the reset: {e}")
 
 
 @expected  # a reset says "You died!" too
@@ -1846,10 +1856,11 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
 
 
 def recover(ctx):
-    """Engine hook after any failure: release keys and walk back to the hive (walk_home)."""
-    ctx.controller.release_all()
+    """Engine hook after any failure: release keys and walk back to the hive (walk_home). Fails when that does."""
+    let_go(ctx.controller)
     ctx.state["converting"] = False
-    try:
-        walk_home(ctx)
-    except TaskFailed as e:
-        note(ctx, "warn", message=str(e))
+    if ctx.state.get("where") in ("arriving", "field") and at_hive(ctx.detect):
+        # On its pad without having walked there: a death that nobody noticed, just after a reset for instance (died.py,
+        # IGNORE_S). The camera then faces any way
+        ctx.state.update(facing_unknown=True, turned=0)
+    walk_home(ctx)

@@ -606,11 +606,14 @@ def settle(ctx, name, state, wait):
                 break
         else:
             note(ctx, "warn", message=f"{name}: pressed E, but the prompt still says the same")
+        ctx.state.get("errand_misses", {}).pop(f"{name}'s time", None)
         note(ctx, "collected", what=name)
         return "collected"
     if state == "cooldown":
         if wait is None:  # not before a time it gave earlier (2026-12-23: 10 minutes, with 1:52 h to go)
-            wait = max(_longer(ctx, f"{name}'s time"), ctx.errands.wait_left(name, ctx.now()))
+            # Later each time, but no more than a third of what it can be: it is ready again at some point in that
+            most = max(RETRY_S, usual_wait(name) / 3)
+            wait = max(min(most, _longer(ctx, f"{name}'s time")), ctx.errands.wait_left(name, ctx.now()))
         else:
             ctx.state.get("errand_misses", {}).pop(f"{name}'s time", None)
         ctx.errands.mark(name, ctx.now(), wait=wait)
@@ -1143,6 +1146,7 @@ class DispenserTask(Task):
     name = "dispensers"
     priority = 5
     cooldown_s = 300  # with several ready, gather in between
+    rest_s = 600      # not left out for good: half an hour of trouble cost the clock for the rest of the night
 
     @staticmethod
     def next(ctx):

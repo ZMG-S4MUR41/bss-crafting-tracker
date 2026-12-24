@@ -12,7 +12,8 @@ the routes expect; elsewhere it walks home (tasks.walk_home), and resets only wh
 --slot it finds your hive itself by walking the hive row once.
 
 If Roblox disconnects (the 20-minute idle kick, a lost connection, a server shutdown) it reconnects,
-claims a free hive (a new server gives you a new one), works out the new slot and carries on.
+claims a free hive (a new server gives you a new one), works out the new slot and carries on. When that fails, or the
+way home does, it tries again until the run's end, with pauses that get longer (bring_back).
 """
 
 import contextlib
@@ -23,15 +24,15 @@ import time
 import types
 
 from bss.core.capture import ScreenDriver
-from bss.core.input import make_controller, high_resolution_timer, roblox_window_ok
+from bss.core.input import FocusLost, make_controller, high_resolution_timer, roblox_window_ok
 from bss.core.ocr_service import OcrService
 from bss.core.vision import load_profile
 from bss.macro.crab import FIELD as CRABS_FIELD, Crab, CrabWatch, left_alone, stand_in
 from bss.macro.detect import Detect
-from bss.macro.died import DeathWatch, expected, shows_death
+from bss.macro.died import DeathWatch, Died, expected, shows_death
 from bss.macro.session import HoneyMeter, read_honey, save_run, short
 from bss.macro.dryrun import route_names
-from bss.macro.engine import Engine, load_fields
+from bss.macro.engine import PAUSES, Engine, in_short, let_go, load_fields, rest
 from bss.macro.facing import HiveSight
 from bss.macro.buffs import HasteReader, LiveSpeed
 from bss.macro.lookout import Lookout
@@ -111,7 +112,7 @@ def find_slot(ctx, ocr, drv, press, claim=True):
     if slot is None:
         raise HiveNotFound("couldn't find or claim a hive")
     ctx.runner.hive_slot = slot
-    ctx.state["slot_unknown"] = False
+    ctx.state.update(slot_unknown=False, away=False)  # whatever goes wrong from here on, it has a hive
     ctx.controller.wait(1.5)
     ctx.walker.rotate(4)  # the row was walked facing the hives, so this is the routes' way
     ctx.walker.zoom_out()
@@ -170,30 +171,106 @@ def face_the_routes_way(ctx):
     reset_to_hive(ctx)
 
 
+def to_the_front(ctx, drv, seconds):
+    """The game to the front, and wait there. That it doesn't get there is no stop: nobody clicked away from it."""
+    focus_game(drv)
+    try:
+        ctx.controller.wait(seconds)
+    except FocusLost:
+        raise RuntimeError("the game is there, but Windows didn't put it in front") from None
+
+
 @expected
 def back_in_game(ctx, ocr, drv):
-    """After a disconnect: reconnect, claim a hive, and carry on from it."""
-    ctx.log("disconnected")
-    ctx.state.update(facing_unknown=True, turned=0, field_here=None)  # a new server starts the camera any way round
-
-    def rest(seconds):  # stops for the stop key only: Roblox needn't be in front now, as controller.wait wants it
-        if ctx.controller.stop.wait(seconds):
-            raise StopRequested()
-    if not rejoin(drv, ocr, log=lambda m: ctx.log("rejoin", message=m), sleep=rest):
+    """After a disconnect: reconnect, claim a hive, and carry on from it. Fails when that doesn't work; state["away"]
+    then says that it still has no hive, and bring_back does this again."""
+    if not ctx.state.get("away"):  # else it was said already
+        ctx.log("disconnected")
+    # A new server starts the camera any way round, and the bag is kept across servers
+    ctx.state.update(away=True, where="walking", facing_unknown=True, turned=0, field_here=None, need_convert=True)
+    # Roblox needn't be in front now, as controller.wait wants it
+    if not rejoin(drv, ocr, log=lambda m: ctx.log("rejoin", message=m), sleep=lambda s: rest(ctx, s),
+                  again=ctx.state.get("gave_up", False)):
+        ctx.state["gave_up"] = True
         raise RuntimeError("couldn't get back into the game")
-    focus_game(drv)
-    ctx.controller.wait(5)  # let the character and camera settle after loading
+    ctx.state["gave_up"] = False
+    to_the_front(ctx, drv, 5)  # let the character and camera settle after loading
+    if ctx.state.pop("wandered", False):  # looked for a hive in this server before
+        ctx.runner.run("respawn")
     for tries_left in (2, 1, 0):
         try:
             slot = find_slot(ctx, ocr, drv, press=True)
             break
         except HiveNotFound as e:
             if not tries_left:
+                ctx.state["wandered"] = True
                 raise
             ctx.log("warn", message=f"{e}; again from the spawn point")
             ctx.runner.run("respawn")  # without a hive the character comes back there
     ctx.log("hive", slot=slot)
-    ctx.state.update(need_convert=True)  # the bag is kept across servers
+    ctx.state.update(need_convert=True, away=False)
+
+
+def way_back(ctx, ocr, drv, failed=0):
+    """One try to get onto the own pad with the camera the routes' way, first into the game and to a hive if need be.
+    failed: how many tries in a row didn't work. Fails when this one doesn't either."""
+    state = ctx.state
+    if drv.minimized():  # nothing to read, but not closed: the player put it away, which stops the macro
+        raise StopRequested()
+    if ctx.detect.value("disconnected") is True or drv.game_window() is None:
+        state["wandered"] = False
+        return back_in_game(ctx, ocr, drv)
+    # After two tries that ended on no pad of its own: the hive it went by may never have been claimed (E got lost)
+    if state.get("away") or failed % 3 == 2:
+        if state.get("away"):
+            to_the_front(ctx, drv, 0.1)
+        if not on_pad(ctx):
+            state["away"] = True
+            return back_in_game(ctx, ocr, drv)
+        if state.get("away"):  # it has one after all, only the look that should have told missed it
+            state.update(away=False, slot_unknown=True)
+    if state.get("slot_unknown") or state.get("where") == "unknown":  # the run's start, or that never worked
+        go_to_hive(ctx, ocr, drv)
+    else:
+        recover(ctx)
+
+
+def bring_back(ctx, ocr, drv):
+    """Onto the own pad again after anything went wrong, however often it takes: every task starts from there, so with
+    a lost connection, or a camera whose way can't be told, there is nothing else to do. Between the tries it stands
+    still, longer each time. Only a stop or the run's end leaves this with an exception."""
+    failed = 0
+    while True:
+        try:
+            way_back(ctx, ocr, drv, failed)
+            break
+        except StopRequested:
+            raise
+        except Exception as e:  # whatever it was, the night isn't over: in_short says where, if it is a fault in here
+            let_go(ctx.controller)
+            if drv.minimized():
+                raise StopRequested() from None
+            failed += 1
+            ctx.state.update(where="walking", facing_unknown=True, turned=0, converting=False)
+            pause = PAUSES[min(failed, len(PAUSES)) - 1]
+            ctx.log("not_back", error=in_short(e), failures=failed, again_in=pause)
+        stand_by(ctx, drv, pause)
+    if failed:
+        ctx.log("back", failures=failed)
+
+
+def stand_by(ctx, drv, seconds):
+    """The pause between two tries. In the game, a click into another window ends the run as it does anywhere else."""
+    end = ctx.controller.clock.now() + seconds
+    while (left := end - ctx.controller.clock.now()) > 0:
+        rest(ctx, min(1.0, left))
+        if drv.minimized():
+            raise StopRequested()
+        if not ctx.state.get("away") and drv.game_window():
+            try:
+                ctx.controller.check_stop()
+            except Died:  # it comes back on its pad: on from there
+                return
 
 
 def field_route(field, move, names):
@@ -453,6 +530,13 @@ def wire_watches(ctx, deaths, crabs, hide_menu):
     ctx.controller.interrupt = interrupt
 
 
+def put_out(print_fn, line):
+    try:
+        print_fn(line, flush=True)
+    except UnicodeEncodeError:  # a sign read off the screen that the output has no letter for: no reason to end the run
+        print_fn(ascii(line), flush=True)
+
+
 def take_honey(ctx, meter, start, why):
     """Read the honey counter (the middle of 3 reads) for honey per hour; never stops the run, which began at start."""
     try:
@@ -494,7 +578,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     def write(event, **info):
         t = round(time.perf_counter() - start, 1)
         ctx.events.append((t, event, info))
-        print_fn(f"{t:7.1f}s  {event:<9} " + ", ".join(f"{k}={v}" for k, v in info.items()), flush=True)
+        put_out(print_fn, f"{t:7.1f}s  {event:<9} " + ", ".join(f"{k}={v}" for k, v in info.items()))
     # A thread of its own takes the picture, with a driver of its own: that's how ScreenDriver wants it
     notifier = Notifier(settings, log=write, frame=lambda: ScreenDriver().game_frame())
     settings.pop("webhook")  # its address is a secret: from here on nothing can print it
@@ -548,13 +632,6 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.state["slot_unknown"] = hive_slot is None
         ctx.rescan_slot = lambda: rescan_slot(ctx, ocr, drv)
 
-        def recover_or_rejoin(ctx):
-            if drv.minimized():  # nothing to read, but not closed: the player put it away, which stops the macro
-                raise StopRequested()
-            if ctx.detect.value("disconnected") is True or drv.game_window() is None:
-                back_in_game(ctx, ocr, drv)
-            else:
-                recover(ctx)
         wire_errands(ctx, settings, drv, ocr)
         menu = questlog.QuestMenu(CheckedMouse(drv, ctx.controller.check_stop), ocr, ctx.controller.wait,
                                   log=lambda m: write("warn", message=m), always_close=True)
@@ -564,7 +641,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             # write, not log: that the menu doesn't stay open only makes a stay end later, which is no news for Discord
             return questlog.QuestWatch(menu, lambda: quest_eyes(spare_ocr), title, objective, log=write)
         engine = Engine(ctx, make_tasks(ctx, settings, gather, names, fields, menu.read, click, make_watch),
-                        recover=recover_or_rejoin, log=log)
+                        recover=lambda ctx: bring_back(ctx, ocr, drv), log=log)
         limit = minutes * 60
         ctx.deadline = ctx.controller.clock.now() + limit - (time.perf_counter() - start)  # gathering stops here
         if settings["balloon"]:  # nobody knows when the balloon was converted before this run
@@ -581,11 +658,9 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             return real_pick()
         engine.pick = pick
         try:
-            if ctx.detect.value("disconnected") is True:
-                back_in_game(ctx, ocr, drv)
-            else:
+            if ctx.detect.value("disconnected") is not True:
                 menu.hide()  # a run stopped while it gathered for a quest left it open, over the left of the picture
-                go_to_hive(ctx, ocr, drv)
+            bring_back(ctx, ocr, drv)
             take_honey(ctx, meter, start, "start")
             ctx.result = engine.run(max_tasks=None)
         except StopRequested:

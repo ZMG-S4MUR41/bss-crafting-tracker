@@ -3,7 +3,8 @@
 rejoin() handles Roblox's "Disconnected" dialog (idle kick, lost connection, server shutdown):
 it reads the dialog with OCR, clicks its Reconnect button (found by reading the word, so a moved
 button still works), and if there is no button, or Roblox isn't open at all, starts Bee Swarm
-Simulator with a roblox:// link. Then it waits until the game's top bar (honey count) can be read.
+Simulator with a roblox:// link. Then it waits until the game's top bar (honey count) can be read. The link is opened
+once at most: when it gives up, the caller tries again later (live.bring_back).
 
 face_hives() turns the camera until the hive wall is in the picture: the game starts it any way round.
 natro_claim() then goes to a hive that the wall shows to be free, on Natro Macro's measured path from where
@@ -85,8 +86,11 @@ def in_game(ocr, frame):
     return "Honey" in text and bool(re.search(r"\d", text))
 
 
-def rejoin(driver, ocr, log=print, timeout_s=180, sleep=time.sleep, launch=os.startfile, now=time.monotonic):
-    """Get back into BSS. Returns True when the game has loaded, False on timeout."""
+def rejoin(driver, ocr, log=print, timeout_s=180, sleep=time.sleep, launch=os.startfile, now=time.monotonic,
+           again=False):
+    """Get back into BSS. Returns True when the game has loaded, False on timeout. again: the last call gave up. A
+    window that shows neither the game nor the dialog (Roblox's own pages, another message) is then no reason to wait
+    any more: after a minute the link is opened over it."""
     start = now()
     clicked = launched = False
     while now() - start < timeout_s:
@@ -107,8 +111,9 @@ def rejoin(driver, ocr, log=print, timeout_s=180, sleep=time.sleep, launch=os.st
                 clicked = True
                 sleep(10)
                 continue
-        if (frame is None or clicked) and not launched and now() - start > (60 if clicked else 0):
-            launch(JOIN_LINK)  # Roblox closed, or Reconnect didn't bring us back: start the game fresh
+        stuck = clicked or again and frame is not None
+        if (frame is None or stuck) and not launched and now() - start > (60 if stuck else 0):
+            launch(JOIN_LINK)  # Roblox closed, or Reconnect didn't bring us back: start the game anew
             log("rejoin: started Bee Swarm Simulator")
             launched = True
             sleep(20)

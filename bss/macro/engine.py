@@ -2,20 +2,57 @@
 
 Tasks are small objects with a run(ctx) method (go gather in a field, convert at the hive, turn in a
 quest...). The engine knows nothing about the game: it only orders tasks, counts failures, calls
-recover() (normally "reset to the hive") after a failure, and stops cleanly when asked. That keeps it
+recover() (normally "back to the hive") after a failure, and stops cleanly when asked. That keeps it
 testable with fake tasks and a FakeClock.
+
+Whatever goes wrong, in a task, between two tasks or in recover() itself, is logged and the run goes on: only a stop,
+or nothing left to do, ends it.
 """
 
 import json
+import traceback
 from pathlib import Path
 
 from bss.core.contracts import StopRequested
 
 FIELDS_FILE = Path(__file__).resolve().parent.parent / "data" / "fields.json"
+PAUSES = (60, 120, 240, 300)  # seconds before the next try of what failed once, twice, ... in a row
+BUGS = (TypeError, ValueError, AttributeError, NameError, LookupError, ArithmeticError, AssertionError)
 
 
 class TaskFailed(Exception):
     """A task couldn't finish; the engine recovers and may try it again later."""
+
+
+def in_short(error):
+    """What went wrong, for the log. When it looks like a fault in the macro itself, with the place in the code."""
+    text = f"{type(error).__name__}: {error}"
+    steps = traceback.extract_tb(error.__traceback__) if isinstance(error, BUGS) else None
+    return f"{text} ({Path(steps[-1].filename).name}, line {steps[-1].lineno})" if steps else text
+
+
+def let_go(ctrl):
+    """Every key up. Windows takes no key-ups on a lock screen: the backend keeps them to try again."""
+    try:
+        ctrl.release_all()
+    except OSError:
+        ctrl.held.clear()
+
+
+def rest(ctx, seconds):
+    """Wait with nothing held, whether Roblox is in front or not (controller.wait wants it to be). The stop key ends it,
+    and so does the run's end, which ends the run as well."""
+    ctrl, over = ctx.controller, getattr(ctx, "deadline", None)
+    end = ctrl.clock.now() + seconds
+    while True:
+        now = ctrl.clock.now()
+        if over is not None and now >= over:
+            ctrl.stop.set()
+        if ctrl.stop.is_set():
+            raise StopRequested()
+        if now >= end:
+            return
+        ctrl.clock.sleep(min(0.05, end - now))
 
 
 class Task:
@@ -50,6 +87,7 @@ class Engine:
         self.failures = {t.name: 0 for t in self.tasks}
         self.next_ready = {t.name: 0.0 for t in self.tasks}
         self.skipped = set()
+        self.amiss = 0  # failures in a row outside the tasks
 
     def clock(self):
         return self.ctx.controller.clock
@@ -67,22 +105,49 @@ class Engine:
         ctrl = self.ctx.controller
         try:
             while max_tasks is None or done < max_tasks:
-                ctrl.check_stop()
-                if len(self.skipped) == len(self.tasks):
-                    self.log("end", reason="no tasks")
-                    return "no tasks"
-                task = self.pick()
-                if task is None:
-                    ctrl.wait(idle_s)
+                try:
+                    ctrl.check_stop()
+                    if len(self.skipped) == len(self.tasks):
+                        self.log("end", reason="no tasks")
+                        return "no tasks"
+                    task = self.pick()
+                    if task is None:
+                        ctrl.wait(idle_s)
+                        self.amiss = 0
+                        continue
+                except StopRequested:
+                    raise
+                except Exception as e:  # the character died just then, say
+                    let_go(ctrl)
+                    self.amiss += 1
+                    self.log("fail", task="between tasks", error=in_short(e), failures=self.amiss)
+                    if self.amiss > 1:
+                        self.pause()
+                    self.bring_back()
                     continue
                 done += 1
                 self.run_task(task)
             self.log("end", reason="max tasks")
             return "max tasks"
         except StopRequested:
-            ctrl.release_all()
+            let_go(ctrl)
             self.log("end", reason="stopped")
             return "stopped"
+
+    def pause(self):
+        rest(self.ctx, PAUSES[min(self.amiss, len(PAUSES)) - 1])
+
+    def bring_back(self):
+        """recover(). When that fails, the next task finds the player nowhere known: not at once, then."""
+        try:
+            self.recover(self.ctx)
+        except StopRequested:
+            raise
+        except Exception as e:
+            let_go(self.ctx.controller)
+            self.amiss += 1
+            self.log("fail", task="recover", error=in_short(e), failures=self.amiss)
+            self.pause()
 
     def run_task(self, task):
         ctrl = self.ctx.controller
@@ -92,19 +157,19 @@ class Engine:
         except StopRequested:
             raise
         except Exception as e:  # any failure: let go of keys, get back to a known place, carry on
-            ctrl.release_all()
+            let_go(ctrl)
             self.failures[task.name] += 1
             n = self.failures[task.name]
-            self.log("fail", task=task.name, error=f"{type(e).__name__}: {e}", failures=n)
+            self.log("fail", task=task.name, error=in_short(e), failures=n)
             if n >= task.max_failures and task.rest_s:
                 self.next_ready[task.name] = self.clock().now() + task.rest_s
                 self.log("rest", task=task.name, minutes=round(task.rest_s / 60))
             elif n >= task.max_failures:
                 self.skipped.add(task.name)
                 self.log("skip", task=task.name)
-            self.recover(self.ctx)
+            self.bring_back()
             return False
-        self.failures[task.name] = 0
+        self.failures[task.name] = self.amiss = 0
         self.next_ready[task.name] = self.clock().now() + task.cooldown_s
         self.log("done", task=task.name)
         return True

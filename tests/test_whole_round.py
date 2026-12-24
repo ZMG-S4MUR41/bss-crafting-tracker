@@ -155,6 +155,7 @@ class HiveRow(RecordingBackend):
         self.dark_after_reset, self.back_after, self.back_at = True, 4, None
         self.field_dark, self.lost = None, False  # the way that is dark in the field too; the next Enter does nothing
         self.held, self.making, self.ran, self.log, self.resets, self.blind = set(), False, [], [], [], 0
+        self.e_lost = 0  # so many presses of E the game misses
         real = clock.sleep
         clock.sleep = lambda s: (self.go_on(s), real(s))
         c = Controller(self, clock, threading.Event())
@@ -179,7 +180,8 @@ class HiveRow(RecordingBackend):
         if key == "e":
             if self.prompt() != "Make Honey":
                 raise AssertionError(f"E on {self.prompt()!r}")
-            self.making = True
+            self.making = not self.e_lost
+            self.e_lost = max(0, self.e_lost - 1)
         if key == "enter":
             self.back_at, self.lost = None if self.lost else self.clock.now() + self.back_after, False
 
@@ -245,6 +247,14 @@ class Start(Case):
         row = HiveRow(bag=96.0, where="field", field_here="Rose")
         self.assertEqual(tasks.walk_home(row.ctx), "reset")
         self.assertEqual((row.resets, row.blind), ([0.0], 0))
+
+    def test_a_lost_press_of_e_does_not_cost_the_bag(self):
+        for lost, left in ((1, 0.0), (99, 96.0)):  # and when none of them works, the reset all the same
+            row = HiveRow(way=3, bag=96.0)
+            row.e_lost = lost
+            live.face_the_routes_way(row.ctx)
+            self.assertEqual((row.resets, row.ctx.state["facing_unknown"]), ([left], False))
+        self.assertEqual(len(row.said("warn", "message")), 1 + 2)
 
     def test_away_from_the_pad_there_is_no_honey_to_make(self):
         row = HiveRow(aside=20, bag=96.0)
@@ -328,6 +338,13 @@ class Start(Case):
         self.assertEqual((row.ctx.state["facing_unknown"], row.ctx.state["field_here"]), (True, None))
         self.assertEqual(tasks.walk_home(row.ctx), "reset")
         self.assertEqual((row.ran, row.blind), (["orient_at_hive", "reset_to_hive"], 0))
+
+    def test_defeated_and_nobody_noticed(self):
+        """The task then fails for another reason, and the next one set off with the camera as the respawn left it."""
+        for where in ("arriving", "field"):
+            row = HiveRow(way=5, bag=0.0, combs=True, where=where, field_here="Rose", facing_unknown=False)
+            tasks.recover(row.ctx)
+            self.assertEqual((row.way, row.blind, row.resets, row.ctx.state["where"]), (0, 0, [], "hive"))
 
     def test_no_reset_when_the_camera_is_clear(self):
         rig = self.rig()

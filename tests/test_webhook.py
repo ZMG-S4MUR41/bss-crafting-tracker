@@ -230,6 +230,37 @@ class Said(unittest.TestCase):
                 titles.append([t for t, _ in self.said(n)])
         self.assertEqual(titles, [["Disconnected"], ["Back in the game"]] * 2 + [[], []])
 
+    def test_a_problem_that_goes_on_all_night(self):
+        """A task that rests ten minutes after every failure."""
+        n, at = self.notifier(minutes=780, groups=only("problems")), []
+        for _ in range(70):
+            n.event("fail", {"task": "gather Rose", "error": "TaskFailed: lost", "failures": 9})
+            at += [round(self.clock.now() / 60)] * len(self.said(n))
+            self.clock.sleep(660)
+        self.assertEqual(at[:5], [0, 11, 33, 77, 143])
+        self.assertLess(len(at), 16)
+        self.clock.sleep(3 * 3600)  # over, and later once more
+        for _ in range(3):
+            n.event("fail", {"task": "gather Rose", "error": "TaskFailed: lost", "failures": 1})
+            self.clock.sleep(601)
+        self.assertEqual(len(self.said(n)), 2)
+
+    def test_hours_without_a_connection_are_two_messages(self):
+        n = self.notifier(minutes=780)
+        n.event("disconnected", {})
+        for i in range(1, 60):
+            self.clock.sleep(480)
+            n.event("not_back", {"error": "RuntimeError: couldn't get back into the game", "failures": i, "again_in": 300})
+        self.assertEqual([(m[0]["title"], m[1]) for m in n._waiting],
+                         [("Disconnected", True), ("Can't get back to the hive", True)])
+        self.assertTrue(self.said(n)[1][1].startswith("couldn't get back into the game\n"))
+        n.event("rejoin", {"message": "rejoin: in the game"})
+        n.event("back", {"failures": 59})
+        self.assertEqual([t for t, _ in self.said(n)], ["Back in the game", "Honey so far", "Back at the hive"])
+        n.event("not_back", {"error": "TaskFailed: lost", "failures": 1})
+        n.event("back", {"failures": 1})
+        self.assertEqual(self.said(n), [])
+
     def test_lost_again_before_it_was_back(self):
         n = self.notifier()
         for event, info in (("disconnected", {}), ("disconnected", {}), ("rejoin", {"message": "rejoin: in the game"})):

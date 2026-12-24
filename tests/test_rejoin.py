@@ -149,6 +149,14 @@ class Rejoin(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(launched, [rj.JOIN_LINK])
 
+    def test_a_window_that_shows_no_game(self):
+        """Roblox's own page, say. The first time it may still be loading; after that the link is opened, once."""
+        for again, links in ((False, []), (True, [rj.JOIN_LINK])):
+            state, launched = {"t": 0.0}, []
+            ok = rj.rejoin(Driver(), FakeOcr(lambda box: []), log=lambda m: None, launch=launched.append, again=again,
+                           sleep=lambda s: state.update(t=state["t"] + s), now=lambda: state["t"])
+            self.assertEqual((ok, launched), (False, links))
+
     def test_gives_up(self):
         drv, state = Driver(), {"t": 0.0}
         ocr = FakeOcr(lambda box: [])

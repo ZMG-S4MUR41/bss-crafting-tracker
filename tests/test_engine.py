@@ -1,9 +1,11 @@
 import threading
 import types
 import unittest
+from unittest import mock
 
-from bss.core.contracts import Controller, FakeClock, RecordingBackend
-from bss.macro.engine import Engine, Task, TaskFailed, load_fields
+from bss.core.contracts import Controller, FakeClock, RecordingBackend, StopRequested
+from bss.macro.died import Died
+from bss.macro.engine import Engine, Task, TaskFailed, load_fields, rest
 
 
 def make_ctx(stop=None):
@@ -84,6 +86,80 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(ctx.controller.held, set())
         ups = [k for _t, k, kind in ctx.controller.backend.events if kind == "up"]
         self.assertEqual(sorted(ups), ["d", "w"])
+
+
+class Trouble(unittest.TestCase):
+    """What goes wrong outside a task's own run doesn't end the run either."""
+
+    def engine(self, tasks, **kw):
+        self.ctx, self.events = make_ctx(), []
+        now = self.ctx.controller.clock.now
+        return Engine(self.ctx, tasks, log=lambda ev, **i: self.events.append((round(now()), ev, i)), **kw)
+
+    def said(self, event):
+        return [(t, i.get("task"), i.get("error")) for t, e, i in self.events if e == event]
+
+    def test_recover_fails(self):
+        def recover(ctx):
+            ctx.controller.down("w")
+            raise RuntimeError("couldn't get back into the game")
+        task = Counting("quest", fail_times=6, max_failures=99)
+        self.assertEqual(self.engine([task], recover=recover).run(max_tasks=7), "max tasks")
+        at = [t for t, name, _e in self.said("fail") if name == "recover"]
+        self.assertEqual([b - a for a, b in zip(at, at[1:])], [61, 121, 241, 301, 301])  # a pause and the task's second
+        self.assertEqual(self.ctx.controller.held, set())
+
+    def test_recover_is_stopped(self):
+        engine = self.engine([Counting("quest", fail_times=9)], recover=mock.Mock(side_effect=StopRequested))
+        self.assertEqual(engine.run(), "stopped")
+
+    def test_a_death_between_two_tasks(self):
+        task, recovered = Counting("quest"), []
+        engine = self.engine([task], recover=recovered.append)
+        raising = [None, Died("the character died"), None]
+        self.ctx.controller.wait = lambda s: None
+        self.ctx.controller.interrupt = lambda: self.raise_it(raising)
+        self.assertEqual(engine.run(max_tasks=2), "max tasks")
+        self.assertEqual((task.runs, len(recovered)), (2, 1))
+        self.assertEqual(self.said("fail"), [(0, "between tasks", "Died: the character died")])
+
+    @staticmethod
+    def raise_it(errors):
+        error = errors.pop(0) if errors else None
+        if error:
+            raise error
+
+    def test_a_fault_that_stays_is_logged_with_its_place_and_not_in_a_quick_row(self):
+        class Broken(Task):
+            def ready(self, ctx):
+                return {}["bag"]
+        engine = self.engine([Broken()])
+        self.ctx.deadline = 3600
+        self.assertEqual(engine.run(), "stopped")
+        self.assertAlmostEqual(self.ctx.controller.clock.now(), 3600)
+        fails = self.said("fail")
+        self.assertLess(len(fails), 20)
+        self.assertRegex(fails[0][2], r"^KeyError: 'bag' \(test_engine.py, line \d+\)$")
+
+    def test_windows_takes_no_key_ups(self):
+        """On the lock screen: that error came out of the engine's own handling of the first."""
+        task = Counting("quest", fail_times=1)
+        engine = self.engine([task])
+        self.ctx.controller.release_all = mock.Mock(side_effect=OSError("SendInput sent 0 events"))
+        self.assertEqual(engine.run(max_tasks=2), "max tasks")
+        self.assertEqual(task.runs, 2)
+
+    def test_stop_and_end_during_a_pause(self):
+        for how in ("stop", "end"):
+            self.engine([])
+            clock = self.ctx.controller.clock
+            real = clock.sleep
+            clock.sleep = lambda s: (real(s), how == "stop" and clock.now() > 70 and self.ctx.controller.stop.set())
+            if how == "end":
+                self.ctx.deadline = 70
+            self.assertRaises(StopRequested, rest, self.ctx, 300)
+            self.assertAlmostEqual(clock.now(), 70, delta=0.2)
+            self.assertTrue(self.ctx.controller.stop.is_set())
 
 
 class Fields(unittest.TestCase):

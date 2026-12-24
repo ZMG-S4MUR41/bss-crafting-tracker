@@ -93,7 +93,8 @@ on. It never presses an item's hotbar slot (only slot 1, the sprinkler), and pre
 just read.
 
 - **Travel** is Natro Macro's: its walking paths, and its cannon and parachute flights where it has them
-  (`--move walk` to walk). After a disconnect it rejoins and claims a hive Natro's way.
+  (`--move walk` to walk). After a disconnect it rejoins and claims a hive Natro's way;
+  when that fails it tries again every few minutes until the run's end.
 - **Where to start it**: at your hive or beside it. The camera turns round once, and the honeycombs tell the macro which
   way it looks (`bss/macro/facing.py`). Started farther away, in a field for instance, it resets first, which empties
   your bag.

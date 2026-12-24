@@ -13,7 +13,7 @@ from bss.macro.detect import Detect
 from bss.macro.died import DeathWatch, Died
 from bss.macro.engine import Engine, TaskFailed
 from bss.macro.routes import RouteFailed
-from bss.macro.tasks import ConvertTask, GatherTask, orient_at_hive, walk_home
+from bss.macro.tasks import ConvertTask, GatherTask, OneFieldTask, RotationTask, orient_at_hive, walk_home
 
 
 def bare_ctx(detect_value):
@@ -247,6 +247,25 @@ class Tasks(unittest.TestCase):
         self.assertTrue(ctx.state["need_convert"])
 
 
+class Rests(unittest.TestCase):
+    def test_no_task_is_left_out_for_good(self):
+        """Half an hour in which nothing worked cost the gathering, or the Wealth Clock, for the rest of the night."""
+        gather = GatherTask("Rose", "gtf_rose")
+        for task in (gather, RotationTask([gather]), OneFieldTask(gather, gather), errands.DispenserTask()):
+            ctx, runs = bare_ctx(lambda name: None), []
+
+            def run(ctx):
+                runs.append(ctx.controller.clock.now())
+                ctx.controller.wait(60)
+                if len(runs) <= task.max_failures + 2:
+                    raise TaskFailed("trouble")
+                ctx.controller.stop.set()
+            task.run, task.ready = run, lambda ctx: True
+            engine = Engine(ctx, [task])
+            self.assertEqual((engine.run(), engine.skipped), ("stopped", set()), task.name)
+            self.assertEqual([round(b - a) for a, b in zip(runs, runs[1:])][-4:], [60, 660, 660, 660])
+
+
 class HivePad(RecordingBackend):
     """The player's pad with a bag and a balloon over the hive, both in seconds of making honey. E begins and ends it;
     down while it is being made fails the test."""
@@ -381,6 +400,28 @@ class Balloon(unittest.TestCase):
         pad.answers["hive_converting"] = misread
         self.ended(pad, "banner", True, 60)
         self.assertEqual(len(pad.presses), 1)
+
+    def test_an_empty_look_just_before_the_prompt_was_read(self):
+        """The look for "Stop Making" says False when it found no words, and the one for "Make Honey" takes that prompt
+        for its own."""
+        pad = HivePad(balloon=60)
+        # Only the look right behind the prompt's finds any words
+        pad.answers["hive_converting"] = lambda: pad.making and pad.asked[-2][1] == "hive_prompt"
+        self.ended(pad, "banner", True, 60)
+        self.assertEqual(len(pad.presses), 1)
+
+    def test_nor_before_the_first_press(self):
+        pad = HivePad(balloon=60)
+        pad.making, looks = True, []  # already, from before
+        pad.answers["hive_converting"] = lambda: looks.append(1) or pad.making and len(looks) != 2  # at_hive, then run's own
+        pad.answers["hive_prompt"] = lambda: len(looks) > 1
+        self.ended(pad, "banner", True, 60)
+        self.assertEqual(pad.presses, [])
+
+    def test_make_honey_is_pressed_at_once(self):
+        pad = HivePad(balloon=60)
+        self.ended(pad, "banner", True, 60)
+        self.assertEqual((pad.presses, [n for _t, n in pad.asked].count("hive_converting") < 80), ([0], True))
 
     def test_the_stop_lost_for_good(self):
         """The prompt read through the real profile, and from 20 s on without its first word."""
