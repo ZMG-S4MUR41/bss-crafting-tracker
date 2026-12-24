@@ -17,6 +17,7 @@ from bss.core.contracts import StopRequested
 
 FIELDS_FILE = Path(__file__).resolve().parent.parent / "data" / "fields.json"
 PAUSES = (60, 120, 240, 300)  # seconds before the next try of what failed once, twice, ... in a row
+WORKED_S = 1800  # a task that fails after so long did its work until then
 BUGS = (TypeError, ValueError, AttributeError, NameError, LookupError, ArithmeticError, AssertionError)
 
 
@@ -62,6 +63,8 @@ class Task:
     max_failures: after this many failures in a row it's skipped for the rest of the session, or with rest_s: left
     alone that long, and so again after every further one. Every task of a real run has a rest_s: with all of them
     skipped there would be nothing left to do, and the run would end.
+    A failure after WORKED_S begins a new row. A stay in a field ends only when something calls it home, and that can be
+    a lost connection each time: after five of those, days apart, every further one would cost a rest.
     """
 
     name = "task"
@@ -151,7 +154,7 @@ class Engine:
             self.pause()
 
     def run_task(self, task):
-        ctrl = self.ctx.controller
+        ctrl, began = self.ctx.controller, self.clock().now()
         self.log("start", task=task.name)
         try:
             task.run(self.ctx)
@@ -159,6 +162,8 @@ class Engine:
             raise
         except Exception as e:  # any failure: let go of keys, get back to a known place, carry on
             let_go(ctrl)
+            if self.clock().now() - began >= WORKED_S:
+                self.failures[task.name] = 0
             self.failures[task.name] += 1
             n = self.failures[task.name]
             self.log("fail", task=task.name, error=in_short(e), failures=n)

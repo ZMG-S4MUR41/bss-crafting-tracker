@@ -5,6 +5,8 @@ import contextlib
 import json
 import tempfile
 import threading
+import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -48,6 +50,7 @@ class Run(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder, self.clock, self.lines = Path(folder.name), FakeClock(1000), []
+        self.menu = mock.MagicMock()
         (self.folder / "run_20260101_000000.json").write_text('{"minutes": 60}', encoding="utf-8")
 
     def go(self, task, **changes):
@@ -57,14 +60,15 @@ class Run(unittest.TestCase):
         def controller(**_kw):
             return Controller(RecordingBackend(self.clock), self.clock, stop)
         still = lambda *_a, **_k: contextlib.nullcontext(mock.MagicMock())  # noqa: E731
+        self.awake = mock.MagicMock()
         with mock.patch.multiple(
                 live, ScreenDriver=mock.MagicMock(), focus_game=lambda drv: True, make_controller=controller,
                 OcrService=still, ShopGuard=still, DeathWatch=still, CrabWatch=still, high_resolution_timer=still,
-                stay_awake=still, Detect=mock.MagicMock(), bring_back=mock.Mock(), take_honey=mock.Mock(),
+                stay_awake=self.awake, Detect=mock.MagicMock(), bring_back=mock.Mock(), take_honey=mock.Mock(),
                 wire_errands=mock.Mock(), make_tasks=lambda *_a, **_k: [task],
                 run_name=lambda: "run_20260102_000000.json"), \
                 mock.patch.object(session, "RUNS_DIR", self.folder), \
-                mock.patch.object(live.questlog, "QuestMenu", mock.MagicMock()):
+                mock.patch.object(live.questlog, "QuestMenu", self.menu):
             return live.run.__wrapped__(settings(**changes), stop=stop,
                                         print_fn=lambda line, flush=False: self.lines.append(line))
 
@@ -74,6 +78,7 @@ class Run(unittest.TestCase):
     def test_it_goes_on_until_it_is_stopped(self):
         ctx = self.go(Work(1000 + 5 * DAY))
         self.assertIsNone(ctx.deadline)
+        self.awake.return_value.__enter__.assert_called_once()
         self.assertEqual((ctx.result, ctx.summary["minutes"]), ("stopped", 5 * 1440))
         said = self.uptimes()
         self.assertEqual(said[0], "      0.0s  uptime    total=1h 0m, session=0m")
@@ -108,6 +113,29 @@ class Run(unittest.TestCase):
         ctx = self.go(Work(1000 + 1200), minutes=60)
         self.assertEqual(ctx.summary["minutes"], 20)
         self.assertEqual(ctx.deadline - 1000, 3600)
+        started = time.mktime(time.strptime(ctx.summary["started"], "%Y-%m-%d %H:%M"))
+        self.assertLess(abs(time.time() - started), 120)  # when it was, not so many minutes ago as the run has
+
+    def test_honey_goes_by_the_runs_clock_too(self):
+        ctx = types.SimpleNamespace(controller=Controller(RecordingBackend(self.clock), self.clock), log=mock.Mock(),
+                                    detect=mock.Mock(**{"value.return_value": 5_000_000}))
+        meter = session.HoneyMeter()
+        live.take_honey(ctx, meter, self.clock.now() - 3600, "start")
+        self.assertAlmostEqual(meter.readings[0][0], 3600, delta=2)
+
+    def test_two_threads_never_write_into_one_line(self):
+        text = []
+
+        def slow(line, flush=False):
+            for part in (line, "\n"):  # as print does it
+                text.append(part)
+                time.sleep(0.002)
+        threads = [threading.Thread(target=lambda: [live.put_out(slow, "x") for _ in range(10)]) for _ in range(3)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual("".join(text), "x\n" * 30)
 
     def test_failures_alone_never_end_it(self):
         def fails(task, ctx):
@@ -122,6 +150,8 @@ class Run(unittest.TestCase):
         ctx, menu = mock.Mock(), mock.Mock()
         menu.hide.side_effect = OSError("no picture")
         live.close_menu(ctx, menu)
+        self.menu.return_value.hide.side_effect = OSError("no picture")
+        self.assertEqual(self.go(Work(1000 + 600)).result, "stopped")
         ctx.log.assert_called_once()
         menu.hide.side_effect = StopRequested
         self.assertRaises(StopRequested, live.close_menu, ctx, menu)
