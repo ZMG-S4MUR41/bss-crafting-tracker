@@ -61,6 +61,18 @@
    "wait": 200
   },
   {
+   "strafe_until": {
+    "keys": [
+     "s"
+    ],
+    "detector": "portal_prompt",
+    "max_s": 1.0,
+    "step_tiles": 1,
+    "both_ways": true,
+    "fallback_route": "hq_to_portal"
+   }
+  },
+  {
    "interact": {
     "detector": "portal_prompt",
     "wait_ms": 0

@@ -1830,7 +1830,7 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     # Facing any way (see below) a field's way home is a blind walk too: 2026-12-22, started in Sunflower, it
     # wandered round Dandelion for 80 s and then had to reset all the same
     names = [f"wf_{field.lower().replace(' ', '_')}"] if field and not ctx.state.get("facing_unknown") else []
-    ctx.state["where"] = "walking"
+    ctx.state["where"], indoors = "walking", False
     for name in names:
         try:
             if done:
@@ -1839,6 +1839,7 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
                 ctx.runner.run(name)
         except (RouteFailed, RouteError) as e:
             note(ctx, "warn", message=f"walk home {name} failed ({e})")
+            indoors = "portal_prompt" in str(e)
             continue
         ctx.state.update(where="hive", field_here=None)
         note(ctx, "home", how=name, bag=bag)
@@ -1854,7 +1855,8 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     # escape moves, scan the row for "Make Honey" (read only, E never pressed) and take that slot. Before all
     # else while the slot isn't known at all (state "slot_unknown"): the other ways search at slot 1.
     scan = ["rescan"] if getattr(ctx, "rescan_slot", None) else []
-    tries = [] if ctx.state.get("facing_unknown") else \
+    # In the Blue HQ, its portal not found, there are no hives to look for (2026-12-24: over two minutes of that).
+    tries = [] if indoors or ctx.state.get("facing_unknown") else \
         (scan if ctx.state.get("slot_unknown") else []) + (["home_approach"] if not names else []) \
         + ["leave_alcove"] + scan + ["unstick"]
     for how in tries:

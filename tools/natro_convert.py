@@ -20,7 +20,8 @@ Choices made where a path branches:
   switch HiveSlot              -> the default branch (walk to the ramp), then our own hive_from_ramp
                                  or, when it ends at the ramp's side already, hive_at_ramp
   nm_gotoramp()                -> our natro_ramp route (Natro's own numbers)
-  E on a portal                -> an interact step that presses E only if the portal's prompt is read
+  E on a portal                -> an interact step that presses E only if the portal's prompt is read, and before
+                                 it a look for that prompt, tile by tile: the shop's begins right beside it
   send "{FwdKey down}"         -> nothing: the variable's name inside the quotes is no key, and AutoHotkey
                                  skips names it doesn't know (a slip in gtc-blueberrydis.ahk)
 
@@ -65,6 +66,10 @@ OTHERS = {"gtq-black": ("gtq_black", "quest_giver"), "gtq-brown": ("gtq_brown", 
           "gtb-mountain": ("gtb_mountain", "booster")}
 
 # Natro key -> degrees clockwise from the camera's facing
+# In the Blue HQ the shop's prompt begins right in front of the portal's. A step too far (2026-12-24, 3 of 12 times) and
+# the way home was lost: back first, then as far the other way
+TO_THE_PORTAL = {"strafe_until": {"keys": ["s"], "detector": "portal_prompt", "max_s": 1.0, "step_tiles": 1,
+                                  "both_ways": True, "fallback_route": "hq_to_portal"}}
 KEY_OFFSET = {"FWD": 0, "RIGHT": 90, "BACK": 180, "LEFT": 270}
 # compass degrees (0 = away from the hives) -> our keys
 OURS = {0: "w", 45: "w+d", 90: "d", 135: "s+d", 180: "s", 225: "s+a", 270: "a", 315: "w+a"}
@@ -327,6 +332,8 @@ class Converter:
                 self.flush()
                 before = [s for s in self.steps if "wait" not in s]  # Polar turns the camera first and waits
                 at_cannon = before[-1:] == [{"route": "natro_cannon"}]
+                if not at_cannon:
+                    self.steps.append(TO_THE_PORTAL)
                 self.steps.append({"interact": {"detector": "cannon_prompt" if at_cannon else "portal_prompt",
                                                 "wait_ms": 0}})
             elif what != "up":

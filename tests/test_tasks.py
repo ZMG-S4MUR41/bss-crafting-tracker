@@ -47,15 +47,14 @@ class DryRun(unittest.TestCase):
         self.assertNotIn("fail", [e for _t, e, _i in ctx.events])
         self.assertEqual((ctx.result, ctx.controller.held), ("stopped", set()))
 
-    def test_walk_home_that_fails_escapes_instead_of_resetting(self):
-        # Blue Flower's way home goes through a portal; the dry run never shows its prompt, so E isn't
-        # pressed and the walk fails. Lining up on the hive walls again gets home: no reset.
+    def test_no_hives_are_looked_for_inside_the_blue_hq(self):
+        # Blue Flower's way home goes through a portal in there; the dry run never shows its prompt, so E isn't
+        # pressed and the walk fails, after a second look for it. From there only a reset gets home.
         ctx = dryrun.run(minutes=4, field="Blue Flower", hive_slot=6)
         log = ctx.runner.log
         self.assertIn("route wf_blue_flower", log)
         i = log.index("route wf_blue_flower")
-        self.assertEqual(log[i + 1:i + 3], ["route leave_alcove", "route home_approach"])
-        self.assertNotIn("route reset_to_hive", log)
+        self.assertEqual(log[i + 2:i + 4], ["route hq_to_portal", "route reset_to_hive"])
         self.assertNotIn("fail", [e for _t, e, _i in ctx.events])
 
     def test_every_route_file_is_valid(self):

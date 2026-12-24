@@ -199,6 +199,29 @@ class Slips(unittest.TestCase):
         self.assertEqual([x.turn_in_to for x in got.values()], ["Bucko Bee", "Polar Bear", "Brown Bear", "Riley Bee",
                                                                 "Spirit Bear", "Honey Bee"])
 
+    # As the live menu showed them on 2026-12-24: both of these sent the macro to a giver with a quest not finished yet
+    def test_a_box_alike_of_a_quest_further_down_is_not_taken_for_this_one(self):
+        top = [("quest", "Bucko Bee", "Skirmish"), ("objective", "Defeat 10 Rhino Beetles. 1/10"),
+               ("quest", "Science Bear", "Epistemological Endeavor"), ("objective", "Use 10 Glues. 0/10")]
+        below = [("objective", "Use 10 Glues. 0/10"), ("objective", "Craft 101 Ingredients with the Blender. Complete!"),
+                 ("objective", "Defeat 101 Rhino Beetles. Complete!"), ("quest", "", "Repairing Robo Bear"),
+                 ("objective", "Obtain 1 Red Drive. 0/1")]
+        middle = [("objective", "Use 10 Glues. 0/10"), ("objective", "Craft 101 Ingredients with the Blender. Complete!")]
+        for pages in ([top, middle, below], [top, middle, middle, below], [top, middle, below, below]):
+            bucko, science, _ = q.merge(pages)
+            self.assertEqual([(o.have, o.need, o.done) for o in bucko.objectives], [(1, 10, False)])
+            self.assertEqual((bucko.done, len(science.objectives)), (False, 3))
+
+    def test_more_than_needed_is_a_digit_too_many(self):
+        o = q.parse_objective("Collect 110,000.000 Pollen from the Pineapple Patch. 14.8309726/110,000.000")
+        self.assertEqual((o.have, o.need, o.done), (None, 110000000, False))
+
+    def test_red_in_the_bar_is_unfinished_whatever_was_read(self):
+        lines = [(6, "Bucko Bee: Skirmish"), (45, "Collect 100 Pollen. Complete!"), (95, "Defeat 10 Rhino Beetles."),
+                 (111, "Complete!")]
+        for red, done in ((), True), ((87,), False):
+            self.assertEqual(q.merge([q.parse_page(lines, red)])[0].done, done)
+
     def test_alike_boxes_of_one_quest_stay_apart(self):
         got = shown(("Bucko Bee: Petals", "Catch 570 Blue Bloom Petals.",
                      "Catch 40 Blue Bloom Petals in the Clover Field.",

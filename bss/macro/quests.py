@@ -237,10 +237,11 @@ def parse_objective(text):
     task = _task(text)
     if m:
         o.have, o.need = _int(m[1]), _int(m[2])
-        if o.have is not None and o.need and o.have > 1.5 * o.need:  # a digit too many, not a finished quest
+        # The game says "Complete!" at the end, not "8/8": more than needed is a digit too many or one lost (2026-12-24:
+        # "14.8309726/110,000.000" of 14,830,726 counted as finished)
+        if o.have is not None and o.need and o.have > o.need:
             o.have = None
-        # The game says "Complete!" at the end, not "8/8": more than needed is a digit lost, unless it's all there
-        if o.have is not None and o.need and o.have >= o.need and _amount(task) in (None, o.need):
+        elif o.have is not None and o.have == o.need and _amount(task) in (None, o.need):
             o.done = True
     words = _shapes(task)
     shape = "".join(words)
@@ -312,9 +313,10 @@ def heading(text, one_line=True, over_a_box=False):
     return (giver, m[2].strip()) if giver else None
 
 
-def parse_page(lines):
+def parse_page(lines, red=()):
     """[(top, text)] of one screen of the menu -> [("quest", giver, name) | ("objective", text) |
-    ("boxes", how many the quest before has)]."""
+    ("boxes", how many the quest before has)]. red: the upper edges of boxes with red in their bar; their objectives are
+    ("objective", text, "red")."""
     boxes = []
     for top, text in sorted(lines):
         text = text.strip()
@@ -344,7 +346,7 @@ def parse_page(lines):
         elif i == len(boxes) - 1 and first == last and not text.endswith(".") and not VERB.match(text):
             continue  # maybe a heading whose boxes are below the edge: the next screen shows it again
         else:
-            out.append(("objective", text))
+            out.append(("objective", text, "red") if any(y - 2 <= first < y + BOX_H for y in red) else ("objective", text))
     return out
 
 
@@ -369,9 +371,10 @@ NAME_LOST = "(name not read)"
 
 def merge(pages):
     """Quests from the menu's screens, top to bottom; screens overlap, so a box can show twice."""
-    quests, current = [], None
+    quests, current, before, here = [], None, [], []  # before, here: the quests on the screen before, and on this one
     for page in pages:
-        above = True  # above the screen's first heading: boxes of a quest that began on an earlier screen
+        above = True  # above the screen's first heading: boxes of a quest that was on the screen before, too
+        before, here = here or before, []
         for item in page:
             if item[0] == "quest":
                 above, new = False, Quest(item[1], item[2])
@@ -379,14 +382,21 @@ def merge(pages):
                 if current is None:
                     current = new
                     quests.append(current)
+                here.append(current)
             elif current is None:
                 continue
             elif item[0] == "boxes":
                 current.boxes = max(item[1], current.boxes or 0)
             else:
                 o = parse_objective(item[1])
+                if "red" in item[2:]:  # whatever was read
+                    o.done = False
                 if above:  # not always the last one: the box shows on both screens
-                    current = _owner(quests, o) or current
+                    # Never one from further up (2026-12-24: "Defeat 101 Rhino Beetles. Complete!" of another quest
+                    # finished Bucko Bee's "Defeat 10 Rhino Beetles")
+                    current = _owner(before, o) or current
+                    if current not in here:
+                        here.append(current)
                 giver, to = giver_name(current.giver), _talk_to(o.text)
                 if giver and to and to != giver:  # another giver's: the heading in between wasn't read
                     current = next((q for q in quests if giver_name(q.giver) == to), None) or Quest(to, NAME_LOST)
@@ -544,14 +554,18 @@ class QuestMenu:
         self.log = log or (lambda message: None)
         self.max_pages = max_pages
         self.always_close = always_close  # during a run: an open menu hides the left of the field
+        self.red = []      # the boxes with red in their bar, in the picture lines() last read
         self.shown = None  # the quest as show() last saw it
         self.gone = False  # show() went through all of the menu, could read every heading, and the quest wasn't there
 
     def lines(self):
         frame = self.driver.game_frame()
         if frame is None:
+            self.red = []
             return []
-        return self._lines(*self._panel(frame))
+        panel, h = self._panel(frame)
+        self.red = [box.top for b in blocks(panel) for box in b.boxes if box.filled is not None and box.filled < 1]
+        return self._lines(panel, h)
 
     @staticmethod
     def _panel(frame):
@@ -638,7 +652,7 @@ class QuestMenu:
                     if texts == last or not texts:
                         break
             last = texts
-            pages.append(parse_page(lines))
+            pages.append(parse_page(lines, self.red))
             if only and self._passed(merge(pages), only):
                 break
             self.driver.wheel(*over, -5)

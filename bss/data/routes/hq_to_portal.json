@@ -1,0 +1,15 @@
+{
+  "name": "hq_to_portal",
+  "measured": false,
+  "method": "walk",
+  "note": "In the Blue HQ, when the portal's prompt wasn't found: back from the shop's counter, against the wall on the right and into the corner behind the portal, as wf_blue_flower comes to it, then forward tile by tile until the prompt shows. Camera facing away from the hives. E is never pressed.",
+  "lands": "portal",
+  "facing": "away_from_hive",
+  "steps": [
+    {"walk": {"tiles": 6, "keys": ["s"]}},
+    {"walk": {"tiles": 15, "keys": ["d"]}},
+    {"walk": {"tiles": 10, "keys": ["s"]}},
+    {"walk": {"tiles": 4, "keys": ["a"]}},
+    {"strafe_until": {"keys": ["w"], "detector": "portal_prompt", "max_s": 1.5, "step_tiles": 1}}
+  ]
+}

@@ -106,7 +106,22 @@ class Convert(unittest.TestCase):
 
     def test_e_only_through_a_checked_prompt(self):
         steps, _ = self.run_text('send("{" SC_E " down}")\nSleep(50)\nsend("{" SC_E " up}")')
-        self.assertEqual(steps[0], {"interact": {"detector": "portal_prompt", "wait_ms": 0}})
+        self.assertEqual(steps[1], {"interact": {"detector": "portal_prompt", "wait_ms": 0}})
+
+    def test_the_portal_is_looked_for_beside_the_shop(self):
+        """The Blue HQ's shop prompt begins right in front of the portal's (2026-12-24: 5 tiles too far, way home lost)."""
+        steps, _ = self.run_text('send("{" SC_E " down}")\nSleep(50)\nsend("{" SC_E " up}")')
+        for ahead, pressed in ((0, True), (5, True), (-4, True), (10, True), (20, False)):
+            clock, at = FakeClock(), [ahead]
+            c = Controller(RecordingBackend(clock), clock)
+            r = RouteRunner(c, Walker(c, lambda: 29), lambda name: abs(at[0]) < 1.5)
+            r.walker.walk = lambda tiles, *keys: at.__setitem__(0, at[0] + tiles * {"w": 1, "s": -1}.get(keys[0], 0))
+            r._cache["x"] = {"name": "x", "measured": False, "steps": steps}
+            if pressed:
+                r.run("x")
+            else:
+                self.assertRaises(RouteFailed, r.run, "x")
+            self.assertEqual(("e", "down") in [(k, w) for _, k, w in c.backend.events], pressed, ahead)
 
     def test_shipped_conversions_are_current_and_valid(self):
         for f in FIELDS:
