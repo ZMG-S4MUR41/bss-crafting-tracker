@@ -238,6 +238,25 @@ class Prompts(unittest.TestCase):
                            ("ant_challenge", "Spend Ant Pass to P1ay"), ("booster:blue", "Use Blue Fie1d Boostcr")):
             self.assertEqual(judge(name, text)[0], "ready", text)
 
+    def test_a_word_that_could_be_its_own_is_not_another_places(self):
+        """"lack" is as near to "black" as to "clack" (the clock's), and "lock" to "clock" as to "block" (black)."""
+        for text in ("Talk to Black Bear | Talk to lack Bear", "Talk to Slack Bear | Talk to Black Bear",
+                     "Talk to 8lack Bear"):
+            self.assertEqual(judge("giver:Black Bear", text), ("ready", None), text)
+        for text in ("Use the Wealth Clock | Use the Wealth lock", "Use the Wealth (lock", "Use the Wealth Glock"):
+            self.assertEqual(judge("wealth_clock", text), ("ready", None), text)
+        self.assertEqual(judge("wealth_clock", "Use the Wealth lock (45:10)"), ("cooldown", 2710))
+        # Its own words must still be there for sure, and nothing else that is another place's or forbidden
+        for name, text, state in (("giver:Black Bear", "Talk to lack Bear", "other"),
+                                  ("giver:Black Bear", "Talk to Black Bear | Use the Wealth lock", "other"),
+                                  ("giver:Black Bear", "Talk to lack Bear | Shop", "refused"),
+                                  ("wealth_clock", "Use the lock", "other"),
+                                  ("wealth_clock", "Use the Wealth Block", "other"),
+                                  ("wealth_clock", "Talk to lack Bear", "other"),
+                                  ("wealth_clock", "Spend 5 Tickets to Use the Wealth lock", "refused"),
+                                  ("wealth_clock", "Send Trade Request to Wealth lock", "refused")):
+            self.assertEqual(judge(name, text)[0], state, f"{text} at {name}")
+
     def test_slips_never_lead_to_another_place(self):
         """Any two letters misread: another place's prompt still doesn't pass."""
         rnd = random.Random(7)

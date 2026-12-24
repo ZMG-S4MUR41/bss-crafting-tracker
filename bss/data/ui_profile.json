@@ -189,17 +189,21 @@
     },
     "hive_converting": {
       "calibrated": true,
-      "note": "measured 2026-12-22: while honey is being made the pad's prompt reads 'Stop Making Honey' (E would stop it, so it is never pressed on this).",
+      "note": "measured 2026-12-22: while honey is being made the pad's prompt reads 'Stop Making Honey' (E would stop it, so it is never pressed on this). 'Making Honey' counts too, for when the reader loses 'Stop': 'Make Honey' is only 0.8 like it, and with any one letter of it misread 0.9 at most.",
       "combine": "first",
       "strategies": [
         {
           "type": "ocr_text",
           "region": "prompt",
           "keywords": [
-            "Stop Making"
+            "Stop Making",
+            "Making Honey"
           ],
           "mode": "any",
-          "threshold": 0.8
+          "threshold": 0.8,
+          "thresholds": {
+            "Making Honey": 0.905
+          }
         }
       ]
     },

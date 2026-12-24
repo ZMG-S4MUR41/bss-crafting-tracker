@@ -137,7 +137,8 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
 - **Hive balloon**: when the bag is empty the macro stays at the hive until the balloon over it is used up too, because
   only then does the game give the Balloon Blessing. That takes up to 10 minutes longer; what is left after that stays in
   the balloon for the next visit. In a single field it also comes home with an almost empty bag when the last time was
-  over 45 minutes ago. Switch it off on the Macro page under **What to do**. Not yet tried in the game.
+  over 45 minutes ago. Near the end of a run a dispenser that is ready comes before the balloon. Switch it off on the
+  Macro page under **What to do**. Not yet tried in the game.
 
 - **Staying on the field**: every step of a pattern is counted from the sprinkler and stops at the field's edge
   (`bss/macro/leash.py`). If the sprinkler isn't seen for a while it looks for it, and it leaves when nothing says it

@@ -292,12 +292,11 @@ def _spellings(raw):
     return {re.sub(r"[^a-z]", "", v.translate(_LOOKALIKE)) for v in (raw, bare)} - {""} if bare else set()
 
 
-def said(text):
-    """(words surely in the text, words perhaps in it), from the ones errands.json knows. Compared by letters,
-    with one or two of them wrong; OCR also runs words together and splits them."""
+def _meanings(text):
+    """For every word of the text the set of known words it was perhaps meant to be, from the ones errands.json knows.
+    Compared by letters, with one or two of them wrong; OCR also runs words together and splits them."""
     tokens = [s for s in map(_spellings, re.split(r"[^0-9a-z|!$]+", (text or "").lower())) if s]
-    sure, maybe = set(), set()
-    i = 0
+    found, i = [], 0
     while i < len(tokens):
         near = [_nearest(t) for t in tokens[i]]
         if i + 1 < len(tokens):  # "Blue berry": one word, and then not also "blue"
@@ -309,12 +308,15 @@ def said(text):
         if not any(near):  # "TalktoBlackBear"
             near = [{meaning} for word, meaning in _vocabulary().items() if len(word) >= 4 and any(
                 t.startswith(word) or t.endswith(word) or len(word) >= 5 and word in t for t in tokens[i])]
-        for words in near:
-            maybe |= words
-            if len(words) == 1:
-                sure |= words
+        found += near
         i += 1
-    return sure, maybe
+    return found
+
+
+def said(text):
+    """(words surely in the text, words perhaps in it)."""
+    found = _meanings(text)
+    return {w for words in found if len(words) == 1 for w in words}, {w for words in found for w in words}
 
 
 @functools.lru_cache(maxsize=None)
@@ -353,6 +355,13 @@ def read_wait(text, most=MAX_WAIT_S):
     return float(seconds) if seconds <= most else None
 
 
+def _names_a_rival(name, text):
+    """Whether a word of the text is perhaps one that another place is known by. One that could as well be this place's
+    own doesn't tell: "lack" is as near to "black" as to "clack", which is the clock's."""
+    own = {w for group in places()[name]["words"] for w in group}
+    return any(words & _rivals(name) and not words & own for words in _meanings(text))
+
+
 def _has(words, groups):
     return bool(groups) and all(any(w in words for w in group) for group in groups)
 
@@ -376,7 +385,7 @@ def judge(name, text):
         return "busy", None
     if maybe & set(data()["never"]) or _PRICE.search(text.lower()):
         return "refused", None
-    if not _has(sure, place["words"]) or maybe & _rivals(name):
+    if not _has(sure, place["words"]) or _names_a_rival(name, text):
         return "other", None
     wait = read_wait(text, most=place["wait"] * 1.02 + 60)
     timed = re.search(r"\d\s?[:;]|[:;]\s?\d|\([^)]*\d\D?\d\D?\d", text)  # a time, even if it can't be made out

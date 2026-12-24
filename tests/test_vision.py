@@ -388,6 +388,24 @@ class Profiles(unittest.TestCase):
         for name in p.detectors:
             p.run(name, frame, ocr=fake_ocr(""), prev=frame)
 
+    def test_honey_being_made_is_told_from_the_offer_to_make_it(self):
+        """E starts it on "Make Honey" and stops it on "Stop Making Honey", also when the reader loses the "Stop"."""
+        p, frame = load_profile(), Frame.solid(320, 180, GREY)
+
+        def says(text):
+            return [p.run(name, frame, ocr=fake_ocr(text)).value for name in ("hive_converting", "hive_prompt")]
+        for text in ("Stop Making Honey", "Stcp Maklng Honey", "StopMakingHoney", "Stop Making", "Making Honey",
+                     "5t0p Maklng Honey", "MakingHoney", "op Making Honey", "Mak1ng Honey", "Making Honev"):
+            self.assertIs(says(text)[0], True, text)
+        self.assertEqual(says("Make Honey"), [False, True])
+        for i in range(len("Make Honey")):  # any letter misread or lost: what is taken for the offer stays one
+            for c in ("", *"abcdefghijklmnopqrstuvwxyz1|"):
+                text = "Make Honey"[:i] + c + "Make Honey"[i + 1:]
+                self.assertIs(says(text)[0], False, text)
+        for text in ("E Make Honey", "Press E to Make Honey", "MakeHoney", "Send Trade Request",
+                     "To Make Honey, Collect Pollen From Flower Fields"):
+            self.assertIs(says(text)[0], False, text)
+
     def test_check_profile_reports_uncalibrated(self):
         p = load_profile(DEFAULT_PROFILE)
         statuses = check_profile(p, Frame.solid(320, 180, GREY), ocr=fake_ocr(""))

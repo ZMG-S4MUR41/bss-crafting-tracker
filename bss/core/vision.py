@@ -245,7 +245,8 @@ def _ocr_words(result):
 def ocr_text(frame, spec, ctx):
     """Whether keywords are printed in the region, read by the injected OCR callable.
 
-    spec: {"region", "keywords": [...], "mode": "any"|"all", "threshold": 0.8, "anchor_as"?}
+    spec: {"region", "keywords": [...], "mode": "any"|"all", "threshold": 0.8, "thresholds"?, "anchor_as"?}
+    "thresholds": {keyword: its own threshold}.
     ctx["ocr"](frame_crop) must return the tracker's OCR JSON (lines -> words with t/x/y/w/h in the
     crop's pixels). Keywords may be several words ("Make Honey"); matching is fuzzy (difflib ratio).
     With "anchor_as", the first matched word's centre is saved as an anchor for later regions.
@@ -262,9 +263,9 @@ def ocr_text(frame, spec, ctx):
     # OCR may have read an upscaled copy; its width/height say so
     sx = rw / result["width"] if result.get("width") else 1.0
     sy = rh / result["height"] if result.get("height") else 1.0
-    threshold = spec.get("threshold", 0.8)
     found = []
     for kw in keywords:
+        threshold = spec.get("thresholds", {}).get(kw, spec.get("threshold", 0.8))
         target, size = _key(kw), len(kw.split())
         best = None
         for words in _ocr_words(result):

@@ -6,12 +6,12 @@ import unittest
 from unittest import mock
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend, StopRequested
-from bss.core.vision import DEFAULT_PROFILE, profile_from_dict
-from bss.macro import dryrun, live
+from bss.core.vision import DEFAULT_PROFILE, load_profile, profile_from_dict
+from bss.macro import dryrun, errands, live
 from bss.macro import settings as st
 from bss.macro.detect import Detect
 from bss.macro.died import DeathWatch, Died
-from bss.macro.engine import TaskFailed
+from bss.macro.engine import Engine, TaskFailed
 from bss.macro.routes import RouteFailed
 from bss.macro.tasks import ConvertTask, GatherTask, orient_at_hive, walk_home
 
@@ -380,6 +380,42 @@ class Balloon(unittest.TestCase):
         pad.answers["hive_converting"] = misread
         self.ended(pad, "banner", True, 60)
         self.assertEqual(len(pad.presses), 1)
+
+    def test_the_stop_lost_for_good(self):
+        """The prompt read through the real profile, and from 20 s on without its first word."""
+        profile, frame = load_profile(), Frame.solid(320, 180, (90, 90, 90))
+        for lost in ("Making Honey", "5t0p Maklng Honey"):
+            pad = HivePad(balloon=60)
+
+            def prompt(name):
+                text = "Make Honey" if not pad.making else lost if pad.clock.now() > 20 else "Stop Making Honey"
+                words = [{"t": t, "x": 0, "y": 0, "w": 9, "h": 9} for t in text.split()]
+                return profile.run(name, frame, ocr=lambda crop: {"lines": [{"words": words}]}).value
+            for name in ("hive_converting", "hive_prompt"):
+                pad.answers[name] = lambda name=name: prompt(name) if pad.bag + pad.balloon else False
+            self.ended(pad, "banner", True, 60)
+            self.assertEqual(len(pad.presses), 1)
+
+    def test_a_dispenser_near_the_runs_end(self):
+        """The stay in the field was ended for it, and the balloon used up the time that was left for the trip."""
+        for left, on, due, seconds, how in ((480, True, True, 270, "errand"), (480, True, False, 478, "run time"),
+                                            (480, False, True, 478, "run time"), (840, True, True, 600, "time"),
+                                            (170, True, True, 168, "run time")):  # that is too late for it anyway
+            pad = HivePad(balloon=5000)
+            settings = {**st.DEFAULTS, "balloon": True, "dispensers": {**st.DEFAULTS["dispensers"], "blueberry": on}}
+            pad.ctx.settings, pad.ctx.deadline, pad.ctx.now = settings, left, pad.clock.now
+            pad.ctx.errands = types.SimpleNamespace(due=lambda name, now: due and name == "blueberry")
+            engine = Engine(pad.ctx, live.make_tasks(pad.ctx, settings, types.SimpleNamespace(
+                name="gather", ready=lambda ctx: False, priority=0), (), {}, None))
+            with mock.patch.object(errands, "collect", side_effect=lambda ctx, name: "collected") as collect:
+                engine.run(max_tasks=1)
+                info = next(i for e, i in pad.said if e == "balloon")
+                self.assertEqual((info["how"], info["used_up"]), (how, False), (left, on, due))
+                self.assertAlmostEqual(info["seconds"], seconds, delta=6)
+                self.assertFalse(pad.ctx.state["need_convert"])
+                if on and due and left > 180:
+                    engine.run(max_tasks=1)
+                    collect.assert_called_once_with(pad.ctx, "blueberry")
 
     def test_e_only_three_times(self):
         pad = HivePad(bag=0)

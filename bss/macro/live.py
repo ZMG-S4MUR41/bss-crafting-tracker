@@ -346,11 +346,15 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
     """The tasks for these settings: always converting, then what was chosen on the Macro page. gather is the
     task for settings["field"]; read_quests(only=None) reads the quest menu; make_watch: see QuestTask."""
     from bss.macro import errands
-    tasks = [ConvertTask(balloon=settings["balloon"])]
+    convert = ConvertTask(balloon=settings["balloon"])
+    tasks = [convert]
     # In DispenserTask's order: QuestTask takes one that is still ready after a stay ended for it for one nobody does
     wanted = [name for name in errands.DISPENSERS if settings["dispensers"].get(name)]
     if wanted:
-        tasks.append(errands.DispenserTask())
+        collecting = errands.DispenserTask()
+        tasks.append(collecting)
+        # Near the run's end the balloon, up to 10 minutes, would use up the time a stay was ended for
+        convert.errand = lambda ctx: errands.time_left(ctx) < errands.TRIP_S + 30 and collecting.ready(ctx)
 
     def gather_in(field, **kw):
         """gather_task for a field that the player didn't choose for this run: that its set-up names a pattern which was

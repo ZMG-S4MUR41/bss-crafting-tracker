@@ -1453,7 +1453,8 @@ class ConvertTask(Task):
     (2026-12-23: a minute lost with a bag that was empty after a second, as the text "0/73,365,338" couldn't be
     read either). With none of them readable for fallback_s it is taken to be done.
 
-    balloon: then stay for the hive's balloon too, see convert_balloon.
+    balloon: then stay for the hive's balloon too, see convert_balloon. errand(ctx): whether something else has to be
+    done now, or it is too late for it; the balloon then waits for the next time.
     """
 
     name = "convert"
@@ -1471,9 +1472,10 @@ class ConvertTask(Task):
     FEED_S = 12    # a message is gone from the feed after that (died.py: 3 to 11 seconds)
     PRESSES = 3
 
-    def __init__(self, empty_pct=2, max_minutes=6, fallback_s=60, poll_s=1.0, stall_s=20, balloon=False):
+    def __init__(self, empty_pct=2, max_minutes=6, fallback_s=60, poll_s=1.0, stall_s=20, balloon=False,
+                 errand=None):
         self.empty_pct, self.max_s, self.fallback_s = empty_pct, max_minutes * 60, fallback_s
-        self.poll_s, self.stall_s, self.balloon = poll_s, stall_s, balloon
+        self.poll_s, self.stall_s, self.balloon, self.errand = poll_s, stall_s, balloon, errand
 
     def ready(self, ctx):
         return bool(ctx.state.get("need_convert"))
@@ -1559,6 +1561,9 @@ class ConvertTask(Task):
                     break
                 if now - start >= self.BALLOON_S:
                     done, how = False, "time"
+                    break
+                if self.errand and self.errand(ctx):
+                    done, how = False, "errand"
                     break
                 if value("hive_banner") is True:
                     done, how = True, "banner"
