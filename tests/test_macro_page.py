@@ -15,8 +15,9 @@ from unittest import mock
 from bss.macro import settings as macro_settings
 from bss.macro import stopping
 from bss.macro.engine import load_fields
+from bss.macro.quests import Quest, rank
 from bss.ui.macro_page import DISPENSERS, FIXED_TIME, GIVERS, NEWS, OWN_TIME, is_set_up, move_quest, summary, tidy
-from bss.ui.widgets import BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry
+from bss.ui.widgets import B, BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry, walk
 
 REAL_LOAD = macro_settings.load
 ADDRESS = "https://discord.com/api/webhooks/123456789012345678/" + "t0ken" * 12
@@ -321,13 +322,89 @@ class Page(unittest.TestCase):
 
     def test_what_is_done_for_a_quest_that_is_gone(self):
         """2026-12-24: the list named two quests that were handed in, and "not in your quest menu now" said nothing."""
-        gone, instead = "not in your quest menu now", "Bucko Bee's present quest is done in its place"
+        gone, instead = "not in your quest menu now", "the next one takes its place"
         self.open(mode="quests", quests=["Bucko Bee: Medley", "Brown Bear: Solo"], only_listed=True)
         self.assertNotIn(gone, self.texts())  # the menu wasn't read yet
         self.app.macro_event("macro_quests", [("Bucko Bee: Tour", False)])
         self.assertEqual((self.texts().count(gone), instead in self.texts()), (2, False))
         self.named("Bucko Bee", tk.Checkbutton)[0].invoke()
         self.assertEqual((self.texts().count(gone), instead in self.texts()), (1, True))
+
+    def test_a_giver_with_two_entries(self):
+        """His quest has one place on the list: the page names the one that rank gives it."""
+        gone, instead = "not in your quest menu now", "the next one takes its place"
+        order = ["Bucko Bee: Medley", "Brown Bear: Solo", "Bucko Bee: Bee Dance"]
+        for name, said, ranked in (("Bee Dance", [gone, "", ""], ["Brown Bear: Solo", "Bucko Bee: Bee Dance"]),
+                                   ("Tour", [instead, "", gone], ["Bucko Bee: Tour", "Brown Bear: Solo"])):
+            menu = [Quest("Bucko Bee", name), Quest("Brown Bear", "Solo")]
+            self.assertEqual([q.title for q in rank(menu, order, True, ["Bucko Bee"])], ranked)
+            self.app.macro_event("macro_quests", [(q.title, False) for q in menu])
+            self.open(mode="quests", quests=order, auto_quests=["Bucko Bee"], only_listed=True)
+            self.assertEqual([self.after(t, tk.Label).cget("text") for t in order], said, name)
+
+    def quests_tab(self, wide):
+        """The Quests tab, laid out as wide as it gets in a window that is 308 wider. Nothing of it is shown."""
+        page = tk.Frame(self.root)
+        self.addCleanup(page.destroy)
+        page.place(x=0, y=0, width=wide, height=1400)
+        self.app.macro_quests_tab(page)
+        for _ in range(3):
+            for w in walk(page):
+                w.winfo_id()  # a window that was never shown gets no events before this
+            self.root.update()
+        self.assertEqual(page.winfo_width(), wide)
+        return page
+
+    def cut(self, page):
+        """The words that aren't wholly to be seen, because they or a frame they are in got too little room."""
+        out = []
+        for w in walk(page):
+            if isinstance(w, (tk.Label, tk.Checkbutton)):
+                right, room, frame = w.winfo_rootx() + w.winfo_reqwidth(), w.winfo_rootx() + w.winfo_width(), w
+                while frame is not page:
+                    frame = frame.master
+                    room = min(room, frame.winfo_rootx() + frame.winfo_width())
+                if right > room or w.winfo_reqheight() > w.winfo_height():
+                    out.append(str(w.cget("text")))
+        return out
+
+    def test_the_quests_tab_fits_its_window(self):
+        """From the smallest window to beyond the first size, with the longest names there are."""
+        self.app.macro_quests = [("Black Bear: Bamboo Boogie 2: Bamboo Boogaloo", True), ("Brown Bear: Solo", True)]
+        self.app.macro.update(mode="quests", quests=[
+            "Polar Bear: Strawberry Skewers", "Polar Bear: Exceptional Appetizers", "Honey Bee: Honey Hunting",
+            "Science Bear: Mushroom Measurement Monotony", "Black Bear: Bamboo Boogie 2: Bamboo Boogaloo",
+            "Spirit Bear: The Ways Of The Winds / The Wind And Its Way"])
+        for givers in ([], ["Black Bear", "Honey Bee", "Polar Bear"]):
+            self.app.macro["auto_quests"] = givers
+            for window in (1020, 1166, 1170, 1200, 1250, 1300, 1315, 1316, 1320, 1400):
+                self.assertEqual(self.cut(self.quests_tab(window - 308)), [], (window, givers))
+
+    def test_a_note_goes_under_a_long_name(self):
+        """And back behind it when it says something shorter."""
+        look = {"text": "not in your quest menu now"}
+        page = tk.Frame(self.root)
+        self.addCleanup(page.destroy)
+        page.place(x=0, y=0, width=420, height=100)
+        self.app.macro_quest_name(page, "Polar Bear: Exceptional Appetizers", B(11), lambda: look)
+        box, = page.winfo_children()
+        name, note = box.winfo_children()
+
+        def places():
+            for _ in range(3):
+                for w in walk(page):
+                    w.winfo_id()
+                self.root.update()
+            return note.winfo_y() >= name.winfo_y() + name.winfo_height()
+        self.assertIs(places(), False)
+        page.place_configure(width=300)
+        self.assertIs(places(), True)
+        look["text"] = ""
+        self.app.macro_refresh()
+        self.assertIs(places(), False)
+        look["text"] = "finished: turn it in yourself"
+        self.app.macro_refresh()
+        self.assertIs(places(), True)
 
     def test_leaving_the_others_alone(self):
         none = "Your list is empty and no quest giver is switched on, so it works on none."
@@ -478,6 +555,13 @@ class Page(unittest.TestCase):
         self.open(field=list(load_fields())[0], rotation=list(load_fields()))
         self.assertEqual(self.texts().count("Remove"), len(load_fields()))
         self.assertNotIn("Add a field", self.texts())
+
+    def test_says_when_it_gathers_in_the_field_in_between(self):
+        said = "It gathers there only while there is nothing to do for a quest."
+        self.open(mode="field")
+        self.assertNotIn(said, self.texts())
+        self.open(mode="quests")
+        self.assertIn(said, self.texts())
 
     def test_the_field_between_quests_keeps_the_others(self):
         self.open(mode="quests", field="Rose", rotation=["Rose", "Clover", "Pepper"])

@@ -528,6 +528,7 @@ class MacroPage:
         self.section(wrap, "Where it gathers")
         self.macro_choice(self.macro_row(wrap), "Field in between", self.macro["field"], fields,
                           self.macro_first_field)
+        self.macro_text(wrap, "It gathers there only while there is nothing to do for a quest.", 0, pady=(0, 8))
         row = self.macro_row(wrap)
         minutes = self.macro["quest_minutes"]
 
@@ -552,7 +553,7 @@ class MacroPage:
     # ---- tab: quests
 
     def macro_quests_tab(self, wrap):
-        main, side = self.macro_columns(wrap)
+        main, side = self.macro_columns(wrap, needs=1008)  # two givers side by side need this much
         self.macro_order_block(main)
         self.macro_giver_block(side)
 
@@ -569,18 +570,20 @@ class MacroPage:
         def state(title):
             giver = whose(title)
             goes = giver in self.macro["auto_quests"]
+            his = [t for t in self.macro["quests"] if whose(t) == giver]
+            # As quests.rank has it: his quest has the place of its own entry, else of the first one about him
+            next_here = goes and title in his[:1] and not any(t in known for t in his)
             if known.get(title):
                 return {"fg": LEAF, "text": "finished: it goes there to turn it in" if goes
                         else "finished: turn it in yourself"}
             return {"fg": FAINT, "text": "" if title in known or not known else
-                    f"{giver}'s present quest is done in its place" if goes else "not in your quest menu now"}
+                    "the next one takes its place" if next_here else "not in your quest menu now"}
         for i, title in enumerate(order, 1):
             row = self.macro_row(wrap, line=i > 1, pad=4)
             self.label(row, str(i), H(11), HONEY, width=2, anchor="w").pack(side="left", padx=(0, 8))
             self.macro_movers(row, title, i == 1, i == len(order), lambda step, t=title: self.macro_set(
                 "quests", move_quest(self.macro["quests"], t, step), True), lambda t=title: self.macro_toggle_quest(t))
-            self.label(row, title, S(11), anchor="w").pack(side="left")
-            self.macro_follow(self.label(row, "", B(9)), lambda t=title: state(t)).pack(side="left", padx=12)
+            self.macro_quest_name(row, title, S(11), lambda t=title: state(t))
         rest = [t for t in known if t not in order]
         if rest:
             self.label(wrap, "Click a quest to put it on the list", B(9), FAINT).pack(
@@ -589,8 +592,7 @@ class MacroPage:
             row = tk.Frame(wrap, bg=BG, pady=5)
             row.pack(fill="x")
             self.label(row, GLYPH["add"], G(9), MUTED, width=2, anchor="w").pack(side="left", padx=(0, 8))
-            self.label(row, title, B(11), anchor="w").pack(side="left")
-            self.macro_follow(self.label(row, "", B(9)), lambda t=title: state(t)).pack(side="left", padx=12)
+            self.macro_quest_name(row, title, B(11), lambda t=title: state(t))
             clickable(row, lambda t=title: self.macro_toggle_quest(t), BG, WAX)
             row.macro_key = ("remove", title)  # put on the list by keyboard, the keyboard is at its Remove button
         if not known:
@@ -603,6 +605,23 @@ class MacroPage:
             "text": "Your list is empty and no quest giver is switched on, so it works on none.", "fg": BERRY}
             if self.macro["only_listed"] and not self.macro["quests"] and not self.macro["auto_quests"] else {
             "text": "Quests from the givers you switch on always count.", "fg": MUTED})
+
+    def macro_quest_name(self, row, title, font, look):
+        """A quest in a list with what there is to say about it: after its name, or under it if there is no room."""
+        box = tk.Frame(row, bg=BG)
+        box.pack(side="left", fill="x", expand=True)
+        name = self.label(box, title, font, anchor="w")
+        name.grid(row=0, column=0, sticky="w")
+        note = self.macro_follow(self.label(box, "", B(9)), look)
+
+        def fit(_=None):
+            under = bool(note.cget("text")) and (
+                name.winfo_reqwidth() + 12 + note.winfo_reqwidth() > box.winfo_width() > 1)  # 1: not laid out yet
+            if not note.grid_info() or under != (note.grid_info()["row"] == 1):
+                note.grid(row=int(under), column=int(not under), sticky="w", padx=(0 if under else 12, 0))
+        fit()
+        box.bind("<Configure>", fit)
+        note.bind("<Configure>", fit)  # it says something else
 
     def macro_giver_block(self, wrap):
         head = self.section(wrap, "Quest givers", first=True)
@@ -945,7 +964,7 @@ class MacroPage:
             if now.get("wide") != wide:
                 now["wide"] = wide
                 side.grid(row=0 if wide else 1, column=1 if wide else 0, sticky="new",
-                          padx=(48 if wide else 0, 0), pady=(0 if wide else 28, 0))
+                          padx=(44 if wide else 0, 0), pady=(0 if wide else 28, 0))
                 box.columnconfigure(0, weight=62, uniform="columns")
                 box.columnconfigure(1, weight=38 if wide else 0, uniform="columns" if wide else "")
         fit(needs)
