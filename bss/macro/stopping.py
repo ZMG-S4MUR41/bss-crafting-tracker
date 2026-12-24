@@ -210,8 +210,8 @@ class Ear:
         self.thread.join(2)
         for hotkey, _key in self.hotkeys:
             hotkey.stop()
+        self.pausing.close()  # first: a new run can begin as soon as the other one is gone, and mustn't begin paused
         self.signal.close()
-        self.pausing.close()
         return False
 
     def _pressed(self):

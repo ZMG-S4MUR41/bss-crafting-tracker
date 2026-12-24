@@ -172,8 +172,10 @@ class Controller:
             self._sit_out(set(self.held), key, resting)
 
     def _tapping(self):
-        """In the middle of a short press, which has to stay long enough for the game to see it."""
-        return any(k not in HELD_KEYS for k in self.held) and self.clock.now() - self._pressed < TAP_S
+        """In the middle of a short press, which has to stay long enough for the game to see it. Not when somebody has
+        let go of the keys already and stopped the clock (Pause.overdue): it would never be over."""
+        return not self.pausing.behind and any(k not in HELD_KEYS for k in self.held) \
+            and self.clock.now() - self._pressed < TAP_S
 
     def _pause_comes(self):
         """The game isn't in front any more. That ends the run, unless it was a click on the tracker's Pause button."""

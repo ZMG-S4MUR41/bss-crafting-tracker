@@ -382,6 +382,35 @@ def before_click(ctx):
     pause.careful(ctx.controller.check_stop) if pause else ctx.controller.check_stop()
 
 
+class Touched(Exception):
+    """You clicked in the game while the quest menu was being read."""
+
+
+def quest_reader(ctx, menu):
+    """menu.read(only), begun again when you clicked in the game during a pause in the middle of it: the menu may be
+    closed since, and the last click, which should close it, would open it."""
+    plain = menu.wait
+
+    def wait(seconds):
+        pause = getattr(ctx.controller, "pausing", None)
+        before = pause and pause.clicked
+        plain(seconds)
+        if pause and pause.clicked != before:
+            raise Touched()
+
+    def read(only=None):
+        while True:
+            menu.wait = wait
+            try:
+                return menu.read(only)
+            except Touched:
+                menu.wait = plain
+                menu.hide()
+            finally:
+                menu.wait = plain
+    return read
+
+
 def wire_pause(ctx, pause, drv, ocr, engine):
     """What the run's Pause needs of the real game. From here on the run can be paused; until here it has only loaded."""
     pause.hands, pause.log = Hands(), ctx.log
@@ -526,6 +555,7 @@ def death_look(ocr, clock):
     detect = Detect(load_profile(), drv.game_frame, clock)
 
     def look():
+        detect.forget()  # the clock stands still during a pause, and the first picture of it would do for all of it
         empty = detect.value("backpack_empty")
         return shows_death(detect.frame(), empty, ocr)
     return look
@@ -774,7 +804,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             watch = questlog.QuestWatch(menu, lambda: quest_eyes(spare_ocr), title, objective, log=write)
             watch.paused = paused
             return watch
-        engine = Engine(ctx, make_tasks(ctx, settings, gather, names, fields, menu.read, click, make_watch),
+        engine = Engine(ctx, make_tasks(ctx, settings, gather, names, fields, quest_reader(ctx, menu), click,
+                                        make_watch),
                         recover=lambda ctx: bring_back(ctx, ocr, drv), log=log)
         if pause:
             wire_pause(ctx, pause, drv, ocr, engine)

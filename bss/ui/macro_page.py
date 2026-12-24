@@ -1203,8 +1203,8 @@ class MacroPage:
                     self.events.put(("macro_line", line.rstrip()))
             process.wait()
             free = not process.returncode or stopping.let_go()  # it didn't end as it should: it may have left keys down
+            pause.close()  # first: see stopping.Ear
             signal.close()
-            pause.close()
             self.events.put(("macro_end", process))
             while not free and process is self.macro_process:  # until the lock screen, say, is gone
                 time.sleep(1)

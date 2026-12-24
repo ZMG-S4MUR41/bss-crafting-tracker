@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bss.core.contracts import Controller, FakeClock, RecordingBackend, StopRequested
+from bss.core.contracts import BrokenOff, Controller, FakeClock, RecordingBackend, StopRequested
 from bss.macro import errands, live
 from bss.macro.engine import Engine, TaskFailed, load_fields
 from bss.macro.errands import ErrandState
@@ -475,6 +475,19 @@ class LooksAgain(unittest.TestCase):
             QuestTask(lambda ctx, only=None: looks.pop(0), lambda quests, ctx: rose if quests else None,
                       lambda f, m, c: types.SimpleNamespace(run=lambda ctx: went.append(f)), "Pine Tree").run(ctx)
             self.assertEqual((went, looks, clock.now()), (["Rose"], [], 4 * bad))
+
+    def test_a_stay_that_you_broke_off_in_a_pause_is_none(self):
+        """Two of them mustn't set the objective aside for having brought nothing."""
+        rose = Plan("Rose", "Rose", OTHER, parse_objective("Collect 9,000 Pollen from the Rose Field. 5/9,000"))
+        ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=FakeClock()))
+
+        def run(ctx):
+            raise BrokenOff("you moved")
+        task = QuestTask(lambda ctx, only=None: [OTHER], lambda quests, ctx: rose,
+                         lambda f, m, c: types.SimpleNamespace(run=run), "Pine Tree")
+        for _ in range(4):
+            self.assertRaises(BrokenOff, task.run, ctx)
+        self.assertEqual((task.stays, task.field_failures), ({}, {}))
 
     def test_a_dispenser_is_ready(self):
         for plan in (None, Plan("Rose", "Rose", OTHER, OTHER.objectives[0])):

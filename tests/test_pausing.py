@@ -163,12 +163,13 @@ class Keys(Case):
         self.assertEqual((len(looks), self.said()), (2, ["paused", "continued"]))
 
     def test_it_stays_paused_and_says_why(self):
-        answers = [("a shop is open", None), (None, None)]
-        self.pause.look = lambda *_a: answers.pop(0)
+        answers, looks = [("a shop is open", None), (None, None)], []
+        self.pause.look = lambda *_a: looks.append(self.player.looks) or answers.pop(0)
         self.pause_at(0.5)
         self.c.hold("w", 1)
         self.assertEqual((self.said(), self.cues), (["paused", "paused", "continued"], ["no"]))
         self.assertIn("a shop is open", self.log[1][1]["message"])
+        self.assertGreater(looks[1] - looks[0], 1)  # until Continue was pressed once more
 
     def test_a_look_that_fails(self):
         self.pause.look = lambda *_a: 1 / 0
@@ -350,6 +351,20 @@ class Overdue(Case):
         self.c.hold("w", 1)
 
 
+    def test_in_the_middle_of_a_short_press(self):
+        """The clock then stands still while the key is down, and its time would never be over."""
+        def busy():
+            with mock.patch.object(pausing, "NOTICE_S", 0):
+                self.signal.set()
+                for _ in range(2):
+                    self.pause.overdue(mock.Mock())
+        self.clock.at = [(0.02, busy)]
+        self.c.tap("comma", 0.05)
+        self.c.wait(0.1)
+        self.assertEqual(self.said(), ["paused", "continued"])
+        self.assertEqual([what for _t, _k, what in self.keys.events], ["down", "up"])
+
+
 class HandsOfThePlayer(unittest.TestCase):
     def setUp(self):
         self.down, self.pressed, self.front, self.t = set(), set(), True, 0.0
@@ -456,6 +471,25 @@ class Running(Case):
         e = self.engine(lambda ctx: None)
         self.assertEqual(e.run(max_tasks=1), "max tasks")
         self.assertEqual((e.amiss, len(self.homes)), (0, 1))
+
+    def test_in_the_way_back_after_a_task(self):
+        """A BrokenOff is a StopRequested: it would end the run."""
+        e = self.engine(lambda ctx: 1 / 0 if not self.homes else None)
+
+        def recover(ctx):
+            self.homes.append(1)
+            if len(self.homes) == 1:
+                raise BrokenOff(MOVED)
+        e.recover = recover
+        self.assertEqual((e.run(max_tasks=1), len(self.homes)), ("max tasks", 2))
+
+    def test_between_two_tries_to_get_back(self):
+        """It stands still for minutes then. Where it was moved to, the next try can begin at once."""
+        ctx = types.SimpleNamespace(controller=self.c, state={})
+        drv = types.SimpleNamespace(minimized=lambda: False, game_window=lambda: (1, 0, 0, 9, 9))
+        with mock.patch.object(self.c, "check_stop", side_effect=BrokenOff(MOVED)):
+            live.stand_by(ctx, drv, 300)
+        self.assertLess(self.clock.now(), 2)
 
     def test_on_the_way_back(self):
         """bring_back begins again, without a pause and without counting it as a try that failed."""
@@ -624,6 +658,45 @@ class Looking(Case):
         self.assertRaises(BrokenOff, live.before_click, self.ctx)
         self.assertEqual(len(why), 1)
 
+    def test_a_prompt_that_cannot_be_read(self):
+        """No failure of the task's, and no E."""
+        self.pause.prompt = lambda: 1 / 0
+        self.pause.look = lambda *now: self.look(*now)
+        self.prompts = "Make Honey"
+        self.signal.set()
+        self.assertRaises(BrokenOff, self.c.tap, "e")
+        self.assertNotIn("e", self.pressed())
+
+    def test_a_click_while_the_quest_menu_is_read(self):
+        """It may be closed since. Reading on, the last click would open it, and there it stays."""
+        shown, did = [True], []
+
+        def read(only=None):
+            did.append("read")
+            shown[0] = True
+            menu.wait(0.5)
+            shown[0] = not shown[0]
+            return [only]
+
+        def hide():
+            did.append("hide")
+            menu.wait(0.1)
+            shown[0] = False
+        menu = types.SimpleNamespace(read=read, hide=hide, wait=self.c.wait)
+        reader = live.quest_reader(self.ctx, menu)
+        self.assertEqual((reader("a"), did, shown), (["a"], ["read"], [False]))
+        did.clear()
+        self.pause_at(self.clock.now() + 0.2)
+        self.assertEqual((reader("a"), did), (["a"], ["read"]))  # nothing touched
+        did.clear()
+        self.pause_at(self.clock.now() + 0.2)
+        self.player.does = [self.player.clicks, lambda: shown.__setitem__(0, False)]
+        self.assertEqual((reader(), did, shown), ([None], ["read", "hide", "read"], [False]))
+        self.assertEqual(menu.wait, self.c.wait)
+        self.ctx.controller = Controller(self.keys, self.clock, self.stop)  # a run that can't be paused
+        self.assertEqual(reader("b"), ["b"])
+        self.assertIn("quest_reader", live.run.__wrapped__.__code__.co_names)
+
     def test_the_wiring(self):
         c = Controller(self.keys, self.clock, self.stop)
         self.ctx.controller, self.ctx.log = c, lambda event, **info: None
@@ -675,6 +748,80 @@ class PutAway(Case):
         self.assertEqual(did[:4], [0, 3, "launch", 20])
 
 
+class Nothing:
+    """In the place of whatever a run opens and closes again. Keeps what it was made with."""
+
+    made = {}
+
+    def __init__(self, *args, **kw):
+        Nothing.made[type(self).__name__] = kw
+        self.menu_open, self.wait, self.until = False, None, 0.0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def close(self):
+        pass
+
+    def event(self, *_a):
+        pass
+
+    def forget(self):
+        pass
+
+    hide = check = value = __call__ = lambda self, *_a, **_kw: None
+
+
+class TheWholeRun(Case):
+    def test_everything_in_it_knows_of_the_pause(self):
+        """live.run itself, with nothing real in it."""
+        fakes = {name: type(name, (Nothing,), {}) for name in (
+            "OcrService", "SpareOcr", "Notifier", "ShopGuard", "DeathWatch", "CrabWatch", "Detect", "SprinklerSight",
+            "FieldSight", "HiveSight", "HasteReader")}
+        menus = {name: type(name, (Nothing,), {}) for name in ("QuestMenu", "QuestWatch")}
+        frame = Frame.solid(8, 8, (9, 9, 9))
+        drv = types.SimpleNamespace(minimized=lambda: False, game_window=lambda: (1, 0, 0, 9, 9),
+                                    game_frame=lambda: frame)
+        seen, tries, pointer = [], [], []
+
+        def bring_back(*_a):
+            tries.append(1)
+            if len(tries) == 1:
+                raise BrokenOff(MOVED)
+
+        def make_tasks(ctx, settings, gather, names, fields, read, click, make_watch):
+            task, made = Task(), Nothing.made
+
+            def work(ctx):
+                watch = make_watch("a quest", None)
+                asks = [made["ShopGuard"]["paused"], made["CrabWatch"]["paused"], watch.paused]
+                seen.append([ask() for ask in asks])
+                self.signal.set()
+                seen.append([ask() for ask in asks])
+                seen.append(made["DeathWatch"]["pause"] is self.pause)
+                self.player.does = [lambda: seen.append(list(pointer))]
+                ctx.aim_mouse()
+                seen.append(self.signal.is_set())
+                self.stop.set()
+            task.run = work
+            return [task]
+        self.stop.pause = self.pause
+        everything = dict(
+            fakes, ScreenDriver=lambda: drv, focus_game=lambda _drv: True, Hands=lambda: self.player,
+            make_controller=lambda stop, armed: Controller(self.keys, self.clock, stop), make_tasks=make_tasks,
+            bring_back=bring_back, take_honey=lambda *_a: None, load_profile=lambda: None, at_hive=lambda _d: False,
+            prompt_text=lambda *_a: "", save_run=lambda _s: "nowhere", aim=lambda _drv: pointer.append(1))
+        with mock.patch.multiple(live, **everything), mock.patch.multiple(live.questlog, **menus):
+            settings = {**live.macro_settings.DEFAULTS, "minutes": 10}
+            ctx = live.run.__wrapped__(settings, stop=self.stop, print_fn=lambda *_a, **_kw: None)
+        self.assertEqual((ctx.result, len(tries)), ("stopped", 2))
+        self.assertEqual(seen, [[False] * 3, [True] * 3, True, [], False])
+        self.assertIn("continued", [event for _t, event, _i in ctx.events])
+
+
 class Threads(Case):
     def test_a_shop_the_player_opened(self):
         guard = ShopGuard(lambda: "Leave Shop", self.stop, paused=lambda: self.pause.on)
@@ -698,6 +845,18 @@ class Threads(Case):
         watch.check()
         self.assertEqual((said, self.pause.lost), ([], "the character died"))
         self.assertRaises(BrokenOff, self.c.check_stop)
+
+    def test_a_death_is_looked_for_in_new_pictures(self):
+        """By the run's clock the first picture of a pause is new for all of it."""
+        pictures = []
+
+        def driver():
+            return types.SimpleNamespace(game_frame=lambda: pictures.append(1) or Frame.solid(8, 8, (9, 9, 9)))
+        with mock.patch.multiple(live, ScreenDriver=driver, load_profile=lambda: types.SimpleNamespace(detectors={}),
+                                 shows_death=lambda frame, _empty, _ocr: len(pictures) == 3):
+            look = live.death_look(None, self.clock)
+            self.clock.stand_still()
+            self.assertEqual([look() for _ in range(3)], [False, False, True])
 
     def test_a_death_during_one_that_was_over_before_the_run_noticed(self):
         self.signal.set()

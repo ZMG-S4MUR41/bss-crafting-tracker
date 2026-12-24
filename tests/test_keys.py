@@ -439,6 +439,23 @@ class Stopping(unittest.TestCase):
         self.assertAlmostEqual(done["took"], 0.6, delta=0.05)
         self.assertGreater(at[2] - at[1], 0.45)
 
+    def test_a_pause_while_the_run_is_busy(self):
+        """It reads a picture with a key down, say, and doesn't look up."""
+        busy, over = threading.Event(), threading.Event()
+        self.addCleanup(over.set)
+
+        def run(stop):
+            stop.pause.clock = RealClock()
+            busy.set()
+            over.wait(10)
+        thread, _out = self.start(run)
+        busy.wait(5)
+        stopping.toggle_pause()
+        until(lambda: self.let_go.called)
+        over.set()
+        thread.join(5)
+        self.let_go.assert_called_once()
+
     def test_a_stop_while_it_is_paused(self):
         done = {}
 

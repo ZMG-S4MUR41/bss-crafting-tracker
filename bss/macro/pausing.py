@@ -133,6 +133,11 @@ class Pause:
         """For the threads that look at the picture: what they see now is the player's doing."""
         return self.sitting or self.signal.wait(0)
 
+    @property
+    def behind(self):
+        """The run hasn't noticed for a while, and its keys were let go of for it."""
+        return self._behind
+
     # -- the run's thread
     def wanted(self):
         return not self.sitting and (self._behind or bool(self.lost) or self.signal.wait(0))
@@ -164,7 +169,12 @@ class Pause:
             self.sitting, watched = True, self._behind  # overdue() has watched the hands since then
         began = time.perf_counter()
         self.log("paused", message="every key is up; the pause key or Continue goes on")
-        before = self.prompt() if key == "e" and not resting else None
+        before = None
+        if key == "e" and not resting:
+            try:
+                before = self.prompt()
+            except Exception:  # not readable just now: then E isn't pressed
+                before = ""
         if self.hands and not watched:
             self.stop.wait(SETTLE_S)
             self.hands.begin()
