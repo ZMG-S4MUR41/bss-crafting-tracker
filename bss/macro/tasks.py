@@ -17,7 +17,7 @@ from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Pac
 from bss.macro.middle import walk_to_middle
 from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
-from bss.macro.quests import handed_in
+from bss.macro.quests import UNSURE, handed_in, in_words
 from bss.macro.routes import RouteError, RouteFailed
 from bss.macro.sprinkler import LOST_S, Track, spin
 
@@ -1156,19 +1156,26 @@ class QuestTask(Task):
 
     errand(ctx): why to go home for something else now (a dispenser is ready), or None.
 
-    meanwhile: the field instead of the chosen one for as long as that is to be left alone."""
+    meanwhile: the field instead of the chosen one for as long as that is to be left alone.
+
+    waits(quests, ctx): quests.waiting for them, for the log and to tell whether there is anything to wait for."""
 
     name = "quests"
     priority = 1
     max_failures = 12  # one field's trouble shouldn't end quest work; the field itself is left out after 2
+    rest_s = 600       # nor should trouble everywhere: left out for good, it stood on the pad for the rest of the run
     FORGIVE_S = 600
+    MOST_S = 3600  # what keeps failing (a field, a talk) is tried less and less, but at least this often
+    LOOKS = 3      # at a quest menu that can't be read, LOOK_GAP_S apart
+    LOOK_GAP_S = 4
     STAY_S = 600   # so long in a field at least, before an errand or a menu that couldn't be read ends the stay
     LAST_S = 300   # before the run's end: no use in going anywhere else any more
     TELL_S = 900   # a talk in an earlier run: by then the player may have handed the quest in, and counted it
 
     def __init__(self, read, plan, make_gather, fallback, minutes=10, mob_minutes=3, trips=None, auto=(),
-                 stuck=None, make_watch=None, errand=None, meanwhile=None):
+                 stuck=None, make_watch=None, errand=None, meanwhile=None, waits=None):
         self.read, self.plan, self.make_gather, self.make_watch = read, plan, make_gather, make_watch
+        self.waits = waits or (lambda quests, ctx: [])
         self.trips, self.auto, self.stuck, self.errand = trips or {}, set(auto), stuck, errand
         self.fallback, self.meanwhile, self.minutes, self.mob_minutes = fallback, meanwhile, minutes, mob_minutes
         self.quests, self.told = [], set()
@@ -1176,6 +1183,7 @@ class QuestTask(Task):
         # Left as done by the watch, which goes by the boxes' colours too. Listed as unfinished all the same, by the
         # words alone: another stay without the watch, or it would walk there and straight back again and again
         self.doubted = set()
+        self.once_more = set()  # set aside, and taken again before the hour was over; not again until it gets further
         self.field_failures = {}  # field -> [failures in a row, time of the last]
         self.in_vain = {}  # giver -> talks in a row that brought nothing new
         self.none_seen = {}  # giver -> the talk after which a look showed no quest of his at all
@@ -1185,7 +1193,12 @@ class QuestTask(Task):
         return not ctx.state.get("need_convert")
 
     def look(self, ctx):
-        quests = self.read(ctx)
+        for again in range(self.LOOKS):  # one look that failed isn't worth ten minutes in the chosen field
+            if again:
+                ctx.controller.wait(self.LOOK_GAP_S)
+            quests = self.read(ctx)
+            if quests is not None:
+                break
         talks = self.talks(ctx)
         # An unfinished quest doesn't go away by itself, and a giver has a new one after the old: look again before
         # believing anything else
@@ -1262,12 +1275,30 @@ class QuestTask(Task):
             return False
         before, still, _until = self.stays.get(key, (None, 0, 0.0))
         still = still + 1 if before == have else 0
+        if not still:
+            self.once_more.discard(key)
         aside = still >= 2
         self.stays[key] = [have, 0 if aside else still, ctx.controller.clock.now() + 3600 if aside else 0.0]
         if aside:
             note(ctx, "quest", quest=plan.quest.title, objective=plan.objective.text,
                  message="no progress in two stays; set aside for an hour")
         return aside
+
+    def set_aside_longest(self, ctx):
+        """With nothing else to do and nothing to wait for: a Plan for the objective set aside longest ago, before its
+        hour is over, or None. Only once until it gets any further. Some never do (goo, with bees that make none): those
+        get this one stay more and then one an hour, and the chosen field the time between, which at least is of use."""
+        now = ctx.controller.clock.now()
+        for key in sorted((k for k, s in self.stays.items() if s[2] > now and k not in self.once_more),
+                          key=lambda k: self.stays[k][2]):
+            until, self.stays[key][2] = self.stays[key][2], 0.0
+            plan = self.next_plan(ctx)
+            if plan is not None:
+                self.once_more.add(key)
+                self.getting_nowhere(ctx, plan)  # counts this stay
+                return plan
+            self.stays[key][2] = until  # not in the menu any more, or its field is to be left alone
+        return None
 
     def without_stalled(self, now):
         """The quests, less the objectives set aside. boxes keeps the full number: a quest that lacks one isn't
@@ -1287,6 +1318,10 @@ class QuestTask(Task):
         note(ctx, "trip", action=plan.action, giver=plan.giver, colour=plan.colour, worked=bool(worked))
         if plan.action != "turn_in" or not worked:
             return
+        if plan.quest:  # it can come round again, and starting at 0 once more is no standing still
+            for key in [k for k in self.stays if k[0] == plan.quest.title]:
+                del self.stays[key]
+                self.once_more.discard(key)
         if not self.look(ctx):
             self.quests = []  # the finished quest is gone from the menu: don't go by the old list
             return
@@ -1301,7 +1336,7 @@ class QuestTask(Task):
         # Talked, and still nothing new (or the menu misread): not straight back there, and later each time
         note(ctx, "warn", task=self.name, message=f"talked to {plan.giver}, but the quest menu shows no new quest")
         self.in_vain[plan.giver] = times = self.in_vain.get(plan.giver, 0) + 1
-        ctx.errands.mark(f"giver:{plan.giver}", ctx.now(), wait=min(4 * 3600, 600 * 2 ** (times - 1)))
+        ctx.errands.mark(f"giver:{plan.giver}", ctx.now(), wait=min(self.MOST_S, 600 * 2 ** (times - 1)))
 
     def next_plan(self, ctx):
         """What to do now for a quest, going by the last look at the menu and by the time."""
@@ -1309,7 +1344,7 @@ class QuestTask(Task):
         # Longer each time: every try of a field that can't be reached ends the stay in the chosen field
         ctx.state["quest_blocked"] = left_alone(ctx) | {
             f for f, (n, t) in self.field_failures.items()
-            if n >= 2 and now - t < min(4 * 3600, self.FORGIVE_S * 2 ** (n - 2))}
+            if n >= 2 and now - t < min(self.MOST_S, self.FORGIVE_S * 2 ** (n - 2))}
         return self.plan(self.without_stalled(now), ctx)
 
     def called_away(self, ctx, since):
@@ -1345,10 +1380,18 @@ class QuestTask(Task):
         while plan is not None and getattr(plan, "action", "gather") == "gather" and self.getting_nowhere(ctx, plan):
             plan = self.next_plan(ctx)
         if plan is None:
+            waits = self.waits(self.quests, ctx)
+            if all(left is None for _quest, _what, left in waits):
+                plan = self.set_aside_longest(ctx)
+        if plan is None:
             field, minutes = self.fallback, self.minutes
-            if field in left_alone(ctx):
-                field = self.meanwhile or field
-            note(ctx, "quest", message="nothing to do for a quest right now", field=field)
+            if self.meanwhile and field in ctx.state["quest_blocked"] and (
+                    field in left_alone(ctx) or self.meanwhile not in ctx.state["quest_blocked"]):
+                field = self.meanwhile
+            why = "the quest menu couldn't be read" if not read and not self.quests else in_words(waits)
+            note(ctx, "quest", message="nothing to do for a quest right now", field=field, **({"why": why} if why else {}))
+            if any(what == UNSURE for _quest, what, _left in waits):  # a chosen giver's: soon another look
+                read = False
         elif getattr(plan, "action", "gather") != "gather":
             self.trip(ctx, plan)
             return
@@ -1416,6 +1459,7 @@ class ConvertTask(Task):
     name = "convert"
     priority = 10
     max_failures = 3
+    rest_s = 300  # not for good: nothing else runs with a bag that is still to be emptied
 
     FULL_S = 150  # a bag can hold several times what fits (435M/73M at the hive: 35 s until it read less than full)
 

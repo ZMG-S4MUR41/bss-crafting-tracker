@@ -22,13 +22,15 @@ class Task:
     """Something the macro can do. Subclasses override run(ctx) and, if needed, ready(ctx).
 
     priority: higher runs first.  cooldown_s: wait this long after it finishes before it's ready again.
-    max_failures: after this many failures in a row it's skipped for the rest of the session.
+    max_failures: after this many failures in a row it's skipped for the rest of the session, or with rest_s: left
+    alone that long, and so again after every further one.
     """
 
     name = "task"
     priority = 0
     cooldown_s = 0.0
     max_failures = 5
+    rest_s = None
 
     def ready(self, ctx):
         return True
@@ -94,7 +96,10 @@ class Engine:
             self.failures[task.name] += 1
             n = self.failures[task.name]
             self.log("fail", task=task.name, error=f"{type(e).__name__}: {e}", failures=n)
-            if n >= task.max_failures:
+            if n >= task.max_failures and task.rest_s:
+                self.next_ready[task.name] = self.clock().now() + task.rest_s
+                self.log("rest", task=task.name, minutes=round(task.rest_s / 60))
+            elif n >= task.max_failures:
                 self.skipped.add(task.name)
                 self.log("skip", task=task.name)
             self.recover(self.ctx)

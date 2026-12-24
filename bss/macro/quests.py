@@ -16,6 +16,7 @@ from collections import Counter
 from dataclasses import dataclass, field as dc_field
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from bss.core.contracts import Frame, StopRequested
 from bss.macro.crab import Crab
@@ -1027,15 +1028,46 @@ class Plan:
     colour: str = None      # booster: blue, red or mountain
 
 
-def rank(quests, wanted, only_listed=False):
-    """Quests in the order to work on them: the ones in wanted (a giver, or "Giver: Quest") first."""
+def whose(entry):
+    """The giver an entry of the priority list is about: "Bucko Bee", or "Bucko Bee: Medley". None: nobody known."""
+    return giver_name(entry.partition(":")[0]) or giver_of(entry) or None
+
+
+def _names(entry, q):
+    """Whether an entry of the priority list is this very quest, by its title or its name, read with a slip or not."""
+    if _letters(entry) in (_letters(q.title), _letters(q.name)):
+        return True
+    giver, _, name = entry.rpartition(":")
+    if q.giver in REPEATERS:
+        return _same_quest(q, Quest(giver_name(giver), name))
+    return bool(_named([(q, q)], entry))
+
+
+def _seasonal(q):
+    """"Bucko Bee's Snow Machine": it has a giver's name in it, but isn't one of those he gives without end."""
+    return (_shapes(f"{q.giver} {q.name}")[1:2] or [""])[0] in ("bees", "bears")
+
+
+def _switched_on(settings):
+    """The givers the macro turns quests in to."""
+    return list(dict.fromkeys(filter(None, map(giver_name, settings["auto_quests"]))))
+
+
+def rank(quests, wanted, only_listed=False, auto=()):
+    """Quests in the order to work on them: the ones in wanted (a giver, or "Giver: Quest") first.
+
+    auto: givers whose quests are turned in, so whichever they have now counts, whatever its name (2026-12-24: both
+    quests on the list were handed in at midnight, the next ones had other names, and the macro stood in the chosen
+    field for ten hours). It has the place of its own entry, else that of one about its giver, else the next after the
+    list."""
     def place(q):
-        for i, w in enumerate(wanted):
-            if w.strip().lower() in (q.giver.lower(), q.title.lower(), q.name.lower()):
-                return i
-        return None
-    listed = sorted((q for q in quests if place(q) is not None), key=place)
-    return listed + ([] if only_listed else [q for q in quests if place(q) is None])
+        own = [i for i, w in enumerate(wanted) if _names(w, q)]
+        if q.turn_in_to in auto and not _seasonal(q):
+            return (own or [i for i, w in enumerate(wanted) if whose(w) == q.turn_in_to] or [len(wanted)])[0]
+        return min(own + [i for i, w in enumerate(wanted) if w.strip().lower() == q.giver.lower()], default=None)
+    places = [(place(q), q) for q in quests]
+    listed = sorted((x for x in places if x[0] is not None), key=lambda x: x[0])
+    return [q for _i, q in listed] + ([] if only_listed else [q for i, q in places if i is None])
 
 
 def fields_for(o, settings, data):
@@ -1045,10 +1077,13 @@ def fields_for(o, settings, data):
     if o.kind == "petals":
         if o.field:
             return [o.field]
-        return data["petals"].get(o.colour) or [settings["bloom_field"]]
+        return data["petals"].get(o.colour) or list(dict.fromkeys((settings["bloom_field"], settings["field"])))
     best = o.field or settings["colour_fields"].get(o.colour or "any") or settings["field"]
     if o.kind == "tokens" and not o.field:  # any field will do
         return list(dict.fromkeys((best, settings["field"])))
+    if o.kind in ("pollen", "goo") and not o.field:  # others of the colour, for when the best is to be left alone
+        others = data["petals"][o.colour] if o.colour else filter(None, settings["colour_fields"].values())
+        return list(dict.fromkeys((best, *others)))
     if o.kind in ("pollen", "goo", "tokens"):
         return [best]
     return []
@@ -1058,10 +1093,9 @@ def lacks_quest(quests, giver):
     """Whether this giver surely has no quest in the menu. Only if the menu was read (at least one other giver's
     quest, whole) and none of the headings that say nothing could be this giver's."""
     def could_be_theirs(q):
-        start = _shapes(f"{q.giver} {q.name}")[:2]
-        if len(start) > 1 and start[1] in ("bees", "bears"):  # "Bucko Bee's Snow Machine", a seasonal quest
+        if _seasonal(q):
             return False
-        names = "".join(start), _shape(re.split("[:;]", q.giver or q.name)[0])
+        names = "".join(_shapes(f"{q.giver} {q.name}")[:2]), _shape(re.split("[:;]", q.giver or q.name)[0])
         return min(_slips(_shape(giver), name) for name in names) <= len(giver) // 2
     if any(q.turn_in_to == giver or q.turn_in_to is None and could_be_theirs(q) for q in quests):
         return False
@@ -1087,27 +1121,90 @@ def handed_in(quests, giver, name):
     return True
 
 
+class Wait(NamedTuple):
+    """Something that can't be done for a quest now. errand (see errands.ErrandState) or seconds: when it can be again;
+    neither: that isn't a matter of time."""
+    quest: str  # its title, or the giver who has none
+    what: str
+    errand: str = None
+    seconds: float = None
+
+
+UNSURE = "no quest of his could be read"
+TOO_LATE = "too close to the end of the run"
+
+
 def _to_giver(quests, settings, errands, wall):
-    """A Plan to turn a quest in, or to get one from a giver that has none running."""
-    auto = list(dict.fromkeys(filter(None, map(giver_name, settings["auto_quests"]))))
-    due = [g for g in auto if errands.due(f"giver:{g}", wall)]
-    for q in rank(quests, settings["quests"]):
-        if q.turn_in_to in due and q.done:
-            return Plan(None, f"{q.title} - finished", q, action="turn_in", giver=q.turn_in_to)
-    giver = next((g for g in due if lacks_quest(quests, g)), None)
-    return Plan(None, f"{giver} has no quest running", action="turn_in", giver=giver) if giver else None
+    """Plans to turn quests in, and to get one from a giver that has none running; or Waits."""
+    auto = _switched_on(settings)
+    for q in rank(quests, settings["quests"], auto=auto):
+        if q.turn_in_to in auto and q.done:
+            due = errands.due(f"giver:{q.turn_in_to}", wall)
+            yield Plan(None, f"{q.title} - finished", q, action="turn_in", giver=q.turn_in_to) if due else \
+                Wait(q.title, f"finished, back to {q.turn_in_to}", f"giver:{q.turn_in_to}")
+    for giver in auto:
+        if any(q.turn_in_to == giver for q in quests):
+            continue
+        if not lacks_quest(quests, giver):
+            yield Wait(giver, UNSURE)
+        elif errands.due(f"giver:{giver}", wall):
+            yield Plan(None, f"{giver} has no quest running", action="turn_in", giver=giver)
+        else:
+            yield Wait(giver, "no quest running, back to him", f"giver:{giver}")
 
 
-def _trip(q, o, settings, errands, wall):
-    """A Plan for ants or a field booster, or None: switched off, or not ready again yet."""
+def _step(q, o, settings, now, visited, data, blocked, errands, wall):
+    """A Plan for one objective, or the Wait for it."""
     why = f"{q.title} - {o.text}"
     if o.kind == "ant":
         # Passes in the inventory count too, so it isn't the dispenser that decides: errands.py puts
         # "ant_challenge" off until the next free pass when it finds there is none
-        ready = settings["ant_quests"] and errands.due("ant_challenge", wall)
-        return Plan(None, why, q, o, action="ant") if ready else None
-    ready = errands.due(f"booster:{o.colour}", wall)
-    return Plan(None, why, q, o, action="booster", colour=o.colour) if ready else None
+        if not settings["ant_quests"]:
+            return Wait(q.title, "ants are switched off")
+        ready = errands.due("ant_challenge", wall)
+        return Plan(None, why, q, o, action="ant") if ready else Wait(q.title, "Ant Pass", "ant_challenge")
+    if o.kind == "booster":
+        name = f"booster:{o.colour}"
+        return Plan(None, why, q, o, action="booster", colour=o.colour) if errands.due(name, wall) else \
+            Wait(q.title, f"{o.colour} booster", name)
+    fields, back = fields_for(o, settings, data), []
+    for f in fields:
+        if f in blocked:
+            continue
+        last = visited.get((o.mob, f)) if o.kind == "mob" else None
+        left = 0 if last is None else data["mobs"][o.mob]["respawn"] * 60 - (now - last)
+        if left <= 0:
+            return Plan(f, why, q, o)
+        back.append(left)
+    if back:
+        return Wait(q.title, f"{o.mob.capitalize()} back", seconds=min(back))
+    return Wait(q.title, f"staying away from {', '.join(fields)}" if fields else f"needs you: {o.text}")
+
+
+def _weigh(quests, settings, now, visited, data, blocked, errands, wall):
+    """Everything there is to do for the quests that count, in the order to do it: Plans, and Waits for what can't be
+    done now. The arguments are choose()'s."""
+    data, visited, auto = data or load_data(), visited or {}, _switched_on(settings)
+    if errands is not None:
+        wall = time.time() if wall is None else wall
+        yield from _to_giver(quests, settings, errands, wall)
+    for q in rank(quests, settings["quests"], settings["only_listed"], auto):
+        if q.done:
+            if q.turn_in_to not in auto:
+                yield Wait(q.title, "turn it in yourself")
+            elif errands is None:
+                yield Wait(q.title, TOO_LATE)
+            continue
+        left = [o for o in q.objectives if not o.done]
+        todo = left if errands is not None else \
+            [o for o in left if o.kind not in (*TRIPS, "tokens", "goo") and o.mob != ANY_MOB]
+        if len(todo) < len(left):
+            yield Wait(q.title, TOO_LATE)
+        # Trips have to wait hours in between and mobs minutes; that time runs while it gathers for the rest
+        for o in sorted(todo, key=lambda o: 0 if o.kind in TRIPS else 1 if o.kind == "mob" else 2):
+            yield _step(q, o, settings, now, visited, data, blocked, errands, wall)
+        if q.unread:
+            yield Wait(q.title, "needs you: an objective that couldn't be read")
 
 
 def choose(quests, settings, now=0.0, visited=None, data=None, blocked=(), errands=None, wall=None):
@@ -1116,44 +1213,39 @@ def choose(quests, settings, now=0.0, visited=None, data=None, blocked=(), erran
     visited: {(mob, field): when it was last fought there}; a mob field is left alone until the mob is back.
     blocked: fields that failed too often this run. When several objectives fit one field the first counts.
     errands: when each trip is possible again (errands.ErrandState), wall: the time it goes by (epoch seconds).
-    With it, turning in comes first, then in each quest the trips that are ready (they have to wait hours in
-    between, gathering doesn't). Without it only pollen, mobs and petals are planned."""
-    data = data or load_data()
-    visited = visited or {}
-    if errands is not None:
-        wall = time.time() if wall is None else wall
-        plan = _to_giver(quests, settings, errands, wall)
-        if plan:
-            return plan
-    for q in rank(quests, settings["quests"], settings["only_listed"]):
-        if errands is None:
-            todo = [o for o in q.objectives if o.kind not in (*TRIPS, "tokens", "goo") and o.mob != ANY_MOB]
-        else:
-            todo = [] if q.done else sorted(q.objectives, key=lambda o: o.kind not in TRIPS)
-        for o in todo:
-            if o.done:
-                continue
-            if o.kind in TRIPS:
-                plan = _trip(q, o, settings, errands, wall)
-                if plan:
-                    return plan
-                continue
-            for f in fields_for(o, settings, data):
-                if f in blocked:
-                    continue
-                if o.kind == "mob":
-                    last = visited.get((o.mob, f))
-                    if last is not None and now - last < data["mobs"][o.mob]["respawn"] * 60:
-                        continue
-                return Plan(f, f"{q.title} - {o.text}", q, o)
-    return None
+    With it, turning in comes first, then in each quest the trips that are ready, then the mobs that are back, then
+    the rest. Without it only pollen, mobs and petals are planned."""
+    found = _weigh(quests, settings, now, visited, data, blocked, errands, wall)
+    return next((x for x in found if isinstance(x, Plan)), None)
+
+
+def waiting(quests, settings, now=0.0, visited=None, data=None, blocked=(), errands=None, wall=None):
+    """[(quest title or giver, what it waits for, seconds until then or None)]: why there is nothing to do, going by
+    choose()'s own rules. Whatever could be done after all was kept from choose(): tasks.QuestTask set it aside."""
+    wall, out = time.time() if wall is None else wall, []
+    for x in _weigh(quests, settings, now, visited, data, blocked, errands, wall):
+        if isinstance(x, Plan):
+            out.append((x.quest.title if x.quest else x.giver, "set aside, as it got no further", None))
+            continue
+        left = errands.wait_left(x.errand, wall) if x.errand else x.seconds
+        out.append((x.quest, x.what if left is None else f"{x.what} in {max(1, round(left / 60))} min", left))
+    count = rank(quests, settings["quests"], settings["only_listed"], _switched_on(settings))
+    return out + [(q.title, "not on your list", None) for q in quests if not any(q is x for x in count)]
+
+
+def in_words(waits):
+    """What waiting() says as one line: "Polar Bear: Candied Beetles: Mantis back in 12 min; Brown Bear: ..."."""
+    by_quest = {}
+    for title, what, _left in waits:
+        by_quest.setdefault(title, {})[what] = True
+    return "; ".join(f"{title}: {', '.join(whats)}" for title, whats in by_quest.items())
 
 
 def stuck(quests, settings):
     """[(quest title, objective text)] of quests that get no further without you: nothing left in them that the
     macro does (feeding, crafting, donating; ants without the ant_quests switch), or a box it can't read."""
     out = []
-    for q in rank(quests, settings["quests"], settings["only_listed"]):
+    for q in rank(quests, settings["quests"], settings["only_listed"], _switched_on(settings)):
         left = [o for o in q.objectives if not o.done]
         if q.done or any(o.kind != "other" and (o.kind != "ant" or settings["ant_quests"]) for o in left):
             continue

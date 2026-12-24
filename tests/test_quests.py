@@ -249,6 +249,123 @@ class Choosing(unittest.TestCase):
 
     def test_a_field_that_keeps_failing_is_left_out(self):
         self.assertEqual(self.go(self.one("Collect 20 Blue Petals."), blocked={"Pine Tree"}).field, "Stump")
+        self.assertEqual(self.go(self.one("Collect 50 Petals."), bloom_field="Clover", blocked={"Clover"}).field,
+                         DEFAULTS["field"])
+
+    def test_another_field_of_the_colour(self):
+        for text, fields in (("Collect 9,000 Blue Pollen.", ["Pine Tree", "Stump", "Bamboo"]),
+                             ("Collect 9,000 Goo from Red Flowers.", ["Rose", "Mushroom", "Strawberry"]),
+                             ("Collect 9,000 White Pollen.", ["Pineapple", "Dandelion", "Coconut"]),
+                             ("Collect 9,000 Pollen.", ["Sunflower", "Rose", "Pine Tree"]),
+                             ("Collect 9,000 Pollen from the Rose Field.", ["Rose", None])):
+            blocked = set()
+            for field in fields:
+                p = self.go(self.one(text), blocked=blocked, errands=due(), wall=0.0)
+                self.assertEqual(p and p.field, field, text)
+                blocked.add(field)
+
+    def test_mobs_before_what_takes_long(self):
+        quests = [q.Quest("Black Bear", "Test", [q.parse_objective(t) for t in (
+            "Collect 9,000 Pollen from the Clover Field.", "Defeat 3 Mantises.", "Use the Blue Field Booster 1 Time.")])]
+        seen, visited, waits = [], {}, []
+        for _ in range(4):
+            p = self.go(quests, errands=due(*waits), wall=0.0, visited=visited, now=60)
+            seen.append(p.field or p.action)
+            waits.append("booster:blue")
+            visited[("mantis", p.field)] = 60
+        self.assertEqual(seen, ["booster", "Pine Tree", "Pineapple", "Clover"])
+        # and the player's order of the quests stays
+        both = [*quests, *self.one("Defeat 3 Scorpions.")]
+        self.assertEqual(self.go(both, errands=due(*waits), wall=0.0, visited=visited, now=60).field, "Clover")
+
+
+class ChosenGivers(unittest.TestCase):
+    """2026-12-24: both quests on the list were handed in at midnight, and the macro then stood in the chosen field for
+    ten hours, as the givers' next quests have other names."""
+
+    LIST = ["Bucko Bee: Medley", "Polar Bear: Aromatic Pie"]
+    ON = dict(quests=LIST, only_listed=True, auto_quests=["Bucko Bee", "Polar Bear"], field="Pine Tree")
+    STORY = ("The Sky Over The Stump", "Collect 5 Pollen from the Stump Field.")
+    POLAR = ("Polar Bear: Candied Beetles", "Collect 5 Pollen from the Strawberry Field.")
+    BUCKO = ("Bucko Bee: Tour", "Collect 5 Pollen from the Bamboo Field.")
+    BROWN = ("Brown Bear: Solo", "Collect 5 Pollen from the Clover Field.")
+
+    def order(self, *quests, **changed):
+        s = {**DEFAULTS, **self.ON, **changed}
+        return [x.title for x in q.rank(shown(*quests), s["quests"], s["only_listed"], s["auto_quests"])]
+
+    def test_last_night(self):
+        found = shown(self.STORY, self.POLAR, self.BROWN, self.BUCKO)
+        settings, went = {**DEFAULTS, **self.ON}, []
+        while (p := q.choose(found, settings, errands=due(), wall=0.0)) is not None:
+            went.append(p.field)
+            p.objective.done = True
+            if p.quest.done:
+                found.remove(p.quest)
+                settings["auto_quests"] = [g for g in settings["auto_quests"] if g != p.quest.giver]
+        self.assertEqual(went, ["Bamboo", "Strawberry"])
+
+    def test_the_place_on_the_list(self):
+        bucko, polar, brown, story = (x[0] for x in (self.BUCKO, self.POLAR, self.BROWN, self.STORY))
+        story = f"Spirit Bear: {story}"
+        menu = self.STORY, self.BROWN, self.POLAR, self.BUCKO
+        self.assertEqual(self.order(*menu), [bucko, polar])
+        self.assertEqual(self.order(*menu, quests=[]), [polar, bucko])
+        self.assertEqual(self.order(*menu, only_listed=False), [bucko, polar, story, brown])
+        self.assertEqual(self.order(*menu, only_listed=False, quests=["Brown Bear"]), [brown, polar, bucko, story])
+        self.assertEqual(self.order(*menu, quests=["polar bear", "Brown Bear: Solo"]), [polar, brown, bucko])
+        # its own entry before the one about its giver
+        self.assertEqual(self.order(*menu, quests=["Bucko Bee: Medley", "Polar Bear", bucko]), [polar, bucko])
+        self.assertEqual(self.order(*menu, quests=["Bucko Bee: Medley", "Polar Bear", "Bucko Bee"]), [bucko, polar])
+        # a giver who isn't switched on: only what is on the list
+        self.assertEqual(self.order(*menu, auto_quests=["Bucko Bee"]), [bucko])
+        self.assertEqual(self.order(*menu, auto_quests=[], quests=["Polar Bear"]), [polar])
+        self.assertEqual(self.order(*menu, auto_quests=[], quests=[]), [])
+
+    def test_a_slip_in_the_name(self):
+        for entry, heading in (("Bucko Bee: Medley", "Bucko Bee: Med1ey"), ("Bucko Bee: Medley", "8ucko Bee: Medlcy"),
+                               ("Brown Bear: Mush-Clove", "Brown Bear: Mvsh-Clove"),
+                               ("Spirit Bear: The Sky Over The Stump", "The Sky Ovcr The Stvmp"),
+                               ("Honey Bee's Honey Hunt", "Honey Bee's Honey Hvnt")):
+            self.assertEqual(len(self.order((heading, "Use 1 Oil."), quests=[entry], auto_quests=[])), 1, heading)
+        for entry in ("Brown Bear: Solo-Cact", "Brown Bear: Mush"):
+            self.assertEqual(self.order(("Brown Bear: Solo-Coco", "Use 1 Oil."), quests=[entry], auto_quests=[]), [])
+
+    def test_seasonal_quests_are_not_the_givers(self):
+        snow = ("Bucko Bee's Snow Machine", "Collect 5 Pollen from the Rose Field.")
+        self.assertEqual(self.order(snow, self.BUCKO), [self.BUCKO[0]])
+        self.assertEqual(self.order(snow, self.BUCKO, quests=[]), [self.BUCKO[0]])
+        self.assertIsNone(q.whose(snow[0]))
+        self.assertEqual([q.whose(x) for x in ("Bucko Bee: Medley", "gifted bucko bee", "Honey Bee's Honey Hunt", "Medley")],
+                         ["Bucko Bee", "Bucko Bee", "Honey Bee", None])
+
+    def test_what_only_the_player_can_do_is_said_for_them_too(self):
+        found = shown(("Bucko Bee: Picnic", "Feed 25 Blueberries to your Bees."), ("Brown Bear: X", "Use 1 Oil."))
+        self.assertEqual([t for t, _text in q.stuck(found, {**DEFAULTS, **self.ON})], ["Bucko Bee: Picnic"])
+
+    def test_why_there_is_nothing_to_do(self):
+        found = shown(("Polar Bear: Candied Beetles", "Defeat 5 Mantises."), self.BROWN,
+                      ("Bucko Bee: Picnic", "Defeat 5 Ants.", "Collect 5 Pollen from the Rose Field.",
+                       "Use the Blue Field Booster 1 Time.", "Feed 25 Blueberries to your Bees."),
+                      ("Riley Bee: Goo", "Collect 5 Pollen from the Rose Field. Complete! Talk to Riley Bee."))
+        s = {**DEFAULTS, **self.ON, "ant_quests": True, "auto_quests": ["Bucko Bee", "Polar Bear", "Riley Bee", "Honey Bee"]}
+        left = {"giver:Riley Bee": 300, "giver:Honey Bee": 60, "ant_challenge": 2400, "booster:blue": 600}
+        how = dict(now=1000.0, visited={("mantis", "Pine Tree"): 520.0, ("mantis", "Pineapple"): 700.0}, blocked={"Rose"},
+                   wall=0.0, errands=types.SimpleNamespace(due=lambda name, now: not left.get(name),
+                                                           wait_left=lambda name, now: left.get(name, 0)))
+        self.assertIsNone(q.choose(found, s, **how))
+        waits = q.waiting(found, s, **how)
+        self.assertEqual(q.in_words(waits), (
+            "Riley Bee: Goo: finished, back to Riley Bee in 5 min; Honey Bee: no quest running, back to him in 1 min; "
+            "Bucko Bee: Picnic: Ant Pass in 40 min, blue booster in 10 min, staying away from Rose, needs you: Feed 25 "
+            "Blueberries to your Bees. 0/50; Polar Bear: Candied Beetles: Mantis back in 12 min; "
+            "Brown Bear: Solo: not on your list"))
+        self.assertEqual([left for _title, _what, left in waits], [300, 60, 2400, 600, None, None, 720, None])
+        how["blocked"] = ()  # it would go there now, so it was set aside
+        self.assertIn("Bucko Bee: Picnic: Ant Pass in 40 min, blue booster in 10 min, set aside",
+                      q.in_words(q.waiting(found, s, **how)))
+        how["errands"] = None
+        self.assertIn("Riley Bee: Goo: too close to the end of the run", q.in_words(q.waiting(found, s, **how)))
 
 
 def due(*waiting):
@@ -294,7 +411,7 @@ class Trips(unittest.TestCase):
                         "Buck0 Bee; Goo", "Bucko Bec: Goo", "Eucko Bee:Goo", "Bucko Bee.Goo", "Rucko Rce: Goo",
                         "8uc o Be Goo"):
             quests = shown(self.ROSE, (heading, "Collect 5 Goo from Blue Flowers."))
-            self.assertEqual(self.go(quests, auto_quests=["Bucko Bee"]), ("gather", "Rose"), heading)
+            self.assertEqual(self.go(quests, auto_quests=["Bucko Bee"])[0], "gather", heading)
 
     def test_finished_boxes_say_whose_they_are(self):
         for heading in ("Bucko Bee: Goo", "Rucko Rce: Goo", "~~~~ Goo"):

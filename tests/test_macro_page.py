@@ -16,7 +16,7 @@ from bss.macro import settings as macro_settings
 from bss.macro import stopping
 from bss.macro.engine import load_fields
 from bss.ui.macro_page import DISPENSERS, FIXED_TIME, GIVERS, NEWS, OWN_TIME, is_set_up, move_quest, summary, tidy
-from bss.ui.widgets import BERRY, GLYPH, HONEY, LEAF, Btn, Choice, Entry
+from bss.ui.widgets import BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry
 
 REAL_LOAD = macro_settings.load
 ADDRESS = "https://discord.com/api/webhooks/123456789012345678/" + "t0ken" * 12
@@ -85,7 +85,14 @@ class Summary(unittest.TestCase):
         self.assertIn("the ones on your list first", self.says(mode="quests", quests=["Brown Bear"]))
         self.assertIn("Works only on Brown Bear,", self.says(mode="quests", quests=["Brown Bear"], only_listed=True))
         self.assertIn("only on the 2 quests on your list", self.says(mode="quests", quests=["a", "b"], only_listed=True))
-        self.assertIn("on no quests, because your list is empty", self.says(mode="quests", only_listed=True))
+        self.assertIn("on no quests, because your list is empty and no quest giver is switched on, and gathers in "
+                      "Sunflower.", self.says(mode="quests", only_listed=True))
+        on = dict(mode="quests", only_listed=True, auto_quests=["Bucko Bee", "Polar Bear"])
+        self.assertEqual(self.says(**on), "Works only on the quests from Bucko Bee and Polar Bear, and gathers in "
+                                          "Sunflower in between.")
+        self.assertIn("only on the 2 quests on your list and the quests from Bucko Bee and Polar Bear,",
+                      self.says(**on, quests=["a", "b"]))
+        self.assertIn("the quests from the 6 givers you switched on,", self.says(**{**on, "auto_quests": list(GIVERS)}))
 
     def test_collecting(self):
         off = macro_settings.DEFAULTS["dispensers"]
@@ -311,6 +318,27 @@ class Page(unittest.TestCase):
         self.redrawn()
         self.assertIn("finished: it goes there to turn it in", self.texts())
         self.assertNotIn("finished: turn it in yourself", self.texts())
+
+    def test_what_is_done_for_a_quest_that_is_gone(self):
+        """2026-12-24: the list named two quests that were handed in, and "not in your quest menu now" said nothing."""
+        gone, instead = "not in your quest menu now", "Bucko Bee's present quest is done in its place"
+        self.open(mode="quests", quests=["Bucko Bee: Medley", "Brown Bear: Solo"], only_listed=True)
+        self.assertNotIn(gone, self.texts())  # the menu wasn't read yet
+        self.app.macro_event("macro_quests", [("Bucko Bee: Tour", False)])
+        self.assertEqual((self.texts().count(gone), instead in self.texts()), (2, False))
+        self.named("Bucko Bee", tk.Checkbutton)[0].invoke()
+        self.assertEqual((self.texts().count(gone), instead in self.texts()), (1, True))
+
+    def test_leaving_the_others_alone(self):
+        none = "Your list is empty and no quest giver is switched on, so it works on none."
+        always = "Quests from the givers you switch on always count."
+        self.open(mode="quests")
+        self.assertIn(always, self.texts())
+        self.named("Leave every other quest alone", tk.Checkbutton)[0].invoke()
+        self.assertEqual(self.named(none)[0].cget("fg"), BERRY)
+        self.named("Polar Bear", tk.Checkbutton)[0].invoke()
+        self.assertNotIn(none, self.texts())
+        self.assertEqual(self.named(always)[0].cget("fg"), MUTED)
 
     # ---- Discord
 
@@ -614,7 +642,7 @@ class Page(unittest.TestCase):
         intro = self.app.macro_intro_label
         self.named("Leave every other quest alone", tk.Checkbutton)[0].invoke()
         self.assertIn("Works on no quests", said.cget("text"))
-        self.assertIn("Your list is empty, so it works on none.", self.texts())
+        self.assertIn("Your list is empty and no quest giver is switched on, so it works on none.", self.texts())
         for name in ("Blueberries", "Glue", "Bucko Bee", "Use an Ant Pass for quests that need ants"):
             self.named(name, tk.Checkbutton)[0].invoke()
         for words in ("Collects blueberries and glue on the way.", "one Gumdrop each time", "one Ant Pass each time",

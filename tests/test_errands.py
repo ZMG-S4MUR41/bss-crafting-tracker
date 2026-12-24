@@ -1101,6 +1101,18 @@ class TheTask(Case):
         for got, want in zip(waits, (600, 1200, 2400, 4800, 9600, MOST_RETRY_S, MOST_RETRY_S)):
             self.assertAlmostEqual(got, want, delta=15)
 
+    def test_what_a_quest_waits_for_is_tried_every_hour_at_least(self):
+        rig = self.rig({}, settings={"auto_quests": ["Bucko Bee"]})
+        for name, go in (("giver:Bucko Bee", lambda: talk(rig.ctx, "Bucko Bee")),
+                         ("booster:blue", lambda: boost(rig.ctx, "blue"))):
+            waits = []
+            for _ in range(5):
+                go()
+                waits.append(self.left(rig, name))
+                rig.clock.sleep(waits[-1] + 1)
+            for got, want in zip(waits, (600, 1200, 2400, 3600, 3600)):
+                self.assertAlmostEqual(got, want, delta=15)
+
     def test_no_trip_just_before_the_end(self):
         rig = self.rig(settings={"dispensers": {"blueberry": True}})
         rig.ctx.deadline = rig.clock.now() + 100
