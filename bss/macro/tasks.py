@@ -1517,6 +1517,9 @@ class ConvertTask(Task):
 
     balloon: then stay for the hive's balloon too, see convert_balloon. errand(ctx): whether something else has to be
     done now, or it is too late for it; the balloon then waits for the next time.
+
+    state["bag_first"]: so many tries for what was in the bag when the run began (live.bag_first). When they all fail
+    the run begins without: before it has done anything, it needn't stand on the pad for that.
     """
 
     name = "convert"
@@ -1543,6 +1546,21 @@ class ConvertTask(Task):
         return bool(ctx.state.get("need_convert"))
 
     def run(self, ctx):
+        try:
+            self.make_honey(ctx)
+        except StopRequested:
+            raise
+        except Exception:
+            left = ctx.state.get("bag_first", 0)
+            if left:
+                ctx.state["bag_first"] = left - 1
+            if left == 1:
+                ctx.state["need_convert"] = False
+                note(ctx, "warn", task=self.name, message="no honey of what was in the bag at the start; on without")
+            raise
+        ctx.state["bag_first"] = 0
+
+    def make_honey(self, ctx):
         c = ctx.controller
         if ctx.state.get("where") != "hive":
             walk_home(ctx)

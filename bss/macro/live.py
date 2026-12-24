@@ -150,12 +150,19 @@ def rescan_slot(ctx, ocr, drv):
 
 def bag_first(ctx):
     """The run starts with pollen in the bag: honey of that before anything else (2026-12-24: it left for a quest's field
-    with 159M in a bag for 73M). A bag that can't be read counts as one with pollen in it."""
-    if ctx.detect.value("backpack_empty") is True or ctx.detect.value("hive_banner") is True:
-        return
-    bag = read_bag(ctx)
+    with 159M in a bag for 73M). A bag that can't be read counts as one with pollen in it. When it doesn't work, the run
+    goes on without (ConvertTask, state["bag_first"]). No error in here ends the run, which has no task yet."""
+    try:
+        if ctx.detect.value("backpack_empty") is True or ctx.detect.value("hive_banner") is True:
+            return
+        bag = read_bag(ctx)
+    except StopRequested:
+        raise
+    except Exception as e:  # no picture, or the character died just then
+        ctx.log("warn", message=f"bag not read ({in_short(e)})")
+        bag = None
     if bag is None or bag >= BAG_FIRST_PCT:
-        ctx.state["need_convert"] = True
+        ctx.state.update(need_convert=True, bag_first=ConvertTask.max_failures)
 
 
 def go_to_hive(ctx, ocr, drv):

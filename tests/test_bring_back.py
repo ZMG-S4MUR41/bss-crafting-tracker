@@ -4,7 +4,7 @@ import types
 import unittest
 from unittest import mock
 
-from bss.core.contracts import StopRequested
+from bss.core.contracts import Controller, FakeClock, RecordingBackend, StopRequested
 from bss.core.input import FocusLost
 from bss.macro import live, tasks
 from bss.macro.died import Died
@@ -274,6 +274,55 @@ class BagFirst(unittest.TestCase):
             ctx = types.SimpleNamespace(state={}, detect=types.SimpleNamespace(value=looks.get), controller=mock.Mock())
             live.bag_first(ctx)
             self.assertEqual(bool(ctx.state.get("need_convert")), first, looks)
+
+    def ctx(self, value):
+        clock, said = FakeClock(), []
+        ctx = types.SimpleNamespace(state={"where": "hive"}, detect=types.SimpleNamespace(value=value), said=said,
+                                    controller=Controller(RecordingBackend(clock), clock),
+                                    log=lambda event, **info: said.append((event, clock.now())))
+        return ctx
+
+    def test_an_error_in_the_look_does_not_end_the_run(self):
+        """The run has no task yet, and nothing around it that goes on after a failure."""
+        for error in (Died("the character died"), OSError("no picture")):
+            ctx = self.ctx(mock.Mock(side_effect=error))
+            live.bag_first(ctx)
+            self.assertTrue(ctx.state["need_convert"])
+        self.assertRaises(StopRequested, live.bag_first, self.ctx(mock.Mock(side_effect=StopRequested)))
+
+    def begun(self, bag):
+        """A run that starts with `bag` percent, in which E does nothing. Its gathering fills the bag."""
+        ctx, went = self.ctx({"hive_prompt": True, "backpack_pct": bag}.get), []
+
+        class Out(Task):
+            def ready(self, ctx):
+                return not ctx.state.get("need_convert")
+
+            def run(self, ctx):
+                went.append(ctx.controller.clock.now())
+                ctx.state["need_convert"] = True
+        live.bag_first(ctx)
+        engine = Engine(ctx, [tasks.ConvertTask(), Out()], log=ctx.log)
+        ctx.controller.interrupt = lambda: ctx.controller.clock.now() > 3600 and ctx.controller.stop.set()
+        self.assertEqual(engine.run(), "stopped")
+        return ctx, went
+
+    def test_honey_that_cannot_be_made_does_not_keep_it_from_starting(self):
+        """It stood on the pad for ever, five minutes between two tries, without having done anything."""
+        for bag, by in ((60.0, 120), (217.0, 600)):
+            ctx, went = self.begun(bag)
+            self.assertEqual(len(went), 1)  # after that it is as ever: first the honey
+            self.assertLess(went[0], by)
+            self.assertEqual([t for e, t in ctx.said if e == "fail"][:3][-1], went[0])
+            self.assertTrue(ctx.state["need_convert"])
+
+    def test_once_it_worked_it_is_over(self):
+        ctx = self.ctx({"hive_prompt": True, "backpack_empty": True}.get)
+        ctx.state.update(need_convert=True, bag_first=1)
+        tasks.ConvertTask().run(ctx)
+        ctx.detect.value, ctx.state["need_convert"] = {"hive_prompt": True, "backpack_pct": 60.0}.get, True
+        self.assertRaises(TaskFailed, tasks.ConvertTask().run, ctx)
+        self.assertTrue(ctx.state["need_convert"])
 
 
 class Output(unittest.TestCase):
