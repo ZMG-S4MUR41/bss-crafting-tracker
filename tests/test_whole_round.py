@@ -153,6 +153,7 @@ class HiveRow(RecordingBackend):
         self.pad = 9.6 * slot - 5.6
         self.x, self.y, self.way, self.bag, self.combs, self.dark = self.pad + aside, y, way, bag, combs, dark
         self.dark_after_reset, self.back_after, self.back_at = True, 4, None
+        self.field_dark, self.lost = None, False  # the way that is dark in the field too; the next Enter does nothing
         self.held, self.making, self.ran, self.log, self.resets, self.blind = set(), False, [], [], [], 0
         real = clock.sleep
         clock.sleep = lambda s: (self.go_on(s), real(s))
@@ -180,7 +181,7 @@ class HiveRow(RecordingBackend):
                 raise AssertionError(f"E on {self.prompt()!r}")
             self.making = True
         if key == "enter":
-            self.back_at = self.clock.now() + self.back_after
+            self.back_at, self.lost = None if self.lost else self.clock.now() + self.back_after, False
 
     def key_up(self, key):
         super().key_up(key)
@@ -210,7 +211,8 @@ class HiveRow(RecordingBackend):
         return {"hive_prompt": text == "Make Honey", "hive_converting": text.startswith("Stop"),
                 "hive_banner": text.startswith("To"), "backpack_pct": self.bag, "backpack_empty": self.bag <= 0,
                 "disconnected": False,
-                "facing_away_from_hive": 0.8 if self.dark and self.way == 0 and text else 0.05}[name]
+                "facing_away_from_hive": 0.8 if self.dark and text and self.way == 0 or
+                not text and self.way == self.field_dark else 0.05}[name]
 
     def look(self, turn, near):
         for _ in range(8):
@@ -282,6 +284,7 @@ class Start(Case):
         row = HiveRow(4, combs=True, slot_unknown=True)
         row.start()
         self.assertEqual((row.said("hive", "slot"), row.resets, row.ctx.state["slot_unknown"]), ([4], [], False))
+        self.assertIn("slot_unknown", live.run.__wrapped__.__code__.co_consts)  # which itself needs the game
 
     def test_resets_that_do_not_tell_the_way_leave_it_unknown(self):
         """Nothing walks from there: not the way home, and not the next task when that failed too."""
@@ -296,6 +299,27 @@ class Start(Case):
         with self.assertRaises(TaskFailed):
             tasks.GatherTask("Rose", "gtf_rose", "wf_rose").run(row.ctx)
         self.assertEqual((set(row.ran), row.blind), ({"reset_to_hive"}, 0))
+
+    def test_nor_do_resets_from_the_own_pad(self):
+        """Making honey first says "hive"; an errand would set off from there."""
+        row = HiveRow(way=3, bag=96.0, where="field", facing_unknown=False)
+        row.dark_after_reset = False
+        with self.assertRaises(TaskFailed):
+            tasks.reset_to_hive(row.ctx)
+        self.assertEqual((row.resets[0], row.ctx.state["where"], row.ctx.state["facing_unknown"]), (0.0, "walking", True))
+
+    def test_a_dark_view_in_the_field_is_not_the_hive(self):
+        """The respawn comes late, or a key of the reset got lost: the camera looks round in the field, where one way can
+        be as dark as the inside of the hive."""
+        for back_after in (4, 10, 14, None):
+            for dark in range(8):
+                row = HiveRow(aside=60, y=80, way=0, combs=True, where="field", facing_unknown=False)
+                row.field_dark, row.back_after = dark, back_after or 4
+                row.lost = back_after is None
+                tasks.reset_to_hive(row.ctx)
+                self.assertEqual((row.way, row.blind, row.prompt()[:2]), (0, 0, "To"), (back_after, dark))
+                self.assertEqual((row.ctx.state["where"], row.ctx.state["facing_unknown"]), ("hive", False))
+                self.assertEqual(len(row.ran), 2 if back_after is None else 1)
 
     def test_defeated_in_a_field_and_nothing_tells_the_way(self):
         row = HiveRow(way=5, bag=0.0, where="field", field_here="Rose", facing_unknown=False, turned=2)

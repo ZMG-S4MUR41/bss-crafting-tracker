@@ -1,7 +1,7 @@
 {
   "name": "reset_to_hive",
   "measured": true,
-  "note": "Measured 2026-12-20. Esc opens the menu, R asks 'Are you sure you want to respawn?' with Respawn selected, Enter confirms; the character is back on its hive pad about 4 s later. The camera's direction after a respawn varies, so orient turns it until it faces away from the hive: zoomed out, the camera then sits inside the hive wall and the view goes dark. Finding that also confirms the reset landed at the hive.",
+  "note": "Measured 2026-12-20. Esc opens the menu, R asks 'Are you sure you want to respawn?' with Respawn selected, Enter confirms; the character is back on its hive pad about 4 s later. The camera's direction after a respawn varies, so orient turns it until it faces away from the hive: zoomed out, the camera then sits inside the hive wall and the view goes dark. A field can look as dark one way (7 of 100 places), so the pad has to be seen before the camera looks round: a character that comes back later turns the camera again.",
   "lands": "hive",
   "facing": "away_from_hive",
   "params": [],
@@ -12,6 +12,7 @@
     {"wait": 400},
     {"tap": {"key": "enter", "ms": 50}},
     {"wait": 6000},
+    {"confirm": {"detector": "hive_prompt|hive_banner|hive_converting", "timeout_s": 8, "on_fail": "retry"}},
     {"zoom": 10},
     {"wait": 400},
     {"orient": {"detector": "facing_away_from_hive", "max_turns": 8, "presses": -1, "good": 0.9, "min_score": 0.45, "contrast": 3, "settle_ms": 350, "on_fail": "retry"}}
