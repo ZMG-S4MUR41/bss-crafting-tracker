@@ -90,15 +90,17 @@ class ScreenDriver:
         mem = self.g.CreateCompatibleDC(screen)
         bmp = self.g.CreateCompatibleBitmap(screen, width, height)
         old = self.g.SelectObject(mem, bmp)
-        self.g.BitBlt(mem, 0, 0, width, height, screen, left, top, 0x00CC0020 | 0x40000000)  # SRCCOPY | CAPTUREBLT
-        info = _BIH(ctypes.sizeof(_BIH), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
-        buf = ctypes.create_string_buffer(width * height * 4)
-        self.g.GetDIBits(mem, bmp, 0, height, buf, ctypes.byref(info), 0)
-        self.g.SelectObject(mem, old)
-        self.g.DeleteObject(bmp)
-        self.g.DeleteDC(mem)
-        self.u.ReleaseDC(None, screen)
-        return buf.raw
+        try:  # whatever goes wrong, nothing stays behind: Windows gives a program 10,000 of these, and a run lasts days
+            self.g.BitBlt(mem, 0, 0, width, height, screen, left, top, 0x00CC0020 | 0x40000000)  # SRCCOPY | CAPTUREBLT
+            info = _BIH(ctypes.sizeof(_BIH), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+            buf = ctypes.create_string_buffer(width * height * 4)
+            self.g.GetDIBits(mem, bmp, 0, height, buf, ctypes.byref(info), 0)
+            return buf.raw
+        finally:
+            self.g.SelectObject(mem, old)
+            self.g.DeleteObject(bmp)
+            self.g.DeleteDC(mem)
+            self.u.ReleaseDC(None, screen)
 
     def game_window(self):
         """(hwnd, left, top, width, height) of the Roblox window's inside, or None if it isn't open."""
@@ -138,16 +140,18 @@ class ScreenDriver:
         mem = g.CreateCompatibleDC(screen)
         bmp = g.CreateCompatibleBitmap(screen, width, height)
         old = g.SelectObject(mem, bmp)
-        ok = u.PrintWindow(ctypes.c_void_p(hwnd), mem, 1 | 2)  # PW_CLIENTONLY | PW_RENDERFULLCONTENT
-        info = _BIH(ctypes.sizeof(_BIH), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
-        buf = ctypes.create_string_buffer(width * height * 4)
-        if ok:
+        try:
+            if not u.PrintWindow(ctypes.c_void_p(hwnd), mem, 1 | 2):  # PW_CLIENTONLY | PW_RENDERFULLCONTENT
+                return None
+            info = _BIH(ctypes.sizeof(_BIH), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+            buf = ctypes.create_string_buffer(width * height * 4)
             g.GetDIBits(mem, bmp, 0, height, buf, ctypes.byref(info), 0)
-        g.SelectObject(mem, old)
-        g.DeleteObject(bmp)
-        g.DeleteDC(mem)
-        u.ReleaseDC(None, screen)
-        return buf.raw if ok else None
+            return buf.raw
+        finally:
+            g.SelectObject(mem, old)
+            g.DeleteObject(bmp)
+            g.DeleteDC(mem)
+            u.ReleaseDC(None, screen)
 
     def game_frame(self):
         """The Roblox window's inside as a Frame, or None when the game isn't open (read-only)."""

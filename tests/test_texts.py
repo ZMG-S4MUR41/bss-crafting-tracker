@@ -18,6 +18,7 @@ class Counting(unittest.TestCase):
         self.assertEqual([lasted(s) for s in (20, 60, 90, 3600)],
                          ["less than a minute", "1 minute", "2 minutes", "60 minutes"])
         self.assertTrue(about({**DEFAULTS, "minutes": 1}).endswith("Stops after 1 minute."))
+        self.assertTrue(about(DEFAULTS).endswith("Runs until you stop it."))
 
     def test_goals(self):
         """"For all 2 goals" stood over what to blend next."""

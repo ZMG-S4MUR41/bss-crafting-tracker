@@ -102,6 +102,7 @@ class Window(unittest.TestCase):
                             ("bss.macro.settings.save", mock.Mock()), ("bss.macro.stopping.let_go", mock.Mock()),
                             ("bss.macro.stopping.NAME", "Local\\bss_test_" + uuid.uuid4().hex),
                             ("bss.tracker.handed_in.FILE", self.folder / "done.jsonl"),
+                            ("bss.ui.macro_page.past_runs", lambda: (0.0, None)),
                             ("subprocess.Popen", popen)):
             p = mock.patch(target, new)
             p.start()
@@ -367,9 +368,11 @@ class Runs(Window):
         self.until(lambda: button.cget("text") == "Continue")
         self.assertEqual(app.nav["Macro"].note, "Paused")
         self.assertIn("It is paused", app.macro_how_label.cget("text"))
+        self.assertTrue(app.macro_uptime.still)
         self.assertIsNone(self.started[0].poll())
         self.press("pause")
         self.cues.assert_called_with("go on")
+        self.until(lambda: not app.macro_uptime.still)
         self.until(lambda: button.cget("text") == "Pause")
         self.assertFalse(stopping.is_paused())
 

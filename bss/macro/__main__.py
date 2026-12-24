@@ -50,7 +50,8 @@ def main(argv=None):
                                                                  "of the --auto-quests givers")
     r.add_argument("--bloom-field", help="where to go for a quest that takes any petals")
     r.add_argument("--move", choices=("cannon", "walk"), help="how to travel where Natro has both ways")
-    r.add_argument("--minutes", type=float, help="stop starting new tasks after this long")
+    r.add_argument("--minutes", type=float, help="end by itself after this long (default: the time limit on the "
+                                                 "tracker's Macro page; without one it runs until you stop it)")
     r.add_argument("--slot", type=int, help="your hive slot, 1-6 from the cannon end (left out: the macro finds it)")
     r.add_argument("--speed", type=float, help="your base movespeed")
     r.add_argument("--pattern", help="a built-in or imported pattern, instead of the field's own")

@@ -597,8 +597,9 @@ if __name__ == "__main__":
 class LowBag(unittest.TestCase):
     """A tool that makes honey as it gathers keeps the bag near empty: don't walk home for nothing."""
 
-    def run_gather(self, bag, deadline, max_minutes=1, **kw):
+    def run_gather(self, bag, deadline, max_minutes=1, balloon_at=None, **kw):
         ctx = bare_ctx(lambda name: bag if name == "backpack_pct" else None)
+        ctx.state["balloon_at"] = balloon_at
         detect_value = ctx.detect.value
         ctx.detect = lambda name: None  # never disconnected
         ctx.detect.value = detect_value
@@ -632,8 +633,12 @@ class LowBag(unittest.TestCase):
         self.assertEqual(homes, [40.0])
         self.assertTrue(ctx.state["need_convert"])
 
-    def test_without_a_run_end_the_time_limit_still_sends_it_home(self):
-        _ctx, _events, homes = self.run_gather(bag=3.0, deadline=None)
+    def test_a_run_without_an_end_stays_too(self):
+        """Until something else calls it home: here the balloon, after 45 minutes."""
+        ctx, events, homes = self.run_gather(bag=3.0, deadline=None, balloon_at=0.0)
+        gathered = [i for e, i in events if e == "gathered"][0]
+        self.assertIn("balloon", gathered["reason"])
+        self.assertGreaterEqual(gathered["seconds"], 2700)
         self.assertEqual(homes, [3.0])
 
     def test_realigns_on_the_fences_every_few_minutes(self):

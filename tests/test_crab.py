@@ -25,7 +25,7 @@ from bss.macro.middle import Found
 from bss.macro.movement import Walker
 from bss.macro.quests import Quest, parse_objective
 from bss.macro.routes import RouteRunner, load_route
-from bss.macro.session import HoneyMeter
+from bss.macro.session import HoneyMeter, Tally
 from bss.macro.tasks import RotationTask
 from tests import test_leash
 from tests import test_walking_looks as looks
@@ -871,7 +871,9 @@ class TwoHours(Field):
                          ["fields in turn", "convert", "fields in turn", "fields in turn"])
         self.assertEqual((convert.at, self.went), ("hive", ["Clover", "Clover"]))
         self.assertNotIn("fail", [e for e, _i in w.events])
-        w.ctx.events = [(0, e, i) for e, i in w.events]
+        w.ctx.events = Tally()
+        for e, i in w.events:
+            w.ctx.events.add(0, e, i)
         summary = live.run_summary(w.ctx, types.SimpleNamespace(summary=dict), "Coconut + Clover", 600)
         self.assertEqual((summary["events"]["crab"], summary["events"]["home_wf_coconut"]), (1, 1))
 

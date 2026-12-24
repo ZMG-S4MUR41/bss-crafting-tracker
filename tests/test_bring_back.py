@@ -264,6 +264,18 @@ class Back(unittest.TestCase):
             self.assertRaises(TaskFailed, tasks.recover, row.ctx)
 
 
+class BagFirst(unittest.TestCase):
+    """A run that starts with pollen in the bag makes honey before it goes anywhere."""
+
+    def test_what_the_bag_says(self):
+        for looks, first in (({"backpack_pct": 217.0}, True), ({"backpack_pct": 12.0}, True),
+                             ({"backpack_pct": 3.0}, False), ({}, True), ({"backpack_empty": True}, False),
+                             ({"hive_banner": True, "backpack_pct": 50.0}, False)):
+            ctx = types.SimpleNamespace(state={}, detect=types.SimpleNamespace(value=looks.get), controller=mock.Mock())
+            live.bag_first(ctx)
+            self.assertEqual(bool(ctx.state.get("need_convert")), first, looks)
+
+
 class Output(unittest.TestCase):
     def test_a_sign_the_output_does_not_know(self):
         got = []

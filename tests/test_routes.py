@@ -298,6 +298,15 @@ class Running(unittest.TestCase):
 
 
 
+class Lasting(unittest.TestCase):
+    def test_the_log_does_not_grow_for_days(self):
+        rig = Rig([route({"wait": {"ms": 10}})])
+        for _ in range(3 * rig.runner.MOST_LOG):
+            rig.runner.run("t")
+        self.assertGreater(len(rig.runner.log), 1000)
+        self.assertLess(len(rig.runner.log), 2100)
+
+
 class Orient(unittest.TestCase):
     def run_orient(self, scores, **args):
         clock = FakeClock()

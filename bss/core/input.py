@@ -263,6 +263,23 @@ def high_resolution_timer(winmm=None):
                 pass
 
 
+@contextmanager
+def stay_awake(kernel32=None):
+    """While inside the block Windows neither goes to sleep nor turns the screen off by itself: on a lock screen the
+    game takes no keys. To be entered and left on the same thread; it is over with the program at the latest."""
+    def ask(flags):
+        try:
+            k = kernel32 if kernel32 is not None else ctypes.windll.kernel32
+            k.SetThreadExecutionState(ctypes.c_uint(0x80000000 | flags))  # ES_CONTINUOUS
+        except (OSError, AttributeError):  # not on Windows
+            pass
+    ask(0x1 | 0x2)  # ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED
+    try:
+        yield
+    finally:
+        ask(0)
+
+
 def make_controller(stop=None, window_ok=None, armed=False, user32=None):
     """Controller(FocusGuard(SendInputBackend()), RealClock(), stop). Sends nothing while building."""
     sender = SendInputBackend(user32=user32)

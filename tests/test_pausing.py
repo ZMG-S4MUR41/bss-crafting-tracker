@@ -812,14 +812,14 @@ class TheWholeRun(Case):
         everything = dict(
             fakes, ScreenDriver=lambda: drv, focus_game=lambda _drv: True, Hands=lambda: self.player,
             make_controller=lambda stop, armed: Controller(self.keys, self.clock, stop), make_tasks=make_tasks,
-            bring_back=bring_back, take_honey=lambda *_a: None, load_profile=lambda: None, at_hive=lambda _d: False,
-            prompt_text=lambda *_a: "", save_run=lambda _s: "nowhere", aim=lambda _drv: pointer.append(1))
+            bring_back=bring_back, take_honey=lambda *_a: None, bag_first=lambda _c: None, load_profile=lambda: None, at_hive=lambda _d: False,
+            prompt_text=lambda *_a: "", save_run=lambda _s, name: "nowhere", aim=lambda _drv: pointer.append(1))
         with mock.patch.multiple(live, **everything), mock.patch.multiple(live.questlog, **menus):
             settings = {**live.macro_settings.DEFAULTS, "minutes": 10}
             ctx = live.run.__wrapped__(settings, stop=self.stop, print_fn=lambda *_a, **_kw: None)
         self.assertEqual((ctx.result, len(tries)), ("stopped", 2))
         self.assertEqual(seen, [[False] * 3, [True] * 3, True, [], False])
-        self.assertIn("continued", [event for _t, event, _i in ctx.events])
+        self.assertIn("continued", ctx.events.counts)
 
 
 class Threads(Case):

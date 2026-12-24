@@ -26,6 +26,7 @@ from bss.macro import stopping, webhook
 from bss.macro.ahk import SIZES
 from bss.macro.engine import load_fields
 from bss.macro.quests import whose
+from bss.macro.session import UptimeShown, past_runs, uptime
 from bss.paths import HERE
 from bss.ui.widgets import (
     B, BERRY, BG, CREAM, EDGE, FAINT, FIELD, G, GLYPH, H, HONEY, LEAF, MUTED, PAGE_PAD, PAGE_WIDTH, S, WAX, Btn, Card,
@@ -44,6 +45,8 @@ PICTURES = {"blueberry": "Blueberry", "strawberry": "Strawberry", "glue": "Glue"
             "wealth_clock": "Ticket"}
 OWN_TIME, FIXED_TIME = "The field's own time", "A fixed time"
 QUEST_MINUTES = 10  # what a fixed time starts at
+LIMIT_MINUTES = 60  # and a time limit
+TICK_MS = 5000      # how often the uptime is looked at while the macro runs
 KEYS = (("start", "Start the macro"), ("stop", "Stop the macro"), ("pause", "Pause the macro"),
         ("clicker", "Autoclicker"))
 KEY_DOES = {"start": "starts the macro", "stop": "stops the macro", "pause": "pauses the macro",
@@ -120,6 +123,11 @@ def lasts(minutes):
     return f"{minutes:g} minute{'' if minutes == 1 else 's'}"
 
 
+def moment(seconds, day):
+    """A time of day, "18:20", or with the day "Thursday, 18:20"."""
+    return time.strftime("%A, %H:%M" if day else "%H:%M", time.localtime(seconds))
+
+
 def summary(s):
     """What a run with these settings does: plain sentences, the main one first. macro_intro has the rest."""
     turns = s["rotation"]
@@ -158,8 +166,9 @@ class MacroPage:
     MACRO_TABS = {"What to do": "macro_do_tab", "Quests": "macro_quests_tab", "Collect on the way": "macro_collect_tab",
                   "Gather patterns": "macro_pattern_tab", "Getting around": "macro_travel_tab", "Keys": "macro_keys_tab",
                   "Discord": "macro_discord_tab", "Log": "macro_log_tab"}
-    MACRO_PARTS = {"Hive balloon": "What to do", "Which quests first": "Quests", "Quest givers": "Quests",
-                   "Ants": "Quests", "Import patterns": "Gather patterns", "Autoclicker": "Keys"}
+    MACRO_PARTS = {"Hive balloon": "What to do", "Time limit": "What to do", "Which quests first": "Quests",
+                   "Quest givers": "Quests", "Ants": "Quests", "Import patterns": "Gather patterns",
+                   "Autoclicker": "Keys"}
 
     def macro_init(self):
         self.macro = tidy(macro_settings.load(), load_fields())
@@ -183,6 +192,9 @@ class MacroPage:
         self.macro_process = None
         self.macro_log = []
         self.macro_ran = ""  # since when the macro runs, or how the last run ended
+        self.macro_ends = False  # whether the run that is on has a time limit
+        self.macro_limit = self.macro["minutes"] or LIMIT_MINUTES  # what the time limit is when it is switched on
+        self.macro_uptime, self.macro_tick_job = UptimeShown(), None
         self.macro_failed = False
         self.macro_quests = []  # [(title, finished)] from the last look at the quest menu
         self.macro_busy = False
@@ -194,6 +206,7 @@ class MacroPage:
         self.macro_frames = {}  # tab -> its frame, once it was opened
         self.macro_followers = []
         self.macro_button = self.macro_pause_button = self.macro_log_label = self.macro_hook_button = None
+        self.macro_uptime_row = None
 
     def macro_save(self):
         """True if the settings are on the disk, where a run reads them."""
@@ -300,6 +313,7 @@ class MacroPage:
         self.macro_tab_row.pack(fill="x", pady=(16, 8))
         self.macro_segments = None
         tk.Frame(head, bg=EDGE, height=1).pack(fill="x")
+        self.macro_uptime_block(head)
         self.macro_box = self.page_area(page)
         self.macro_scroll = page.scroll
         self.macro_draw_tabs()
@@ -365,6 +379,9 @@ class MacroPage:
             if frame is not new:
                 frame.pack_forget()
         new.pack(fill="x", pady=(16, 0))
+        if self.macro_tab == "Log" and not self.macro_running():  # a run in a terminal may have ended since
+            self.macro_read_uptime()
+        self.macro_show_uptime()
 
     def macro_head(self, page):
         """The part that stays while a tab scrolls, with its edges where page_area has them."""
@@ -385,13 +402,8 @@ class MacroPage:
     # ---- the start
 
     def macro_start_tools(self, page):
-        """How long it runs and the start button, in the top bar."""
+        """The start button, in the top bar."""
         tools = self.page_tools(page)
-        self.macro_number(tools, "Stop after", self.macro["minutes"], lambda v: self.macro_set("minutes", v), "minutes",
-                          low=1, width=4, end=16)
-        for w in tools.winfo_children():
-            if type(w) is tk.Label:
-                w.configure(font=B(10), fg=MUTED)
         self.macro_button = Btn(tools, "Start the macro", self.macro_press, "primary")
         self.macro_button.pack(side="left")
         self.macro_pause_button = Btn(tools, "Pause", self.macro_press_pause, padx=12)
@@ -423,15 +435,20 @@ class MacroPage:
             return (f"It is paused, and every key is up: do what you like. {goes_on} lets it go on. If you walked or "
                     f"turned the camera, it goes on from the hive. {stop or 'Stop the macro'} ends it.")
         if self.macro_running():
-            return (f"{self.macro_ran} To stop it sooner, {how}: it lets go of every key and ends. "
-                    + (f"{pause} pauses it." if pause else "Pause lets it wait for you."))
+            return (f"{self.macro_ran} To stop it{' sooner' if self.macro_ends else ''}, {how}: it lets go of every "
+                    "key and ends. " + (f"{pause} pauses it." if pause else "Pause lets it wait for you."))
+        limit = self.macro["minutes"]
         return ("Close Natro or pause it first, or the two will fight over your character. "
-                + (f"{start} starts the macro, in the game too. To stop it, {how}." if start else
-                   f"To stop the macro, {how}.") + (f" {pause} pauses it." if pause else ""))
+                + (f"{start} starts the macro, in the game too. " if start else "")
+                + (f"It runs until you stop it: {how}." if limit is None else
+                   f"It stops after {lasts(limit)}. To stop it sooner, {how}.")
+                + (f" {pause} pauses it." if pause else ""))
 
     def macro_show_state(self):
         """Whether it runs: in the sidebar, the top bar and the summary."""
         on = self.macro_running()
+        if on and self.macro_uptime.still != self.macro_paused():
+            self.macro_uptime_still(self.macro_paused())
         if "Macro" in getattr(self, "nav", {}):
             self.nav_note("Macro", *(("Paused" if self.macro_paused() else "On", HONEY) if on else ()))
         if self.macro_button is None or not self.macro_button.winfo_exists():
@@ -478,6 +495,7 @@ class MacroPage:
         else:
             self.macro_field_block(wrap, fields)
         self.macro_balloon_block(wrap)
+        self.macro_time_block(wrap)
 
     def macro_balloon_block(self, wrap):
         self.anchor("Macro", "Hive balloon", self.section(wrap, "At the hive"))
@@ -488,6 +506,22 @@ class MacroPage:
                               "the Balloon Blessing." + (" When the last time was over 45 minutes ago, it comes home with "
                                                          "an almost empty bag too." if one_field else ""), 0,
                         padx=(54, 0))
+
+    def macro_time_block(self, wrap):
+        """Until it is stopped, or with a time limit."""
+        self.anchor("Macro", "Time limit", self.section(wrap, "How long it runs"))
+        limit = self.macro["minutes"]
+
+        def pick(on):
+            self.macro_limit = self.macro["minutes"] or self.macro_limit  # the same again when it is switched on again
+            self.macro_set("minutes", self.macro_limit if on else None, True)
+        row = self.macro_row(wrap)
+        self.macro_switch(row, "Stop by itself after a time", limit is not None, pick).pack(side="left", padx=(0, 16))
+        if limit is not None:
+            self.macro_number(row, "", limit, lambda v: self.macro_set("minutes", v), "minutes",
+                              low=1).macro_key = ("number", "limit")
+        self.macro_text(wrap, "It runs until you stop it." if limit is None else
+                              "Switch this off, and it runs until you stop it.", 0, padx=(54, 0))
 
     def macro_field_block(self, wrap, fields):
         """The fields to gather in, in turn, each with its own time."""
@@ -943,6 +977,54 @@ class MacroPage:
             self.macro_hook_button.enable(not self.macro_hook_busy)
         self.macro_refresh()
 
+    # ---- uptime, over the log
+
+    def macro_uptime_block(self, head):
+        """Total uptime and this session's, in the part that doesn't scroll: the log stays at its end."""
+        row = self.macro_uptime_row = tk.Frame(head, bg=BG)
+        self.macro_uptime_words = [self.label(row, "", font, fg) for font, fg in ((B(11), MUTED), (S(12), CREAM)) * 2]
+        for i, label in enumerate(self.macro_uptime_words):
+            label.pack(side="left", padx=(0, 8 if i % 2 == 0 else 28))
+
+    def macro_show_uptime(self):
+        """Over the Log tab only, and only once there is something to say."""
+        row = self.macro_uptime_row
+        if row is None or not row.winfo_exists():
+            return
+        total, session = self.macro_uptime.read()
+        words = ["", "", "", ""]
+        if total is not None:
+            words[:2] = "Total uptime", uptime(total)
+        if session is not None:
+            words[2:] = "This session" if self.macro_uptime.running else "Last session", uptime(session)
+        for label, text in zip(self.macro_uptime_words, words):
+            if label.cget("text") != text:
+                label.configure(text=text)
+        there = self.macro_tab == "Log" and bool(total or session is not None)
+        if there != bool(row.winfo_manager()):
+            row.pack(fill="x", pady=(12, 10)) if there else row.pack_forget()
+
+    def macro_uptime_tick(self):
+        """Only while the macro runs. Nothing is read for it."""
+        self.macro_show_uptime()
+        self.macro_tick_job = self.root.after(TICK_MS, self.macro_uptime_tick) if self.macro_running() else None
+
+    def macro_uptime_still(self, still=True):
+        """The uptime stands still while the macro is paused, and goes on with False."""
+        self.macro_uptime.stand_still(still)
+        self.macro_show_uptime()
+
+    def macro_read_uptime(self):
+        """The time of the runs so far, from their files, on a thread of its own; it comes back as an event."""
+        def work():
+            try:
+                self.events.put(("macro_uptime", past_runs()))
+            except OSError:  # the folder can't be read
+                pass
+        threading.Thread(target=work, name="past runs", daemon=True).start()
+
+    # ---- tab: log
+
     def macro_log_tab(self, wrap):
         self.macro_log_card = Card(wrap, FIELD, padx=16, pady=12)
         self.macro_log_label = Words(self.macro_log_card.body, font=("Consolas", 10), fg=CREAM, most=PAGE_WIDTH)
@@ -1196,6 +1278,9 @@ class MacroPage:
             pause.close()
             raise
         self.macro_log = []
+        if self.macro_uptime.total is None:  # the page wasn't open yet
+            self.macro_read_uptime()
+        self.macro_uptime.begin()
 
         def follow(process):
             for line in process.stdout:
@@ -1213,8 +1298,12 @@ class MacroPage:
         self.macro_reader.start()
         cue("start")
         self.set_status("The macro is running.")
-        begin, end = (time.strftime("%H:%M", time.localtime(time.time() + s)) for s in (0, self.macro["minutes"] * 60))
-        self.macro_ran, self.macro_failed = f"Since {begin}, until about {end}.", False
+        limit, now = self.macro["minutes"], time.time()
+        self.macro_ends, day = limit is not None, limit is None or limit >= 24 * 60
+        self.macro_ran = f"Since {moment(now, day)}{f', until about {moment(now + limit * 60, day)}' if limit else ''}."
+        self.macro_failed = False
+        if self.macro_tick_job is None:
+            self.macro_uptime_tick()
         self.macro_show_state()
         if self.macro_frames and self.macro_box.winfo_exists():
             self.macro_pick_tab("Log")
@@ -1265,6 +1354,9 @@ class MacroPage:
             self.macro_stop()
             stopping.see_it_end(self.macro_process)
             self.macro_reader.join(1)
+        if self.macro_tick_job is not None:
+            self.root.after_cancel(self.macro_tick_job)
+            self.macro_tick_job = None
 
     def macro_why_no_clicks(self):
         if (self.macro_running() or stopping.run_is_on()) and not stopping.is_paused():
@@ -1297,6 +1389,9 @@ class MacroPage:
         """Called by the app's event loop for macro_* events."""
         if kind == "macro_line":
             self.macro_log.append(value)
+            del self.macro_log[:-LOG_LINES]  # a run can last for days
+            if self.macro_uptime.heard(value):
+                self.macro_show_uptime()
             self.macro_show_log()
             if value[10:].startswith(("paused ", "continued ")):  # it can stay paused, say: a shop is open
                 self.macro_show_state()
@@ -1306,6 +1401,10 @@ class MacroPage:
                              None: "The macro is stopping." if self.macro_stopping() else
                              "There is no macro running to pause."}[value])
             self.macro_show_state()
+            return
+        if kind == "macro_uptime":
+            self.macro_uptime.found(*value)
+            self.macro_show_uptime()
             return
         if kind == "macro_key":
             self.macro_start_key(value)
@@ -1342,6 +1441,9 @@ class MacroPage:
                 else f"The macro stopped at {at}." + (" It didn't end by itself, so its program was closed."
                                                       if value.returncode else "")
             self.macro_click_said = ""  # "the macro is running" isn't true any more
+            self.macro_uptime.end()
+            self.macro_show_uptime()
+            self.macro_read_uptime()  # its file says it to the tenth of a minute
             if not asked:
                 cue("stop")
             self.macro_show_state()

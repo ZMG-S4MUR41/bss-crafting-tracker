@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from bss.core.contracts import StopRequested
-from bss.macro.session import lasted, short
+from bss.macro.session import lasted, short, uptime
 
 GROUPS = ("run", "honey", "quests", "fields", "problems")
 HONEY, GREEN, RED, BLUE = 0xF5B82E, 0x57B368, 0xD9534F, 0x5B9BD5  # the stripe beside a message
@@ -231,21 +231,25 @@ def about(settings):
         out.append(f"Collects from these when they are ready: {', '.join(collects)}.")
     if settings["mode"] == "quests" and settings["auto_quests"]:
         out.append(f"Turns quests in for {', '.join(settings['auto_quests'])}.")
-    return " ".join([*out, f"Stops after {lasted(settings['minutes'] * 60)}."])
+    limit = settings["minutes"]
+    return " ".join([*out, "Runs until you stop it." if limit is None else f"Stops after {lasted(limit * 60)}."])
 
 
 class Notifier:
     """Tells Discord about one run. Use it around the run (with ...): it says when the run starts, and on the way
-    out how it ended, whatever ended it. summary: live.run_summary's, set just before that.
+    out how it ended, whatever ended it. summary: live.run_summary's, set just before that. ran: the run's
+    session.Uptime.
 
     log(event, **info) writes to the macro's log only. It must not lead back to event()."""
 
-    def __init__(self, settings, log=None, frame=None, send=post, now=time.monotonic):
+    MOST_TOLD = 200  # problems remembered: some have a text of their own each time, and a run can last for days
+
+    def __init__(self, settings, log=None, frame=None, send=post, now=time.monotonic, ran=None):
         hook = settings["webhook"]
         self.log, self.frame, self.send, self.now = log or (lambda event, **info: None), frame, send, now
         self.groups = {g for g, on in hook["groups"].items() if on}
         self.every_s, self.pictures = hook["every_minutes"] * 60, hook["pictures"]
-        self.intro, self.minutes, self.summary = about(settings), settings["minutes"], None
+        self.intro, self.minutes, self.summary = about(settings), settings["minutes"], None  # minutes None: no end
         self._url, self.ping_id = None, ""
         if hook["on"]:
             try:
@@ -258,6 +262,7 @@ class Notifier:
                 self.log("warn", message=f"nobody is pinged on Discord: {e}")
         # the run so far
         self.began = self.reported = now()
+        self.ran = ran
         self.here = self.going = None  # the field it is in, the one it is on its way to
         self.lost, self.loss_told = None, False  # when the connection went, and whether the player read of it
         self.off_told = False  # the player read that it walked off the field
@@ -355,8 +360,12 @@ class Notifier:
             old = self.now() - self.honey["at"]
             text = f"Counted {lasted(old)} ago." if old >= 60 else ""
             fields = [("Honey gained", self.honey["gained"]), ("Per hour", self.honey["per_hour"])]
-        fields += [("Running for", lasted(self.now() - self.began)), ("Field", plain(self.here or "between fields"))]
+        fields += [*self._uptimes(), ("Field", plain(self.here or "between fields"))]
         self._put(embed("Honey so far", text, HONEY, fields))
+
+    def _uptimes(self):
+        session = self.ran.session() if self.ran else self.now() - self.began
+        return [("Total uptime", uptime(self.ran.total() if self.ran else session)), ("This session", uptime(session))]
 
     def _on_quest(self, info):
         title = info.get("quest")
@@ -424,7 +433,7 @@ class Notifier:
         """Said once, when it takes long: a lost connection or a failed task was said already."""
         if info.get("failures") == STUCK_AFTER:
             self.stuck_told = self._problem("not_back", "Can't get back to the hive", (
-                f"{plain(self._reason(info))}\nIt goes on trying until the run's end, every few minutes."))
+                f"{plain(self._reason(info))}\nIt goes on trying every few minutes."))
 
     def _on_back(self, _info):
         if self.stuck_told or self.lost is not None and self.loss_told:
@@ -476,6 +485,8 @@ class Notifier:
             if now - sent[0] < 2 * sent[2]:  # it goes on: a task that rests ten minutes fails all night
                 fold = min(FOLD_MOST_S, 2 * sent[2])
         self._told[what] = [now, 0, fold]
+        if len(self._told) > self.MOST_TOLD:
+            del self._told[min(self._told, key=lambda w: self._told[w][0])]
         return sent[1] if sent else 0
 
     def _problem(self, what, title, text, colour=RED):
@@ -500,7 +511,7 @@ class Notifier:
             title, text = "The macro stopped", self.stopped
         elif s and s["result"] == "no tasks":
             title, text = "The macro stopped", "Everything it had to do failed too often."
-        elif s and s["minutes"] >= self.minutes - 0.1:
+        elif s and self.minutes is not None and s["minutes"] >= self.minutes - 0.1:
             title, text = "The macro is done", f"Its time is up: {lasted(self.minutes * 60)}."
         else:
             title, text = "The macro stopped", "You stopped it, or another window came in front of Roblox."
@@ -510,7 +521,7 @@ class Notifier:
         fields = []
         if s:
             ev, measured = s["events"], s["measured_seconds"]
-            fields = [("Ran for", lasted(s["minutes"] * 60)),
+            fields = [*self._uptimes(),
                       ("Honey gained", short(s["honey_gained"]) if measured else "not measured"),
                       ("Per hour", short(s["honey_per_hour"]) if measured else "not measured"),
                       ("Gathers", ev.get("gathered", 0)), ("Converts", ev.get("converted", 0)),

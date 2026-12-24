@@ -7,13 +7,17 @@ guard), real screenshots (PrintWindow) and the OCR service. The stop key (F7, se
 it, and so does clicking away from Roblox: the focus guard refuses keys when Roblox isn't in front, and
 the run ends. The pause key pauses it and lets it go on again (pausing.py); meanwhile the player may click away.
 
+It goes on until the player stops it, for days if need be, or until the time limit if one is set. What ends it by itself
+is only what nobody should go on with: an open shop, a question only the player can answer (needs_you), another window
+in front of Roblox, or Roblox put away. Anything else that goes wrong is tried again, later each time.
+
 It never resets by choice (a reset empties the bag): on the hive pad it only turns the camera the way
 the routes expect; elsewhere it walks home (tasks.walk_home), and resets only when lost. Without
 --slot it finds your hive itself by walking the hive row once.
 
 If Roblox disconnects (the 20-minute idle kick, a lost connection, a server shutdown) it reconnects,
 claims a free hive (a new server gives you a new one), works out the new slot and carries on. When that fails, or the
-way home does, it tries again until the run's end, with pauses that get longer (bring_back).
+way home does, it tries again for as long as the run goes on, with pauses that get longer (bring_back).
 """
 
 import contextlib
@@ -24,13 +28,13 @@ import time
 import types
 
 from bss.core.capture import ScreenDriver
-from bss.core.input import FocusLost, make_controller, high_resolution_timer, roblox_window_ok
+from bss.core.input import FocusLost, high_resolution_timer, make_controller, roblox_window_ok, stay_awake
 from bss.core.ocr_service import OcrService
 from bss.core.vision import load_profile
 from bss.macro.crab import FIELD as CRABS_FIELD, Crab, CrabWatch, left_alone, stand_in
 from bss.macro.detect import Detect
 from bss.macro.died import DeathWatch, Died, expected, shows_death
-from bss.macro.session import HoneyMeter, read_honey, save_run, short
+from bss.macro.session import HoneyMeter, Tally, Uptime, past_runs, read_honey, run_name, save_run, short
 from bss.macro.dryrun import route_names
 from bss.macro.engine import PAUSES, Engine, in_short, let_go, load_fields, rest
 from bss.macro.facing import HiveSight
@@ -51,7 +55,7 @@ from bss.macro import settings as macro_settings
 from bss.macro.webhook import Notifier
 from bss.tracker import handed_in
 from bss.macro.tasks import (ConvertTask, GatherTask, OneFieldTask, QuestTask, RotationTask, at_hive, on_pad,
-                             orient_at_hive, recover, reset_to_hive, walk_home)
+                             orient_at_hive, read_bag, recover, reset_to_hive, walk_home)
 
 
 def focus_game(drv):
@@ -70,6 +74,7 @@ def focus_game(drv):
     return True
 
 
+BAG_FIRST_PCT = 10  # a run that starts with this much in the bag makes honey first
 AIM = (0.5, 0.22)  # where the pointer rests while the tool swings, as a share of the game area
 
 
@@ -141,6 +146,16 @@ def rescan_slot(ctx, ocr, drv):
     ctx.runner.hive_slot = slot
     ctx.state["slot_unknown"] = False
     return True
+
+
+def bag_first(ctx):
+    """The run starts with pollen in the bag: honey of that before anything else (2026-12-24: it left for a quest's field
+    with 159M in a bag for 73M). A bag that can't be read counts as one with pollen in it."""
+    if ctx.detect.value("backpack_empty") is True or ctx.detect.value("hive_banner") is True:
+        return
+    bag = read_bag(ctx)
+    if bag is None or bag >= BAG_FIRST_PCT:
+        ctx.state["need_convert"] = True
 
 
 def go_to_hive(ctx, ocr, drv):
@@ -689,15 +704,20 @@ def wire_watches(ctx, deaths, crabs, hide_menu):
     ctx.controller.interrupt = interrupt
 
 
+_printing = threading.Lock()  # the watches and the uptime write from threads of their own
+
+
 def put_out(print_fn, line):
-    try:
-        print_fn(line, flush=True)
-    except UnicodeEncodeError:  # a sign read off the screen that the output has no letter for: no reason to end the run
-        print_fn(ascii(line), flush=True)
+    with _printing:
+        try:
+            print_fn(line, flush=True)
+        except UnicodeEncodeError:  # a sign read off the screen that the output has no letter for: the run goes on
+            print_fn(ascii(line), flush=True)
 
 
 def take_honey(ctx, meter, start, why):
-    """Read the honey counter (the middle of 3 reads) for honey per hour; never stops the run, which began at start."""
+    """Read the honey counter (the middle of 3 reads) for honey per hour; never stops the run, which began at start on
+    its clock."""
     try:
         v = read_honey(lambda: ctx.detect.value("honey"), ctx.controller.wait)
     except (StopRequested, Crab):
@@ -705,17 +725,28 @@ def take_honey(ctx, meter, start, why):
     except Exception as e:  # a reading is only for the log
         ctx.log("warn", message=f"honey not read ({type(e).__name__}: {e})")
         return
-    kept = meter.add(time.perf_counter() - start, v)
+    kept = meter.add(ctx.controller.clock.now() - start, v)
     info = {"why": why, "honey": short(v) if v else "unread", "kept": kept}
     if meter.seconds:
         info.update(gained=short(meter.gained), per_hour=short(meter.rate))
     ctx.log("honey", **info)
 
 
+def close_menu(ctx, menu):
+    """A run stopped while it gathered for a quest left it open, over the left of the picture."""
+    try:
+        menu.hide()
+    except StopRequested:
+        raise
+    except Exception as e:
+        ctx.log("warn", message=f"the quest menu couldn't be closed ({in_short(e)})")
+
+
 @stoppable
 def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gather_minutes=None, click=True,
         print_fn=print, stop=None):
-    """Run with the given settings (see settings.py; default: the saved ones) until the time is up."""
+    """Run with the given settings (see settings.py; default: the saved ones) until it is stopped, or until the time is
+    up if they have a limit. The run's time is its controller's clock."""
     settings = {**macro_settings.DEFAULTS, **(settings or macro_settings.load())}
     field, hive_slot = settings["field"], settings["hive_slot"]
     speed, minutes = settings["speed"], settings["minutes"]
@@ -729,17 +760,30 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     if not focus_game(drv):
         raise RuntimeError("Roblox isn't open")
     stop = stop or threading.Event()
-    start = time.perf_counter()
+    before, saved_as, began = past_runs()[0], run_name(), time.time()  # before: read while this run has no file yet
     # Until the first orient or reset the camera may face any way: no blind walking (see walk_home)
-    ctx = types.SimpleNamespace(state={"where": "unknown", "facing_unknown": True}, events=[])
+    ctx = types.SimpleNamespace(state={"where": "unknown", "facing_unknown": True}, events=Tally())
+    ctx.controller = make_controller(stop=stop, armed=True)
+    start = ctx.controller.clock.now()
     meter = HoneyMeter()
 
     def write(event, **info):
-        t = round(time.perf_counter() - start, 1)
-        ctx.events.append((t, event, info))
-        put_out(print_fn, f"{t:7.1f}s  {event:<9} " + ", ".join(f"{k}={v}" for k, v in info.items()))
+        t = round(ctx.controller.clock.now() - start, 1)
+        ctx.events.add(t, event, info)
+        put_out(print_fn, f"{t:9.1f}s  {event:<9} " + ", ".join(f"{k}={v}" for k, v in info.items()))
+
+    def save(result=None):
+        """What the run did so far, into its file. Returns where that is."""
+        summed = run_summary(ctx, meter, what, ctx.controller.clock.now() - start, began)
+        if result:
+            return save_run({**summed, "result": result}, name=saved_as)
+        ctx.summary = notifier.summary = summed
+        return save_run(summed, name=saved_as)
+    what = "Quests" if settings["mode"] == "quests" else " + ".join(settings["rotation"]) or field
+    # Not log: the honey report says it too
+    ctx.uptime = Uptime(ctx.controller.clock.now, write, lambda: save("running"), before)
     # A thread of its own takes the picture, with a driver of its own: that's how ScreenDriver wants it
-    notifier = Notifier(settings, log=write, frame=lambda: ScreenDriver().game_frame())
+    notifier = Notifier(settings, log=write, frame=lambda: ScreenDriver().game_frame(), ran=ctx.uptime)
     settings.pop("webhook")  # its address is a secret: from here on nothing can print it
 
     def log(event, **info):
@@ -755,7 +799,6 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.controller.check_pause()
         aim(drv)
     ctx.aim_mouse = aim_mouse
-    ctx.controller = make_controller(stop=stop, armed=True)
     pause = getattr(stop, "pause", None)  # stopping.stoppable has put it there
     paused = (lambda: pause.on) if pause else lambda: False
     model = SpeedModel.from_entered_speed(speed)
@@ -770,7 +813,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
 
     # notifier first: whatever goes wrong in or around the rest, it says how the run ended
     with notifier, OcrService() as ocr, contextlib.closing(SpareOcr()) as spare_ocr, \
-            contextlib.closing(SpareOcr()) as field_ocr, high_resolution_timer(), \
+            contextlib.closing(SpareOcr()) as field_ocr, high_resolution_timer(), stay_awake(), ctx.uptime, \
             ShopGuard(read_prompt, stop, log=log, paused=paused) as guard, \
             DeathWatch(lambda: death_look(field_ocr, ctx.controller.clock), log=log, pause=pause) as deaths, \
             CrabWatch(crab_eyes, log=log, now=ctx.controller.clock.now, paused=paused) as crabs:
@@ -809,8 +852,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
                         recover=lambda ctx: bring_back(ctx, ocr, drv), log=log)
         if pause:
             wire_pause(ctx, pause, drv, ocr, engine)
-        limit = minutes * 60
-        ctx.deadline = ctx.controller.clock.now() + limit - (time.perf_counter() - start)  # gathering stops here
+        ctx.deadline = None if minutes is None else start + minutes * 60  # gathering stops here
         if settings["balloon"]:  # nobody knows when the balloon was converted before this run
             ctx.state["balloon_at"] = ctx.controller.clock.now()
         real_pick = engine.pick
@@ -819,7 +861,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
                 log("needs_you", message=ctx.state["needs_you"])
                 stop.set()
                 return None
-            if time.perf_counter() - start >= limit:
+            if ctx.deadline is not None and ctx.controller.clock.now() >= ctx.deadline:
                 stop.set()
                 return None
             return real_pick()
@@ -828,9 +870,10 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             while True:
                 try:
                     if ctx.detect.value("disconnected") is not True:
-                        menu.hide()  # a run stopped while it gathered for a quest left it open, over the left of the picture
+                        close_menu(ctx, menu)
                     bring_back(ctx, ocr, drv)
                     take_honey(ctx, meter, start, "start")
+                    bag_first(ctx)
                     break
                 except BrokenOff as e:  # the player moved the character during a pause: once more
                     let_go(ctx.controller)
@@ -846,28 +889,26 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             log("end", reason="stopped")
         finally:
             ctx.controller.release_all()
-            what = "Quests" if settings["mode"] == "quests" else " + ".join(settings["rotation"]) or field
-            ctx.summary = notifier.summary = run_summary(ctx, meter, what, time.perf_counter() - start)
+            ctx.uptime.stop()
             try:
-                path = save_run(ctx.summary)
-                print_fn(f"Run saved to {path}")
+                saved = f"Run saved to {save()}"
             except OSError as e:
-                print_fn(f"Run summary not saved: {e}")
+                saved = f"Run summary not saved: {e}"
+            ctx.uptime.say()
+            print_fn(saved)
             print_fn(summary_text(ctx.summary))
             if ctx.state.get("needs_you"):
                 print_fn(ctx.state["needs_you"])
     return ctx
 
 
-def run_summary(ctx, meter, field, seconds):
-    """What a run did, for bss_macro_runs/: honey per hour and how often each thing happened."""
-    counts = {}
-    for _t, event, info in ctx.events:
-        key = event if event != "home" else f"home_{info.get('how')}"
-        counts[key] = counts.get(key, 0) + 1
-    return {"field": field, "started": time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - seconds)),
+def run_summary(ctx, meter, field, seconds, began=None):
+    """What a run did, for bss_macro_runs/: honey per hour and how often each thing happened. seconds: how long it ran,
+    pauses not counted; began: when it did, by the computer's clock."""
+    began = time.time() - seconds if began is None else began
+    return {"field": field, "started": time.strftime("%Y-%m-%d %H:%M", time.localtime(began)),
             "minutes": round(seconds / 60, 1), "result": getattr(ctx, "result", "error"),
-            "events": counts, **meter.summary()}
+            "events": dict(ctx.events.counts), **meter.summary()}
 
 
 def summary_text(s):
