@@ -1,9 +1,12 @@
-"""Stops a run of the macro from outside, however it was started: the tracker's button and key, or the run's own key.
+"""Stops or pauses a run of the macro from outside, however it was started: the tracker's buttons and keys, or the
+run's own keys.
 
 As long as a run is on, a Windows event with a name exists. Setting it (stop_run) is the stop: a small thread in the
 run waits for it, and the Controller then lets go of every key within about 10 ms. The event goes away with the last
 program that has it open, so a stop is never left over for the next run. The tracker opens it before it starts its run
 and keeps it until that has ended: a stop that comes while the run is still loading waits for it there.
+
+A second event beside it stands for the pause: set, the run is to be paused; not set, it goes on (pausing.py).
 """
 
 import ctypes
@@ -17,6 +20,7 @@ import types
 from bss.core.contracts import KEYS
 from bss.core.hotkey import HotKey, cue
 from bss.core.input import INPUT, _load_user32, key_input
+from bss.macro.pausing import Pause
 
 NAME = "Local\\bss_macro_stop"
 # In the environment of a run that the tracker started: the tracker's process id. The tracker has the stop key then
@@ -35,7 +39,7 @@ def _kernel32():
     k.OpenProcess.argtypes = [ctypes.c_uint, ctypes.c_int, ctypes.c_uint]
     k.CreateEventW.restype = k.OpenEventW.restype = k.OpenProcess.restype = ctypes.c_void_p
     k.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint]
-    k.SetEvent.argtypes = k.CloseHandle.argtypes = [ctypes.c_void_p]
+    k.SetEvent.argtypes = k.ResetEvent.argtypes = k.CloseHandle.argtypes = [ctypes.c_void_p]
     return k
 
 
@@ -65,7 +69,17 @@ class Signal:
 
 
 def _open(name=None):
-    return _kernel32().OpenEventW(0x0002, False, name or NAME) if os.name == "nt" else None  # may set it
+    # May set it, and may look at it
+    return _kernel32().OpenEventW(0x0002 | 0x00100000, False, name or NAME) if os.name == "nt" else None
+
+
+def pause_name():
+    return NAME + "_pause"
+
+
+def pause_signal():
+    """The pause's event, open. Whoever starts a run opens it beside the Signal, and as long."""
+    return Signal(pause_name())
 
 
 def run_is_on(name=None):
@@ -84,6 +98,35 @@ def stop_run(name=None):
     _kernel32().SetEvent(handle)
     _kernel32().CloseHandle(handle)
     return True
+
+
+def is_paused():
+    """Whether the run that is on is paused, or is going to be as soon as it has loaded."""
+    handle = _open(pause_name())
+    if not handle:
+        return False
+    try:
+        return _kernel32().WaitForSingleObject(handle, 0) == 0
+    finally:
+        _kernel32().CloseHandle(handle)
+
+
+def toggle_pause():
+    """Pause the run that is on, or let it go on. Returns "pause", "go on", or None: there is no run, or it is
+    stopping."""
+    ending, pause = _open(), _open(pause_name())
+    k = _kernel32() if os.name == "nt" else None
+    try:
+        if not ending or not pause or k.WaitForSingleObject(ending, 0) == 0:
+            return None
+        if k.WaitForSingleObject(pause, 0) == 0:
+            k.ResetEvent(pause)
+            return "go on"
+        k.SetEvent(pause)
+        return "pause"
+    finally:
+        for handle in filter(None, (ending, pause)):
+            k.CloseHandle(handle)
 
 
 def let_go(user32=None):
@@ -109,7 +152,9 @@ def see_it_end(process, seconds=LAST_S):
 
 
 class StopFlag(threading.Event):
-    """A run's stop event that remembers whether the run has looked at it since it was set."""
+    """A run's stop event that remembers whether the run has looked at it since it was set. pause: a pausing.Pause."""
+
+    pause = None
 
     def __init__(self):
         super().__init__()
@@ -139,11 +184,12 @@ def _tracker():
 class Ear:
     """Listens for the stop signal as long as a run is on (with ...), and sets the run's stop event. key: this one
     stops the run too; None: the tracker has it, and when that breaks off the run stops as well. A key that another
-    program has is tried again now and then, because that can be a tracker which is closed later."""
+    program has is tried again now and then, because that can be a tracker which is closed later.
+    pause_key: the same for the pause. The run asks for that by itself (stop.pause)."""
 
-    def __init__(self, stop, key=None, end=os._exit):
-        self.stop, self.key, self.end = stop, key, end
-        self.hotkey = HotKey(self._pressed)
+    def __init__(self, stop, key=None, end=os._exit, *, pause_key=None):
+        self.stop, self.end = stop, end
+        self.hotkeys = [(HotKey(self._pressed), key), (HotKey(press_pause), pause_key)]
         self.over = threading.Event()
 
     def __enter__(self):
@@ -151,6 +197,8 @@ class Ear:
         if self.signal.there_before and not os.environ.get(BY_TRACKER):
             self.signal.close()
             raise RuntimeError("the macro is running already: stop that run first")
+        self.pausing = pause_signal()
+        self.stop.pause = Pause(self.pausing, self.stop)
         if self.signal.wait(0):  # it came while this program was loading
             self.stop.set()
         self.thread = threading.Thread(target=self._listen, name="stop-signal", daemon=True)
@@ -160,8 +208,10 @@ class Ear:
     def __exit__(self, *exc):
         self.over.set()
         self.thread.join(2)
-        self.hotkey.stop()
+        for hotkey, _key in self.hotkeys:
+            hotkey.stop()
         self.signal.close()
+        self.pausing.close()
         return False
 
     def _pressed(self):
@@ -174,9 +224,12 @@ class Ear:
             if self.signal.wait(0.1) or tracker == 0 or tracker and _kernel32().WaitForSingleObject(tracker, 0) == 0:
                 self._stop()
                 return
-            if self.key and not self.hotkey.ok and (tried is None or time.monotonic() - tried > RETRY_S):
+            self.stop.pause.overdue(let_go)
+            wanted = [(hotkey, key) for hotkey, key in self.hotkeys if key and not hotkey.ok]
+            if wanted and (tried is None or time.monotonic() - tried > RETRY_S):
                 tried = time.monotonic()
-                self.hotkey.start(self.key)
+                for hotkey, key in wanted:
+                    hotkey.start(key)
 
     def _stop(self):
         self.stop.set()
@@ -194,13 +247,26 @@ def stoppable(run):
     @functools.wraps(run)
     def listening(*args, stop=None, **kw):
         stop = stop or StopFlag()
-        with Ear(stop, None if os.environ.get(BY_TRACKER) else stop_key()):
-            if stop.is_set():
+        mine = not os.environ.get(BY_TRACKER)
+        with Ear(stop, stop_key() if mine else None, pause_key=pause_key() if mine else None):
+            if not stop.pause.before_the_start(kw.get("print_fn", print)):
                 return types.SimpleNamespace(result="stopped")
             return run(*args, stop=stop, **kw)
     return listening
 
 
+def press_pause():
+    """The pause key, on its own thread."""
+    now = toggle_pause()
+    cue(now or "no")
+    return now
+
+
 def stop_key():
     from bss.macro import settings
     return settings.load()["keys"]["stop"]
+
+
+def pause_key():
+    from bss.macro import settings
+    return settings.load()["keys"]["pause"]

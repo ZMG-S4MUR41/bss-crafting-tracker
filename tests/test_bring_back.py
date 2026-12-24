@@ -31,7 +31,7 @@ class Back(unittest.TestCase):
         self.online_at, self.game = 0, row
         return row
 
-    def rejoin(self, _drv, _ocr, log, sleep, again):
+    def rejoin(self, _drv, _ocr, log, sleep, again, **_kw):
         """The real one's times: it gives up after three minutes."""
         self.joins.append(round(self.game.clock.now()))
         self.again.append(again)

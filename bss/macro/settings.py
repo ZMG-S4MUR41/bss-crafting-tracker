@@ -39,7 +39,8 @@ DEFAULTS = {
     "speed": 27.0,
     "hive_slot": None,        # None: the macro finds it
     "minutes": 60,
-    "keys": {"start": "F6", "stop": "F7", "clicker": "F10"},  # not F1 to F4, which Natro uses
+    "keys": {"start": "F6", "stop": "F7", "clicker": "F10", "pause": "Pause"},  # not F1 to F4, which Natro uses.
+                              # Added later, so last: own_keys() leaves the others theirs
     "click_ms": 100,          # the autoclicker: from one click to the next
     "sprinkler_key": "1",
     "sprinkler_middle": True,  # in the middle of the field, with every pattern going round it; False: where each

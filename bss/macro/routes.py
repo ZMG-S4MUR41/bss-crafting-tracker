@@ -37,6 +37,7 @@ Keys are w/a/s/d (or forward/back/left/right) for movement and any contracts.KEY
 Every in-game number in the shipped route files is a placeholder until "measured" is true.
 """
 
+import contextlib
 import json
 
 from bss.core.contracts import KEYS
@@ -476,16 +477,17 @@ class RouteRunner:
         if self.detect("cannon_prompt") is not True:
             raise RouteFailed(name, i, step, "reset", "cannon prompt not confirmed; E not pressed")
         c.tap("e", 0.1)
-        c.down(*hold)
-        try:
-            c.wait(args["deploy_after_ms"] / 1000)
-            c.tap("space", 0.05, times=2, gap=0.05)
-            c.wait(args["glide_ms"] / 1000)
-            c.tap("space", 0.05)
-        finally:
-            c.up(*hold)
-        self.walker.rotate(args.get("post_rotate", 0))
-        c.wait(args.get("land_ms", 0) / 1000)
+        with c.in_the_air():
+            c.down(*hold)
+            try:
+                c.wait(args["deploy_after_ms"] / 1000)
+                c.tap("space", 0.05, times=2, gap=0.05)
+                c.wait(args["glide_ms"] / 1000)
+                c.tap("space", 0.05)
+            finally:
+                c.up(*hold)
+            self.walker.rotate(args.get("post_rotate", 0))
+            c.wait(args.get("land_ms", 0) / 1000)
 
     def _do_fly(self, name, i, step, args):
         c = self.controller
@@ -499,18 +501,25 @@ class RouteRunner:
         events.sort()
         c.tap("e", 0.1)
         t0 = c.clock.now()
-        try:
-            for at, down, keys in events:
-                c.wait(max(0.0, t0 + at - c.clock.now()))
-                (c.down if down else c.up)(*keys)
-        finally:
-            c.release_all()
-        c.wait(args.get("land_ms", 3000) / 1000)
+        with c.in_the_air():
+            try:
+                for at, down, keys in events:
+                    c.wait(max(0.0, t0 + at - c.clock.now()))
+                    (c.down if down else c.up)(*keys)
+            finally:
+                c.release_all()
+            c.wait(args.get("land_ms", 3000) / 1000)
 
     def _press_names(self, k):
         return ("space",) if k == "space" else self._keys(k.split("+"))
 
     def _do_keys(self, name, i, step, args):
+        """One with a jump or a parachute in it can't be cut in the middle and go on from there."""
+        jumps = any(op[1] == "space" for op in args["ops"])
+        with self.controller.in_the_air() if jumps else contextlib.nullcontext():
+            self._keys_in_turn(args)
+
+    def _keys_in_turn(self, args):
         c = self.controller
         if any(op[0] == "tiles" for op in args["ops"]):
             self.walker.refresh_speed()  # before any key is down; a timed-only sequence (a cannon
@@ -542,7 +551,8 @@ class RouteRunner:
         if args.get("hold"):
             self.controller.down(*self._press_names(args["hold"]))
         self.controller.tap("e", 0.1)
-        self.controller.wait(args.get("wait_ms", 1500) / 1000)
+        with self.controller.in_the_air() if "cannon" in args["detector"] else contextlib.nullcontext():
+            self.controller.wait(args.get("wait_ms", 1500) / 1000)
 
     def _do_orient(self, name, i, step, args):
         c = self.controller

@@ -58,10 +58,11 @@ def shows_death(frame, bag_empty, ocr):
 
 class DeathWatch:
     """make_look() gives look() -> whether the message is there; both are called on the watch's thread. check() is for
-    the controller (Controller.interrupt): it raises Died."""
+    the controller (Controller.interrupt): it raises Died. pause: the run's pausing.Pause, if it has one: a death while
+    that is on isn't told to anybody but it."""
 
-    def __init__(self, make_look, log=lambda event, **info: None, now=time.perf_counter):
-        self.make_look, self.log, self.now = make_look, log, now
+    def __init__(self, make_look, log=lambda event, **info: None, now=time.perf_counter, pause=None):
+        self.make_look, self.log, self.now, self.pause = make_look, log, now, pause
         self.died = False            # noticed and not dealt with yet
         self.busy, self.ignore, self.again = 0, 0.0, 0.0
         self._lock, self._quit, self._thread = threading.Lock(), threading.Event(), None
@@ -76,6 +77,10 @@ class DeathWatch:
         with self._lock:
             if self._deaf():
                 return
+            if self.pause and self.pause.on:
+                self.pause.lose("the character died")
+                self.ignore = self.now() + IGNORE_S
+                return
             self.died = True
         self.log("died", message="died; stopping here and going on from the hive")
 
@@ -83,6 +88,12 @@ class DeathWatch:
         if self.died and not self.busy and self.now() >= self.again:
             self.again = self.now() + AGAIN_S
             raise Died("the character died")
+
+    def forget(self):
+        """Everything begins again from the hive, whatever happened before."""
+        with self._lock:
+            if self.died:
+                self.died, self.again, self.ignore = False, 0.0, self.now() + IGNORE_S
 
     @contextlib.contextmanager
     def quiet(self):

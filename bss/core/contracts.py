@@ -5,6 +5,7 @@ used once the macro is armed against the game; tests and dry runs use FakeClock 
 simulated backend instead.
 """
 
+import contextlib
 import threading
 import time
 
@@ -16,19 +17,43 @@ HOTBAR_KEYS = ("1", "2", "3", "4", "5", "6", "7")
 MOUSE_KEYS = ("lmb",)  # the left mouse button, held like a key (the tool swings while it's down)
 KEYBOARD_KEYS = MOVE_KEYS + CAMERA_KEYS + ACTION_KEYS + HOTBAR_KEYS
 KEYS = KEYBOARD_KEYS + MOUSE_KEYS
+# What goes on for as long as the key is down. After a pause these are pressed again for the rest of their time. Every
+# other key does its work once, when it goes down: pressed again, the camera would turn twice.
+HELD_KEYS = MOVE_KEYS + MOUSE_KEYS + ("i", "o")
+TAP_S = 0.25  # a pause waits for the end of a tap that began less than this long ago
+JUMP_S = 1.0  # after that a jump is over
 
 
 class StopRequested(Exception):
     """Raised inside any wait when the user pressed stop; every key is released first."""
 
 
+class BrokenOff(StopRequested):
+    """After a pause the macro doesn't know any more where the character is: the player walked, say. What it was doing is
+    over, but not the run. It is a StopRequested because it needs the same of whoever is at work: end now, without
+    another key or click. The engine then begins again from the hive."""
+
+
 class RealClock:
-    """Wall time with sleeps accurate to about a millisecond (plain time.sleep is ~15 ms on Windows)."""
+    """The run's time: wall time, less the time it stood still (a pause). Sleeps are accurate to about a millisecond
+    (plain time.sleep is ~15 ms on Windows)."""
 
     SPIN = 0.002  # spin-wait the last 2 ms
+    _still, _lost = None, 0.0  # since when it stands still; how much it has stood still before
 
     def now(self):
-        return time.perf_counter()
+        still = self._still
+        return time.perf_counter() - self._lost if still is None else still
+
+    def stand_still(self):
+        if self._still is None:
+            self._still = self.now()
+
+    def go_on(self):
+        still = self._still
+        if still is not None:
+            self._lost = time.perf_counter() - still
+            self._still = None
 
     def sleep(self, seconds):
         end = time.perf_counter() + max(0.0, seconds)
@@ -45,12 +70,21 @@ class FakeClock:
 
     def __init__(self, start=0.0):
         self.t = float(start)
+        self.still = False
 
     def now(self):
         return self.t
 
     def sleep(self, seconds):
+        if self.still:
+            raise AssertionError("a wait on a clock that stands still never ends")
         self.t += max(0.0, seconds)
+
+    def stand_still(self):
+        self.still = True
+
+    def go_on(self):
+        self.still = False
 
 
 class KeyBackend:
@@ -92,6 +126,9 @@ class Controller:
         self.stop = stop or threading.Event()
         self.held = set()
         self.interrupt = None  # called at every check_stop: may raise to break off what is being done
+        self.pausing = None    # a pausing.Pause, for a run that can be paused
+        self.flying = 0        # above 0: in the air, where letting go of the keys changes where it lands
+        self._pressed = self._jumped = float("-inf")  # when the last key went down, and when Space did
 
     # -- keys
     def down(self, *keys):
@@ -99,12 +136,20 @@ class Controller:
             if k not in KEYS:
                 raise ValueError(f"unknown key {k!r}")
             if k not in self.held:
+                self.check_pause(k)
+                held = set(self.held)
                 try:
                     self.backend.key_down(k)
                 except StopRequested:  # e.g. the game lost focus: the backend already let go of its keys
                     self.held.clear()
-                    raise
+                    if not self._pause_comes():
+                        raise
+                    self._sit_out(held, k)
+                    self.backend.key_down(k)
                 self.held.add(k)
+                self._pressed = self.clock.now()
+                if k == "space":
+                    self._jumped = self._pressed
 
     def up(self, *keys):
         for k in keys:
@@ -117,6 +162,46 @@ class Controller:
             self.backend.key_up(k)
         self.held.clear()
 
+    # -- a pause
+    def check_pause(self, key=None, resting=False):
+        """Sits a pause out, if there is one: every key up, and the clock stands still. Then what was held goes down
+        again for the rest of its time. Raises StopRequested when the run is stopped meanwhile, and BrokenOff when the
+        macro has lost its place. key: the one about to go down. resting: nothing is being done (engine.rest), so there
+        is nothing to break off."""
+        if self.pausing and self.pausing.wanted() and (resting or not self._tapping()):
+            self._sit_out(set(self.held), key, resting)
+
+    def _tapping(self):
+        """In the middle of a short press, which has to stay long enough for the game to see it."""
+        return any(k not in HELD_KEYS for k in self.held) and self.clock.now() - self._pressed < TAP_S
+
+    def _pause_comes(self):
+        """The game isn't in front any more. That ends the run, unless it was a click on the tracker's Pause button."""
+        return bool(self.pausing) and self.pausing.comes()
+
+    def _sit_out(self, held, key=None, resting=False):
+        jumping = self.clock.now() - self._jumped < JUMP_S and not held.isdisjoint(MOVE_KEYS)
+        try:
+            self.clock.stand_still()
+            try:
+                self.release_all()
+            except OSError:  # see FocusGuard.check
+                self.held.clear()
+            self.pausing.sit_out(key, resting, jumping or self.flying > 0)
+            for k in sorted(held.intersection(HELD_KEYS)):
+                self.backend.key_down(k)
+                self.held.add(k)
+        finally:
+            self.pausing.over()
+
+    @contextlib.contextmanager
+    def in_the_air(self):
+        self.flying += 1
+        try:
+            yield
+        finally:
+            self.flying -= 1
+
     # -- time
     def check_stop(self):
         """Raise StopRequested (keys released) if stop was pressed or the backend's own check fails,
@@ -127,13 +212,17 @@ class Controller:
             except OSError:  # see FocusGuard.check
                 self.held.clear()
             raise StopRequested()
+        self.check_pause()
         check = getattr(self.backend, "check", None)
         if check:
+            held = set(self.held)
             try:
                 check()
             except StopRequested:  # the backend already let go of its keys
                 self.held.clear()
-                raise
+                if not self._pause_comes():
+                    raise
+                self._sit_out(held)
         if self.interrupt:
             try:
                 self.interrupt()

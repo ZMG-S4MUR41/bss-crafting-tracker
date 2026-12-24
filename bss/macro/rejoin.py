@@ -87,20 +87,26 @@ def in_game(ocr, frame):
 
 
 def rejoin(driver, ocr, log=print, timeout_s=180, sleep=time.sleep, launch=os.startfile, now=time.monotonic,
-           again=False):
+           again=False, paused=lambda: False):
     """Get back into BSS. Returns True when the game has loaded, False on timeout. again: the last call gave up. A
     window that shows neither the game nor the dialog (Roblox's own pages, another message) is then no reason to wait
-    any more: after a minute the link is opened over it."""
+    any more: after a minute the link is opened over it. paused(): the run is to be; sleep() sits that out."""
     start = now()
     clicked = launched = False
     while now() - start < timeout_s:
+        if paused():
+            sleep(0)
         if driver.minimized():  # by the player, who wants it to stop: it isn't closed, so don't start it again
+            if paused():  # just now
+                continue
             raise StopRequested()
         win = driver.game_window()
         frame = driver.game_frame() if win else None
         if frame is not None and in_game(ocr, frame) and not disconnected(ocr, frame):
             log("rejoin: in the game")
             return True
+        if paused():  # while that was read: afterwards the picture may be another one
+            continue
         if frame is not None and disconnected(ocr, frame):
             button = None if clicked else reconnect_button(ocr, frame)
             if button is not None:

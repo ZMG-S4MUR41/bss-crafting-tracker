@@ -5,7 +5,7 @@
 Same engine, tasks and route files as the dry run, but with real keys (SendInput behind the focus
 guard), real screenshots (PrintWindow) and the OCR service. The stop key (F7, see stopping.py) stops
 it, and so does clicking away from Roblox: the focus guard refuses keys when Roblox isn't in front, and
-the run ends.
+the run ends. The pause key pauses it and lets it go on again (pausing.py); meanwhile the player may click away.
 
 It never resets by choice (a reset empties the bag): on the hive pad it only turns the camera the way
 the routes expect; elsewhere it walks home (tasks.walk_home), and resets only when lost. Without
@@ -41,10 +41,11 @@ from bss.macro.movement import SpeedModel, Walker
 from bss.macro.routes import RouteFailed, RouteRunner
 from bss.macro.fieldcheck import blessing_in, current_field, feed_lines, fields_here, sprinkler_refusal
 from bss.macro.rejoin import claim_hive, face_hives, natro_claim, prompt_box_text, prompt_text, rejoin
-from bss.macro.guard import ShopGuard
+from bss.macro.guard import ShopGuard, shop_open
+from bss.macro.pausing import MOVED, Hands, same_prompt
 from bss.macro.sprinkler import SprinklerSight, spin
 from bss.macro.stopping import stoppable
-from bss.core.contracts import StopRequested
+from bss.core.contracts import BrokenOff, StopRequested
 from bss.macro import quests as questlog
 from bss.macro import settings as macro_settings
 from bss.macro.webhook import Notifier
@@ -173,6 +174,8 @@ def face_the_routes_way(ctx):
 
 def to_the_front(ctx, drv, seconds):
     """The game to the front, and wait there. That it doesn't get there is no stop: nobody clicked away from it."""
+    if pause_wanted(ctx):
+        rest(ctx, 0)
     focus_game(drv)
     try:
         ctx.controller.wait(seconds)
@@ -190,7 +193,8 @@ def back_in_game(ctx, ocr, drv):
     ctx.state.update(away=True, where="walking", facing_unknown=True, turned=0, field_here=None, need_convert=True)
     # Roblox needn't be in front now, as controller.wait wants it
     if not rejoin(drv, ocr, log=lambda m: ctx.log("rejoin", message=m), sleep=lambda s: rest(ctx, s),
-                  again=ctx.state.get("gave_up", False)):
+                  now=ctx.controller.clock.now, again=ctx.state.get("gave_up", False),
+                  paused=lambda: pause_wanted(ctx)):
         ctx.state["gave_up"] = True
         raise RuntimeError("couldn't get back into the game")
     ctx.state["gave_up"] = False
@@ -215,7 +219,7 @@ def way_back(ctx, ocr, drv, failed=0):
     """One try to get onto the own pad with the camera the routes' way, first into the game and to a hive if need be.
     failed: how many tries in a row didn't work. Fails when this one doesn't either."""
     state = ctx.state
-    if drv.minimized():  # nothing to read, but not closed: the player put it away, which stops the macro
+    if put_away(ctx, drv):
         raise StopRequested()
     if ctx.detect.value("disconnected") is True or drv.game_window() is None:
         state["wandered"] = False
@@ -235,6 +239,19 @@ def way_back(ctx, ocr, drv, failed=0):
         recover(ctx)
 
 
+def pause_wanted(ctx):
+    pause = getattr(ctx.controller, "pausing", None)
+    return bool(pause) and pause.wanted()
+
+
+def put_away(ctx, drv):
+    """Whether the player minimised the game: nothing to read, but not closed. That stops the macro, unless it was paused
+    first. Then this waits for the pause to be over, and the game is back up."""
+    if drv.minimized() and pause_wanted(ctx):
+        rest(ctx, 0)
+    return bool(drv.minimized())
+
+
 def bring_back(ctx, ocr, drv):
     """Onto the own pad again after anything went wrong, however often it takes: every task starts from there, so with
     a lost connection, or a camera whose way can't be told, there is nothing else to do. Between the tries it stands
@@ -244,11 +261,15 @@ def bring_back(ctx, ocr, drv):
         try:
             way_back(ctx, ocr, drv, failed)
             break
+        except BrokenOff as e:  # the player moved it during a pause: from the start, from where it is now
+            let_go(ctx.controller)
+            ctx.log("broken_off", task="the way back", why=str(e))
+            continue
         except StopRequested:
             raise
         except Exception as e:  # whatever it was, the night isn't over: in_short says where, if it is a fault in here
             let_go(ctx.controller)
-            if drv.minimized():
+            if put_away(ctx, drv):
                 raise StopRequested() from None
             failed += 1
             ctx.state.update(where="walking", facing_unknown=True, turned=0, converting=False)
@@ -264,13 +285,121 @@ def stand_by(ctx, drv, seconds):
     end = ctx.controller.clock.now() + seconds
     while (left := end - ctx.controller.clock.now()) > 0:
         rest(ctx, min(1.0, left))
-        if drv.minimized():
+        if put_away(ctx, drv):
             raise StopRequested()
         if not ctx.state.get("away") and drv.game_window():
             try:
                 ctx.controller.check_stop()
-            except Died:  # it comes back on its pad: on from there
+            except (Died, BrokenOff):  # it comes back on its pad, or is somewhere else: on from there
                 return
+
+
+CLOSED, CUT_OFF = "Roblox was closed", "the connection was lost"
+
+
+def after_a_pause(ctx, drv, ocr, menu, before, key, resting, flying):
+    """Pause.look: before the run goes on, the game to the front, and a look at what the player left there. Returns (why
+    it has to stay paused, why the macro has lost its place), each None if it is not so. Nothing is pressed or clicked
+    as long as something is open that a key could answer.
+    before, key: what the E prompt said when the pause began, if E was the next key. flying: the pause cut a flight or a
+    jump short. menu: a QuestMenu that waits with Pause.settle, as the run's clock stands still in here."""
+    pause = ctx.controller.pausing
+    hands, state = pause.hands, ctx.state
+    closed = not drv.minimized() and drv.game_window() is None
+    if not closed:
+        focus_game(drv)
+        pause.settle(0.5)
+        if not hands.in_front():
+            return "Windows didn't put the game in front. Click into it first", None
+    ctx.detect.forget()
+    if closed or ctx.detect("disconnected") is True:
+        return None, CLOSED if closed else CUT_OFF
+    frame = drv.game_frame()
+    if frame is None:
+        return "there is no picture of the game", None
+    prompt = prompt_text(ocr, frame)
+    if shop_open(prompt):
+        return "a shop is open. Leave it first", None
+    if hands.typing:
+        return "the chat is open. Close it with Enter or Esc first", None
+    from bss.macro.errands import choice_open, find_dialog
+    if (hands.moved or hands.clicked) and (find_dialog(frame) is not None or choice_open(frame)):
+        return "a talk or a choice is open in the game. Finish it first", None
+    lost = MOVED if hands.moved else pause.lost
+    if not lost and flying:
+        lost = "it was in the air, so it came down somewhere else"
+    elif not lost and hands.clicked and state.get("where") == "errand":  # what it was about to answer may be another one
+        lost = "you clicked in the game while it was talking or collecting something"
+    elif not lost and key == "e" and not same_prompt(before, prompt):
+        lost = "the prompt it was about to answer isn't there any more"
+    elif not lost and state.get("where") == "field" and at_hive(ctx.detect):
+        lost = "the character is back at the hive"
+    if lost or hands.clicked and not ctx.sprinkler.menu_open:  # the run's own is open during a stay for a quest
+        try:
+            menu.hide()
+        except OSError as e:
+            ctx.log("warn", message=f"quest menu not closed ({e})")
+    if not lost and not resting:
+        back = ctx.controller.backend
+        try:
+            back.key_down("o")  # all the way out: the player may have turned the wheel
+        except FocusLost:
+            return "the game isn't in front any more", None
+        try:
+            pause.settle(0.5)
+        finally:
+            back.key_up("o")
+        aim(drv)
+        refresh = getattr(ctx.walker.speed_fn, "after_pause", None)
+        if refresh:
+            refresh()
+    return None, lost
+
+
+def off_course(ctx, why):
+    """After a pause the character may be anywhere, and look any way: as after a disconnect, but for the server."""
+    state = ctx.state
+    state.update(where="unknown", facing_unknown=True, turned=0, field_here=None, converting=False, need_convert=True)
+    if state.get("away") and why not in (CLOSED, CUT_OFF):
+        state["wandered"] = True  # not at the spawn point any more, where the look for a hive begins
+    ctx.deaths.forget()
+
+
+def time_passed(ctx, engine, seconds):
+    """The run's clock stood still so long. What the game itself goes on with meanwhile is that much nearer."""
+    state, visits = ctx.state, ctx.state.get("mob_visits", {})
+    for mob in visits:
+        visits[mob] -= seconds
+    if state.get("balloon_at") is not None:
+        state["balloon_at"] -= seconds
+    ctx.crabs.until -= seconds
+    engine.time_passed(seconds)
+
+
+def before_click(ctx):
+    """Whoever is about to click has worked out the place already."""
+    pause = getattr(ctx.controller, "pausing", None)
+    pause.careful(ctx.controller.check_stop) if pause else ctx.controller.check_stop()
+
+
+def wire_pause(ctx, pause, drv, ocr, engine):
+    """What the run's Pause needs of the real game. From here on the run can be paused; until here it has only loaded."""
+    pause.hands, pause.log = Hands(), ctx.log
+
+    def careful():
+        pause.settle(0)
+        if not pause.hands.in_front():
+            raise OSError("the game isn't in front any more")
+    menu = questlog.QuestMenu(CheckedMouse(drv, careful), ocr, pause.settle, always_close=True)
+
+    def prompt():
+        frame = drv.game_frame()
+        return prompt_text(ocr, frame) if frame is not None else ""
+    pause.prompt = prompt
+    pause.look = lambda *now: after_a_pause(ctx, drv, ocr, menu, *now)
+    pause.passed = lambda seconds: time_passed(ctx, engine, seconds)
+    pause.off_course = lambda why: off_course(ctx, why)
+    pause.clock, ctx.controller.pausing = ctx.controller.clock, pause
 
 
 def field_route(field, move, names):
@@ -503,7 +632,7 @@ def wire_errands(ctx, settings, drv, ocr):
     from bss.macro import errands
 
     def at(x, y):
-        ctx.controller.check_stop()
+        before_click(ctx)
         gw = drv.game_window()
         if gw is None:
             raise RuntimeError("Roblox isn't open")
@@ -593,9 +722,12 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     def aim_mouse():
         """Pointer over open ground, above where dialogs and below where the HUD sit, so a held click
         only swings the tool (it never lands on a button)."""
+        ctx.controller.check_pause()
         aim(drv)
     ctx.aim_mouse = aim_mouse
     ctx.controller = make_controller(stop=stop, armed=True)
+    pause = getattr(stop, "pause", None)  # stopping.stoppable has put it there
+    paused = (lambda: pause.on) if pause else lambda: False
     model = SpeedModel.from_entered_speed(speed)
     ctx.speed = model
     # The looks on the way are on a thread of their own, so with a driver of their own
@@ -609,9 +741,9 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     # notifier first: whatever goes wrong in or around the rest, it says how the run ended
     with notifier, OcrService() as ocr, contextlib.closing(SpareOcr()) as spare_ocr, \
             contextlib.closing(SpareOcr()) as field_ocr, high_resolution_timer(), \
-            ShopGuard(read_prompt, stop, log=log) as guard, \
-            DeathWatch(lambda: death_look(field_ocr, ctx.controller.clock), log=log) as deaths, \
-            CrabWatch(crab_eyes, log=log, now=ctx.controller.clock.now) as crabs:
+            ShopGuard(read_prompt, stop, log=log, paused=paused) as guard, \
+            DeathWatch(lambda: death_look(field_ocr, ctx.controller.clock), log=log, pause=pause) as deaths, \
+            CrabWatch(crab_eyes, log=log, now=ctx.controller.clock.now, paused=paused) as crabs:
         ctx.guard = guard
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
         ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
@@ -633,15 +765,19 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.rescan_slot = lambda: rescan_slot(ctx, ocr, drv)
 
         wire_errands(ctx, settings, drv, ocr)
-        menu = questlog.QuestMenu(CheckedMouse(drv, ctx.controller.check_stop), ocr, ctx.controller.wait,
+        menu = questlog.QuestMenu(CheckedMouse(drv, lambda: before_click(ctx)), ocr, ctx.controller.wait,
                                   log=lambda m: write("warn", message=m), always_close=True)
         wire_watches(ctx, deaths, crabs, menu.hide)
 
         def make_watch(title, objective):
             # write, not log: that the menu doesn't stay open only makes a stay end later, which is no news for Discord
-            return questlog.QuestWatch(menu, lambda: quest_eyes(spare_ocr), title, objective, log=write)
+            watch = questlog.QuestWatch(menu, lambda: quest_eyes(spare_ocr), title, objective, log=write)
+            watch.paused = paused
+            return watch
         engine = Engine(ctx, make_tasks(ctx, settings, gather, names, fields, menu.read, click, make_watch),
                         recover=lambda ctx: bring_back(ctx, ocr, drv), log=log)
+        if pause:
+            wire_pause(ctx, pause, drv, ocr, engine)
         limit = minutes * 60
         ctx.deadline = ctx.controller.clock.now() + limit - (time.perf_counter() - start)  # gathering stops here
         if settings["balloon"]:  # nobody knows when the balloon was converted before this run
@@ -658,10 +794,16 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             return real_pick()
         engine.pick = pick
         try:
-            if ctx.detect.value("disconnected") is not True:
-                menu.hide()  # a run stopped while it gathered for a quest left it open, over the left of the picture
-            bring_back(ctx, ocr, drv)
-            take_honey(ctx, meter, start, "start")
+            while True:
+                try:
+                    if ctx.detect.value("disconnected") is not True:
+                        menu.hide()  # a run stopped while it gathered for a quest left it open, over the left of the picture
+                    bring_back(ctx, ocr, drv)
+                    take_honey(ctx, meter, start, "start")
+                    break
+                except BrokenOff as e:  # the player moved the character during a pause: once more
+                    let_go(ctx.controller)
+                    log("broken_off", task="start", why=str(e))
             ctx.result = engine.run(max_tasks=None)
         except StopRequested:
             ctx.result = "stopped"

@@ -177,6 +177,12 @@ class LiveSpeed:
         if not self._looking and self._due():
             self._look(self.grab)
 
+    def after_pause(self):
+        """Haste ran out in real time, while the run's clock stood still: two looks now, standing still."""
+        self._late = self._candidate = None
+        for _ in range(2):
+            self._look(self.grab)
+
     def on_the_way(self, walking_s):
         """Called again and again while walking, walking_s seconds in. Returns the studs covered that nobody counted
         (below 0: counted too many): a new speed is believed only at the second look, but it held since the first."""

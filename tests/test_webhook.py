@@ -293,6 +293,20 @@ class Said(unittest.TestCase):
                                          ("Back on Rose", "")))
         self.assertIn("9 more like this", second[1])
 
+    def test_a_pause_is_no_news(self):
+        """The player is there. Only the field it was said to be in isn't true any more."""
+        n = self.notifier()
+        n.event("start", {"task": "gather Rose"})
+        n.event("field", {"here": "Rose"})
+        self.said(n)
+        n.event("paused", {"message": "x"})
+        n.event("continued", {"paused_for": "5 s"})
+        self.assertEqual(self.said(n), [])
+        n.event("broken_off", {"task": "gather Rose", "why": "you moved"})
+        self.assertEqual([t for t, _d in self.said(n)], ["Left Rose"])
+        n.event("broken_off", {"task": "between tasks", "why": "you moved"})
+        self.assertEqual(self.said(n), [])
+
     def test_the_coconut_crab(self):
         n = self.notifier(groups=only("problems", "fields"), ping_id=ME)
         n.event("start", {"task": "gather Coconut"})

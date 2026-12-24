@@ -1198,6 +1198,12 @@ class QuestTask(Task):
     def ready(self, ctx):
         return not ctx.state.get("need_convert")
 
+    def time_passed(self, seconds):
+        for stay in self.stays.values():
+            stay[2] -= seconds
+        for failure in self.field_failures.values():
+            failure[1] -= seconds
+
     def look(self, ctx):
         for again in range(self.LOOKS):  # one look that failed isn't worth ten minutes in the chosen field
             if again:
