@@ -141,8 +141,8 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
 - **Auto-quests** (done once in the game, with Bucko Bee: gathered, turned in, next quest taken): `--auto-quests "Bucko Bee, Riley Bee"` walks to those givers when
   their quest is done, turns it in and takes the next one. Black, Brown and Polar Bear and Honey Bee work the same.
   Quests that need feeding, crafting or planters stay for you, and it says so.
-- **Dispensers** (blueberry, strawberry and ant pass checked in the game; glue only the way there; the Wealth
-  Clock not yet): `--dispensers "blueberry, strawberry, ant pass, wealth clock"` collects them when they are ready. The
+- **Dispensers** (blueberry, strawberry and ant pass checked in the game; glue only the way there; the way to
+  the Wealth Clock and its prompt too, but not yet collected): `--dispensers "blueberry, strawberry, ant pass, wealth clock"` collects them when they are ready. The
   Wealth Clock gives tickets every hour, for free. `glue` uses up a Gumdrop each time. `--ant-quests` uses an Ant Pass for quests that need ants, and always
   keeps your amulet.
 - **Mobs and blooms**: a mob quest goes to a field that mob guards, then to its other fields or another quest

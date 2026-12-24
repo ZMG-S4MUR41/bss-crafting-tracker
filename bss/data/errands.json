@@ -53,8 +53,8 @@
   },
   "wealth_clock": {
    "route": "gtc_clock", "expect": "Use the Wealth Clock; on cooldown with (45:10) behind it",
-   "words": [["wealth", "clock"]], "wait": 3600, "seen": false,
-   "sources": "Existance Macro looks for 'use'; the rest is a guess from the name (either word is enough, no other prompt we know has one). Natro only looks for the E button. The wiki: free, 1 to 5 tickets, needs 5 kinds of bees; the hour starts again when you leave the game. Wait: Natro, 1 h"
+   "words": [["wealth", "clock"]], "wait": 3600, "seen": "Use the Wealth Clock",
+   "sources": "The prompt and the way by cannon: in the game, 2026-12-24 (E not pressed yet; how it looks on cooldown is a guess). Either word is enough, no other prompt we know has one. Natro only looks for the E button. The wiki: free, 1 to 5 tickets, needs 5 kinds of bees; the hour starts again when you leave the game. Wait: Natro, 1 h"
   },
   "ant_challenge": {
    "route": "gtc_ant_pass", "onward": "ant_to_challenge", "stand": "ant_stand",
