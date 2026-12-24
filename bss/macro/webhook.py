@@ -427,9 +427,9 @@ class Notifier:
                 f"{plain(self._reason(info))}\nIt goes on trying until the run's end, every few minutes."))
 
     def _on_back(self, _info):
-        if self.stuck_told:
+        if self.stuck_told or self.lost is not None and self.loss_told:
             self._put(embed("Back at the hive", "The macro goes on.", GREEN))
-        self.stuck_told = False
+        self.stuck_told, self.lost = False, None  # it may have found itself on its pad without a word of the rejoin
 
     def _on_shop(self, _info):
         self.stopped = "A shop opened, so it let go of every key and stopped."

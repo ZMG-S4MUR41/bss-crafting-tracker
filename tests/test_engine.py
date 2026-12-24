@@ -109,6 +109,18 @@ class Trouble(unittest.TestCase):
         self.assertEqual([b - a for a, b in zip(at, at[1:])], [61, 121, 241, 301, 301])  # a pause and the task's second
         self.assertEqual(self.ctx.controller.held, set())
 
+    def test_the_pauses_begin_anew_after_a_task_that_worked(self):
+        task, broken = Counting("quest"), [True, True, False, True]
+
+        def run(ctx):
+            ctx.controller.wait(1)
+            if broken.pop(0):
+                raise TaskFailed("lost")
+        task.run = run
+        engine = self.engine([task], recover=mock.Mock(side_effect=TaskFailed("lost")))
+        engine.run(max_tasks=4)
+        self.assertEqual(round(self.ctx.controller.clock.now()), 4 + 60 + 120 + 60)
+
     def test_recover_is_stopped(self):
         engine = self.engine([Counting("quest", fail_times=9)], recover=mock.Mock(side_effect=StopRequested))
         self.assertEqual(engine.run(), "stopped")

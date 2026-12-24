@@ -89,6 +89,65 @@ class Back(unittest.TestCase):
         self.assertEqual(row.ran.count("respawn"), 2 + 1 + 2 + 1 + 1)  # and first of all, when it looked here before
         self.assertFalse(row.ctx.state["away"])
 
+    def test_a_look_for_a_hive_that_breaks_off(self):
+        """It stands somewhere along the row then. Natro's ways begin at the spawn point."""
+        row, did = self.row(combs=True), []
+        row.lost_line, claim, run = True, self.claim, row.ctx.runner.run
+        row.x = row.pad + 20
+
+        def breaks_off(*args, **kw):
+            did.append("claim")
+            if did.count("claim") == 1:
+                raise OSError("no picture")
+            return claim(*args, **kw)
+        row.ctx.runner.run = lambda name, *a: (did.append(name), run(name, *a))
+        with mock.patch.object(live, "natro_claim", breaks_off):
+            self.bring_back(row)
+        self.assertEqual((did[:3], len(self.paused(row))), (["claim", "respawn", "claim"], 1))
+        self.assertFalse(row.ctx.state["wandered"])
+
+    def test_a_hive_is_claimed_once(self):
+        """The way from there onto its pad fails, and the pad's prompt can't be read either."""
+        row, home = self.row(), []
+        row.lost_line = True
+        with mock.patch.object(live, "face_the_routes_way", side_effect=TaskFailed("lost")), \
+                mock.patch.object(live, "on_pad", return_value=False), mock.patch.object(live, "recover", home.append):
+            self.bring_back(row)
+        self.assertEqual((len(self.joins), len(home), row.ctx.runner.hive_slot), (1, 1, 4))
+
+    def test_what_it_knows_after_a_failure(self):
+        row = self.row(facing_unknown=False)
+        row.lost_line, self.online_at = True, 10 ** 6
+        for step in (live.way_back, live.bring_back):
+            row.ctx.state.update(where="hive", facing_unknown=False, need_convert=False)
+            row.ctx.deadline = row.clock.now() + 200  # in the first pause
+            self.assertRaises((RuntimeError, StopRequested), step, row.ctx, None, row.drv)
+            s = row.ctx.state
+            self.assertEqual((s["where"], s["facing_unknown"], s["need_convert"], s["away"]),
+                             ("walking", True, True, True))
+        row.lost_line, row.ctx.state["away"] = False, False
+        row.ctx.controller.stop.clear()
+        row.ctx.deadline = row.clock.now() + 30
+
+        def breaks_off(ctx):
+            ctx.state.update(where="hive", facing_unknown=False)
+            raise KeyError("bag")
+        with mock.patch.object(live, "recover", breaks_off):
+            self.assertRaises(StopRequested, self.bring_back, row)
+        self.assertEqual((row.ctx.state["where"], row.ctx.state["facing_unknown"]), ("walking", True))
+
+    def test_minimised_before_a_try_or_during_one(self):
+        for during in (False, True):
+            row = self.row()
+            row.minimized = not during
+
+            def recover(ctx):
+                row.minimized = True  # nothing can be read then
+                raise TaskFailed("lost")
+            with mock.patch.object(live, "recover", side_effect=recover) as tried:
+                self.assertRaises(StopRequested, self.bring_back, row)
+            self.assertEqual((tried.call_count, self.paused(row)), (during, []))
+
     def test_a_hive_that_was_never_claimed(self):
         """The E got lost, so resets bring it to the spawn point and to no pad."""
         row, did = self.row(), []
@@ -100,6 +159,7 @@ class Back(unittest.TestCase):
                 mock.patch.object(live, "back_in_game", side_effect=lambda *_a: did.append("claim")):
             self.bring_back(row)
         self.assertEqual(did, ["home", "home", "claim"])
+        self.assertTrue(row.ctx.state["away"])  # so nobody reads of a lost connection
 
     def test_on_its_own_pad_after_all(self):
         row = self.row(combs=True, away=True)

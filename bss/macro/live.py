@@ -195,20 +195,20 @@ def back_in_game(ctx, ocr, drv):
         raise RuntimeError("couldn't get back into the game")
     ctx.state["gave_up"] = False
     to_the_front(ctx, drv, 5)  # let the character and camera settle after loading
-    if ctx.state.pop("wandered", False):  # looked for a hive in this server before
+    if ctx.state.get("wandered"):  # looked for a hive in this server before
         ctx.runner.run("respawn")
+    ctx.state["wandered"] = True  # however this ends, unless with a hive: it is on its way along the row
     for tries_left in (2, 1, 0):
         try:
             slot = find_slot(ctx, ocr, drv, press=True)
             break
         except HiveNotFound as e:
             if not tries_left:
-                ctx.state["wandered"] = True
                 raise
             ctx.log("warn", message=f"{e}; again from the spawn point")
             ctx.runner.run("respawn")  # without a hive the character comes back there
     ctx.log("hive", slot=slot)
-    ctx.state.update(need_convert=True, away=False)
+    ctx.state.update(need_convert=True, away=False, wandered=False)
 
 
 def way_back(ctx, ocr, drv, failed=0):

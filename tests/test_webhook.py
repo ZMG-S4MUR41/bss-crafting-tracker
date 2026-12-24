@@ -261,6 +261,17 @@ class Said(unittest.TestCase):
         n.event("back", {"failures": 1})
         self.assertEqual(self.said(n), [])
 
+    def test_on_its_pad_without_a_word_of_the_rejoin(self):
+        """The honey count couldn't be read, so the rejoin gave up on a game that was there."""
+        n = self.notifier(minutes=780)
+        n.event("disconnected", {})
+        n.event("not_back", {"error": "RuntimeError: couldn't get back into the game", "failures": 1, "again_in": 60})
+        n.event("back", {"failures": 1})
+        self.assertEqual([t for t, _ in self.said(n)], ["Disconnected", "Back at the hive"])
+        self.clock.sleep(3600)
+        n.event("round", {})
+        self.assertEqual([t for t, _ in self.said(n)], ["Honey so far"])
+
     def test_lost_again_before_it_was_back(self):
         n = self.notifier()
         for event, info in (("disconnected", {}), ("disconnected", {}), ("rejoin", {"message": "rejoin: in the game"})):
