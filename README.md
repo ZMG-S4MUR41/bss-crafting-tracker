@@ -94,6 +94,9 @@ just read.
 
 - **Travel** is Natro Macro's: its walking paths, and its cannon and parachute flights where it has them
   (`--move walk` to walk). After a disconnect it rejoins and claims a hive Natro's way.
+- **Where to start it**: at your hive or beside it. The camera turns round once, and the honeycombs tell the macro which
+  way it looks (`bss/macro/facing.py`). Started farther away, in a field for instance, it resets first, which empties
+  your bag.
 - **Your own patterns**: Natro gather patterns (`.ahk`) work as they are. They are read by a small
   interpreter (`bss/macro/ahk.py`) that allows only moving, jumping, camera, zoom and the sprinkler key; a file
   that wants anything else isn't imported.
