@@ -118,6 +118,16 @@ class Convert(unittest.TestCase):
                 validate(shipped)
                 self.assertEqual(shipped["steps"], steps, f"{name}: rerun tools/natro_convert.py")
 
+    def test_strawberrys_own_way_home(self):
+        """Natro's, but for the way back along the platform beside the field: a walk that comes out shorter or longer
+        than it should must still end past the platform (14.5 tiles) and before the big strawberry behind it (22)."""
+        natro = json.loads((ROUTES_DIR / "natro" / "wf_strawberry.json").read_text(encoding="utf-8"))["steps"]
+        own = load_route("wf_strawberry")["steps"]
+        self.assertEqual([k for k, (a, b) in enumerate(zip(own, natro, strict=True)) if a != b], [3])
+        self.assertEqual(own[3]["walk"]["keys"], ["s"])
+        for off in (0.85, 1.2):
+            self.assertTrue(14.5 < off * own[3]["walk"]["tiles"] < 22, off)
+
     def test_every_field_has_both_ways(self):
         names = all_route_names()
         for f in FIELDS:
