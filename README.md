@@ -68,8 +68,17 @@ The macro (`bss/macro/`, plan and test results: `BSS_MACRO_PLAN.md`) walks to a 
 to make honey, and repeats. Start it on the tracker's **Macro** page, or:
 
 ```powershell
-python -m bss.macro run --mode quests --minutes 60
+python -m bss.macro run --mode quests
 ```
+
+It runs until you stop it. To have it stop by itself, switch on "Stop by itself after a time" at the bottom of the
+**What to do** tab, or add `--minutes 60`. It still ends by itself when a shop is open, when only you can answer a
+question (an amulet to choose), and when another window comes in front of Roblox or Roblox is minimised. While it runs,
+Windows doesn't go to sleep or turn the screen off by itself.
+
+The log says the total uptime of all your runs and then that of this session, at the start, every 10 minutes and at the
+end. The **Log** tab shows both above the log, and so do the Discord honey report and end message. Pauses don't count.
+Each run has one file in `bss_macro_runs/`, saved every 5 minutes and at the end.
 
 Keys that work while the game is in front, with the tracker open (change them on the Macro page's **Keys** tab):
 
@@ -77,16 +86,22 @@ Keys that work while the game is in front, with the tracker open (change them on
 | --- | --- |
 | F6 | Starts the macro, as the Start button does |
 | F7 | Stops the macro: it lets go of every key at once. It stops the autoclicker too |
+| Pause | Pauses the macro, and lets it go on |
 | F10 | Switches the autoclicker on and off |
 
 F7 also stops a run you started in a terminal, whether the tracker is open or not. A run that doesn't end within 20
 seconds of a stop is closed. Closing the tracker stops the run it started.
 
+**Pausing** (the key, or Pause and Continue beside the stop button) lets go of every key, and you can do what you like:
+use other windows, chat or walk. If you touched nothing in the game, the macro goes on where it was. If you walked,
+jumped or turned the camera, or it was in the middle of a flight, it goes on from the hive. If a shop, the chat or a
+talk is still open when you continue, it stays paused and says why in the log. The stop key still ends it at once.
+
 **The autoclicker** clicks the left button wherever your pointer is, shop buttons included, ten times a second unless
 you choose another pace. It never moves the pointer. It switches itself off when Roblox is no longer in front or the
-pointer isn't over the game, and it stays off while the macro runs.
+pointer isn't over the game, and it stays off while the macro runs, but for pauses.
 
-Roblox must be in front; bringing any other window forward lets go of every key and ends the run. Close or
+Roblox must be in front; unless the macro is paused, bringing any other window forward lets go of every key and ends the run. Close or
 pause Natro first. It never spends honey or tickets. It uses up items only if you switch that on (a Gumdrop for
 the Glue Dispenser, an Ant Pass for ant quests), and turns in and accepts quests only for the givers you switch
 on. It never presses an item's hotbar slot (only slot 1, the sprinkler), and presses E only on a prompt it has
@@ -94,8 +109,8 @@ just read.
 
 - **Travel** is Natro Macro's: its walking paths, and its cannon and parachute flights where it has them
   (`--move walk` to walk). After a disconnect it rejoins and claims a hive Natro's way;
-  when that fails it tries again every few minutes until the run's end.
-- **Where to start it**: at your hive or beside it. The camera turns round once, and the honeycombs tell the macro which
+  when that fails it tries again every few minutes for as long as the run goes on.
+- **Where to start it**: at your hive or beside it. With pollen in the bag it makes honey first. The camera turns round once, and the honeycombs tell the macro which
   way it looks (`bss/macro/facing.py`). Started farther away, in a field for instance, it resets first, which empties
   your bag.
 - **Your own patterns**: Natro gather patterns (`.ahk`) work as they are. They are read by a small
