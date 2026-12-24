@@ -347,7 +347,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
     task for settings["field"]; read_quests(only=None) reads the quest menu; make_watch: see QuestTask."""
     from bss.macro import errands
     tasks = [ConvertTask(balloon=settings["balloon"])]
-    wanted = [name for name, on in settings["dispensers"].items() if on]
+    # In DispenserTask's order: QuestTask takes one that is still ready after a stay ended for it for one nobody does
+    wanted = [name for name in errands.DISPENSERS if settings["dispensers"].get(name)]
     if wanted:
         tasks.append(errands.DispenserTask())
 
@@ -365,7 +366,7 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         if errands.time_left(ctx) < 2 * errands.TRIP_S:  # the way home, and then DispenserTask wants TRIP_S
             return None
         ready = [name for name in wanted if ctx.errands.due(name, ctx.now())]
-        return f"{ready[0].replace('_', ' ')} dispenser is ready" if ready else None
+        return f"{errands.spoken(ready[0])} is ready" if ready else None
 
     def plan(quests, ctx, ask=questlog.choose):
         left = errands.time_left(ctx)  # near the run's end no trip is started that would go on past it

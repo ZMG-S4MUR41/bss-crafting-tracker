@@ -49,7 +49,7 @@ DEFAULTS = {
     "rotation": [],           # mode field: these fields in turn, each for its own setup's minutes; [] = only "field"
     "quest_minutes": None,    # longest stay in a field for a quest; None: the field's own minutes
     "auto_quests": [],        # givers to walk to when their quest is done: turn it in and take the next one
-    "dispensers": {"blueberry": False, "strawberry": False, "glue": False, "ant_pass": False},
+    "dispensers": {"blueberry": False, "strawberry": False, "glue": False, "ant_pass": False, "wealth_clock": False},
                               # collect when ready; glue also uses up one Gumdrop from the inventory
     "ant_quests": False,      # quests that need ants: use an Ant Pass for the Ant Challenge
     "hive_bees": 25,          # Natro has a shorter way to some places with more than 25 bees

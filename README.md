@@ -112,7 +112,10 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   The second takes every pattern plus each field's setup (pattern, size, camera turns, sprinkler spot).
 - **Quests or a field**: `--mode field --field Rose` stays in one field. `--mode quests` reads the game's quest
   menu and goes where the next unfinished objective can be done; `--quests "Brown Bear, Riley Bee: Extraction"`
-  puts those first and `--only-listed` leaves the rest alone. In between it gathers in `--field`.
+  puts those first and `--only-listed` leaves the rest alone. Quests from the
+  givers you switch on (`--auto-quests`) always count, whatever they are called: the next one takes the place of the one
+  on your list. It gathers in `--field` only while there is nothing to do for any quest, for example until a mob is back,
+  and the log says what it waits for.
 - **Gather times**: every field has its own minutes. `--fields "Pine Tree:45, Rose:10"` gathers in several fields in
   turn; quests use the field's own time unless `--quest-minutes` says otherwise.
 - **Leaving when it's done**: while it gathers for a quest the game's quest menu stays open, scrolled to that quest. It
@@ -122,12 +125,19 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
 - **Auto-quests** (done once in the game, with Bucko Bee: gathered, turned in, next quest taken): `--auto-quests "Bucko Bee, Riley Bee"` walks to those givers when
   their quest is done, turns it in and takes the next one. Black, Brown and Polar Bear and Honey Bee work the same.
   Quests that need feeding, crafting or planters stay for you, and it says so.
-- **Dispensers** (blueberry, strawberry and ant pass checked in the game; glue only the way there): `--dispensers "blueberry, strawberry, ant pass"` collects them when they
-  are ready; `glue` uses up a Gumdrop each time. `--ant-quests` uses an Ant Pass for quests that need ants, and always
+- **Dispensers** (blueberry, strawberry and ant pass checked in the game; glue only the way there; the Wealth
+  Clock not yet): `--dispensers "blueberry, strawberry, ant pass, wealth clock"` collects them when they are ready. The
+  Wealth Clock gives tickets every hour, for free. `glue` uses up a Gumdrop each time. `--ant-quests` uses an Ant Pass for quests that need ants, and always
   keeps your amulet.
 - **Mobs and blooms**: a mob quest goes to a field that mob guards, then to its other fields or another quest
   until it respawns. Petals of one colour go to the field where blooms have that colour most often (wiki). There
-  are no published spawn rates per field, so "any petals" goes to `--bloom-field`.
+  are no published spawn rates per field, so "any petals" goes to `--bloom-field`. Within a quest, mobs that are back come
+  first, then the gathering. When the best field for a colour can't be reached, or the Coconut Crab is there, it takes
+  another field of that colour.
+- **Hive balloon**: when the bag is empty the macro stays at the hive until the balloon over it is used up too, because
+  only then does the game give the Balloon Blessing. That takes up to 10 minutes longer; what is left after that stays in
+  the balloon for the next visit. In a single field it also comes home with an almost empty bag when the last time was
+  over 45 minutes ago. Switch it off on the Macro page under **What to do**. Not yet tried in the game.
 
 - **Staying on the field**: every step of a pattern is counted from the sprinkler and stops at the field's edge
   (`bss/macro/leash.py`). If the sprinkler isn't seen for a while it looks for it, and it leaves when nothing says it

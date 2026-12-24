@@ -309,9 +309,9 @@ class Said(unittest.TestCase):
         s = settings()
         self.assertEqual(webhook.about(s), "Gathers in Sunflower. Stops after 60 minutes.")
         s.update(rotation=["Rose", "Clover", "Pepper"], minutes=90)
-        s["dispensers"]["ant_pass"] = True
-        self.assertEqual(webhook.about(s), "Gathers in Rose, Clover and Pepper, in turn. Collects from these dispensers: "
-                                           "ant pass. Stops after 90 minutes.")
+        s["dispensers"].update(ant_pass=True, wealth_clock=True)
+        self.assertEqual(webhook.about(s), "Gathers in Rose, Clover and Pepper, in turn. Collects from these when they are "
+                                           "ready: ant pass, wealth clock. Stops after 90 minutes.")
         s.update(mode="quests", auto_quests=["Bucko Bee"])
         self.assertIn("Works on quests, and gathers in Sunflower in between.", webhook.about(s))
         self.assertIn("Turns quests in for Bucko Bee.", webhook.about(s))

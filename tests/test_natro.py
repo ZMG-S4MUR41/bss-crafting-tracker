@@ -14,8 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import natro_convert as nc  # noqa: E402
 
 FIELDS = list(nc.FIELDS.values())
-CANNON = ("gtq_brown", "gtq_bucko", "gtq_honey", "gtq_polar", "gtc_blueberry", "gtc_glue", "gtb_blue",
-          "gtb_red", "gtb_mountain")  # the other trips Natro has a way for "Cannon" for
+CANNON = ("gtq_brown", "gtq_bucko", "gtq_honey", "gtq_polar", "gtc_blueberry", "gtc_glue", "gtc_clock",
+          "gtb_blue", "gtb_red", "gtb_mountain")  # the other trips Natro has a way for "Cannon" for
 OTHERS = sorted([name for name, _lands in nc.OTHERS.values()] + ["gtc_strawberry_short"]
                 + [f"{name}_cannon" for name in CANNON])
 BY_HAND = ["ant_stand", "ant_to_challenge", "glue_inside"]
@@ -267,6 +267,7 @@ class Others(unittest.TestCase):
     FLIGHTS = {"gtq_brown_cannon": ([1600], (100, 9600)), "gtq_bucko_cannon": ([800, 5250], (100, 5250)),
                "gtq_honey_cannon": ([1250], (100, 6300)), "gtq_polar_cannon": ([900, 3000], (100, 900)),
                "gtc_glue_cannon": ([1270], (100, 1270)), "gtc_blueberry_cannon": ([800, 5250], (100, 5250)),
+               "gtc_clock_cannon": ([1600], (100, 9600)),
                "gtb_blue_cannon": ([800, 5250], (100, 5250)), "gtb_mountain_cannon": ([], (3100, 9100))}
 
     def test_flights_keep_natros_times(self):
@@ -285,6 +286,11 @@ class Others(unittest.TestCase):
             self.assertAlmostEqual(first[0], steer[0], delta=5, msg=name)
             gone = next(t for t, k, what in after if (k, what) == (first[1], "up"))
             self.assertAlmostEqual(gone, steer[1], delta=5, msg=name)
+
+    def test_the_clocks_walk_after_its_camera_turn(self):
+        """Read off gtc-clock.ahk by hand: up the second ladder, then with the camera turned left twice."""
+        walks = [(s["walk"]["tiles"], "".join(s["walk"]["keys"])) for s in load_route("gtc_clock")["steps"] if "walk" in s]
+        self.assertEqual(walks[-7:], [(22.5, "d"), (40, "d"), (1, "a"), (20, "s"), (5, "d"), (16, "w"), (15, "d")])
 
     def test_nothing_looks_at_the_screen_in_flight(self):
         """The Haste look before walking takes a moment: not between E and landing, and not in a jump."""

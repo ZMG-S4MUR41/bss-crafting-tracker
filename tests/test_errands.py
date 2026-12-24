@@ -30,7 +30,7 @@ READY = {
     "giver:Polar Bear": "Talk to Polar Bear", "giver:Riley Bee": "Talk to Riley Bee",
     "blueberry": "Use the Blueberry Dispenser", "strawberry": "Use the Strawberry Dispenser",
     "glue": "Use the Glue Dispenser", "ant_pass": "Use the Free Ant Pass Dispenser",
-    "ant_challenge": "Spend an Ant Pass to Play the Ant Challenge", "booster:blue": "Use the Blue Field Booster",
+    "wealth_clock": "Use the Wealth Clock", "ant_challenge": "Spend an Ant Pass to Play the Ant Challenge", "booster:blue": "Use the Blue Field Booster",
     "booster:red": "Use the Red Field Booster", "booster:mountain": "Use the Field Booster",
 }
 OTHERS = ["Make Honey", "Stop Making Honey", "Claim Hive", "Fire the Red Cannon", "Send Trade Request to Bucko123",
@@ -39,7 +39,8 @@ OTHERS = ["Make Honey", "Stop Making Honey", "Claim Hive", "Fire the Red Cannon"
           "Use the Honey Dispenser", "Spend 10 Tickets to Use the Ant Pass Dispenser", "Talk to Mother Bear",
           "Spend 5 Tickets to Play Memory Match", "Spend a Robo Pass to Play the Robo Bear Challenge",
           "Claim Free Robo Pass", "Buy a Free Ant Pass", "Talk to Black Bear for 5 Tickets",
-          "Use the Blueberry Dispenser for 1.68B Honey", "You need an Ant Pass to Play the Ant Challenge", "", " | "]
+          "Use the Blueberry Dispenser for 1.68B Honey", "You need an Ant Pass to Play the Ant Challenge", "", " | ",
+          "Summon a Honeystorm", "Check Inside Your Stocking", "Claim Royal Jelly", "Use the Wealth Clock for 5 Tickets"]
 
 
 def line(text, x=20, y=20, h=16):
@@ -230,6 +231,9 @@ class Prompts(unittest.TestCase):
                            ("blueberry", "Use Blue berry Dispenser"), ("blueberry", "Use tne B1ueberrv Dispenscr"),
                            ("strawberry", "Use the Strawbeny Dispenser"), ("ant_pass", "Use the Frce Ant Pass"),
                            ("ant_pass", "8 Use the Free AntPass Dispenser"), ("glue", "Use the G1ue Dispenser"),
+                           ("wealth_clock", "Use the Wea1th C1ock"), ("wealth_clock", "Use the VVealth | Cl ck"),
+                           ("wealth_clock", "UsetheWealthClock"), ("wealth_clock", "Use the W a th Clack"),
+                           ("giver:Black Bear", "Talk to Block Bear"),
                            ("ant_challenge", "Spend 1 Ant Pass to Play"),
                            ("ant_challenge", "Spend Ant Pass to P1ay"), ("booster:blue", "Use Blue Fie1d Boostcr")):
             self.assertEqual(judge(name, text)[0], "ready", text)
@@ -257,6 +261,8 @@ class Prompts(unittest.TestCase):
                            ("ant_challenge", "Spend 10 Tlkctz to Play the Ant Challenge"),
                            ("blueberry", "Use the Blueberry Dispenser for 1.68B Hqncy"),
                            ("blueberry", "Use the Blueberry Dispenser (5 Tickets)"),
+                           ("wealth_clock", "Spend 5 Tickets to Use the Wealth Clock"),
+                           ("wealth_clock", "Use the Wealth Clock for 1,000,000 Honey"),
                            ("glue", "Purchase the Glue Dispenser"), ("glue", "Use the Glue Dispenser 1,000,000 Honey"),
                            ("booster:red", "Red Field Booster 25 Robux")):
             self.assertEqual(judge(name, text), ("refused", None), text)
@@ -272,6 +278,9 @@ class Prompts(unittest.TestCase):
         self.assertEqual(judge("blueberry", "Use the Blueberry Dispenser (3:1?:05)"), ("cooldown", None))
         self.assertEqual(judge("blueberry", "Use the Blueberry Dispenser (13:12:05)"), ("cooldown", None))  # over 4 h
         self.assertEqual(judge("blueberry", "Blueberry Dispenser is on cooldown"), ("cooldown", None))
+        self.assertEqual(judge("wealth_clock", "Use the Wealth Clock (59:58)"), ("cooldown", 3598))
+        self.assertEqual(judge("wealth_clock", "Use the Wealth Clock (1:00:00)"), ("cooldown", 3600))
+        self.assertEqual(judge("wealth_clock", "Use the Wealth Clock (2:00:00)"), ("cooldown", None))  # over 1 h
         self.assertEqual(judge("ant_challenge", READY["ant_challenge"] + " (3)"), ("ready", None))  # passes left
 
     def test_as_our_reader_read_them_in_the_game(self):
@@ -307,7 +316,7 @@ class Prompts(unittest.TestCase):
             if place["seen"]:  # what the game said on 2026-12-22 (it had 10 Ant Passes already)
                 self.assertEqual(judge(name, place["seen"])[0], "full" if name == "ant_pass" else "ready", name)
             else:
-                self.assertEqual(name, "glue")
+                self.assertIn(name, ("glue", "wealth_clock"))
             text = re.split("[;]", place["expect"])[0]
             self.assertEqual(judge(name, text)[0], "ready", name)
 
@@ -339,7 +348,7 @@ class State(unittest.TestCase):
 
     def test_usual_waits(self):
         s = ErrandState(self.path)
-        for name, wait in (("blueberry", 14400), ("strawberry", 14400), ("glue", 79200), ("ant_pass", 7200),
+        for name, wait in (("blueberry", 14400), ("strawberry", 14400), ("glue", 79200), ("ant_pass", 7200), ("wealth_clock", 3600),
                            ("booster:red", 2700), ("giver:Black Bear", 3600), ("giver:Brown Bear", 3600)):
             s.mark(name, NOW)
             self.assertEqual(s.wait_left(name, NOW), wait, name)
@@ -1079,6 +1088,24 @@ class TheTask(Case):
         self.assertEqual([t for t in rig.trips if t.startswith("gtc")], ["gtc_ant_pass", "gtc_strawberry"])
         rig.clock.sleep(2 * 3600 + 5)
         self.assertTrue(task.ready(rig.ctx))
+
+    def test_the_wealth_clock_every_hour_and_before_the_others(self):
+        """The game starts its hour again after a rejoin: the file says ready, the prompt says when it is."""
+        rig = self.rig({"gtc_clock": [READY["wealth_clock"], "Use the Wealth Clock (59:58)"],
+                        "gtc_ant_pass": [READY["ant_pass"], "Free Ant Pass Dispenser (1:59:58)"]},
+                       settings={"dispensers": {"ant_pass": True, "wealth_clock": True}})
+        task = DispenserTask()
+        for _ in range(2):
+            task.run(rig.ctx)
+        self.assertEqual(rig.trips, ["gtc_clock", "reset_to_hive", "gtc_ant_pass", "reset_to_hive"])
+        self.assertEqual(rig.presses, [READY["wealth_clock"], READY["ant_pass"]])
+        self.assertFalse(task.ready(rig.ctx))
+        rig.clock.sleep(3600)
+        self.assertEqual(task.next(rig.ctx), "wealth_clock")
+        rig.prompts["gtc_clock"] = "Use the Wealth Clock (12:00)"
+        task.run(rig.ctx)
+        self.assertEqual(len(rig.presses), 2)
+        self.assertAlmostEqual(self.left(rig, "wealth_clock"), 720, delta=15)
 
     def test_only_from_the_hive_with_nothing_to_convert(self):
         rig = self.rig(settings={"dispensers": {"blueberry": True}})

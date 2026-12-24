@@ -101,7 +101,7 @@ class Summary(unittest.TestCase):
             self.assertTrue(self.says(mode=mode, dispensers={**off, "blueberry": True}).endswith(
                 " Collects blueberries on the way."))
             self.assertTrue(self.says(mode=mode, dispensers={d: True for d in off}).endswith(
-                " Collects blueberries, strawberries, glue and Ant Passes on the way."))
+                " Collects blueberries, strawberries, glue, Ant Passes and tickets on the way."))
 
 
     def test_discord(self):

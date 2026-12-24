@@ -13,6 +13,7 @@ from bss.macro import live
 from bss.macro import settings as st
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
 from bss.macro.engine import Engine, TaskFailed
+from bss.macro.errands import DispenserTask
 from bss.macro.leash import Leash, LeashedHands
 from bss.macro.movement import Directions, Walker
 from bss.macro.patterns import get_pattern, run_pattern
@@ -475,6 +476,12 @@ class Wiring(unittest.TestCase):
             self.assertIsNone(errand(ctx))
             due[:] = ["ant_pass"]
             self.assertEqual(errand(ctx), "ant pass dispenser is ready")
+            both = {**dispensers, "wealth_clock": True}
+            tasks = live.make_tasks(ctx, {**st.DEFAULTS, "mode": mode, "dispensers": both}, gather, (), {}, None)
+            due[:] = ["ant_pass", "wealth_clock"]  # called home for the one that is then collected
+            ctx.settings = {"dispensers": both}
+            self.assertEqual((tasks[-1].errand if mode == "quests" else gather.check)(ctx), "wealth clock is ready")
+            self.assertEqual(DispenserTask.next(ctx), "wealth_clock")
             ctx.deadline = 300  # it would be home too late for the trip
             self.assertIsNone(errand(ctx))
             ctx.deadline = 3600
