@@ -93,8 +93,9 @@ class Shell:
         "Goals": ("Next in the Blender", "What are you going for?"),
         "Craft plan": ("Blend now", "Still to collect", "All steps", "Buy"),
         "Scan": ("Scan key", "Last scan", "Scan history", "Item pictures"),
-        "Macro": ("What to do", "Which quests first", "Quest givers", "Ants", "Collect on the way", "Gather patterns",
-                  "Import patterns", "Getting around", "Keys", "Autoclicker", "Discord", "Log"),
+        "Macro": ("What to do", "Hive balloon", "Which quests first", "Quest givers", "Ants",
+                  "Collect on the way", "Gather patterns", "Import patterns", "Getting around", "Keys", "Autoclicker",
+                  "Discord", "Log"),
     }
 
     def shell_init(self):

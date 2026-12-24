@@ -146,6 +146,12 @@ class Saved(Folder):
         f.write_text("{broken")
         self.assertEqual(st.load(f)["mode"], "field")
 
+    def test_the_balloon_is_on_in_an_older_file(self):
+        path = self.root / "s.json"
+        for text, on in (('{"mode": "quests"}', True), ('{"balloon": false}', False), ('{"balloon": 0}', True)):
+            path.write_text(text, encoding="utf-8")
+            self.assertIs(st.load(path)["balloon"], on, text)
+
     def test_wrong_kinds_of_values_are_dropped(self):
         f = self.root / "s.json"
         f.write_text('{"fields": null, "quests": "x", "colour_fields": [], "minutes": "1", "speed": 30, '

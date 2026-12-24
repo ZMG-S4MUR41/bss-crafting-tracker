@@ -44,6 +44,7 @@ DEFAULTS = {
     "sprinkler_key": "1",
     "sprinkler_middle": True,  # in the middle of the field, with every pattern going round it; False: where each
                               # field's setup says
+    "balloon": True,          # at the hive also convert the hive's balloon to the end: that gives the Balloon Blessing
     "fields": {},
     "rotation": [],           # mode field: these fields in turn, each for its own setup's minutes; [] = only "field"
     "quest_minutes": None,    # longest stay in a field for a quest; None: the field's own minutes

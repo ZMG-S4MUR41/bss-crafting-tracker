@@ -77,3 +77,14 @@ def sprinkler_refusal(lines):
     if "standinginafield" in text or "tobuildasprinkler" in text:
         return "field"
     return "close" if "sprinklersthisclose" in text or "closetoeachother" in text else None
+
+
+# "The hive balloon granted you x4 of Balloon Blessing!", "The hive balloon refreshed your Balloon Blessing!"
+_BLESSING = re.compile(r"(ant[ec]d|r[ec]sh[ec]d)[a-z]{0,14}ba[a-z]{2,6}[a-z]l?[ec]s{1,2}ing")
+
+
+def blessing_in(lines):
+    """Whether the feed says that the hive's balloon is used up and gave its Balloon Blessing, allowing for letters
+    the reader took for digits or lost. "+1,234 Honey (from Hive Balloon)" comes while it is still being used up."""
+    text = " ".join(lines).lower().translate(str.maketrans("0135|", "oiesl"))
+    return bool(_BLESSING.search(_SQUASH.sub("", text)))

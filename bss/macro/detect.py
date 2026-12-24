@@ -72,12 +72,14 @@ class SimDetect:
 
     The bag fills at fill_pct_s while where == "field" and empties at convert_pct_s while
     state["converting"] is set. Prompts are "seen" after a few polls, like strafing up to them.
+    balloon_pct_s: a balloon over the hive fills too, and empties after the bag (None: nothing is said about one).
     """
 
-    def __init__(self, ctx, fill_pct_s=1.0, convert_pct_s=4.0, polls_to_see=3):
+    def __init__(self, ctx, fill_pct_s=1.0, convert_pct_s=4.0, polls_to_see=3, balloon_pct_s=None):
         self.ctx = ctx
         self.fill, self.drain, self.polls_to_see = fill_pct_s, convert_pct_s, polls_to_see
-        self.bag = 0.0
+        self.bag = self.balloon = 0.0
+        self.balloon_fill = balloon_pct_s
         self._t = ctx.controller.clock.now()
         self._polls, self._seen = {}, {}
         self.calls = []
@@ -87,15 +89,22 @@ class SimDetect:
         dt, self._t = now - self._t, now
         state = self.ctx.state
         if state.get("converting"):
-            self.bag = max(0.0, self.bag - self.drain * dt)
+            left = self.drain * dt - self.bag
+            self.bag = max(0.0, -left)
+            self.balloon = max(0.0, self.balloon - max(0.0, left))
         elif state.get("where") in ("arriving", "field"):
             self.bag = min(100.0, self.bag + self.fill * dt)
+            self.balloon += (self.balloon_fill or 0.0) * dt
 
     def value(self, name):
         self._update()
         self.calls.append(name)
         if name == "backpack_pct":
             return round(self.bag, 2)
+        if self.balloon_fill is not None and name in ("hive_banner", "hive_converting") \
+                and self.ctx.state.get("where") == "hive":
+            something = self.bag > 0 or self.balloon > 0
+            return bool(self.ctx.state.get("converting")) and something if name == "hive_converting" else not something
         if name == "hive_prompt" and self.ctx.state.get("where") == "hive" and not self.ctx.state.get("walking_in"):
             return True  # standing on the pad
         if name in ("cannon_prompt", "hive_prompt"):  # seen after a few polls, then stays up for a second

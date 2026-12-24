@@ -40,8 +40,9 @@ def check_routes():
 
 
 def build(field="Sunflower", hive_slot=3, speed=28.0, pattern="snake", size="M", reps=3,
-          until_pct=95, gather_minutes=15, fill_pct_s=1.0, convert_pct_s=4.0):
-    """The macro wired to the simulator. Returns (engine, ctx)."""
+          until_pct=95, gather_minutes=15, fill_pct_s=1.0, convert_pct_s=4.0, balloon_pct_s=None):
+    """The macro wired to the simulator. Returns (engine, ctx). balloon_pct_s: with a balloon over the hive, which is
+    converted too."""
     clock = FakeClock()
     model = SpeedModel.from_entered_speed(speed)
     backend = SimBackend(clock, model.speed)
@@ -50,7 +51,7 @@ def build(field="Sunflower", hive_slot=3, speed=28.0, pattern="snake", size="M",
     ctx.log = lambda event, **info: events.append((round(clock.now(), 2), event, info))
     ctx.controller = Controller(backend, clock, threading.Event())
     ctx.walker = Walker(ctx.controller, model.speed)
-    ctx.detect = SimDetect(ctx, fill_pct_s=fill_pct_s, convert_pct_s=convert_pct_s)
+    ctx.detect = SimDetect(ctx, fill_pct_s=fill_pct_s, convert_pct_s=convert_pct_s, balloon_pct_s=balloon_pct_s)
     ctx.runner = RouteRunner(ctx.controller, ctx.walker, ctx.detect, hive_slot=hive_slot)
     key = field.lower().replace(" ", "_")
     fields = load_fields()
@@ -63,7 +64,7 @@ def build(field="Sunflower", hive_slot=3, speed=28.0, pattern="snake", size="M",
     gather = GatherTask(field, route_to, route_back if route_back in names else None, pattern=pattern,
                         size=size, reps=reps, until_pct=until_pct, max_minutes=gather_minutes,
                         field_info=fields[field])
-    engine = Engine(ctx, [ConvertTask(), gather], recover=recover, log=ctx.log)
+    engine = Engine(ctx, [ConvertTask(balloon=balloon_pct_s is not None), gather], recover=recover, log=ctx.log)
     return engine, ctx
 
 
