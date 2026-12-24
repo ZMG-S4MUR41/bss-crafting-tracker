@@ -462,6 +462,20 @@ class StepSearch(unittest.TestCase):
             self.assertEqual(runner.log.count("route home_approach"), times, name)
             self.assertEqual(runner._running, [])
 
+    def test_it_backs_up_in_the_middle_of_the_own_hive(self):
+        """Not at the wall between two hives: a post stands out there, and beside it the character ended too near the
+        hives for any prompt, so that the whole search was for nothing (2026-12-24)."""
+        for slot in range(1, 7):
+            clock = FakeClock()
+            c = Controller(RecordingBackend(clock), clock)
+            runner = RouteRunner(c, Walker(c, lambda: 27), lambda name: True, hive_slot=slot)
+            walked, runner.walker.walk = [], lambda tiles, *keys: walked.append((round(tiles, 1), keys))
+            runner.run("row_to_pad")
+            self.assertEqual(walked[:2], [(round(9.6 * slot - 5.6, 1), ("d",)), (8, ("s",))])
+            tiles, keys = walked[2]
+            self.assertEqual(keys, ("w",))
+            self.assertTrue(3.4 < tiles < 4.5, tiles)  # the prompt shows from 3 on; the ramp's foot begins at 4.5
+
     def test_the_way_home_does_not_push_on_at_the_ramp(self):
         """Pine Tree's way ends 35 tiles to the left, at the ramp's side; Blue Flower's only 10."""
         for name, left in (("wf_pine_tree", 35 + 12), ("wf_blue_flower", 10 + 40)):
@@ -471,7 +485,7 @@ class StepSearch(unittest.TestCase):
             walked, runner.walker.walk = [], lambda tiles, *keys: walked.append((tiles, keys))
             runner.run(name)
             end = next(i for i, (_t, keys) in enumerate(walked) if keys == ("d",) and walked[i + 1][1] == ("s",)
-                       and _t == 9.6 * 5 - 9.6)
+                       and _t == 9.6 * 5 - 5.6)
             self.assertEqual(sum(t for t, keys in walked[end - 7:end] if keys == ("a",)), left, name)
 
     def test_never_pushed_against_the_ramp_where_it_can_be_climbed(self):

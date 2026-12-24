@@ -2,14 +2,14 @@
   "name": "row_to_pad",
   "measured": false,
   "method": "walk",
-  "note": "From against the ramp's side in front of the hive row: right to a tile short of your pad (pad k shows 'Make Honey' from about 9.6 x k - 6.6 tiles from the ramp's side), back into the hive wall (pushing on the ramp can drift the character outward, so this squares it up again), out 3.8 tiles into the prompt zone (2.5 to 6.5 tiles from the wall; slot 1 searches back against the ramp, whose foot begins at 4.5), then a tile at a time until 'Make Honey' shows, searching back the other way if missed; if still not found, home_approach once. E is never pressed here. The pad is found by \"Make Honey\", or with an (almost) empty bag by the hive's banner, which shows there instead (2026-12-21: the tool keeps the bag near empty, so the prompt never came).",
+  "note": "From against the ramp's side in front of the hive row: right to the middle of your pad (9.6 x k - 5.6 tiles from the ramp's side), back into the hive (pushing on the ramp can drift the character outward, so this squares it up again), out 4 tiles into the prompt zone (3 to 7.5 tiles from there, measured 2026-12-24, less far at the pad's edge; slot 1 searches back against the ramp, whose foot begins at 4.5). Not back into the wall between two hives, where this used to be (9.6 x k - 9.6): a post stands out there, and beside it the character ended too near the hives for the prompt of any pad (2026-12-24: five searches in a row). Then a tile at a time until 'Make Honey' shows, searching back the other way if missed; if still not found, home_approach once. E is never pressed here. The pad is found by \"Make Honey\", or with an (almost) empty bag by the hive's banner, which shows there instead (2026-12-21: the tool keeps the bag near empty, so the prompt never came).",
   "lands": "hive",
   "facing": "away_from_hive",
   "params": ["hive_slot"],
   "steps": [
-    {"walk": {"tiles": {"per_slot": 9.6, "plus": -9.6}, "keys": ["d"]}},
+    {"walk": {"tiles": {"per_slot": 9.6, "plus": -5.6}, "keys": ["d"]}},
     {"walk": {"tiles": 8, "keys": ["s"]}},
-    {"walk": {"tiles": 3.8, "keys": ["w"]}},
+    {"walk": {"tiles": 4, "keys": ["w"]}},
     {"strafe_until": {"keys": ["d"], "detector": "hive_prompt|hive_banner", "max_s": 1.5, "step_tiles": 1, "settle_ms": 120, "both_ways": true, "fallback_route": "home_approach", "on_fail": "reset"}}
   ]
 }

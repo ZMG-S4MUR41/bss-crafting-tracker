@@ -34,9 +34,10 @@ HUD = (0.33, 0.015, 0.35, 0.045)   # honey and pollen counters
 # Hive row, measured 2026-12-20: pad k (1 = cannon end) is centred about 9.6 x k - 5.6 tiles from the
 # ramp's side, and its prompt shows from about 2 tiles before the centre.
 PAD_SPACING, PAD_OFFSET, PAD_ZONE_EDGE = 9.6, -5.6, 2
-SCAN_OUT = 3  # tiles out from the hive wall: "Make Honey" shows 1.5-5.5 out, "Claim Hive" only on the
-              # white pads nearer the wall (missed at 4.5 after the ramp drift, 2026-12-21). And from 4.5 out the
-              # character climbs the ramp when it is pushed against it, so never line up on it from there
+SCAN_OUT = 3.6  # tiles out from a hive: "Make Honey" shows 3 to 7.5 out (2026-12-24: at 3 a scan missed the own pad;
+                # from the posts between the hives, 1.5 tiles farther out, it is 1.5 to 5.5), "Claim Hive" only on the
+                # white pads nearer the hives (missed at 4.5 after the ramp drift, 2026-12-21). And from 4.5 out the
+                # character climbs the ramp when it is pushed against it, so never line up on it from there
 
 
 def _crop(frame, box):
