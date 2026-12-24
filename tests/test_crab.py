@@ -15,13 +15,17 @@ from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
 from bss.core.png import load_png
 from bss.macro import crab, live
 from bss.macro import settings as st
+from bss.macro.ahk import AhkPattern, Hands
 from bss.macro.crab import AGAIN_S, AWAY_S, Crab, CrabWatch, hurt_in, left_alone, tag_in, way_out
-from bss.macro.died import DeathWatch
-from bss.macro.engine import Engine, Task, load_fields
+from bss.macro.died import DeathWatch, Died
+from bss.macro.dryrun import route_names
+from bss.macro.engine import Engine, Task, TaskFailed, load_fields
+from bss.macro.errands import DispenserTask
 from bss.macro.middle import Found
 from bss.macro.movement import Walker
 from bss.macro.quests import Quest, parse_objective
 from bss.macro.routes import RouteRunner, load_route
+from bss.macro.session import HoneyMeter
 from bss.macro.tasks import RotationTask
 from tests import test_leash
 from tests import test_walking_looks as looks
@@ -31,7 +35,8 @@ from tests.test_leash import World, gather
 PICTURES = Path(__file__).parent / "pictures"
 # Where these parts were in the pictures of 1920x1009
 AT = {"crab_far": (696, 172), "crab_icons": (112, 100), "crab_close": (340, 84), "puffshroom": (996, 324),
-      "health_full": (1770, 0), "health_green": (1770, 0), "health_orange": (1770, 0), "health_gone": (1770, 0)}
+      "aphid": (770, 272), "health_full": (1770, 0), "health_green": (1770, 0), "health_orange": (1770, 0),
+      "health_gone": (1770, 0)}
 SKY = (55, 106, 153)
 
 
@@ -73,6 +78,11 @@ class Tag(unittest.TestCase):
         """They can grow in any field. This one was almost done: hardly any dark green was left in its bar."""
         self.assertIsNone(tag_in(screen("puffshroom")))
         self.assertIsNotNone(tag_in(screen("puffshroom", "crab_far")))
+
+    def test_an_aphid_has_a_time_bar_too(self):
+        """A small mob that goes after half a minute; this one was in Pine Tree on 2026-12-23. Its two bars touch."""
+        self.assertIsNone(tag_in(screen("aphid")))
+        self.assertIsNotNone(tag_in(screen("aphid", "crab_far")))
 
     def test_the_games_red_question_mark_over_its_bar(self):
         """As over a Mondo Chick's: red and white make pink, and a Puffshroom is known by its pink flower."""
@@ -160,6 +170,17 @@ class Watching(unittest.TestCase):
         self.c.wait(60)
         self.assertEqual(len(self.said), 1)
 
+    def test_it_was_faster(self):
+        """Who has died needn't run from anything any more, so that is what a run hears first."""
+        deaths = DeathWatch(None, now=self.clock.now)
+        live.wire_watches(types.SimpleNamespace(controller=self.c), deaths, self.watch, None)
+        self.begin()
+        self.watch.look(screen("crab_far"))
+        deaths.look(lambda: True)
+        for first in (Died, Crab):
+            with self.assertRaises(first):
+                self.c.wait(1)
+
     def test_only_in_its_field(self):
         self.watch.look(screen("crab_far"))
         self.begin()
@@ -203,6 +224,16 @@ class Watching(unittest.TestCase):
                 with self.assertRaises(Crab):
                     watch.check()
             self.assertFalse(watch._thread.is_alive())
+
+    def test_the_one_a_run_makes(self):
+        """live.run itself needs the game. All that it does about the crab is in these, and every stay further down goes
+        by the wires as well."""
+        self.assertLessEqual({"CrabWatch", "crab_eyes", "wire_watches"}, set(live.run.__wrapped__.__code__.co_names))
+        seen, game = threading.Event(), types.SimpleNamespace(game_frame=lambda: screen("crab_far"))
+        with mock.patch.object(crab, "EVERY", 0.01), mock.patch.object(live, "ScreenDriver", lambda: game), \
+                CrabWatch(live.crab_eyes, log=lambda e, **i: seen.set()) as watch:
+            watch.begin(crab.Steps(self.c, lambda: 27.0, 4))
+            self.assertTrue(seen.wait(5))
 
 
 class Even(random.Random):
@@ -262,6 +293,13 @@ class Counting(unittest.TestCase):
         with self.assertRaises(Crab):
             self.walker.rotate(4)
         self.assertEqual((self.steps.turned, self.world.turn), (3, -1))
+
+    def test_a_turn_right_after_another(self):
+        """The same key again with no moment in between: when a round ends with a turn, the turn back begins with it."""
+        self.rig()
+        for _ in range(3):
+            AhkPattern("Loop 4 {\nnm_Walk(1, FwdKey)\nnm_CameraRotation(\"Right\", 1)\n}").run(Hands(self.walker))
+            self.right()
 
     def test_a_glimpse_of_the_sprinkler_puts_it_right(self):
         self.rig()
@@ -360,9 +398,11 @@ class Field(unittest.TestCase):
                     crabs.look(shows if now >= comes else part("puffshroom"))
                     if crabs.there and world.noticed is None:
                         world.noticed, world.at, world.counted = now, world.place, crabs.steps.place
-                crabs.check()
+                check()
             if watched:
-                ctx.crabs, ctx.controller.interrupt = crabs, interrupt
+                world.hide = lambda: None
+                live.wire_watches(ctx, DeathWatch(None, log=ctx.log, now=world.clock.now), crabs, lambda: world.hide())
+                check, ctx.controller.interrupt = ctx.controller.interrupt, interrupt
             log = ctx.log
             ctx.log = lambda e, **i: world.times.append((world.clock.now(), e)) or log(e, **i)
             runner = RouteRunner(ctx.controller, ctx.walker, lambda name: True, hive_slot=3)
@@ -460,6 +500,16 @@ class Stays(Field):
                 self.out_of_it(w)
                 self.assertEqual(w.presses, int(comes > placed))
 
+    def test_while_the_camera_turns(self):
+        """Its key is let go, and if the shorter way back goes on in that direction, it goes down again at once."""
+        quiet = self.stay(minutes=1, lookout=False)
+        begins = next(t for t, key in quiet.keys if key == "lmb")
+        turns = [t for t, key in quiet.keys if key in ("period", "comma") and begins < t < begins + 23]
+        self.assertEqual(len(turns), 11)  # one round, but for its first
+        for comes in turns:
+            with self.subTest(comes):
+                self.out_of_it(self.stay(comes + 0.005, lookout=False))
+
     def test_a_built_in_pattern(self):
         for i, comes in enumerate((0.0, 0.2, 0.45, 1.0, 2.2, 3.5, 5.0, 9.1, 33.3, 71.0)):
             with self.subTest(comes=comes, lookout=i % 2):
@@ -546,6 +596,22 @@ class Stays(Field):
         self.assertIsNone(w.noticed)
         self.assertEqual((w.keys, w.left), (quiet.keys, quiet.left))
 
+    def test_while_the_honey_is_read(self):
+        """A run does that at the end of every stay, before the way home: three looks at the counter."""
+        def prepare(world, ctx):
+            log = ctx.log
+
+            def say(event, **info):
+                log(event, **info)
+                if event == "gathered":
+                    live.take_honey(ctx, HoneyMeter(), 0.0, event)
+            ctx.log = say
+        read = next(t for t, e in self.stay(prepare=prepare).times if e == "honey")
+        w = self.stay(read - 0.3, prepare=prepare)
+        self.assertAlmostEqual(w.noticed, read - 0.3, delta=0.1)
+        self.assertEqual({"warn", "honey"} & {e for e, _i in w.events}, set())
+        self.assertLess(w.left - w.noticed, 9)
+
     def with_menu(self, comes, **kw):
         """A stay with the quest menu open, and with nothing seen of the objective being done."""
         def prepare(world, ctx):
@@ -573,17 +639,36 @@ class Stays(Field):
 
             def hide():
                 world.menu.append((world.clock.now() >= world.left, world.held))
-            world.task.check, world.task.check_s, ctx.hide_menu = check, 20, hide
+            world.task.check, world.task.check_s, world.hide = check, 20, hide
         quiet = next(t for t, key in self.stay().keys if t > 27)  # the round's end after 20 s of rounds
         w = self.stay(quiet + 1.5, prepare=prepare)
         self.out_of_it(w)
         self.assertEqual(w.menu, ["open", (True, set())])
 
+    def test_while_the_menu_is_closed_because_something_else_went_wrong(self):
+        """The feed had named another field for a while, and so the stay had failed. Closing the menu takes seconds."""
+        def prepare(world, ctx):
+            world.menu = world.task.watch = Menu(world.clock, lambda: world.held)
+            close, told = world.menu.close, world.task.told
+
+            def astray(ctx):
+                if world.clock.now() > 20 and not world.astray:
+                    world.astray = True
+                    raise TaskFailed("landed in Pepper, not Coconut")
+                return told(ctx)
+            world.astray, world.task.told = False, astray
+            world.menu.close = lambda: ctx.controller.wait(1.5) or close()
+        for comes in (20.3, 20.8, 21.3):
+            w = self.stay(comes, prepare=prepare)
+            self.assertTrue(w.astray)
+            self.out_of_it(w)
+            self.assertEqual(w.menu.names, ["open", "drop", "close"])
+
     def test_when_the_menu_does_not_close(self):
         def prepare(world, ctx):
             def hide():
                 raise OSError("no picture")
-            ctx.hide_menu = hide
+            world.hide = hide
         w = self.stay(8, prepare=prepare)
         self.assertEqual([i["message"] for e, i in w.events if e == "warn"],
                          ["quest menu not closed (OSError: no picture)"])
@@ -593,16 +678,15 @@ class Stays(Field):
         """On the way out, and with the menu being closed: on from the hive, as ever."""
         for after in (0.5, 3.0, 8.0):
             def prepare(world, ctx):
-                deaths, crabs = DeathWatch(None, log=ctx.log, now=world.clock.now), ctx.controller.interrupt
+                check = ctx.controller.interrupt
 
                 def interrupt():
                     dead = world.noticed is not None and world.clock.now() > world.noticed + after
                     if dead and not world.died:
                         world.died = True
-                        deaths.look(lambda: True)
-                    deaths.check()
-                    crabs()
-                world.died, ctx.deaths, ctx.controller.interrupt = False, deaths, interrupt
+                        ctx.deaths.look(lambda: True)
+                    check()
+                world.died, ctx.controller.interrupt = False, interrupt
                 ctx.detect = type("Detect", (), {"value": lambda s, n: 5.0, "__call__": lambda s, name:
                                                  name == "hive_banner" and world.died})()
             w = self.stay(20, prepare=prepare)
@@ -616,13 +700,13 @@ class Stays(Field):
         """Roblox isn't in front any more: no click, and no more keys."""
         def prepare(world, ctx):
             world.menu = world.task.watch = Menu(world.clock, lambda: world.held)
-            ctx.hide_menu = lambda: self.fail("a click into another window")
-            crabs = ctx.controller.interrupt
+            world.hide = lambda: self.fail("a click into another window")
+            check = ctx.controller.interrupt
 
             def interrupt():
                 if world.noticed is not None and world.clock.now() > world.noticed + 2:
                     ctx.controller.stop.set()
-                crabs()
+                check()
             ctx.controller.interrupt = interrupt
         w = self.stay(20, prepare=prepare)
         self.assertEqual((w.left, w.held, w.menu.names[-1]), (None, set(), "drop"))
@@ -657,19 +741,19 @@ class TwoHours(Field):
         self.ctx = types.SimpleNamespace(state={}, log=lambda e, **i: self.said.append((e, i)), controller=c, errands=None,
                                          now=self.clock.now, crabs=CrabWatch(None, now=self.clock.now))
 
-    def gather_task(self, settings, field, *_names, check=None, **_kw):
+    def gather_task(self, settings, field, *_names, check=None, stay=None, click=True, **_kw):
         def run(ctx):
             self.went.append(field)
             if field == "Coconut" and self.crabs_there:
                 ctx.crabs.until = self.clock.now() + AWAY_S  # the watch saw it, and the stay ended like any other
             self.clock.sleep(600)
-        return types.SimpleNamespace(field=field, name=f"gather {field}", max_s=600, run=run, check=check,
-                                     ready=lambda ctx: True)
+        return types.SimpleNamespace(field=field, name=f"gather {field}", max_s=600, run=run, check=check, check_s=180,
+                                     stay=stay, click=click, ready=lambda ctx: not ctx.state.get("need_convert"))
 
     def task(self, read=None, **settings):
         settings = {**st.DEFAULTS, **settings}
         self.gather = self.gather_task(settings, settings["field"])
-        return live.make_tasks(self.ctx, settings, self.gather, (), load_fields(), read)[-1]
+        return live.make_tasks(self.ctx, settings, self.gather, (), load_fields(), read, click="as told")[-1]
 
     def runs(self, task, times):
         del self.went[:]
@@ -722,6 +806,10 @@ class TwoHours(Field):
     def test_one_field_for_the_whole_run(self):
         task = self.task(field="Coconut")
         self.assertEqual((task.name, self.runs(task, 2)), ("gather Coconut", ["Coconut", "Pumpkin"]))
+        self.assertEqual([i["field"] for e, i in self.said if e == "turn"], ["Pumpkin"])
+        self.assertEqual((task.meanwhile.stay, task.meanwhile.click), (True, "as told"))  # as in the field of the run
+        self.ctx.state["need_convert"] = True
+        self.assertFalse(task.ready(self.ctx))
         leave = task.meanwhile.check  # asked every 3 minutes there
         self.clock.sleep(AWAY_S - 1201)
         self.assertIsNone(leave(self.ctx))
@@ -738,6 +826,8 @@ class TwoHours(Field):
         self.assertEqual((self.gather.check(self.ctx), task.meanwhile.check(self.ctx)), (None, None))
         due.add("ant_pass")
         self.assertEqual({self.gather.check(self.ctx), task.meanwhile.check(self.ctx)}, {"ant pass dispenser is ready"})
+        # Asked sooner after the last one, it would walk home and find that nobody collects the next one yet
+        self.assertGreater(min(self.gather.check_s, task.meanwhile.check_s), DispenserTask.cooldown_s)
 
     def test_through_the_engine(self):
         """As in a run: it converts, and the next field is another one. Nothing has failed."""
@@ -765,3 +855,18 @@ class TwoHours(Field):
         w.ctx.events = [(0, e, i) for e, i in w.events]
         summary = live.run_summary(w.ctx, types.SimpleNamespace(summary=dict), "Coconut + Clover", 600)
         self.assertEqual((summary["events"]["crab"], summary["events"]["home_wf_coconut"]), (1, 1))
+
+
+class StandIn(unittest.TestCase):
+    def test_a_pattern_that_was_deleted(self):
+        """Pumpkin's set-up named one, and a run in Coconut alone did not start any more."""
+        said, ways, fields = [], route_names(), load_fields()
+        ctx = types.SimpleNamespace(state={}, log=lambda e, **i: said.append((e, i["message"])))
+        for mode in ("field", "quests"):
+            settings = {**st.DEFAULTS, "mode": mode, "field": "Coconut", "fields": {"Pumpkin": {"pattern": "Deleted"}}}
+            gather = live.gather_task(settings, "Coconut", ways, fields)
+            task = live.make_tasks(ctx, settings, gather, ways, fields, None)[-1]
+            instead = task.meanwhile if mode == "field" else task.make_gather(task.meanwhile, 10, None)
+            self.assertEqual((instead.field, instead.pattern), ("Pumpkin", st.FieldSetup().pattern))
+        self.assertEqual(said, [("warn", "Pumpkin: no pattern called 'Deleted'; import it first. Until then it is the "
+                                         "built-in snake there")] * 2)

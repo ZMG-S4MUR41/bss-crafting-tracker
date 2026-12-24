@@ -138,9 +138,10 @@ def on_pad(ctx, looks=3):
 
 @expected
 def face_the_routes_way(ctx):
-    """On the pad at the start: turn the camera the way the routes expect. When that can't be told (2026-12-22: the
-    player had left it tilted and zoomed in), a reset puts it right, after making honey of what is in the bag."""
+    """On the pad at the start: turn the camera the way the routes expect. When that can't be told, a reset puts it
+    right, after making honey of what is in the bag."""
     ctx.log("start", task="orient_at_hive")
+    ctx.walker.level()  # the player may have left it tilted, and the night sky is as dark as the inside of a hive
     try:
         return orient_at_hive(ctx)
     except RouteFailed as e:
@@ -309,6 +310,11 @@ def death_look(ocr, clock):
     return look
 
 
+def crab_eyes():
+    """crab.CrabWatch's grab(), made on its thread."""
+    return ScreenDriver().game_frame
+
+
 class SpareOcr:
     """An OCR worker of its own for that thread. The run's one has a queue: a look at the whole quest menu takes it for
     0.3 s (measured on a saved picture; more when a line has to be read again), and the shop guard would have to wait
@@ -345,6 +351,16 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
     if wanted:
         tasks.append(errands.DispenserTask())
 
+    def gather_in(field, **kw):
+        """gather_task for a field that the player didn't choose for this run: that its set-up names a pattern which was
+        deleted since is no reason to do nothing."""
+        try:
+            return gather_task(settings, field, names, fields, click=click, **kw)
+        except ValueError as e:
+            instead = gather_task({**settings, "fields": {}}, field, names, fields, click=click, **kw)
+            ctx.log("warn", message=f"{field}: {e}. Until then it is the built-in {instead.pattern} there")
+            return instead
+
     def dispenser_ready(ctx):
         if errands.time_left(ctx) < 2 * errands.TRIP_S:  # the way home, and then DispenserTask wants TRIP_S
             return None
@@ -361,8 +377,7 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
     if settings["mode"] == "quests":
         tasks.append(QuestTask(
             read=lambda ctx, only=None: read_quests(only), plan=plan,
-            make_gather=lambda f, mins, check: gather_task(settings, f, names, fields, minutes=mins, click=click,
-                                                           check=check),
+            make_gather=lambda f, mins, check: gather_in(f, minutes=mins, check=check),
             fallback=settings["field"], minutes=settings["quest_minutes"], trips=trips_for(ctx),
             auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings),
             make_watch=make_watch, errand=dispenser_ready if wanted else None, meanwhile=stand_in(settings)))
@@ -377,8 +392,9 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         def back(ctx):
             return (dispenser_ready(ctx) if wanted else None) or (
                 None if left_alone(ctx) else f"back to {CRABS_FIELD}")
-        gather = OneFieldTask(gather, gather_task(settings, stand_in(settings), names, fields, click=click, check=back,
-                                                  stay=True))
+        instead = gather_in(stand_in(settings), check=back, stay=True)
+        instead.check_s = gather.check_s  # sooner than that DispenserTask may not collect the next one yet
+        gather = OneFieldTask(gather, instead)
     tasks.append(gather)
     return tasks
 
@@ -404,6 +420,32 @@ def wire_errands(ctx, settings, drv, ocr):
     ctx.click = lambda x, y: drv.click(*at(x, y))
     ctx.drag = lambda x1, y1, x2, y2: drv.drag(*at(x1, y1), *at(x2, y2))
     ctx.wheel = lambda x, y, notches: drv.wheel(*(int(v) for v in at(x, y)), notches)
+
+
+def wire_watches(ctx, deaths, crabs, hide_menu):
+    """Whoever waits on the controller hears from them. hide_menu closes the quest menu, if it is open."""
+    ctx.deaths, ctx.crabs, ctx.hide_menu = deaths, crabs, hide_menu
+
+    def interrupt():
+        deaths.check()  # first: who has died needn't run from anything any more
+        crabs.check()
+    ctx.controller.interrupt = interrupt
+
+
+def take_honey(ctx, meter, start, why):
+    """Read the honey counter (the middle of 3 reads) for honey per hour; never stops the run, which began at start."""
+    try:
+        v = read_honey(lambda: ctx.detect.value("honey"), ctx.controller.wait)
+    except (StopRequested, Crab):
+        raise
+    except Exception as e:  # a reading is only for the log
+        ctx.log("warn", message=f"honey not read ({type(e).__name__}: {e})")
+        return
+    kept = meter.add(time.perf_counter() - start, v)
+    info = {"why": why, "honey": short(v) if v else "unread", "kept": kept}
+    if meter.seconds:
+        info.update(gained=short(meter.gained), per_hour=short(meter.rate))
+    ctx.log("honey", **info)
 
 
 @stoppable
@@ -440,23 +482,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         write(event, **info)
         notifier.event(event, info)
         if event in ("converted", "gathering", "gathered"):  # gathering: staying out with a near-empty bag
-            take_honey(event)
+            take_honey(ctx, meter, start, event)
     ctx.log = log
-
-    def take_honey(why):
-        """Read the honey counter (the middle of 3 reads) for honey per hour; never stops the run."""
-        try:
-            v = read_honey(lambda: ctx.detect.value("honey"), ctx.controller.wait)
-        except (StopRequested, Crab):
-            raise
-        except Exception as e:  # a reading is only for the log
-            log("warn", message=f"honey not read ({type(e).__name__}: {e})")
-            return
-        kept = meter.add(time.perf_counter() - start, v)
-        info = {"why": why, "honey": short(v) if v else "unread", "kept": kept}
-        if meter.seconds:
-            info.update(gained=short(meter.gained), per_hour=short(meter.rate))
-        log("honey", **info)
 
     def aim_mouse():
         """Pointer over open ground, above where dialogs and below where the HUD sit, so a held click
@@ -479,14 +506,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             contextlib.closing(SpareOcr()) as field_ocr, high_resolution_timer(), \
             ShopGuard(read_prompt, stop, log=log) as guard, \
             DeathWatch(lambda: death_look(field_ocr, ctx.controller.clock), log=log) as deaths, \
-            CrabWatch(lambda: ScreenDriver().game_frame, log=log, now=ctx.controller.clock.now) as crabs:
+            CrabWatch(crab_eyes, log=log, now=ctx.controller.clock.now) as crabs:
         ctx.guard = guard
-        ctx.deaths, ctx.crabs = deaths, crabs
-
-        def interrupt():
-            deaths.check()  # first: who has died needn't run from anything any more
-            crabs.check()
-        ctx.controller.interrupt = interrupt
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
         ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
         ctx.field_sight = FieldSight(drv.game_frame)
@@ -521,7 +542,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         wire_errands(ctx, settings, drv, ocr)
         menu = questlog.QuestMenu(CheckedMouse(drv, ctx.controller.check_stop), ocr, ctx.controller.wait,
                                   log=lambda m: write("warn", message=m), always_close=True)
-        ctx.hide_menu = menu.hide
+        wire_watches(ctx, deaths, crabs, menu.hide)
 
         def make_watch(title, objective):
             # write, not log: that the menu doesn't stay open only makes a stay end later, which is no news for Discord
@@ -555,7 +576,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
                 ctx.state["where"] = "hive"
                 if hive_slot is None:
                     log("hive", slot=find_slot_at_start(ctx, ocr, drv, own))
-            take_honey("start")
+            take_honey(ctx, meter, start, "start")
             ctx.result = engine.run(max_tasks=None)
         except StopRequested:
             ctx.result = "stopped"

@@ -426,7 +426,9 @@ class Notifier:
         self._problem("died", "Died", "The pollen in the bag is lost. The macro goes on from the hive.", HONEY)
 
     def _on_crab(self, info):
-        self.here = self.going = None  # nothing else says that it left
+        if self.here and "fields" in self.groups:  # nothing else says that it left
+            self._put(embed(f"Left {plain(self.here)}", "The Coconut Crab came.", BLUE))
+        self.here = self.going = None
         self._problem("crab", "The Coconut Crab came", f"The macro leaves the {plain(info.get('field'))} field and stays "
                                                        f"away from it for {info.get('hours')} hours.", HONEY)
 

@@ -459,7 +459,7 @@ class GatherTask(Task):
                 if hide:
                     hide()
                 closed = True
-        except StopRequested:
+        except (StopRequested, Crab):  # see flee: then it is closed once the character is out of there
             raise
         except Exception as e:  # what went wrong first is what counts
             note(ctx, "warn", task=self.name, message=f"quest menu not closed ({type(e).__name__}: {e})")

@@ -26,6 +26,9 @@ class FindSlot(unittest.TestCase):
 
             def zoom_out(self):
                 pass
+
+            def level(self):
+                pass
         detect = mock.Mock(side_effect=lambda name: name == "hive_banner" and at["tile"] == banner_at)
         detect.value = lambda name: dark
         self.at = at

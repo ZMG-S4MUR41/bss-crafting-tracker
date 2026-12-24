@@ -2,14 +2,18 @@
 the gathering and the game itself are fakes (tests/test_errands.Rig fails the test when E goes down on anything
 but the prompt it has just read)."""
 
+import threading
 import types
 import unittest
 from unittest import mock
 
+from bss.core.contracts import Controller, FakeClock, RecordingBackend
 from bss.macro import live
 from bss.macro import quests as q
 from bss.macro import settings as st
 from bss.macro.engine import Engine
+from bss.macro.movement import Walker
+from bss.macro.routes import RouteRunner
 from tests.test_errands import READY, Case, amulet_frame, line
 
 
@@ -160,6 +164,26 @@ class Start(Case):
         with mock.patch.object(live, "orient_at_hive"), mock.patch.object(live, "reset_to_hive") as reset:
             live.face_the_routes_way(rig.ctx)
         reset.assert_not_called()
+
+    def test_left_tilted_up_at_the_night_sky(self):
+        """2026-12-23: that is as dark as the inside of the hive, which tells the way, and it is so all round. The
+        character walked off the wrong way, found no hive of its own, and the reset then emptied the bag."""
+        clock, camera = FakeClock(), {"down": -40, "turned": 3}
+
+        class Keys(RecordingBackend):
+            def key_down(self, key):
+                super().key_down(key)
+                camera["turned"] += {"period": 1, "comma": -1}.get(key, 0)
+                camera["down"] = max(-80, min(80, camera["down"] + {"pageup": 15, "pagedown": -15}.get(key, 0)))
+
+        def dark(_name):
+            return 0.97 if camera["down"] < 0 else 0.8 if camera["turned"] % 8 == 0 else 0.04
+        c = Controller(Keys(clock), clock, threading.Event())
+        walker = Walker(c, lambda: 27.0)
+        ctx = types.SimpleNamespace(state={}, log=lambda e, **i: None, controller=c, walker=walker,
+                                    runner=RouteRunner(c, walker, types.SimpleNamespace(value=dark)))
+        live.face_the_routes_way(ctx)
+        self.assertEqual((camera["turned"] % 8, ctx.state["turned"]), (0, 0))
 
 
 if __name__ == "__main__":

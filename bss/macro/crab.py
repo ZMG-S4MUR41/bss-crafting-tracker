@@ -4,9 +4,10 @@ It comes out of its cave at the back wall about 4 seconds after the character is
 player has beaten it in the last 36 hours, and goes back in as soon as the player has left. On 2026-12-23 it was in
 sight 5 seconds after the way in had ended; 14 seconds later the character lost most of its health, after 22 it died.
 
-Two signs, either is enough. Its tag: over the green bar with its health, which any mob has, a brown one with the time
-it stays, which only a few bosses have. And the player's own health bar, which the game draws only while some of it is
-lost: in this field nothing else takes any, and the tag can be out of sight.
+Two signs, either is enough. Its tag: over the green bar with its health, which any mob has, and a little apart from it
+a brown one with the time it stays. In 10,000 saved pictures only Mondo Chick and a Windy Bee had that too, elsewhere.
+And the player's own health bar, which the game draws only while some of it is lost: in this field nothing else takes
+any, and the tag can be out of sight.
 
 A thread of its own looks, only from the end of the way in until the way home begins. Whoever waits on the controller
 then gets Crab, with every key let go, and tasks.GatherTask runs out of the field from wherever it stands (Steps,
@@ -87,8 +88,12 @@ def _is_tag(frame, x, y):
     high = bottom - top + 1
     if not HIGH[0] <= high <= HIGH[1]:
         return False
-    # The brown bar is as high, and the gap between them 0.4 of that. Its own text begins further right than this looks,
-    # but the icons at the left of the screen can lie half transparent over all of it except its last lines.
+    # The brown bar is as high, and the gap between them 0.4 of that. An Aphid has no gap (a small mob that stays for 30
+    # seconds): there the brown bar covers the upper part of the green one.
+    if _marks(frame, top - 1, x, x + high, _BROWN).count(1) > 0.2 * high:
+        return False
+    # The brown bar's text begins further right than this looks, but the icons at the left of the screen can lie half
+    # transparent over all of it except its last lines.
     good = 0
     for line in range(round(top - 1.4 * high), round(top - 0.4 * high)):
         bar, beside = _marks(frame, line, x, x + high, _BROWN), _marks(frame, line, x - high, x - 2, _BROWN)

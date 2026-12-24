@@ -33,11 +33,12 @@ MIN_POINTS = 12
 TOP, BOTTOM = 0.10, 0.85
 
 # Where the body shows, camera all the way out and level (camera.py). Its middle is BODY_UP tiles above the flowers and
-# it is BODY_WIDE tiles wide (52 pictures of 2026-12-23 against the tiles in them). Lengths are shares of the height.
-BODY_UP, BODY_WIDE = 0.62, 1.86
+# from the front it is BODY_WIDE tiles wide. Beside the middle of the picture its side shows too, and its top, nearer to
+# the camera, leans outwards: BODY_SIDE tiles more for each tile beside the middle per tile away, up to 1.4 times as
+# wide (75 pictures of 2026-12-23 against the tiles in them). Lengths are shares of the height.
+BODY_UP, BODY_WIDE, BODY_SIDE = 0.62, 1.65, 0.65
 HORIZON, DROP, SCALE, DEPTH = view(BODY_UP)
-BODY = BODY_WIDE * SCALE  # body width x tiles from the camera
-# Nothing makes a body look wider than it is, only narrower (bees in front). So where one is too wide for its place,
+# Nothing else makes a body look wider, only narrower (bees in front). So where one is too wide for its place,
 # something behind the camera (a wall, a hedge) has pushed it closer, by as much as the body is too wide. The middle of
 # the body is as high as the point the camera looks at, so all distances shrink alike. (2026-12-23: in a third of the
 # pictures taken with the camera turned it was closer, down to a third of the way.)
@@ -48,6 +49,7 @@ TOO_WIDE, WIDEST = 1.08, 3.8
 LAMPS = (((0, 35), (205, 255), (60, 130), 2), ((36, 60), (250, 255), (60, 130), 2),
          ((70, 115), (165, 255), (0, 42), 6))
 LAMP_STEP = 3
+BODY = 1.86 * SCALE  # the box round a body in which the lamp's place is measured: width x tiles from the camera
 # The open quest menu and a little round it, in pixels: how far it reaches from the left, where it begins, and how far
 # above the game area's bottom it ends
 MENU_RIGHT, MENU_TOP, MENU_ABOVE = 328, 160, 109
@@ -176,6 +178,11 @@ def _range_table(low, high):
 _LAMP_TABLES = [[_range_table(*r) for r in lamp[:3]] for lamp in LAMPS]
 
 
+def _wide(x, away, width, height):
+    """How wide, in pixels, a whole body looks that far away, with its middle at x and the camera all the way out."""
+    return (BODY_WIDE * SCALE * height + BODY_SIDE * abs(x - width / 2)) / away
+
+
 def _body_of(lamp_x, lamp_y, width, height):
     """(middle x, middle y, width) of the body a lamp at this pixel belongs to, or None above the horizon.
     The lamp sits below the body's middle, further to the side the further the sprinkler is from the
@@ -278,7 +285,7 @@ def _lit_body(frame, group):
     fewer = min(sum(px < lamp_x - 0.08 * wide for px in across), sum(px > lamp_x + 0.08 * wide for px in across))
     if fewer < SIDE * same and same < SIDE_SHARE * looked:
         return None
-    return Blob(same, x, y, round(wide), round(tall))
+    return Blob(same, x, y, round(_wide(x, DROP / (y / H - HORIZON), W, H)), round(tall))
 
 
 def position(blob, width, height):
@@ -288,8 +295,8 @@ def position(blob, width, height):
     if below <= 0.05:
         return None
     away = DROP / below  # tiles from the camera to the sprinkler
-    body = BODY * height / away
-    if not 0.35 * body <= blob.width <= WIDEST * body or blob.width > 1.5 * body and not _whole(blob):
+    box, body = BODY * height / away, _wide(blob.x, away, width, height)
+    if not 0.35 * box <= blob.width <= WIDEST * box or blob.width > 1.5 * box and not _whole(blob):
         return None
     closer = body / blob.width if blob.width > TOO_WIDE * body else 1.0
     return closer * (width / 2 - blob.x) * away / (SCALE * height), closer * (DEPTH - away)

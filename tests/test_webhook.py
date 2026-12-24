@@ -259,11 +259,17 @@ class Said(unittest.TestCase):
         self.assertIsNone(n.here)  # for the next message about the honey
         came, ping = n._waiting[-1][:2]
         self.assertEqual((came["color"], ping), (HONEY, False))  # the macro deals with it by itself
-        self.assertEqual(self.said(n), [("Arrived in Coconut", ""), (
+        there, left = ("Arrived in Coconut", ""), ("Left Coconut", "The Coconut Crab came.")
+        self.assertEqual(self.said(n), [there, left, (
             "The Coconut Crab came", "The macro leaves the Coconut field and stays away from it for 2 hours.")])
         n = self.notifier(groups=only("fields", "quests", "honey", "run"))
-        n.event("crab", {"field": "Coconut", "hours": 2})
+        n.event("start", {"task": "gather Coconut"})
+        n.event("crab", {"field": "Coconut", "hours": 2})  # before the first round: nothing said that it was there
         self.assertEqual(self.said(n), [])
+        n.event("start", {"task": "gather Coconut"})
+        n.event("round", {})
+        n.event("crab", {"field": "Coconut", "hours": 2})
+        self.assertEqual(self.said(n), [there, left])
 
     def test_events_never_raise(self):
         n = self.notifier()

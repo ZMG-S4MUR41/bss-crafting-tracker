@@ -10,25 +10,28 @@ from bss.macro.ahk import AhkPattern
 from bss.macro.camera import BACK, view
 from bss.macro.movement import Walker
 from bss.macro.settings import FieldSetup
-from bss.macro.sprinkler import (BODY, BODY_UP, BODY_WIDE, DEPTH, DROP, HORIZON, SCALE, SprinklerSight, Track, behind_menu, find_blobs,
-                                  find_lamps, pick, position)
+from bss.macro.sprinkler import (BODY, BODY_UP, DEPTH, DROP, HORIZON, SCALE, SprinklerSight, Track, behind_menu,
+                                  find_blobs, find_lamps, pick, position)
 from bss.macro.tasks import GatherTask, TaskFailed
 
 W, H = 1920, 1009
 
 
 def screen(*places, colour=(0, 216, 255), hide=(), back=BACK):
-    """A frame with a Saturator body for each (x, y) place of the character seen from it. back: how far the camera is."""
+    """A frame with a Saturator body for each (x, y) place of the character seen from it. back: how far the camera is.
+    The body is a box 1.62 tiles wide, 0.3 deep and 1.2 tall: as wide as the real ones, wherever they stand."""
     buf = bytearray(b"\x30\x60\x20\xff" * (W * H))
     bgr = bytes((colour[2], colour[1], colour[0], 255))
-    horizon, drop, scale, here = view(BODY_UP, back=back)
     for px, py in places:
-        away = here - py
-        cx = W / 2 - px * scale * H / away
-        cy = (horizon + drop / away) * H
-        half = BODY_WIDE * scale * H / away / 2
-        for y in range(int(cy - half * 0.75), int(cy + half * 0.75)):
-            a, b = max(0, int(cx - half)), min(W, int(cx + half))
+        corners = []
+        for up in (BODY_UP - 0.6, BODY_UP + 0.6):
+            horizon, drop, scale, here = view(up, back=back)
+            for x, y in ((-0.81, -0.15), (-0.81, 0.15), (0.81, -0.15), (0.81, 0.15)):
+                away = here + y - py
+                corners.append((W / 2 + (x - px) * scale * H / away, (horizon + drop / away) * H))
+        (left, right), (top, bottom) = [(int(min(c)), int(max(c))) for c in zip(*corners)]
+        a, b = max(0, left), min(W, right)
+        for y in range(top, bottom):
             if a < b and 0 <= y < H:
                 buf[(y * W + a) * 4:(y * W + b) * 4] = bgr * (b - a)
     return Frame(W, H, bytes(buf))
@@ -65,7 +68,14 @@ class CameraCloser(unittest.TestCase):
                 place = tuple(v * back / BACK for v in place)  # nearer the camera less fits into the picture
                 found = [position(b, W, H) for b in find_blobs(screen(place, back=back))]
                 self.assertEqual(len(found), 1, (back, place))
-                self.assertLess(math.dist(found[0], place), 0.45, (back, place))
+                self.assertLess(math.dist(found[0], place), 0.3, (back, place))
+
+    def test_beside_the_middle_it_looks_wider_anyway(self):
+        """Its side shows there. That was taken for a camera pushed closer: in a picture of 2026-12-23, the camera all
+        the way out, a character at (-8.3, 6.7) read (-6.7, 5.4)."""
+        for place in ((-8.3, 6.7), (10.0, 6.0), (11.0, 0.0), (-9.0, -4.0)):
+            blob, = find_blobs(screen(place))
+            self.assertLess(math.dist(position(blob, W, H), place), 0.3, place)
 
     def test_all_the_way_out_a_pixel_more_or_less_changes_nothing(self):
         for width in (86, 90, 94):
@@ -74,6 +84,11 @@ class CameraCloser(unittest.TestCase):
 
     def test_two_side_by_side_are_not_one_close_up(self):
         blob = types.SimpleNamespace(points=600, x=960, y=500, width=180, height=68)
+        self.assertIsNone(position(blob, W, H))
+
+    def test_only_its_top_above_the_hotbar_tells_no_place(self):
+        """Ant Field, 2026-12-23: far to the right and right in front of the camera."""
+        blob = types.SimpleNamespace(points=1494, x=1692, y=804, width=344, height=112)
         self.assertIsNone(position(blob, W, H))
 
     def test_something_big_in_that_colour_is_no_sprinkler(self):
@@ -87,18 +102,14 @@ class CameraCloser(unittest.TestCase):
 class Tinted(unittest.TestCase):
     def test_known_by_its_lamp_behind_a_bubble(self):
         """Body and lamp both shifted by the same see-through blue: the plain colour is gone."""
-        base = screen((0, 0), colour=(24, 150, 255))
-        x, y = W / 2, (HORIZON + DROP / DEPTH) * H
-        body = BODY * H / DEPTH
-        lamp_y = y + body * (0.157 + 0.82 * (y / H - 0.466))
-        buf = bytearray(base.bgra)
-        for yy in range(int(lamp_y - 5), int(lamp_y + 6)):
-            buf[(yy * W + int(x) - 5) * 4:(yy * W + int(x) + 6) * 4] = bytes((100, 206, 27, 255)) * 11
-        blobs = find_blobs(Frame(W, H, bytes(buf)))
-        self.assertEqual(len(blobs), 1)
-        got = position(blobs[0], W, H)
-        self.assertAlmostEqual(got[0], 0, delta=0.6)
-        self.assertAlmostEqual(got[1], 0, delta=0.8)
+        for place in ((0, 0), (0, -6)):
+            away = DEPTH - place[1]
+            x, y, body = W // 2, (HORIZON + DROP / away) * H, BODY * H / away
+            lamp_y = int(y + body * (0.157 + 0.82 * (y / H - 0.466)))
+            f = screen(place, colour=(24, 150, 255)).with_rect(x - 5, lamp_y - 5, 11, 11, (27, 206, 100))
+            blobs = find_blobs(f)
+            self.assertEqual(len(blobs), 1)
+            self.assertLess(math.dist(position(blobs[0], W, H), place), 0.3, place)
 
 
 class Picking(unittest.TestCase):

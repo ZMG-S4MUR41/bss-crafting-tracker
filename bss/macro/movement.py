@@ -196,6 +196,7 @@ class Walker:
     def camera(self, key, n):
         """n presses of a key that turns or tilts the camera."""
         if n > 0:
+            self.controller.check_stop()  # without it crab.Steps takes this press and one right before it for one
             self.controller.tap(key, self.turn_s, times=n, gap=self.turn_s)
 
     def rotate(self, n):
