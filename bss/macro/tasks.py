@@ -17,7 +17,7 @@ from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Pac
 from bss.macro.middle import walk_to_middle
 from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
-from bss.macro.quests import UNSURE, handed_in, in_words
+from bss.macro.quests import UNSURE, handed_in, in_words, load_data
 from bss.macro.routes import RouteError, RouteFailed
 from bss.macro.sprinkler import LOST_S, Track, spin
 
@@ -1294,6 +1294,9 @@ class QuestTask(Task):
             until, self.stays[key][2] = self.stays[key][2], 0.0
             plan = self.next_plan(ctx)
             if plan is not None:
+                if getattr(plan, "action", "gather") != "gather":  # a trip that got possible just now: not its stay
+                    self.stays[key][2] = until
+                    return plan
                 self.once_more.add(key)
                 self.getting_nowhere(ctx, plan)  # counts this stay
                 return plan
@@ -1301,13 +1304,14 @@ class QuestTask(Task):
         return None
 
     def without_stalled(self, now):
-        """The quests, less the objectives set aside. boxes keeps the full number: a quest that lacks one isn't
-        finished."""
+        """The quests, less the objectives set aside. aside says how many: a quest that lacks one isn't finished, but
+        it was read."""
         out = []
         for q in self.quests:
             left = [o for o in q.objectives if now >= self.stays.get(self._key(q, o), (0, 0, 0.0))[2]]
             out.append(q if len(left) == len(q.objectives) else
-                       replace(q, objectives=left, boxes=max(q.boxes or 0, len(q.objectives))))
+                       replace(q, objectives=left, boxes=max(q.boxes or 0, len(q.objectives)),
+                               aside=len(q.objectives) - len(left)))
         return out
 
     def trip(self, ctx, plan):
@@ -1356,13 +1360,28 @@ class QuestTask(Task):
         self.called = why
         return why
 
-    def something_to_do(self, ctx, since, read):
+    def met(self, ctx, field, since):
+        """The mobs that guard a field are fought in any stay there, whatever it is for. Note when each was last beaten
+        during this one: not home and here again for one that isn't there any more, for this quest or the next.
+        It takes as long as a stay for it, from when it is back."""
+        now, visits = ctx.controller.clock.now(), ctx.state.setdefault("mob_visits", {})
+        for mob, info in load_data()["mobs"].items():
+            if field in info["fields"]:
+                last, respawn = visits.get((mob, field)), info["respawn"] * 60
+                back = since if last is None else max(since, last + respawn)
+                while back <= now:
+                    visits[(mob, field)] = beaten = min(now, back + self.mob_minutes * 60)
+                    back = beaten + respawn
+
+    def something_to_do(self, ctx, since, read, here):
         """Why to end a stay in the chosen field, where nothing could be done for a quest when it began: by now a mob
         is back, a trip is possible again, or a field or an objective that was left alone gets another try. (2026-12-23:
-        45 minutes in Pine Tree without another thought.) The menu isn't read for that. read: it could be, before."""
+        45 minutes in Pine Tree without another thought.) The menu isn't read for that. read: it could be, before.
+        here: the field; a mob that is back in this one is no reason to leave."""
         now, end = ctx.controller.clock.now(), getattr(ctx, "deadline", None)
         if end is not None and end - now < self.LAST_S:
             return None
+        self.met(ctx, here, since)
         plan = self.next_plan(ctx)
         if plan is not None:
             return f"back to the quests: {plan.why}"
@@ -1370,8 +1389,9 @@ class QuestTask(Task):
 
     def run(self, ctx):
         # Errands come before this task. One that is still open after a stay ended for it isn't being done (the engine
-        # leaves a task out after 5 failures): not home for it again after every 10 minutes
-        if self.called and self.errand(ctx) != self.called:
+        # leaves a task out after 5 failures): not home for it again after every 10 minutes. Unless another one was done
+        # instead, which got ready on the way home and goes first
+        if ctx.state.pop("dispenser_done", False) or self.called and self.errand(ctx) != self.called:
             self.called = None
         self.undone = self.called
         read = self.look(ctx)
@@ -1403,7 +1423,7 @@ class QuestTask(Task):
         def check(ctx):
             why = self.called_away(ctx, now)
             if why or plan is None:
-                return why or self.something_to_do(ctx, now, read)
+                return why or self.something_to_do(ctx, now, read, field)
             quest = next((q for q in self.read(ctx, plan.quest.title) or [] if q.title == plan.quest.title), None)
             same = [o for o in quest.objectives if (o.kind, o.field, o.colour, o.mob) == (
                 plan.objective.kind, plan.objective.field, plan.objective.colour, plan.objective.mob)] if quest else []
@@ -1430,6 +1450,8 @@ class QuestTask(Task):
             self.stays.pop(key, None)
         elif plan is not None and plan.objective.kind == "mob":  # fought: not back there before it respawns
             ctx.state.setdefault("mob_visits", {})[(plan.objective.mob, field)] = ctx.controller.clock.now()
+        else:
+            self.met(ctx, field, now)
 
 
 def at_hive(detect):

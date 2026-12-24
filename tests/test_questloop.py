@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from bss.core.contracts import Controller, FakeClock, RecordingBackend, StopRequested
-from bss.macro import live
+from bss.macro import errands, live
 from bss.macro.engine import Engine, TaskFailed, load_fields
 from bss.macro.errands import ErrandState
 from bss.macro.quests import NAME_LOST, Objective, Plan, Quest, load_data, parse_objective
@@ -425,6 +425,37 @@ class LooksAgain(unittest.TestCase):
             task.run(ctx)
         self.assertEqual(stays, [("glue", 10), (None, 45), (None, 45), ("ant pass", 10), (None, 45), ("ant pass", 10)])
 
+    def test_an_errand_that_another_one_went_before(self):
+        """The clock got ready on the way home and was collected first: the glue isn't one that nobody does."""
+        clock, stays, collected = FakeClock(), [], ["wealth_clock", None, "glue"]
+
+        def gather(field, minutes, check):
+            def run(ctx):
+                began, why = clock.now(), None
+                while clock.now() - began < 45 * 60 and not why:
+                    clock.sleep(60)
+                    why = check(ctx)
+                stays.append((why, (clock.now() - began) / 60))
+            return types.SimpleNamespace(run=run, watch=None)
+        ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=clock), deadline=None)
+        task = QuestTask(lambda ctx, only=None: [OTHER], lambda quests, ctx: None, gather, "Pine Tree", minutes=None,
+                         errand=lambda ctx: "glue")
+        task.run(ctx)
+        for name in collected:
+            with mock.patch.object(errands.DispenserTask, "next", return_value=name), \
+                    mock.patch.object(errands, "collect", return_value="collected"):
+                errands.DispenserTask().run(ctx)
+            task.run(ctx)
+        self.assertEqual(stays, [("glue", 10), ("glue", 10), (None, 45), ("glue", 10)])
+
+    def test_an_errand_that_fails_is_not_done(self):
+        ctx = types.SimpleNamespace(state={}, log=None)
+        with mock.patch.object(errands.DispenserTask, "next", return_value="glue"), \
+                mock.patch.object(errands, "collect", side_effect=TaskFailed("no way home")):
+            with self.assertRaises(TaskFailed):
+                errands.DispenserTask().run(ctx)
+        self.assertEqual(ctx.state, {})
+
     def test_nothing_new_stays(self):
         self.assertEqual(self.stay(lambda now, ctx: None), (None, 45 * 60, 1))
 
@@ -504,6 +535,16 @@ class Stalled(unittest.TestCase):
         self.assertEqual(went[:2], ["Rose", "Rose"])
         self.assertNotIn("Rose", went[2:7])  # 10 minutes each
         self.assertIn("Rose", went[7:])
+
+    def test_a_trip_that_got_possible_is_not_its_extra_stay(self):
+        clock, goo = FakeClock(), menu_quest("Bucko Bee", "Goo", "Collect 900 Goo from Blue Flowers. 0/900")
+        ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=clock))
+        trip = Plan(None, "", action="turn_in", giver="Polar Bear")
+        t = QuestTask(lambda ctx, only=None: [goo], lambda quests, ctx: trip, None, "Sunflower")
+        key = t._key(goo, goo.objectives[0])
+        t.quests, t.stays[key] = [goo], [0, 0, 3600.0]
+        self.assertIs(t.set_aside_longest(ctx), trip)
+        self.assertEqual((t.stays[key], t.once_more), ([0, 0, 3600.0], set()))
 
     def test_not_while_it_goes_up(self):
         self.assertEqual(set(self.go(6, goo_goes_up=True)), {"Rose"})
@@ -615,6 +656,66 @@ class Night(unittest.TestCase):
         self.assertTrue(all(1 <= b - a <= 2 for a, b in zip(hours[2:], hours[3:])), hours)
         self.assertGreater(len(hours), 6)
         self.assertEqual({why for _field, why in self.idle()}, {"Bucko Bee: Goo: set aside, as it got no further"})
+
+    def test_a_giver_without_a_quest_while_the_only_other_one_is_set_aside(self):
+        """What is set aside was read all the same, so the menu does show that he has none."""
+        self.menu, went = [menu_quest("Bucko Bee", "Goo", "Collect 900 Goo from Blue Flowers. 0/900")], []
+        self.ctx.errands.mark("giver:Polar Bear", self.ctx.now(), wait=6000)
+
+        def turn_in(ctx, plan):
+            went.append((plan.giver, round(self.clock.now() / 60)))
+            ctx.errands.mark(f"giver:{plan.giver}", ctx.now(), wait=36000)
+        with mock.patch.object(self, "gathered"), mock.patch.object(self, "turn_in", turn_in):
+            self.play(4, colour_fields={**DEFAULTS["colour_fields"], "blue": "Bamboo"})
+        self.assertEqual([giver for giver, _when in went], ["Polar Bear"])
+        self.assertLessEqual(went[0][1], 100 + 3)  # due at minute 100, and a look every 3 minutes
+        self.assertEqual([i for _t, e, i in self.events if e == "fail"], [])
+
+    def beaten(self, hours, **changed):
+        """[(field, why it went there, how many times a mob was beaten there)] for each stay."""
+        out, gathered = [], self.gathered
+
+        def count(field):
+            before = dict(self.fought)
+            gathered(field)
+            out[-1][2] += self.fought != before
+        task = self.gather_task
+
+        def gather_task(settings, field, *args, **kw):
+            stay = task(settings, field, *args, **kw)
+            run = stay.run
+
+            def noted(ctx):
+                info = [i for _t, e, i in self.events if e == "quest" and "field" in i][-1]
+                out.append([field, info.get("objective") or info["message"], 0])
+                run(ctx)
+            stay.run = noted
+            return stay
+        with mock.patch.object(self, "gathered", count), mock.patch.object(self, "gather_task", gather_task):
+            self.play(hours, auto_quests=["Polar Bear"], **changed)
+        return out
+
+    def test_a_mob_beaten_while_it_waited_there(self):
+        """In Pine Tree for want of anything else, the mantis came back and was beaten: not home and here for it."""
+        self.menu = [menu_quest("Polar Bear", "X", "Defeat 400 Mantises. 0/400")]
+        stays = self.beaten(8)
+        self.assertEqual([s for s in stays if s[1].startswith("Defeat") and not s[2]], [])
+        self.assertGreater(sum(n for *_what, n in stays), 30)
+        self.assertIn("Pineapple", [field for field, *_rest in stays[3:]])  # there it does go when one is back
+
+    def test_the_chosen_field_is_the_mobs_only_one(self):
+        self.menu = [menu_quest("Polar Bear", "X", "Defeat 400 Scorpions. 0/400")]
+        stays = self.beaten(8, field="Rose")
+        self.assertEqual([s[1].startswith("Defeat") for s in stays].count(True), 1)
+        self.assertGreater(sum(n for *_what, n in stays), 20)
+        self.assertTrue(all(ended - began == 45 * 60 for _f, began, ended, _why in self.stays[1:]), self.stays)
+
+    def test_a_mob_beaten_during_another_objective(self):
+        self.menu = [menu_quest("Polar Bear", "X", "Collect 9,000 Pollen from the Rose Field. 5/9,000",
+                                "Defeat 400 Scorpions. 0/400")]
+        stays = self.beaten(1.2)
+        self.assertEqual([s[2] for s in stays[:2]], [1, 2])
+        self.assertTrue(stays[2][1].startswith("Collect"), stays)
 
     def test_what_gets_no_further_waits_while_a_mob_is_away(self):
         self.menu = [menu_quest("Polar Bear", "X", "Defeat 6 Mantises. 0/6", "Collect 900 Pollen from the Rose Field. 5/900")]

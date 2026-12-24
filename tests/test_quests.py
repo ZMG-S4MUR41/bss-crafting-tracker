@@ -3,6 +3,7 @@
 import threading
 import types
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
@@ -427,6 +428,15 @@ class Trips(unittest.TestCase):
         self.assertEqual((quests[0].boxes, quests[0].unread, quests[0].done), (2, 1, False))
         self.assertEqual(self.go(quests, auto_quests=["Bucko Bee"]), ("gather", "Rose"))
         self.assertEqual([t for t, _text in q.stuck(quests, DEFAULTS)], ["Bucko Bee: Tour"])
+
+    def test_what_is_set_aside_was_read(self):
+        whole = shown(("Bucko Bee: Tour", "Collect 5 Pollen from the Bamboo Field. Complete!",
+                       "Collect 9 Blue Goo. 0/9"))[0]
+        less = replace(whole, objectives=whole.objectives[:1], boxes=2, aside=1)
+        self.assertEqual((less.unread, less.done), (0, False))
+        for quest in (whole, less, replace(less, objectives=[], aside=2)):
+            self.assertTrue(q.lacks_quest([quest], "Polar Bear"))
+        self.assertFalse(q.lacks_quest([replace(less, boxes=3)], "Polar Bear"))  # one that wasn't read either
 
     def test_ants(self):
         quests = shown(("Riley Bee: Picnic", "Collect 5 Pollen from the Mushroom Field.", "Defeat 5 Fire Ants."),
