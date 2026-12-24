@@ -32,6 +32,7 @@ from bss.macro.died import DeathWatch, expected, shows_death
 from bss.macro.session import HoneyMeter, read_honey, save_run, short
 from bss.macro.dryrun import route_names
 from bss.macro.engine import Engine, TaskFailed, load_fields
+from bss.macro.facing import HiveSight
 from bss.macro.buffs import HasteReader, LiveSpeed
 from bss.macro.lookout import Lookout
 from bss.macro.middle import FieldSight
@@ -141,7 +142,6 @@ def face_the_routes_way(ctx):
     """On the pad at the start: turn the camera the way the routes expect. When that can't be told, a reset puts it
     right, after making honey of what is in the bag."""
     ctx.log("start", task="orient_at_hive")
-    ctx.walker.level()  # the player may have left it tilted, and the night sky is as dark as the inside of a hive
     try:
         return orient_at_hive(ctx)
     except RouteFailed as e:
@@ -511,6 +511,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
         ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
         ctx.field_sight = FieldSight(drv.game_frame)
+        ctx.hive_sight = HiveSight(drv.game_frame)
         ctx.lookout = lambda: Lookout(lambda: field_eyes(ctx.sprinkler, HasteReader()),
                                       lambda: field_reader(field_ocr, ctx.controller.clock),
                                       ctx.controller.clock.now).start()

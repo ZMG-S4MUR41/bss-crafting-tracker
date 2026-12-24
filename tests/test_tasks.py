@@ -105,7 +105,7 @@ class Orient(unittest.TestCase):
                 raise RouteFailed(name, 2, {"orient": {}}, "retry", "best score 0.06, next 0.05: not clear")
         ctx = types.SimpleNamespace(state={"facing_unknown": True}, runner=types.SimpleNamespace(run=run),
                                     controller=types.SimpleNamespace(wait=lambda s: None),
-                                    walker=types.SimpleNamespace(walk=lambda t, k: did.append(k),
+                                    walker=types.SimpleNamespace(walk=lambda t, k: did.append(k), level=lambda: None,
                                                                  rotate=lambda n: did.append(n)))
         orient_at_hive(ctx)
         self.assertFalse(ctx.state["facing_unknown"])

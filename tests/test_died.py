@@ -167,7 +167,7 @@ class Rig(unittest.TestCase):
         self.ctx = types.SimpleNamespace(
             state={"where": "field", "field_here": "Pumpkin", "turned": 4}, controller=c, deaths=watch, detect=detect,
             log=lambda e, **i: self.events.append((e, i)), field_here=lambda: "Pumpkin",
-            walker=types.SimpleNamespace(rotate=lambda n: None, walk=lambda *a: None),
+            walker=types.SimpleNamespace(rotate=lambda n: None, walk=lambda *a: None, level=lambda: None),
             runner=types.SimpleNamespace(run=run))
         return self.ctx
 
@@ -264,11 +264,13 @@ class LatePictures(unittest.TestCase):
                 self.clock = real
                 film.queue.append((t + late + 0.2, (t + late, [place] if place else [], 0)))  # shows it as it was at t
             World.advance(self)
+        said = []
         with mock.patch.object(looks.Filmed, "advance", advance):
-            w = looks.filmed(wide(self), "Mushroom", 4, seen=0.7, seed=3)  # its steps are off by luck, some by more
-        lags = sorted(w.films[0].lags)
-        self.assertGreater(len(lags), 40)
-        return lags[len(lags) // 2]
+            for seed in range(4):  # its steps are off by luck, some by more
+                lags = sorted(looks.filmed(wide(self), "Mushroom", 4, seen=0.7, seed=seed).films[0].lags)
+                self.assertGreater(len(lags), 40)
+                said.append(lags[len(lags) // 2])
+        return sum(said) / len(said)
 
     def test_above_0_means_later_than_reckoned(self):
         said = [self.logged(late) for late in (-0.1, 0.0, 0.1, 0.17)]

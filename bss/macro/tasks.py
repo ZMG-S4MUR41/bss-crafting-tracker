@@ -1469,11 +1469,39 @@ class ConvertTask(Task):
         ctx.state["need_convert"] = False
 
 
+TURNED_S = 0.35  # from turning the camera until the picture shows it
+
+
+def face_by_hives(ctx, near=True):
+    """Level the camera and turn it the way the routes expect, by what its pictures show of the hives (facing.py).
+    near: the character stands on its own pad. False when they don't tell; it then looks the way it did."""
+    ctx.walker.level()  # a respawn leaves it steeper, a player anywhere: the night sky is as dark as a hive's inside
+    sight = getattr(ctx, "hive_sight", None)
+    if not sight:
+        return False
+    ctx.walker.zoom_out()
+
+    def turn_and_wait(presses):
+        ctx.walker.rotate(presses)
+        ctx.controller.wait(TURNED_S)
+    way = sight.way(turn_and_wait, near)
+    if way is None:
+        return False
+    ctx.state.update(facing_unknown=False, turned=way)
+    turn_back(ctx)
+    ctx.walker.zoom_out()
+    ctx.controller.wait(TURNED_S)
+    return True
+
+
 def orient_at_hive(ctx, step=6):
-    """On your hive pad: turn the camera to face away from the hives. That way the zoomed-out camera sits
-    inside the hive and much of the view is near-black (0.55-1.0 of it, any other way 0.06 at most); the route
-    takes the way that clearly stands out. From the pad's outer edge none does: step up to the wall, which
-    can lie in any of four directions, and look again. None: RouteFailed."""
+    """On your hive pad: turn the camera to face away from the hives. The combs seen all round tell the way.
+    When they don't: facing away, the zoomed-out camera sits inside the hive and much of the view is near-black
+    (0.55-1.0 of it, any other way 0.06 at most); the route takes the way that clearly stands out. From the pad's
+    outer edge none does: step up to the wall, which can lie in any of four directions, and look again.
+    None: RouteFailed."""
+    if face_by_hives(ctx):
+        return
     for quarter in range(5):
         try:
             ctx.runner.run("orient_at_hive")
@@ -1513,6 +1541,9 @@ def reset_to_hive(ctx, attempts=3):
         except RouteFailed as e:
             last = e
             note(ctx, "warn", message=f"reset attempt {attempt} failed: {e}")
+            if at_hive(ctx.detect) and face_by_hives(ctx):  # it is back, only the dark view didn't tell the way
+                ctx.state["where"] = "hive"
+                return
             ctx.controller.wait(2.0 * attempt)  # longer waits each time, for laggy moments
     raise TaskFailed(f"couldn't reset to the hive: {last}")
 
@@ -1556,12 +1587,15 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     Already on the pad: nothing to do. In a known field (state["field_here"], from the route taken or
     the message feed): that field's walk-home route, which ends by finding "Make Honey" on the row and
     falls back to home_approach (line up on the hive walls and the ramp, look again). done: how many of that
-    route's steps are walked already."""
+    route's steps are walked already.
+    With the camera facing any way (state["facing_unknown"]) the hives tell which, when it is near them."""
     turn_back(ctx)  # a pattern may have turned the camera
-    if at_hive(ctx.detect):
+    on_pad, field = at_hive(ctx.detect), ctx.state.get("field_here")
+    if ctx.state.get("facing_unknown") and face_by_hives(ctx, near=on_pad):
+        field, ask_feed = None, False  # it stands at the hives, whatever the feed still says
+    if on_pad and not ctx.state.get("facing_unknown"):
         ctx.state["where"] = "hive"
         return "already"
-    field = ctx.state.get("field_here")
     if field is None and ask_feed and getattr(ctx, "field_here", None):
         field = ctx.field_here()
     # Facing any way (see below) a field's way home is a blind walk too: 2026-12-22, started in Sunflower, it
