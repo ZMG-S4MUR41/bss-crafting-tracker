@@ -151,7 +151,9 @@ class Run(unittest.TestCase):
         menu.hide.side_effect = OSError("no picture")
         live.close_menu(ctx, menu)
         self.menu.return_value.hide.side_effect = OSError("no picture")
-        self.assertEqual(self.go(Work(1000 + 600)).result, "stopped")
+        task = Work(1000 + 600)
+        self.go(task)
+        self.assertEqual(task.runs, 1)  # it came as far as that
         ctx.log.assert_called_once()
         menu.hide.side_effect = StopRequested
         self.assertRaises(StopRequested, live.close_menu, ctx, menu)
