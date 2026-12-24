@@ -1360,29 +1360,42 @@ class QuestTask(Task):
         self.called = why
         return why
 
-    def met(self, ctx, field, since):
+    def met(self, ctx, field, since, over=False):
         """The mobs that guard a field are fought in any stay there, whatever it is for. Note when each was last beaten
         during this one: not home and here again for one that isn't there any more, for this quest or the next.
-        It takes as long as a stay for it, from when it is back."""
-        now, visits = ctx.controller.clock.now(), ctx.state.setdefault("mob_visits", {})
+        It takes as long as a stay for it, from when it is back. Returns the ones beaten since the last call.
+        over: the stay is. One that came back near its end counts too, but not if the whole stay was that short."""
+        now, visits, beaten = ctx.controller.clock.now(), ctx.state.setdefault("mob_visits", {}), set()
         for mob, info in load_data()["mobs"].items():
             if field in info["fields"]:
-                last, respawn = visits.get((mob, field)), info["respawn"] * 60
+                last, respawn, fight = visits.get((mob, field)), info["respawn"] * 60, self.mob_minutes * 60
+                least = 0 if over and now - since >= fight else fight
                 back = since if last is None else max(since, last + respawn)
-                while back <= now:
-                    visits[(mob, field)] = beaten = min(now, back + self.mob_minutes * 60)
-                    back = beaten + respawn
+                while back + least <= now:
+                    visits[(mob, field)] = min(now, back + fight)
+                    beaten.add(mob)
+                    back += fight + respawn
+        return beaten
 
     def something_to_do(self, ctx, since, read, here):
         """Why to end a stay in the chosen field, where nothing could be done for a quest when it began: by now a mob
         is back, a trip is possible again, or a field or an objective that was left alone gets another try. (2026-12-23:
-        45 minutes in Pine Tree without another thought.) The menu isn't read for that. read: it could be, before.
+        45 minutes in Pine Tree without another thought.) The menu isn't read for that, except after a mob that a quest
+        asks for was beaten here: that may have finished it. read: it could be, before.
         here: the field; a mob that is back in this one is no reason to leave."""
         now, end = ctx.controller.clock.now(), getattr(ctx, "deadline", None)
         if end is not None and end - now < self.LAST_S:
             return None
-        self.met(ctx, here, since)
-        plan = self.next_plan(ctx)
+        beaten = self.met(ctx, here, since)
+        for i, q in enumerate(self.quests):
+            if any(o.mob in beaten and not o.done for o in q.objectives):
+                self.quests[i] = next((x for x in self.read(ctx, q.title) or [] if x.title == q.title), q)
+        visits = ctx.state["mob_visits"]
+        ctx.state["mob_visits"] = {**visits, **{(mob, here): now for mob in load_data()["mobs"]}}
+        try:
+            plan = self.next_plan(ctx)
+        finally:
+            ctx.state["mob_visits"] = visits
         if plan is not None:
             return f"back to the quests: {plan.why}"
         return None if read or now - since < self.STAY_S else "another look at the quest menu"
@@ -1451,7 +1464,7 @@ class QuestTask(Task):
         elif plan is not None and plan.objective.kind == "mob":  # fought: not back there before it respawns
             ctx.state.setdefault("mob_visits", {})[(plan.objective.mob, field)] = ctx.controller.clock.now()
         else:
-            self.met(ctx, field, now)
+            self.met(ctx, field, now, over=True)
 
 
 def at_hive(detect):

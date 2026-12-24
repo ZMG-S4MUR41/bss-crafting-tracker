@@ -710,6 +710,25 @@ class Night(unittest.TestCase):
         self.assertGreater(sum(n for *_what, n in stays), 20)
         self.assertTrue(all(ended - began == 45 * 60 for _f, began, ended, _why in self.stays[1:]), self.stays)
 
+    def test_a_quest_that_is_finished_by_the_mob_that_came_back(self):
+        """It waits in the scorpions' own field: handed in when they are beaten, not when the 45 minutes are over."""
+        self.menu = [menu_quest("Polar Bear", "Scorpion Salad", "Defeat 4 Scorpions. 0/4")]
+        self.play(1, auto_quests=["Polar Bear"], field="Rose")
+        self.assertEqual(self.handed[:1], ["Polar Bear: Scorpion Salad"])
+        (_f, _began, first, _why), (field, began, ended, why), *_rest = self.stays
+        self.assertEqual((field, why), ("Rose", "back to the quests: Polar Bear: Scorpion Salad - finished"))
+        self.assertLessEqual(ended - first, (20 + 3 + 3) * 60)  # back, beaten, and a look every 3 minutes
+
+    def test_too_short_a_stay_to_beat_a_mob(self):
+        """The pollen was there after a minute. The scorpions of the next quest may well be alive."""
+        clock = FakeClock()
+        ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=clock))
+        plan = Plan("Rose", "Rose", OTHER, OTHER.objectives[0])
+        for minutes, noted in ((2, None), (10, 2 + 3)):
+            stay = types.SimpleNamespace(run=lambda ctx: clock.sleep(minutes * 60), watch=None)
+            QuestTask(lambda ctx, only=None: [OTHER], lambda quests, ctx: plan, lambda *_args: stay, "Pine Tree").run(ctx)
+            self.assertEqual(ctx.state.get("mob_visits", {}).get(("scorpion", "Rose")), noted and noted * 60)
+
     def test_a_mob_beaten_during_another_objective(self):
         self.menu = [menu_quest("Polar Bear", "X", "Collect 9,000 Pollen from the Rose Field. 5/9,000",
                                 "Defeat 400 Scorpions. 0/400")]
