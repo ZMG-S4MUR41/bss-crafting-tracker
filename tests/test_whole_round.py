@@ -2,18 +2,19 @@
 the gathering and the game itself are fakes (tests/test_errands.Rig fails the test when E goes down on anything
 but the prompt it has just read)."""
 
+import math
 import threading
 import types
 import unittest
 from unittest import mock
 
 from bss.core.contracts import Controller, FakeClock, RecordingBackend
-from bss.macro import live
+from bss.macro import live, rejoin, tasks
 from bss.macro import quests as q
 from bss.macro import settings as st
-from bss.macro.engine import Engine
+from bss.macro.engine import Engine, TaskFailed
 from bss.macro.movement import Walker
-from bss.macro.routes import RouteRunner
+from bss.macro.routes import RouteFailed, RouteRunner
 from tests.test_errands import READY, Case, amulet_frame, line
 
 
@@ -142,22 +143,167 @@ class WholeRound(Case):
                                  "ant_stand"])
 
 
-class Start(Case):
-    """The run's start on the pad, with a camera nobody can tell the direction of."""
+class HiveRow(RecordingBackend):
+    """A flat hive row in the game, for the real walker, routes and tasks. x: tiles from the ramp, y: from the hives'
+    wall. way: the camera, in presses to the right of the routes' way. combs, dark: whether they tell the way."""
 
-    def begin(self, prompt, pad=True):
-        rig, done = self.rig(), []
-        rig.ctx.detect = lambda name: name == prompt and pad
-        fail = live.RouteFailed("orient_at_hive", 2, {"orient": {}}, "retry", "not clear")
-        with mock.patch.object(live, "orient_at_hive", side_effect=fail), \
-                mock.patch.object(live, "reset_to_hive", lambda ctx: done.append("reset")), \
-                mock.patch.object(live.ConvertTask, "run", lambda self, ctx: done.append("convert")):
-            live.face_the_routes_way(rig.ctx)
-        return done
+    def __init__(self, slot=4, aside=0.0, y=5.0, way=3, bag=60.0, combs=False, dark=False, **state):
+        clock = FakeClock()
+        super().__init__(clock)
+        self.pad = 9.6 * slot - 5.6
+        self.x, self.y, self.way, self.bag, self.combs, self.dark = self.pad + aside, y, way, bag, combs, dark
+        self.dark_after_reset, self.back_after, self.back_at = True, 4, None
+        self.held, self.making, self.ran, self.log, self.resets, self.blind = set(), False, [], [], [], 0
+        real = clock.sleep
+        clock.sleep = lambda s: (self.go_on(s), real(s))
+        c = Controller(self, clock, threading.Event())
+        walker = Walker(c, lambda: 27.0)
+        detect = mock.Mock(side_effect=self.value)
+        detect.value = self.value
+        runner = RouteRunner(c, walker, detect)
+        run = runner.run
+        runner.run = lambda name, *a: (self.ran.append(name), run(name, *a))
+        self.ctx = types.SimpleNamespace(
+            state={"where": "unknown", "facing_unknown": True, **state}, controller=c, walker=walker, detect=detect,
+            runner=runner, log=lambda e, **i: self.log.append((e, i)), field_here=lambda: None,
+            hive_sight=types.SimpleNamespace(way=self.look))
+        self.drv = types.SimpleNamespace(game_frame=lambda: None)
+        self.ctx.rescan_slot = lambda: live.rescan_slot(self.ctx, None, self.drv)
+
+    def key_down(self, key):
+        super().key_down(key)
+        self.held.add(key)
+        self.way = (self.way + {"period": 1, "comma": -1}.get(key, 0)) % 8
+        self.blind += key in "wasd" and self.ctx.state["facing_unknown"]
+        if key == "e":
+            if self.prompt() != "Make Honey":
+                raise AssertionError(f"E on {self.prompt()!r}")
+            self.making = True
+        if key == "enter":
+            self.back_at = self.clock.now() + self.back_after
+
+    def key_up(self, key):
+        super().key_up(key)
+        self.held.discard(key)
+
+    def go_on(self, s):
+        if self.back_at is not None and self.clock.now() + s >= self.back_at:
+            self.resets.append(self.bag)
+            self.x, self.y, self.way, self.bag, self.back_at, self.making = self.pad, 5.0, 5, 0.0, None, False
+            self.dark = self.dark_after_reset
+        if self.making:
+            self.bag = max(0.0, self.bag - 10 * s)
+            self.making = self.bag > 0
+        across, out = ("d" in self.held) - ("a" in self.held), ("w" in self.held) - ("s" in self.held)
+        if across or out:
+            turned, far = math.radians(45 * self.way), 27 / 4 * s / math.hypot(across, out)
+            self.x = max(0.0, self.x + far * (across * math.cos(turned) + out * math.sin(turned)))
+            self.y = max(0.0, self.y + far * (out * math.cos(turned) - across * math.sin(turned)))
+
+    def prompt(self, *_):
+        if abs(self.x - self.pad) > 2.5 or not 1.5 <= self.y <= 6.5:
+            return ""
+        return "Stop Making Honey" if self.making else "Make Honey" if self.bag else "To Make Honey, Collect Pollen"
+
+    def value(self, name):
+        text = self.prompt()
+        return {"hive_prompt": text == "Make Honey", "hive_converting": text.startswith("Stop"),
+                "hive_banner": text.startswith("To"), "backpack_pct": self.bag, "backpack_empty": self.bag <= 0,
+                "disconnected": False,
+                "facing_away_from_hive": 0.8 if self.dark and self.way == 0 and text else 0.05}[name]
+
+    def look(self, turn, near):
+        for _ in range(8):
+            turn(1)
+        return self.way if self.combs else None
+
+    def start(self):
+        with mock.patch.object(rejoin, "prompt_text", self.prompt):
+            live.go_to_hive(self.ctx, None, self.drv)
+
+    def said(self, event, key):
+        return [i[key] for e, i in self.log if e == event and key in i]
+
+
+class Start(Case):
+    """The run's start on the pad or beside it, and the camera's direction when nothing tells it."""
 
     def test_honey_is_made_before_the_reset(self):
-        self.assertEqual(self.begin("hive_prompt"), ["convert", "reset"])
-        self.assertEqual(self.begin("hive_prompt", pad=False), ["reset"])  # not on the pad any more
+        for where in ("unknown", "field", "hive"):
+            for way in range(8):
+                for aside, y in ((0, 5.0), (2.4, 6.0), (-2.4, 1.6)):  # any step could lead off the pad
+                    row = HiveRow(way=way, aside=aside, y=y, bag=96.0, where=where)
+                    live.face_the_routes_way(row.ctx)
+                    self.assertEqual((row.resets, row.blind, row.way), ([0.0], 0, 0), (where, way, aside))
+                    self.assertEqual(row.said("converted", "how"), ["bar"])
+                    self.assertEqual((row.ctx.state["where"], row.ctx.state["facing_unknown"]), ("hive", False))
+                    self.assertEqual(row.said("balloon", "how"), [])  # what is in the balloon stays there
+
+    def test_honey_is_made_before_the_reset_of_a_way_home_too(self):
+        row = HiveRow(bag=96.0, where="field", field_here="Rose")
+        self.assertEqual(tasks.walk_home(row.ctx), "reset")
+        self.assertEqual((row.resets, row.blind), ([0.0], 0))
+
+    def test_away_from_the_pad_there_is_no_honey_to_make(self):
+        row = HiveRow(aside=20, bag=96.0)
+        live.face_the_routes_way(row.ctx)
+        self.assertEqual((row.resets, row.blind, row.said("converted", "how")), ([96.0], 0, []))
+
+    def test_honey_is_made_before_the_reset_after_a_rejoin(self):
+        """The bag is kept across servers."""
+        row = HiveRow(way=4, bag=96.0, where="field", field_here="Rose", facing_unknown=False)
+
+        def claim(walker, *_args, **_kw):
+            row.way = 1  # it isn't the way it seemed, and nothing tells
+            return 4
+        with mock.patch.object(live, "rejoin", return_value=True), mock.patch.object(live, "focus_game"), \
+                mock.patch.object(live, "face_hives", return_value=[4]), mock.patch.object(live, "natro_claim", claim):
+            live.back_in_game(row.ctx, None, row.drv)
+        self.assertEqual((row.resets, row.blind, row.way), ([0.0], 0, 0))
+        self.assertEqual((row.ctx.state["where"], row.ctx.runner.hive_slot), ("hive", 4))
+
+    def test_beside_the_pad_with_the_slot_unknown_the_row_is_walked_first_and_once(self):
+        for slot in (2, 6):
+            row = HiveRow(slot, aside=5, y=9.0, combs=True, slot_unknown=True)
+            row.start()
+            self.assertEqual((row.said("home", "how"), row.ran, row.resets), (["rescan"], [], []))
+            self.assertEqual((row.said("hive", "slot"), row.ctx.runner.hive_slot), ([slot], slot))
+            self.assertEqual(sum("already yours" in m for m in row.said("hive", "message")), 1)
+            self.assertFalse(row.ctx.state["slot_unknown"])
+            self.assertLess(row.clock.now(), 60)
+
+    def test_beside_the_pad_with_the_slot_in_the_settings(self):
+        row = HiveRow(4, aside=5, y=9.0, combs=True, slot_unknown=False)
+        row.ctx.runner.hive_slot = 4
+        row.start()
+        self.assertEqual((row.said("home", "how"), row.said("hive", "slot")), (["home_approach"], []))
+
+    def test_on_the_pad_with_the_slot_unknown(self):
+        row = HiveRow(4, combs=True, slot_unknown=True)
+        row.start()
+        self.assertEqual((row.said("hive", "slot"), row.resets, row.ctx.state["slot_unknown"]), ([4], [], False))
+
+    def test_resets_that_do_not_tell_the_way_leave_it_unknown(self):
+        """Nothing walks from there: not the way home, and not the next task when that failed too."""
+        row = HiveRow(aside=30, y=60, way=0, where="field", facing_unknown=False)
+        row.dark_after_reset = False
+        with self.assertRaises(TaskFailed):
+            tasks.reset_to_hive(row.ctx)
+        self.assertEqual((row.ctx.state["facing_unknown"], row.ctx.state["turned"]), (True, 0))
+        with self.assertRaises(TaskFailed):
+            tasks.walk_home(row.ctx)
+        self.assertNotEqual(row.ctx.state["where"], "hive")
+        with self.assertRaises(TaskFailed):
+            tasks.GatherTask("Rose", "gtf_rose", "wf_rose").run(row.ctx)
+        self.assertEqual((set(row.ran), row.blind), ({"reset_to_hive"}, 0))
+
+    def test_defeated_in_a_field_and_nothing_tells_the_way(self):
+        row = HiveRow(way=5, bag=0.0, where="field", field_here="Rose", facing_unknown=False, turned=2)
+        with self.assertRaises(RouteFailed):
+            tasks.GatherTask("Rose", "gtf_rose", "wf_rose").check_back_at_hive(row.ctx)
+        self.assertEqual((row.ctx.state["facing_unknown"], row.ctx.state["field_here"]), (True, None))
+        self.assertEqual(tasks.walk_home(row.ctx), "reset")
+        self.assertEqual((row.ran, row.blind), (["orient_at_hive", "reset_to_hive"], 0))
 
     def test_no_reset_when_the_camera_is_clear(self):
         rig = self.rig()

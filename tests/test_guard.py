@@ -8,6 +8,7 @@ from unittest import mock
 from bss.core.contracts import Controller, FakeClock, RecordingBackend, RealClock, StopRequested
 from bss.macro.guard import ShopGuard, shop_open
 from bss.macro.live import on_pad
+from bss.macro.movement import Walker
 from bss.macro.tasks import walk_home
 
 
@@ -56,8 +57,14 @@ def ctx_with(detect, state=None):
     ctx = types.SimpleNamespace(state=dict(state or {"where": "unknown"}), log=None,
                                 runner=types.SimpleNamespace(run=ran.append))
     ctx.detect = detect
-    ctx.controller = Controller(RecordingBackend(FakeClock()), FakeClock(), threading.Event())
+    ctx.keys = RecordingBackend(FakeClock())
+    ctx.controller = Controller(ctx.keys, FakeClock(), threading.Event())
+    ctx.walker = Walker(ctx.controller, lambda: 27.0)
     return ctx, ran
+
+
+def walked(ctx):
+    return [key for _t, key, what in ctx.keys.events if what == "down" and key in "wasd"]
 
 
 class FreshStart(unittest.TestCase):
@@ -68,11 +75,16 @@ class FreshStart(unittest.TestCase):
         self.assertFalse(on_pad(ctx))
 
     def test_unknown_camera_resets_instead_of_walking_blind(self):
-        ctx, ran = ctx_with(lambda name: False, {"where": "unknown", "facing_unknown": True})
-        with mock.patch("bss.macro.tasks.reset_to_hive") as reset:
-            self.assertEqual(walk_home(ctx), "reset")
-        reset.assert_called_once()
-        self.assertEqual(ran, [])  # no home_approach, no unstick
+        looked = []
+        blind = types.SimpleNamespace(way=lambda turn, near: looked.append(near))  # looked round at no hives: None
+        for sight in (None, blind):
+            ctx, ran = ctx_with(lambda name: False, {"where": "unknown", "facing_unknown": True})
+            ctx.hive_sight = sight
+            with mock.patch("bss.macro.tasks.reset_to_hive") as reset:
+                self.assertEqual(walk_home(ctx), "reset")
+            reset.assert_called_once()
+            self.assertEqual((ran, walked(ctx)), ([], []))  # no home_approach, no unstick
+        self.assertEqual(looked, [False])  # and the pad wasn't taken for seen
 
     def test_unknown_camera_does_not_walk_home_from_a_field_either(self):
         """2026-12-22: started in Sunflower, it wandered round Dandelion before resetting all the same."""

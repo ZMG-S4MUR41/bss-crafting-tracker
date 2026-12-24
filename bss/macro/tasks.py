@@ -146,6 +146,8 @@ class GatherTask(Task):
             raise TaskFailed(f"{self.pattern} doesn't fit inside {self.field}; use a smaller size")
         if fits is None and not self.ahk:
             note(ctx, "warn", task=self.name, message="field size unmeasured; pattern not checked against it")
+        if ctx.state.get("facing_unknown"):  # the way home before this failed too: the route would be walked blind
+            walk_home(ctx)
         ctx.state["where"] = "arriving"  # the route's last step confirms arrival (bag starts filling)
         self.arrived = False
         self.track = self.leash = None  # of the last visit
@@ -576,8 +578,9 @@ class GatherTask(Task):
     def check_back_at_hive(self, ctx):
         """Defeated by a mob, the character comes back at the hive with the camera any way round."""
         if at_hive(ctx.detect):
+            ctx.state.update(where="walking", field_here=None)  # first: when orient_at_hive fails it isn't in the field
             orient_at_hive(ctx)
-            ctx.state.update(where="hive", field_here=None)
+            ctx.state["where"] = "hive"
             raise TaskFailed("back at the hive in the middle of gathering")
 
     def step(self, ctx, right, away):
@@ -1438,6 +1441,16 @@ def at_hive(detect):
     return any(detect(name) is True for name in ("hive_prompt", "hive_banner", "hive_converting"))
 
 
+def on_pad(ctx, looks=3):
+    """at_hive, looking a few times: the prompt or the banner can take a moment to appear."""
+    for i in range(looks):
+        if at_hive(ctx.detect):
+            return True
+        if i < looks - 1:
+            ctx.controller.wait(0.7)
+    return False
+
+
 def balloon_waits(ctx):
     """Whether the hive's balloon was last converted long ago (state["balloon_at"]; not kept when that is off)."""
     at = ctx.state.get("balloon_at")
@@ -1627,26 +1640,16 @@ def face_by_hives(ctx, near=True):
     return True
 
 
-def orient_at_hive(ctx, step=6):
-    """On your hive pad: turn the camera to face away from the hives. The combs seen all round tell the way.
-    When they don't: facing away, the zoomed-out camera sits inside the hive and much of the view is near-black
+def orient_at_hive(ctx):
+    """On your hive pad, seen to be it: turn the camera to face away from the hives. The combs seen all round tell the
+    way. When they don't: facing away, the zoomed-out camera sits inside the hive and much of the view is near-black
     (0.55-1.0 of it, any other way 0.06 at most); the route takes the way that clearly stands out. From the pad's
-    outer edge none does: step up to the wall, which can lie in any of four directions, and look again.
-    None: RouteFailed."""
+    outer edge none does: RouteFailed, and nothing is walked. Not for anywhere else: in 7 of 100 places in the fields
+    one way is as dark."""
+    ctx.state.update(facing_unknown=True, turned=0)
     if face_by_hives(ctx):
         return
-    for quarter in range(5):
-        try:
-            ctx.runner.run("orient_at_hive")
-            break
-        except RouteFailed:
-            if quarter == 4:
-                raise
-            if quarter:  # that wasn't toward the wall: back, and try a quarter further round
-                ctx.walker.walk(step, "w")
-                ctx.walker.rotate(2)
-                ctx.controller.wait(0.3)
-            ctx.walker.walk(step, "s")
+    ctx.runner.run("orient_at_hive")
     ctx.state.update(facing_unknown=False, turned=0)
 
 
@@ -1662,10 +1665,24 @@ def read_bag(ctx, tries=3, gap=0.3):
     return None
 
 
+def honey_first(ctx):
+    """Before a reset, which empties the bag: on the own pad, make honey of what is in it. That needs no walking, so
+    the camera may face any way."""
+    if not on_pad(ctx) or ctx.detect("hive_banner") is True:  # the banner: there is nothing in it
+        return
+    ctx.state["where"] = "hive"  # or ConvertTask would go home first, which ends in the reset
+    try:
+        ConvertTask().run(ctx)
+    except TaskFailed as e:
+        note(ctx, "warn", message=f"not converted before the reset: {e}")
+
+
 @expected  # a reset says "You died!" too
 def reset_to_hive(ctx, attempts=3):
     """Run the reset_to_hive route, trying again on failure; afterwards the player is at the hive."""
+    honey_first(ctx)
     last = None
+    ctx.state.update(where="walking", facing_unknown=True, turned=0)  # until the camera is seen to face the right way
     for attempt in range(1, attempts + 1):
         try:
             ctx.runner.run("reset_to_hive")
@@ -1685,18 +1702,18 @@ def reset_to_hive(ctx, attempts=3):
 def after_death(ctx, bag=None, respawn_s=10):
     """The character died: on from where it comes back, which is its own pad (as after a reset). Nothing is walked
     until then, as the camera faces any way (2026-12-23: the hives, so the way home led away from them). A reset only
-    when no direction stands out."""
+    when no direction stands out. Without its pad seen it may still be in the field: _walk_home looks for the hives."""
     c = ctx.controller
     c.release_all()
     ctx.state.update(where="walking", facing_unknown=True, turned=0, field_here=None, converting=False)
     for _ in range(respawn_s):  # 3 to 7 seconds; at once when it was noticed late
         c.wait(1)
         if at_hive(ctx.detect):
+            try:
+                orient_at_hive(ctx)
+            except RouteFailed as e:
+                note(ctx, "warn", message=f"camera after the death: {e}")
             break
-    try:
-        orient_at_hive(ctx)
-    except RouteFailed as e:
-        note(ctx, "warn", message=f"camera after the death: {e}")
     how = _walk_home(ctx, bag, ask_feed=False)  # which may still name the field from before
     if how == "already":
         note(ctx, "home", how="after_death", bag=bag)
@@ -1755,10 +1772,12 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     # First out of the lane behind the ramp (leave_alcove, half a minute): that is where most ways home that
     # went wrong have ended, and from there the row can't be reached (2026-12-23).
     # The hive slot can be wrong (a new server gives a new hive: 2026-12-21 slot 6 became 3), so before
-    # escape moves, scan the row for "Make Honey" (read only, E never pressed) and take that slot.
+    # escape moves, scan the row for "Make Honey" (read only, E never pressed) and take that slot. Before all
+    # else while the slot isn't known at all (state "slot_unknown"): the other ways search at slot 1.
+    scan = ["rescan"] if getattr(ctx, "rescan_slot", None) else []
     tries = [] if ctx.state.get("facing_unknown") else \
-        (["home_approach"] if not names else []) + ["leave_alcove"] \
-        + (["rescan"] if getattr(ctx, "rescan_slot", None) else []) + ["unstick"]
+        (scan if ctx.state.get("slot_unknown") else []) + (["home_approach"] if not names else []) \
+        + ["leave_alcove"] + scan + ["unstick"]
     for how in tries:
         try:
             if how == "rescan":

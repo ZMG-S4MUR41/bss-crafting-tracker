@@ -110,27 +110,28 @@ class WalkHome(unittest.TestCase):
 class Orient(unittest.TestCase):
     def go(self, fails):
         did, tries = [], []
+        self.did = did  # the steps and turns
 
         def run(name):
             tries.append(name)
             if len(tries) <= fails:
                 raise RouteFailed(name, 2, {"orient": {}}, "retry", "best score 0.06, next 0.05: not clear")
-        ctx = types.SimpleNamespace(state={"facing_unknown": True}, runner=types.SimpleNamespace(run=run),
-                                    controller=types.SimpleNamespace(wait=lambda s: None),
-                                    walker=types.SimpleNamespace(walk=lambda t, k: did.append(k), level=lambda: None,
-                                                                 rotate=lambda n: did.append(n)))
+        self.ctx = ctx = types.SimpleNamespace(
+            state={"facing_unknown": False, "turned": 3}, runner=types.SimpleNamespace(run=run),
+            controller=types.SimpleNamespace(wait=lambda s: None),
+            walker=types.SimpleNamespace(walk=lambda t, k: did.append(k), level=lambda: None, rotate=did.append))
         orient_at_hive(ctx)
-        self.assertFalse(ctx.state["facing_unknown"])
-        return did
 
-    def test_steps_up_to_the_wall_from_the_edge_of_the_pad(self):
-        self.assertEqual(self.go(0), [])
-        self.assertEqual(self.go(1), ["s"])
-        self.assertEqual(self.go(2), ["s", "w", 2, "s"])
+    def test_the_dark_view_tells(self):
+        self.go(0)
+        self.assertEqual(self.did, [])
+        self.assertEqual((self.ctx.state["facing_unknown"], self.ctx.state["turned"]), (False, 0))
 
-    def test_gives_up_after_all_four_directions(self):
+    def test_no_step_when_nothing_tells_and_the_camera_is_unknown_from_then_on(self):
         with self.assertRaises(RouteFailed):
-            self.go(5)
+            self.go(1)
+        self.assertEqual(self.did, [])
+        self.assertEqual((self.ctx.state["facing_unknown"], self.ctx.state["turned"]), (True, 0))
 
 
 class Tasks(unittest.TestCase):
