@@ -175,10 +175,11 @@ def way_out(place):
 
 class CrabWatch:
     """make_grab() gives grab() -> a Frame, or None without a picture; both are called on the watch's thread. It looks
-    between begin() and end() only. check() is for the controller (Controller.interrupt): it raises Crab."""
+    between begin() and end() only. check() is for the controller (Controller.interrupt): it raises Crab. paused(): the
+    run is, and nothing is looked at."""
 
-    def __init__(self, make_grab, log=lambda event, **info: None, now=time.perf_counter):
-        self.make_grab, self.log, self.now = make_grab, log, now
+    def __init__(self, make_grab, log=lambda event, **info: None, now=time.perf_counter, paused=lambda: False):
+        self.make_grab, self.log, self.now, self.paused = make_grab, log, now, paused
         self.steps = None      # of the stay in the field; None: not there, and nothing is looked at
         self.there = False     # noticed and not dealt with yet
         self.hurt = 0          # looks in a row that showed the player's own health bar
@@ -216,7 +217,8 @@ class CrabWatch:
     def _loop(self):
         grab = None
         while not self._quit.wait(EVERY):
-            if not self.steps:
+            if not self.steps or self.paused():
+                self.hurt = 0
                 continue
             try:
                 grab = grab or self.make_grab()

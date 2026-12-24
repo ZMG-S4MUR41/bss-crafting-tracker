@@ -13,7 +13,7 @@ import json
 import traceback
 from pathlib import Path
 
-from bss.core.contracts import StopRequested
+from bss.core.contracts import BrokenOff, StopRequested
 
 FIELDS_FILE = Path(__file__).resolve().parent.parent / "data" / "fields.json"
 PAUSES = (60, 120, 240, 300)  # seconds before the next try of what failed once, twice, ... in a row
@@ -50,6 +50,8 @@ def rest(ctx, seconds):
             ctrl.stop.set()
         if ctrl.stop.is_set():
             raise StopRequested()
+        if hasattr(ctrl, "check_pause"):
+            ctrl.check_pause(resting=True)
         if now >= end:
             return
         ctrl.clock.sleep(min(0.05, end - now))
@@ -75,6 +77,9 @@ class Task:
     def run(self, ctx):
         raise NotImplementedError
 
+    def time_passed(self, seconds):
+        """The run was paused so long, and its clock stood still. What goes by real time has got that much nearer."""
+
 
 class Engine:
     """Runs tasks until stopped, out of tasks, or max_tasks is reached."""
@@ -91,6 +96,11 @@ class Engine:
 
     def clock(self):
         return self.ctx.controller.clock
+
+    def time_passed(self, seconds):
+        self.next_ready = {name: at - seconds for name, at in self.next_ready.items()}
+        for task in self.tasks:
+            task.time_passed(seconds)
 
     def pick(self):
         """The highest-priority task that is ready now, or None."""
@@ -115,6 +125,9 @@ class Engine:
                         ctrl.wait(idle_s)
                         self.amiss = 0
                         continue
+                except BrokenOff as e:
+                    self.broken_off("between tasks", e)
+                    continue
                 except StopRequested:
                     raise
                 except Exception as e:  # the character died just then, say
@@ -141,6 +154,8 @@ class Engine:
         """recover(). When that fails, the next task finds the player nowhere known: not at once, then."""
         try:
             self.recover(self.ctx)
+        except BrokenOff as e:
+            self.broken_off("recover", e)
         except StopRequested:
             raise
         except Exception as e:
@@ -149,11 +164,20 @@ class Engine:
             self.log("fail", task="recover", error=in_short(e), failures=self.amiss)
             self.pause()
 
+    def broken_off(self, what, why):
+        """The player moved the character during a pause, say: no fault of a task's. On from the hive."""
+        let_go(self.ctx.controller)
+        self.log("broken_off", task=what, why=str(why))
+        self.bring_back()
+
     def run_task(self, task):
         ctrl = self.ctx.controller
         self.log("start", task=task.name)
         try:
             task.run(self.ctx)
+        except BrokenOff as e:
+            self.broken_off(task.name, e)
+            return False
         except StopRequested:
             raise
         except Exception as e:  # any failure: let go of keys, get back to a known place, carry on

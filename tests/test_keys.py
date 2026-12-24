@@ -124,24 +124,37 @@ class SavedKeys(unittest.TestCase):
             return s["keys"], s["click_ms"]
 
     def test_older_and_damaged_files_give_the_defaults(self):
-        usual = {"start": "F6", "stop": "F7", "clicker": "F10"}, 100
+        usual = {"start": "F6", "stop": "F7", "clicker": "F10", "pause": "Pause"}, 100
         for saved in ({}, {"keys": "F6", "click_ms": "fast"}, {"keys": None, "click_ms": 0}, {"click_ms": True},
                       {"keys": {"start": "F9", "stop": 7, "clicker": ["F1"], "scan": "F5"}, "click_ms": 1e9}):
             self.assertEqual(self.load(**saved), usual, saved)
 
     def test_what_was_chosen_stays(self):
-        mine = {"start": "F1", "stop": "Pause", "clicker": "F6"}
+        mine = {"start": "F1", "stop": "Pause", "clicker": "F6", "pause": "F2"}
         self.assertEqual(self.load(keys=mine, click_ms=50), (mine, 50))
 
+    def test_a_file_from_before_there_was_a_pause_key(self):
+        """The new key takes one that is left over, and never one that was chosen."""
+        for mine in ({"start": "F1", "stop": "F3", "clicker": "F4"}, {"start": "Pause", "stop": "F7", "clicker": "F5"},
+                     {"start": "F1", "stop": "Pause", "clicker": "F6"}):
+            got = self.load(keys=mine)[0]
+            self.assertEqual({k: got[k] for k in mine}, mine)
+            self.assertNotIn(got["pause"], [*mine.values(), "F8", "F1", "F2", "F3", "F4"])
+        self.assertEqual(self.load(keys={"start": "F1", "stop": "F3", "clicker": "F4"})[0]["pause"], "Pause")
+
     def test_never_two_the_same(self):
-        self.assertEqual(self.load(keys={"start": "F7"})[0], {"start": "F7", "stop": "F6", "clicker": "F10"})
+        self.assertEqual(self.load(keys={"start": "F7"})[0], {"start": "F7", "stop": "F6", "clicker": "F10",
+                                                                     "pause": "Pause"})
         for keys in ({"start": "F5", "stop": "F5", "clicker": "F5"}, {"start": "F10", "stop": "F6"}, {}):
             for scan in hotkey.VK_KEYS:
                 got = st.own_keys(keys, scan)
-                self.assertEqual(len({scan, *got.values()}), 4, (keys, scan, got))
+                self.assertEqual(len({scan, *got.values()}), 5, (keys, scan, got))
 
     def test_the_scan_key_was_there_first(self):
-        self.assertEqual(st.own_keys(st.DEFAULTS["keys"], "F7"), {"start": "F6", "stop": "F5", "clicker": "F10"})
+        self.assertEqual(st.own_keys(st.DEFAULTS["keys"], "F7"),
+                         {"start": "F6", "stop": "F5", "clicker": "F10", "pause": "Pause"})
+        self.assertEqual(st.own_keys({"start": "F1", "stop": "F3", "clicker": "F4", "pause": "F2"}, "F8"),
+                         {"start": "F1", "stop": "F3", "clicker": "F4", "pause": "F2"})
 
 
 # ---------------------------------------------------------------- the autoclicker
@@ -266,7 +279,7 @@ class Stopping(unittest.TestCase):
         self.keys = mock.Mock()
         self.keys.return_value.ok = False
         for target, new in (("NAME", self.name), ("let_go", self.let_go), ("cue", self.cue), ("HotKey", self.keys),
-                            ("stop_key", lambda: "F7")):
+                            ("stop_key", lambda: "F7"), ("pause_key", lambda: "Pause")):
             p = mock.patch.object(stopping, target, new)
             p.start()
             self.addCleanup(p.stop)
@@ -342,9 +355,20 @@ class Stopping(unittest.TestCase):
         go = threading.Event()
         thread, _out = self.start(lambda stop: go.wait(5))  # in a terminal
         until(lambda: hotkeys.start.called)
-        hotkeys.start.assert_called_with("F7")
-        self.keys.call_args.args[0]()  # pressed
-        until(lambda: self.cue.called)
+        until(lambda: hotkeys.start.call_count >= 2)
+        self.assertEqual([c.args[0] for c in hotkeys.start.call_args_list[:2]], ["F7", "Pause"])
+        stop, pause = (c.args[0] for c in self.keys.call_args_list)
+        pause()  # pressed
+        self.cue.assert_called_with("pause")
+        self.assertTrue(stopping.is_paused())
+        pause()
+        self.cue.assert_called_with("go on")
+        self.assertFalse(stopping.is_paused())
+        stop()
+        self.cue.assert_called_with("stop")
+        pause()  # too late
+        self.cue.assert_called_with("no")
+        self.assertFalse(stopping.is_paused())
         go.set()
         thread.join(5)
         hotkeys.stop.assert_called()
@@ -362,6 +386,95 @@ class Stopping(unittest.TestCase):
             until(lambda: self.keys.return_value.start.call_count >= 3)  # the tracker had it, and closed
             stopping.stop_run()
             thread.join(5)
+
+    def test_nothing_to_pause(self):
+        self.assertEqual((stopping.toggle_pause(), stopping.is_paused()), (None, False))
+        self.assertIsNone(stopping.press_pause())
+        self.cue.assert_called_once_with("no")
+
+    def test_a_pause_before_the_run_has_loaded(self):
+        tracker, pause = stopping.Signal(), stopping.pause_signal()
+        self.addCleanup(tracker.close)
+        self.addCleanup(pause.close)
+        for how in ("go on", "stop"):
+            self.assertEqual(stopping.toggle_pause(), "pause")
+            begun, said = threading.Event(), []
+            work = stopping.stoppable(lambda stop, print_fn: begun.set())
+            thread = threading.Thread(target=work, kwargs={"print_fn": said.append}, daemon=True)
+            with mock.patch.dict("os.environ", {stopping.BY_TRACKER: str(os.getpid())}):
+                thread.start()
+                until(lambda: said)
+                self.assertFalse(begun.wait(0.15))
+                self.assertIn("Paused before it began", said[0])
+                stopping.toggle_pause() if how == "go on" else stopping.stop_run()
+                thread.join(5)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(begun.is_set(), how == "go on")
+
+    def test_a_run_is_paused_and_goes_on(self):
+        """With the real events, clock and controller: the rest of the walk is as long as it would have been."""
+        done = {}
+
+        def run(stop):
+            clock = RealClock()
+            done["keys"] = backend = RecordingBackend(SimpleNamespace(now=time.perf_counter))
+            controller = Controller(backend, clock, stop)
+            controller.pausing, stop.pause.clock = stop.pause, clock
+            began = clock.now()
+            controller.hold(("w", "lmb"), 0.6)
+            done["took"] = clock.now() - began
+        thread, out = self.start(run)
+        until(lambda: done.get("keys") and len(done["keys"].events) == 2)
+        time.sleep(0.2)
+        self.assertEqual(stopping.toggle_pause(), "pause")
+        until(lambda: len(done["keys"].events) == 4)
+        time.sleep(0.5)
+        self.assertEqual(len(done["keys"].events), 4)
+        self.assertEqual(stopping.toggle_pause(), "go on")
+        thread.join(5)
+        self.assertNotIn("error", out)
+        at = [t for t, k, _what in done["keys"].events if k == "w"]
+        self.assertEqual([what for _t, k, what in done["keys"].events if k == "w"], ["down", "up"] * 2)
+        self.assertAlmostEqual(at[1] - at[0] + at[3] - at[2], 0.6, delta=0.08)
+        self.assertAlmostEqual(done["took"], 0.6, delta=0.05)
+        self.assertGreater(at[2] - at[1], 0.45)
+
+    def test_a_pause_while_the_run_is_busy(self):
+        """It reads a picture with a key down, say, and doesn't look up."""
+        busy, over = threading.Event(), threading.Event()
+        self.addCleanup(over.set)
+
+        def run(stop):
+            stop.pause.clock = RealClock()
+            busy.set()
+            over.wait(10)
+        thread, _out = self.start(run)
+        busy.wait(5)
+        stopping.toggle_pause()
+        until(lambda: self.let_go.called)
+        over.set()
+        thread.join(5)
+        self.let_go.assert_called_once()
+
+    def test_a_stop_while_it_is_paused(self):
+        done = {}
+
+        def run(stop):
+            controller = Controller(RecordingBackend(RealClock()), RealClock(), stop)
+            controller.pausing, stop.pause.clock = stop.pause, controller.clock
+            done["controller"] = controller
+            try:
+                controller.hold("w", 30)
+            except StopRequested as e:
+                done["ended"] = type(e)
+        thread, _out = self.start(run)
+        until(lambda: done.get("controller") and done["controller"].held)
+        stopping.toggle_pause()
+        until(lambda: not done["controller"].held)
+        stopping.stop_run()
+        thread.join(5)
+        self.assertEqual(done["ended"], StopRequested)
+        self.assertEqual(len(done["controller"].backend.events), 2)  # nothing was pressed again
 
     def test_a_run_that_hangs(self):
         for looks in (False, True):
@@ -458,7 +571,7 @@ class Rejoining(unittest.TestCase):
         stop = threading.Event()
         ctx = SimpleNamespace(log=mock.Mock(), state={}, controller=SimpleNamespace(stop=stop, clock=RealClock()))
 
-        def rejoin(_drv, _ocr, log, sleep, again):
+        def rejoin(_drv, _ocr, log, sleep, again, **_kw):
             sleep(0.01)
             stop.set()
             sleep(20)
@@ -477,7 +590,8 @@ class Rejoining(unittest.TestCase):
                 raise live.HiveNotFound("none")
             return slot
         ctx = SimpleNamespace(log=lambda event, **info: self.did.append(event), state={},
-                              controller=SimpleNamespace(stop=threading.Event(), wait=lambda s: None),
+                              controller=SimpleNamespace(stop=threading.Event(), wait=lambda s: None,
+                                                         clock=RealClock()),
                               runner=SimpleNamespace(run=self.did.append))
         with mock.patch.object(live, "rejoin", lambda *a, **k: True), mock.patch.object(live, "focus_game"), \
                 mock.patch.object(live, "find_slot", find):

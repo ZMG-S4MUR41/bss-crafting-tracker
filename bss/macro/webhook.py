@@ -450,6 +450,12 @@ class Notifier:
         self._problem("crab", "The Coconut Crab came", f"The macro leaves the {plain(info.get('field'))} field and stays "
                                                        f"away from it for {info.get('hours')} hours.", HONEY)
 
+    def _on_broken_off(self, _info):
+        """After a pause. The player was there, so nothing else about it is news."""
+        if self.here and "fields" in self.groups:
+            self._put(embed(f"Left {plain(self.here)}", "After a pause it goes on from the hive.", BLUE))
+        self.here = self.going = None
+
     def _on_off_field(self, info):
         by = info.get("by")
         self.off_told = self._problem("off_field", f"Walked off {plain(self.here or 'the field')}", (

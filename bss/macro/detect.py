@@ -29,6 +29,10 @@ class Detect:
         self._frame, self._frame_t, self._prev = None, -1.0, None
         self._burst = None  # (last call time, baseline bag %)
 
+    def forget(self):
+        """After a pause: by the run's clock the last picture is still a new one."""
+        self._frame = self._prev = None
+
     def frame(self):
         now = self.clock.now()
         if self._frame is None or now - self._frame_t > FRAME_MAX_AGE:

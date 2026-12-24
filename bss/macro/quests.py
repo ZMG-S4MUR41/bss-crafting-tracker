@@ -843,6 +843,7 @@ class QuestWatch:
         self.done = None         # why to leave
         self.call = None         # call(): another reason to leave, or None. Asked in the thread, every CALL_S
         self.called = False      # that was the reason
+        self.paused = lambda: False  # the run is: what the menu shows now is the player's doing
         self.lost = False        # call again() between two rounds
         self.gave_up = False
         self.progress = None     # (have, need) at the last good look
@@ -961,6 +962,9 @@ class QuestWatch:
     def _work(self, stop):
         menu, ask_at = None, self.now()
         while not stop.is_set() and not self.done:
+            if self.paused():
+                stop.wait(0.2)
+                continue
             began, turn, quest = self.now(), self._turn, None
             try:
                 if self.call and began >= ask_at:

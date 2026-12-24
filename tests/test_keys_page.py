@@ -150,9 +150,9 @@ class Window(unittest.TestCase):
 
 
 class Keys(Window):
-    def test_all_four_are_asked_for(self):
+    def test_all_five_are_asked_for(self):
         app = self.open()
-        self.assertEqual([k.key for k in (app.hotkey, *app.macro_hotkeys.values())], ["F8", "F6", "F7", "F10"])
+        self.assertEqual([k.key for k in (app.hotkey, *app.macro_hotkeys.values())], ["F8", "F6", "F7", "Pause", "F10"])
         self.assertTrue(all(k.ok for k in FakeKey.all))
 
     def test_the_scan_key_was_there_first(self):
@@ -169,13 +169,13 @@ class Keys(Window):
         self.root.update()
         said = self.texts()
         self.assertEqual(sum("Another program has this key" in t for t in said), 1)
-        self.assertEqual(said.count("Works while the game is in front."), 2)
+        self.assertEqual(said.count("Works while the game is in front."), 3)
         self.assertNotIn("F7", app.macro_how_label.cget("text"))  # it doesn't promise what doesn't work
         FakeKey.taken = set()  # that program was closed
         tries = app.hotkey.tries
         app.retry_hotkeys()
         self.root.update()
-        self.assertEqual(self.texts().count("Works while the game is in front."), 3)
+        self.assertEqual(self.texts().count("Works while the game is in front."), 4)
         self.assertIn("press F7", app.macro_how_label.cget("text"))
         self.assertEqual(app.hotkey.tries, tries)  # the ones that work are left alone
 
@@ -201,7 +201,7 @@ class Keys(Window):
         app.navigate("Macro", "Keys")
         self.root.update()
         for key, does in (("F8", "scans your inventory"), ("F7", "stops the macro"),
-                          ("F10", "switches the autoclicker")):
+                          ("F10", "switches the autoclicker"), ("Pause", "pauses the macro")):
             self.choose(self.boxes()[0], key)
             self.assertEqual((app.macro["keys"]["start"], self.boxes()[0].var.get()), ("F6", "F6"))
             self.assertIn(f"{key} already {does}. Choose another key.", self.texts())
@@ -216,7 +216,7 @@ class Keys(Window):
         app = self.open()
         app.navigate("Macro", "Keys")
         self.root.update()
-        self.assertEqual([list(b.cget("values")) for b in self.boxes()], [list(VK_KEYS)] * 3)
+        self.assertEqual([list(b.cget("values")) for b in self.boxes()], [list(VK_KEYS)] * 4)
 
 
 class Runs(Window):
@@ -353,6 +353,89 @@ class Runs(Window):
         app.macro_press()  # it was meant to stop the run that ended just now
         self.assertEqual(len(self.started), 1)
 
+    def test_pausing_with_the_key(self):
+        app = self.open()
+        app.navigate("Macro")
+        app.macro_start()
+        button = app.macro_pause_button
+        self.assertEqual((button.cget("text"), button.enabled), ("Pause", True))
+        self.assertIn("Pause pauses it.", app.macro_how_label.cget("text"))
+        with mock.patch.object(app.root, "tk", None):  # as with the stop key: the window may be busy
+            self.press("pause")
+        self.cues.assert_called_with("pause")
+        self.assertTrue(stopping.is_paused())
+        self.until(lambda: button.cget("text") == "Continue")
+        self.assertEqual(app.nav["Macro"].note, "Paused")
+        self.assertIn("It is paused", app.macro_how_label.cget("text"))
+        self.assertIsNone(self.started[0].poll())
+        self.press("pause")
+        self.cues.assert_called_with("go on")
+        self.until(lambda: button.cget("text") == "Pause")
+        self.assertFalse(stopping.is_paused())
+
+    def test_pausing_with_the_button(self):
+        app = self.open()
+        app.navigate("Macro")
+        self.root.update()
+        button = app.macro_pause_button
+        self.assertFalse(button.enabled)  # nothing runs
+        app.macro_start()
+        button.invoke()
+        button.invoke()  # a double click is one
+        self.until(lambda: button.cget("text") == "Continue")
+        self.root.update()
+        self.assertTrue(stopping.is_paused())
+        app.macro_pressed_pause = 0
+        button.invoke()
+        self.until(lambda: button.cget("text") == "Pause")
+        self.assertFalse(stopping.is_paused())
+
+    def test_stopping_while_it_is_paused(self):
+        app = self.open()
+        app.navigate("Macro")
+        app.macro_start()
+        self.press("pause")
+        self.press("stop")
+        self.assertTrue(stopping.stop_run())
+        self.press("pause")  # too late for that
+        self.cues.assert_called_with("no")
+        self.until(lambda: app.macro_button.cget("text") == "Stopping\u2026")
+        self.assertEqual((app.macro_pause_button.enabled, app.macro_paused()), (False, False))
+        self.assertIn("stopping", app.status.cget("text").lower())
+        self.started[0].end()
+        self.until(lambda: app.macro_button.cget("text") == "Start the macro")
+        self.assertFalse(app.macro_pause_button.enabled)
+        app.macro_turned = 0
+        self.assertTrue(app.macro_start())
+        self.assertFalse(stopping.is_paused())  # nothing of it is left for the next run
+
+    def test_the_pause_key_without_a_run(self):
+        app = self.open()
+        self.press("pause")
+        self.cues.assert_called_once_with("no")
+        self.until(lambda: "no macro running" in app.status.cget("text"))
+
+    def test_the_run_says_that_it_stays_paused(self):
+        """A shop is open, say: the run itself has set the event again."""
+        app = self.open()
+        app.navigate("Macro")
+        app.macro_start()
+        self.press("pause")
+        self.press("pause")
+        self.until(lambda: app.macro_pause_button.cget("text") == "Pause")
+        with mock.patch.object(stopping, "cue"):
+            stopping.toggle_pause()
+        self.started[0].over.put("   12.3s  paused    message=still paused: a shop is open. Leave it first\n")
+        self.until(lambda: app.macro_pause_button.cget("text") == "Continue")
+
+    def test_a_run_in_a_terminal_can_be_paused_from_here(self):
+        app = self.open()
+        other, pause = stopping.Signal(), stopping.pause_signal()
+        self.addCleanup(other.close)
+        self.addCleanup(pause.close)
+        self.press("pause")
+        self.assertTrue(pause.wait(0) and not other.wait(0))
+
     def test_closing_the_tracker_ends_its_run(self):
         app = self.open()
         app.macro_start()
@@ -438,6 +521,27 @@ class Clicking(Window):
         self.until(lambda: "the macro is running" in app.macro_click_said)
         self.cues.assert_called_with("no")
         self.assertEqual(self.mouse.clicks, clicks)
+
+    def test_while_the_macro_is_paused(self):
+        """Its key works then, and it is off before the macro goes on."""
+        app = self.open()
+        app.macro_start()
+        self.press("pause")
+        self.press("clicker")
+        self.until(lambda: self.mouse.clicks)
+        real, seen = stopping.toggle_pause, []
+        with mock.patch.object(stopping, "toggle_pause", lambda: seen.append(app.clicker.on or self.mouse.down) or real()):
+            self.press("pause")
+        self.assertEqual((seen, app.clicker.on), ([False], False))
+        self.press("clicker")
+        self.assertFalse(app.clicker.on)
+        # A pause that is over by some other way, the run's own say
+        self.press("pause")
+        self.press("clicker")
+        self.assertTrue(app.clicker.on)
+        with mock.patch.object(stopping, "cue"):
+            stopping.press_pause()
+        self.until(lambda: not app.clicker.on)
 
     def test_not_while_the_quests_are_read(self):
         app = self.open()

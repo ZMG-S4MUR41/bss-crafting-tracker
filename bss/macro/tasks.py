@@ -8,7 +8,7 @@ import math
 import re
 from dataclasses import replace
 
-from bss.core.contracts import StopRequested
+from bss.core.contracts import BrokenOff, StopRequested
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
 from bss.macro.crab import FIELD as CRABS_FIELD, JUMP, WAY_HOME, Crab, Steps, left_alone, way_out
 from bss.macro.died import Died, expected, has_died
@@ -1198,6 +1198,12 @@ class QuestTask(Task):
     def ready(self, ctx):
         return not ctx.state.get("need_convert")
 
+    def time_passed(self, seconds):
+        for stay in self.stays.values():
+            stay[2] -= seconds
+        for failure in self.field_failures.values():
+            failure[1] -= seconds
+
     def look(self, ctx):
         for again in range(self.LOOKS):  # one look that failed isn't worth ten minutes in the chosen field
             if again:
@@ -1457,6 +1463,10 @@ class QuestTask(Task):
             gather.run(ctx)
             if getattr(gather.watch, "done", None) and not getattr(gather.watch, "called", False):
                 self.doubted.add(key)
+        except BrokenOff:  # you moved the character: that was no stay, and no fault of the field's
+            if plan is not None:
+                self.stays.pop(self._key(plan.quest, plan.objective), None)
+            raise
         except StopRequested:
             raise
         except Exception:  # whatever went wrong, a field that keeps failing is left alone for a while
