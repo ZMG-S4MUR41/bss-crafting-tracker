@@ -30,6 +30,7 @@ AGREES = 25        # points the middle may be behind the best place in the one p
 # PULL_AGAIN times the distance squared. (Tried on the 94 looks above, the one picture taken then halves what that walk
 # was off: from 1.1 tiles to 0.55 on average.)
 PULL, PULL_AGAIN = 8, 8
+WALKED = 8         # tiles walked for each that such a walk may be off, instead of the one
 REFUSED = 2000     # points off the places in the field where the game says that it isn't one
 EDGE = 1.0         # tiles inside the field that may still be meant by that
 NEAR = 2.0         # tiles; a step no longer than that needs no second look
@@ -146,11 +147,17 @@ def _colours(seen, place, size):
 
 
 def _moved(points, x, y):
-    """The points of the places after walking (x, y), which may have been a tile off either way."""
-    known, least, x0, y0 = dict(zip(outline.PLACES, points)), min(points), round(x), round(y)
-    ways = [(i, j, PULL_AGAIN * math.dist((i, j), (x, y)) ** 2) for i in range(x0 - 1, x0 + 2)
-            for j in range(y0 - 1, y0 + 2)]
-    return [max(known.get((a - i, b - j), least) - off for i, j, off in ways) for a, b in outline.PLACES]
+    """The points of the places after walking (x, y). Such a walk ends a tile off, a long one more: Haste is misread now
+    and then, or a planter is in the way. Of what comes from further off than PLACES go nothing is known."""
+    side, unknown, off = 2 * outline.AWAY + 1, max(points) - WORST, max(1.0, math.hypot(x, y) / WALKED)
+    lines = [points[k:k + side] for k in range(0, len(points), side)]  # a line for every x, as PLACES has them
+    for tiles in (y, x):  # one way at a time, each time ending with the lines across
+        steps = [(k, PULL_AGAIN * ((k - tiles) / off) ** 2)
+                 for k in range(math.floor(tiles - 2 * off), math.ceil(tiles + 2 * off) + 1)]
+        lines = [[max((line[at - k] if 0 <= at - k < side else unknown) - less for k, less in steps)
+                  for at in range(side)] for line in lines]
+        lines = list(zip(*lines))
+    return [p for line in lines for p in line]
 
 
 def beside(name):
@@ -164,10 +171,10 @@ def walk_to_middle(look, step, counted, before=None):
     after more than a small step look again. counted: the middle from here by the steps of the way in. That is where it
     goes when no picture tells anything; when it isn't sure, to the likeliest place. before: what is known of each place
     already. Returns (how far that was in all, how many looks, "" or why it isn't sure to be the middle)."""
-    walked, again = (0.0, 0.0), False
+    walked, again, left = (0.0, 0.0), False, counted  # left: how far to go when nothing is seen
     for looks in range(1, TRIES + 1):
         found = look(counted, again, before)
-        x, y = found.middle if found else counted
+        x, y = found.middle if found else left
         why = found.why if found else "" if again else "no field seen"  # surely there, but now something is in the way
         far = math.hypot(x, y)
         before = found and found.points or before
@@ -177,7 +184,8 @@ def walk_to_middle(look, step, counted, before=None):
             walked = walked[0] + x, walked[1] + y
         if far < 0.5 or far <= NEAR and not why:
             break
-        counted, again = (0.0, 0.0), not why
+        # When it isn't sure, the steps of the way in go on counting: each look may lead further off
+        counted, again, left = (counted[0] - x, counted[1] - y) if why else (0.0, 0.0), not why, (0.0, 0.0)
     else:
         why = why or f"not there after {TRIES} looks"
     return (round(walked[0], 1), round(walked[1], 1)), looks, why
