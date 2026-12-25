@@ -145,6 +145,14 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   the Wealth Clock and its prompt too, but not yet collected): `--dispensers "blueberry, strawberry, ant pass, wealth clock"` collects them when they are ready. The
   Wealth Clock gives tickets every hour, for free. `glue` uses up a Gumdrop each time. `--ant-quests` uses an Ant Pass for quests that need ants, and always
   keeps your amulet.
+- **Beesmas** (from Natro's ways and the wiki, nothing of it tried in the game yet): `--beesmas "stockings, feast"` collects from
+  the machines of the event when they are ready: stockings, wreath, feast, gingerbread, snow_machine, candles, samovar, lid_art
+  and gummy_beacon (only by cannon). `quests` in that list works on the Beesmas quests too. All are off until you switch them on,
+  here or on the Macro page under **Collect on the way**. A machine works only once the quest it is named after is done; until
+  then the macro leaves it alone for 2 hours at a time. It never presses E on one that asks for anything. The machines wait for
+  the next time home, and end a stay in a field only when they have been ready for 30 minutes. The Honey Wreath is visited
+  just before the honey is made, with a bag that is at least half full. The Snow Machine and the Gummy Beacon tell the
+  whole server who used them.
 - **Mobs and blooms**: a mob quest goes to a field that mob guards, then to its other fields or another quest
   until it respawns. Petals of one colour go to the field where blooms have that colour most often (wiki). There
   are no published spawn rates per field, so "any petals" goes to `--bloom-field`. Within a quest, mobs that are back come

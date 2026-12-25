@@ -1,17 +1,18 @@
-"""Errands: walk somewhere, do one thing there, walk home. Quest givers, dispensers, field boosters and the
-Ant Challenge.
+"""Errands: walk somewhere, do one thing there, walk home. Quest givers, dispensers, the machines of Beesmas, field
+boosters and the Ant Challenge.
 
 The ways and what to do there are Natro Macro's (submacros/natro_macro.ahk, GPL-3.0, NatroTeam/NatroMacro
-commit 094f9c7: nm_gotoQuestgiver, nm_BlueberryDis, nm_GlueDis, nm_toBooster, nm_Ant). Natro presses E as soon
-as it sees an E button; here the prompt's text is read first and E is pressed only when it names the very thing
-that was walked to (bss/data/errands.json has the words). Every prompt read is logged as it was read, so the
-words can be put right after a first look in the game.
+commit 094f9c7: nm_gotoQuestgiver, nm_BlueberryDis, nm_GlueDis, nm_toBooster, nm_Ant, nm_Stockings and
+the like). Natro presses E as soon as it sees an E button; here the prompt's text is read first and E is
+pressed only when it names the very thing that was walked to (bss/data/errands.json has the words). Every prompt
+read is logged as it was read, so the words can be put right after a first look in the game.
 
 Nothing is ever bought: a prompt or dialog that asks for tickets, honey or Robux is left alone. Two things use
 up an item, each behind its own setting: the Glue Dispenser (one Gumdrop) and the Ant Challenge (one Ant Pass).
 
-A trip starts on the hive pad with an empty bag and may end in a reset, which would empty the bag. ctx is the
-macro's (see live.py) with settings, errands, prompt(), frame(), ocr(frame), click, drag, wheel and now().
+A trip starts on the hive pad with an empty bag and may end in a reset, which would empty the bag. Only the Honey
+Wreath wants a bag with something in it (WreathTask). ctx is the macro's (see live.py) with settings, errands,
+prompt(), frame(), ocr(frame), click, drag, wheel and now().
 """
 
 import functools
@@ -51,6 +52,10 @@ NO_GUMDROP_S = 3600   # none in the inventory: no need to look again soon
 MAX_WAIT_S = 24 * 3600  # no errand waits longer than 22 h
 SHORT_WAY_BEES = 25   # Natro's HiveBees > 25 ways
 DISPENSERS = ("wealth_clock", "ant_pass", "blueberry", "strawberry", "glue")  # of several ready ones the first here
+# The machines of Beesmas that are visited like a dispenser, the ones that are ready soonest again first
+MACHINES = ("stockings", "feast", "gingerbread", "snow_machine", "candles", "samovar", "lid_art", "gummy_beacon")
+LOCKED_S = 2 * 3600   # a machine whose quest isn't done
+PATIENCE_S = 1800     # so long a machine waits for the next time home, before it ends a stay in a field
 
 
 # ------------------------------------------------------------------ when each errand is due
@@ -76,6 +81,11 @@ class ErrandState:
     def wait_left(self, name, now):
         entry = self._entry(name, now)
         return max(0.0, entry[1] - now) if entry else 0.0
+
+    def late(self, name, now):
+        """Seconds since it has been ready; below 0: not yet."""
+        entry = self._entry(name, now)
+        return now - entry[1] if entry else math.inf
 
     def mark(self, name, now, wait=None):
         """Done (or tried) now; due again after wait seconds (None: its usual time)."""
@@ -234,8 +244,22 @@ def places():
 
 
 def spoken(name):
-    """A dispenser's name in a sentence. The Wealth Clock isn't called a dispenser."""
-    return name.replace("_", " ") + ("" if name == "wealth_clock" else " dispenser")
+    """A dispenser's name in a sentence. The Wealth Clock and the machines of Beesmas aren't called dispensers."""
+    return name.replace("_", " ") + (" dispenser" if name in DISPENSERS and name != "wealth_clock" else "")
+
+
+def ready_text(name):
+    return f"{spoken(name)} {'are' if name in ('stockings', 'candles') else 'is'} ready"
+
+
+def switched_on(settings):
+    """The dispensers and machines to collect from, in the order they go in when several are ready."""
+    wanted, beesmas = settings.get("dispensers") or {}, settings.get("beesmas") or {}
+    machines = [m for m in MACHINES if beesmas.get(m) is True
+                and (m != "gummy_beacon" or settings.get("move") == "cannon")]  # there is no way there on foot
+    chosen = [d for d in DISPENSERS if wanted.get(d) is True]
+    return chosen[:len({"wealth_clock", "ant_pass"} & set(chosen))] + machines \
+        + [d for d in chosen if d not in ("wealth_clock", "ant_pass")]
 
 
 def usual_wait(name):
@@ -247,7 +271,7 @@ def usual_wait(name):
 def _vocabulary():
     """Every word that matters or could be taken for one that does, and what it counts as."""
     d = data()
-    words = set(d["never"]) | set(d["neutral"]) | set(d["waiting"])
+    words = {w for key in ("never", "neutral", "waiting", "never_beesmas", "locked") for w in d[key]}
     for p in d["places"].values():
         for groups in (p["words"], p.get("full", ()), p.get("none", ()), p.get("busy", ())):
             words.update(w for group in groups for w in group)
@@ -322,13 +346,16 @@ def said(text):
 @functools.lru_cache(maxsize=None)
 def _rivals(name):
     """What other places' prompts are known by: any of these in a prompt, and it isn't this place's."""
-    own = {w for groups in ("words", "full", "none", "busy") for group in places()[name].get(groups, ()) for w in group}
+    place = places()[name]
+    own = {w for groups in ("words", "full", "none", "busy") for group in place.get(groups, ()) for w in group}
+    own.update(place.get("also", ()))
     return frozenset(w for p in places().values() for group in p["words"] for w in group) - own
 
 
 # "1.68B Honey", "Spend 10 ...", "for 25 ...": a price, even with the word after the number misread. One is fine
 # ("Spend 1 Ant Pass").
 _PRICE = re.compile(r"\d[\d,. ]*\s*[kmbtq]?\s*h[o0]ney|\b(?:sp\w{1,4}|for|costs?|pay)\s+(?!1\s)\d")
+_NUMBER = re.compile(r"(?<![a-z0-9|])\d[\d,.]*(?![a-z0-9|])|\d\d")  # any number, but not the digit in "5tockings"
 _CLOCK = r"([0-9oil|sb]{1,2})\s?[%s]\s?([0-9oil|sb]{2})(?:\s?[%s]\s?([0-9oil|sb]{2}))?(?![0-9a-z])"
 _IN_BRACKETS = re.compile(r"(?<![0-9a-z])" + _CLOCK % (":;.,", ":;.,"))
 _ANYWHERE = re.compile(r"(?<![0-9a-z])" + _CLOCK % (":;", ":;"))
@@ -358,7 +385,7 @@ def read_wait(text, most=MAX_WAIT_S):
 def _names_a_rival(name, text):
     """Whether a word of the text is perhaps one that another place is known by. One that could as well be this place's
     own doesn't tell: "lack" is as near to "black" as to "clack", which is the clock's."""
-    own = {w for group in places()[name]["words"] for w in group}
+    own = {w for group in places()[name]["words"] for w in group} | set(places()[name].get("also", ()))
     return any(words & _rivals(name) and not words & own for words in _meanings(text))
 
 
@@ -371,7 +398,7 @@ def judge(name, text):
     ready     it names this very thing and nothing speaks against pressing E
     cooldown  this thing, not ready yet          full   nothing more fits in the inventory
     none      no Ant Pass to use                 refused  it asks a price or is another kind of prompt
-    busy      another player is in the challenge
+    busy      another player is in the challenge  locked   a machine of Beesmas whose quest isn't done
     other     legible, but not this place        unread"""
     place = places()[name]
     sure, maybe = said(text)
@@ -385,12 +412,19 @@ def judge(name, text):
         return "busy", None
     if maybe & set(data()["never"]) or _PRICE.search(text.lower()):
         return "refused", None
+    if place.get("quest"):  # nothing of Beesmas is known to cost anything: one that does isn't the one we know
+        if maybe & set(data()["never_beesmas"]):
+            return "refused", None
+        if maybe & set(data()["locked"]):
+            return "locked", None
     if not _has(sure, place["words"]) or _names_a_rival(name, text):
         return "other", None
     wait = read_wait(text, most=place["wait"] * 1.02 + 60)
     timed = re.search(r"\d\s?[:;]|[:;]\s?\d|\([^)]*\d\D?\d\D?\d", text)  # a time, even if it can't be made out
     if wait is not None or timed or maybe & set(data()["waiting"]):
         return "cooldown", wait
+    if place.get("quest") and _NUMBER.search(text.lower()):  # so many of something, whatever the word for giving it
+        return "refused", None
     return "ready", None
 
 
@@ -412,7 +446,7 @@ def read(ctx, name):
     return state, wait
 
 
-SURE = ("ready", "full", "none", "busy")
+SURE = ("ready", "full", "none", "busy", "locked")
 
 
 def look(ctx, name, looks=5, gap=0.6):
@@ -546,7 +580,8 @@ def trip(ctx, name, act, tries=2):
         return None
     try:
         for attempt in range(1, tries + 1):
-            ready_to_leave(ctx)
+            if name != "wreath":  # that one empties the bag itself
+                ready_to_leave(ctx)
             note(ctx, "errand", to=name, route=route, attempt=attempt)
             # The routes turn the camera, so after any failure on the way only a reset is safe (see walk_home)
             ctx.state.update(where="errand", facing_unknown=True, field_here=None)
@@ -577,7 +612,7 @@ def _longer(ctx, what):
     """RETRY_S, and twice as long each time in a row this is asked for the same thing."""
     misses = ctx.state.setdefault("errand_misses", {})
     misses[what] = misses.get(what, 0) + 1
-    most = MOST_RETRY_S if what.split("'")[0] in DISPENSERS else QUEST_RETRY_S
+    most = MOST_RETRY_S if what.split("'")[0] in (*DISPENSERS, *MACHINES, "wreath") else QUEST_RETRY_S
     return min(most, RETRY_S * 2 ** (misses[what] - 1))
 
 
@@ -593,7 +628,9 @@ def give_up(ctx, name):
 
 def settle(ctx, name, state, wait):
     """Collect if it's ready, and remember when it is next. "collected", "cooldown", "full", or None when
-    this isn't the place."""
+    this isn't the place. What a machine of Beesmas drops is picked up; one that still says the same after E isn't
+    unlocked ("locked")."""
+    place = places()[name]
     if state == "ready":
         for _ in range(3):  # a press can get lost; it is only repeated on the same prompt, read again
             press_e(ctx, name)
@@ -602,15 +639,28 @@ def settle(ctx, name, state, wait):
             state, wait = read(ctx, name)
             if state == "cooldown" and wait is not None:  # it now says exactly when
                 ctx.errands.mark(name, ctx.now(), wait=wait)
+            if state == "locked":
+                return not_unlocked(ctx, name)
             if state != "ready":
                 break
         else:
             note(ctx, "warn", message=f"{name}: pressed E, but the prompt still says the same")
+            if place.get("quest"):
+                return not_unlocked(ctx, name)
         ctx.state.get("errand_misses", {}).pop(f"{name}'s time", None)
         note(ctx, "collected", what=name)
+        if place.get("after"):
+            try:
+                ctx.runner.run(place["after"])
+            except (RouteFailed, RouteError) as e:
+                note(ctx, "warn", message=f"{name}: collected, but not all of it picked up ({e})")
         return "collected"
+    if state == "locked":
+        return not_unlocked(ctx, name)
     if state == "cooldown":
-        if wait is None:  # not before a time it gave earlier (2026-12-23: 10 minutes, with 1:52 h to go)
+        if wait is None and place.get("quest"):  # perhaps not unlocked, with a text we don't know
+            wait = max(usual_wait(name) / 2, ctx.errands.wait_left(name, ctx.now()))
+        elif wait is None:  # not before a time it gave earlier (2026-12-23: 10 minutes, with 1:52 h to go)
             # Later each time, but no more than a third of what it can be: it is ready again at some point in that
             most = max(RETRY_S, usual_wait(name) / 3)
             wait = max(min(most, _longer(ctx, f"{name}'s time")), ctx.errands.wait_left(name, ctx.now()))
@@ -625,12 +675,79 @@ def settle(ctx, name, state, wait):
 
 
 def collect(ctx, name):
-    """A dispenser, there and home: "collected", "cooldown", "full" or "missed"."""
+    """A dispenser or a machine of Beesmas, there and home: "collected", "cooldown", "full", "locked" or "missed"."""
+    if places().get(name, {}).get("quest"):
+        return _machine(ctx, name)
     if name not in DISPENSERS:
         raise ValueError(f"no dispenser called {name!r}")
     if name == "glue":
         return _glue(ctx)
     return trip(ctx, name, lambda: settle(ctx, name, *find(ctx, name))) or "missed"
+
+
+# ------------------------------------------------------------------ the machines of Beesmas
+
+def _machine(ctx, name):
+    """Each works only once the quest it is named after is done. Before that it shows another text or none at all, so
+    a prompt that can't be found is no reason to go there again soon, unless it was there earlier in this run."""
+    works = ctx.state.setdefault("machines_work", set())
+
+    def act():
+        result = settle(ctx, name, *find(ctx, name))
+        if result in ("collected", "cooldown"):
+            works.add(name)
+        elif result is None and name not in works:
+            result = not_unlocked(ctx, name)
+        elif result is None and name == "wreath":  # home on foot all the same: a reset would empty the bag
+            give_up(ctx, name)
+            result = "missed"
+        return result
+    return trip(ctx, name, act) or "missed"
+
+
+def not_unlocked(ctx, name):
+    """Leave it alone for two hours. Said once a run: it is nothing that goes wrong."""
+    ctx.errands.mark(name, ctx.now(), wait=LOCKED_S)
+    told = ctx.state.setdefault("told_locked", set())
+    if name not in told:
+        told.add(name)
+        note(ctx, "locked", what=name, message=f"{name.replace('_', ' ')}: not unlocked yet? It needs the quest "
+             f"\"{places()[name]['quest']}\". Looking again every {LOCKED_S // 3600} hours")
+    return "locked"
+
+
+def _letters(text):
+    return re.sub("[^a-z]", "", text.lower())
+
+
+def menu_seen(ctx, titles):
+    """The quest menu was read (titles: its quests; None: it couldn't be). A machine whose quest is still in there isn't
+    unlocked: no need to go and look. Once the quest is gone it is worth a look at once."""
+    before = ctx.state.get("shut")
+    if titles is None:
+        ctx.state["shut"] = before or set()
+        return
+    titles = [_letters(t) for t in titles]
+    ctx.state["shut"] = shut = {name for name, place in places().items()
+                                if place.get("quest") and any(_letters(place["quest"]) in t for t in titles)}
+    for name in (before or set()) - shut:
+        ctx.errands.mark(name, ctx.now(), wait=0)
+
+
+def due(ctx, name):
+    """Whether to go there: it is ready, and not known to be shut. (state["shut"] is None in a run on quests until the
+    menu was read.)"""
+    if places()[name].get("quest"):
+        shut = ctx.state.get("shut", ())
+        if shut is None or name in shut:
+            return False
+    return ctx.errands.due(name, ctx.now())
+
+
+def calls_home(ctx, name):
+    """Whether it ends a stay in a field. A machine of Beesmas waits for the next time home first: each stay that ends
+    for one costs the walk home and out again, and there are eight of them."""
+    return due(ctx, name) and (name not in MACHINES or ctx.errands.late(name, ctx.now()) >= PATIENCE_S)
 
 
 def boost(ctx, colour):
@@ -1141,17 +1258,17 @@ def keep_amulet(ctx, looks=10):
 # ------------------------------------------------------------------ the engine's task
 
 class DispenserTask(Task):
-    """Collect from the switched-on dispensers whenever one is ready, one a run, starting from the hive."""
+    """Collect from the switched-on dispensers and machines of Beesmas whenever one is ready, one a run, starting from
+    the hive. The machines go in a row, for one time home; between two dispensers it gathers."""
 
     name = "dispensers"
     priority = 5
-    cooldown_s = 300  # with several ready, gather in between
+    GAP_S = cooldown_s = 300  # with several ready, gather in between
     rest_s = 600      # not left out for good: half an hour of trouble cost the clock for the rest of the night
 
     @staticmethod
     def next(ctx):
-        wanted, now = ctx.settings.get("dispensers") or {}, ctx.now()
-        return next((d for d in DISPENSERS if wanted.get(d) is True and ctx.errands.due(d, now)), None)
+        return next((name for name in switched_on(ctx.settings) if due(ctx, name)), None)
 
     def ready(self, ctx):
         return ctx.state.get("where") == "hive" and not ctx.state.get("need_convert") \
@@ -1162,3 +1279,25 @@ class DispenserTask(Task):
         if name:
             note(ctx, "dispenser", what=name, result=collect(ctx, name))
             ctx.state["dispenser_done"] = True  # for QuestTask.run
+            self.cooldown_s = 0 if name in MACHINES or self.next(ctx) in MACHINES else self.GAP_S
+
+
+class WreathTask(Task):
+    """The Honey Wreath makes honey of all that is in the bag at once, a few steps from the hives. So it comes before
+    the honey is made at the hive, when there is enough in the bag to be worth the walk, and never ends a stay."""
+
+    name = "honey wreath"
+    priority = 11  # before ConvertTask
+    rest_s = 600
+    BAG = 50  # percent
+
+    def ready(self, ctx):
+        state = ctx.state
+        if state.get("where") != "hive" or not state.get("need_convert") or state.get("facing_unknown") \
+                or state.get("needs_you") or time_left(ctx) <= TRIP_S or not due(ctx, "wreath"):
+            return False
+        bag = read_bag(ctx)
+        return bag is not None and bag >= self.BAG
+
+    def run(self, ctx):
+        note(ctx, "dispenser", what="wreath", result=collect(ctx, "wreath"))

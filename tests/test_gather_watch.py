@@ -457,7 +457,7 @@ class Wiring(unittest.TestCase):
         self.assertEqual(made[0].call_count, 3)
 
     def test_the_quest_task_gets_it(self):
-        ctx = types.SimpleNamespace(errands=None)
+        ctx = types.SimpleNamespace(errands=None, state={})
         make = object()
         tasks = live.make_tasks(ctx, {**st.DEFAULTS, "mode": "quests"}, None, (), {}, None, make_watch=make)
         self.assertIs(tasks[-1].make_watch, make)
@@ -466,7 +466,7 @@ class Wiring(unittest.TestCase):
     def test_a_dispenser_calls_it_home(self):
         clock, due = FakeClock(), []
         ctx = types.SimpleNamespace(errands=types.SimpleNamespace(due=lambda name, now: name in due), now=lambda: 0.0,
-                                    controller=types.SimpleNamespace(clock=clock), deadline=3600)
+                                    controller=types.SimpleNamespace(clock=clock), deadline=3600, state={})
         dispensers = {**st.DEFAULTS["dispensers"], "ant_pass": True}
         for mode in ("quests", "field"):
             gather = types.SimpleNamespace()

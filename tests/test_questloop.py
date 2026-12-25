@@ -853,6 +853,13 @@ class CommandLine(unittest.TestCase):
                                             "wealth_clock": False})
         self.assertTrue(self.run_with("--dispensers", "Wealth Clock")["dispensers"]["wealth_clock"])
 
+    def test_beesmas(self):
+        s = self.run_with("--beesmas", "quests, Snow Machine, wreath")["beesmas"]
+        self.assertEqual({k for k, on in s.items() if on}, {"quests", "snow_machine", "wreath"})
+        self.assertFalse(any(self.run_with()["beesmas"].values()))
+        with self.assertRaises(SystemExit):
+            self.run_with("--beesmas", "wind shrine")
+
     def test_a_misspelled_name_stops_it(self):
         with self.assertRaises(SystemExit):
             self.run_with("--auto-quests", "Buko")
