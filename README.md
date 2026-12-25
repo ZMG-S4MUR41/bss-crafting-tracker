@@ -147,7 +147,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   the Wealth Clock and its prompt too, but not yet collected): `--dispensers "blueberry, strawberry, ant pass, wealth clock"` collects them when they are ready. The
   Wealth Clock gives tickets every hour, for free. `glue` uses up a Gumdrop each time. `--ant-quests` uses an Ant Pass for quests that need ants, and always
   keeps your amulet.
-- **Beesmas** (every machine's way walked and its prompt read in the game on 2026-12-25; collecting is still untried): `--beesmas "stockings, feast"` collects from
+- **Beesmas** (every machine's way walked and its prompt read in the game on 2026-12-25; collected from so far: the Honey Wreath): `--beesmas "stockings, feast"` collects from
   the machines of the event when they are ready: stockings, wreath, feast, gingerbread, snow_machine, candles, samovar, lid_art
   and gummy_beacon (only by cannon). `quests` in that list works on the Beesmas quests too: for half of the time in the
   fields, so that they get their turn beside those of the givers you switched on. Finished ones are handed in to Bee Bear and
