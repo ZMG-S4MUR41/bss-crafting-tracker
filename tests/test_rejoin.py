@@ -283,6 +283,20 @@ class Hives(unittest.TestCase):
         for faces in range(8):
             self.assertEqual(self.look(faces), ([1, 4], 0), faces)
 
+    def test_something_behind_the_camera_that_zooming_cannot_pass(self):
+        """Beesmas 2026: seen from the respawn the camera stops short of it, but not when it comes from the other way
+        round, where it was all the way out."""
+        at, out = [0], [False]
+
+        def zoom_out():
+            out[0] = out[0] or at[0] == 4
+
+        def rotate(n):
+            at[0] = (at[0] + n) % 8
+        walker = types.SimpleNamespace(level=lambda: None, rotate=rotate, zoom_out=zoom_out)
+        near, far = hives("behind"), hives("snow")
+        self.assertEqual(rj.face_hives(walker, lambda: far if out[0] and not at[0] else near, wait=lambda s: None), [3])
+
     def test_nowhere_in_sight(self):
         self.assertEqual(self.look(None), (None, 0))
 
