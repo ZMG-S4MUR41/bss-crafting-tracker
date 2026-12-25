@@ -278,6 +278,11 @@ def _vocabulary():
     return {**{w: w for w in words}, **d["alias"]}
 
 
+@functools.lru_cache(maxsize=1)
+def _against():
+    return {*data()["never"], *data()["never_beesmas"]}
+
+
 def _distance(a, b, most):
     """Letters to change, add or drop to get from a to b (more than most: just most + 1)."""
     if abs(len(a) - len(b)) > most:
@@ -325,9 +330,10 @@ def _meanings(text):
         near = [_nearest(t) for t in tokens[i]]
         if i + 1 < len(tokens):  # "Blue berry": one word, and then not also "blue"
             joined = {w for a in tokens[i] for b in tokens[i + 1] if len(a + b) >= 6 for w in _nearest(a + b)
-                      if len(w) >= 6 and w not in {n for each in near for n in each}}
-            if joined:
-                near = [joined]
+                      if len(w) >= 6 and w not in {n for each in near for n in each}
+                      and (len(w) > 6 or _distance(a + b, w, 1) <= 1)}  # "Rea the" is no "wreath"
+            if joined:  # a word against it still counts: "Treat Sh p" is no "wreath" either
+                near = [joined, *({t} for t in (*tokens[i], *tokens[i + 1]) if t in _against())]
                 i += 1
         if not any(near):  # "TalktoBlackBear"
             near = [{meaning} for word, meaning in _vocabulary().items() if len(word) >= 4 and any(
@@ -356,6 +362,10 @@ def _rivals(name):
 # ("Spend 1 Ant Pass").
 _PRICE = re.compile(r"\d[\d,. ]*\s*[kmbtq]?\s*h[o0]ney|\b(?:sp\w{1,4}|for|costs?|pay)\s+(?!1\s)\d")
 _NUMBER = re.compile(r"(?<![a-z0-9|])\d[\d,.]*(?![a-z0-9|])|\d\d")  # any number, but not the digit in "5tockings"
+# What a prompt of Beesmas would say only if it took something: "Donate Gumdrops to ...", "Fill ... with Royal Jelly".
+# Those they are known by have none of it ("Dig into" is one word, or read as "in to").
+_ASKS = re.compile(r"(?<!in )(?<![a-z0-9])(?:t[o0]|for|with|fill|refill|feed|insert|contribute|upgrade|repair|restock|unlock"
+                   r"|gumdrops?|jelly|coconuts?|vials?|[a-z]*berr(?:y|ies))(?![a-z0-9])")
 _CLOCK = r"([0-9oil|sb]{1,2})\s?[%s]\s?([0-9oil|sb]{2})(?:\s?[%s]\s?([0-9oil|sb]{2}))?(?![0-9a-z])"
 _IN_BRACKETS = re.compile(r"(?<![0-9a-z])" + _CLOCK % (":;.,", ":;.,"))
 _ANYWHERE = re.compile(r"(?<![0-9a-z])" + _CLOCK % (":;", ":;"))
@@ -393,6 +403,14 @@ def _has(words, groups):
     return bool(groups) and all(any(w in words for w in group) for group in groups)
 
 
+def _asks_for_something(low):
+    """So many of something, whatever the word for giving it, or such a word. A number can have a letter read into it,
+    "1jCoconuts": a digit counts unless it is in a word that is known, "5tockings"."""
+    numbers = (t for t in re.split(r"[^0-9a-z|!$]+", low) if re.search(r"\d", t))
+    return bool(_NUMBER.search(low) or _ASKS.search(low)) or any(
+        not any(_nearest(s) for s in _spellings(t)) for t in numbers)
+
+
 def judge(name, text):
     """What the prompt means for this place: (state, seconds until ready or None). States:
     ready     it names this very thing and nothing speaks against pressing E
@@ -423,7 +441,7 @@ def judge(name, text):
     timed = re.search(r"\d\s?[:;]|[:;]\s?\d|\([^)]*\d\D?\d\D?\d", text)  # a time, even if it can't be made out
     if wait is not None or timed or maybe & set(data()["waiting"]):
         return "cooldown", wait
-    if place.get("quest") and _NUMBER.search(text.lower()):  # so many of something, whatever the word for giving it
+    if place.get("quest") and _asks_for_something(text.lower()):
         return "refused", None
     return "ready", None
 
@@ -693,11 +711,12 @@ def _machine(ctx, name):
     works = ctx.state.setdefault("machines_work", set())
 
     def act():
-        result = settle(ctx, name, *find(ctx, name))
+        state, wait = find(ctx, name)
+        result = settle(ctx, name, state, wait)
         if result in ("collected", "cooldown"):
             works.add(name)
-        elif result is None and name not in works:
-            result = not_unlocked(ctx, name)
+        elif state == "refused" or result is None and name not in works:
+            result = not_unlocked(ctx, name, asks=state == "refused")
         elif result is None and name == "wreath":  # home on foot all the same: a reset would empty the bag
             give_up(ctx, name)
             result = "missed"
@@ -705,14 +724,17 @@ def _machine(ctx, name):
     return trip(ctx, name, act) or "missed"
 
 
-def not_unlocked(ctx, name):
-    """Leave it alone for two hours. Said once a run: it is nothing that goes wrong."""
+def not_unlocked(ctx, name, asks=False):
+    """Leave it alone for two hours. Said once a run: it is nothing that goes wrong. asks: its prompt was read, and
+    wants something for it."""
     ctx.errands.mark(name, ctx.now(), wait=LOCKED_S)
     told = ctx.state.setdefault("told_locked", set())
     if name not in told:
         told.add(name)
-        note(ctx, "locked", what=name, message=f"{name.replace('_', ' ')}: not unlocked yet? It needs the quest "
-             f"\"{places()[name]['quest']}\". Looking again every {LOCKED_S // 3600} hours")
+        why = "its prompt asks for something, so E isn't pressed (see the prompt in this log)" if asks else \
+            f"not unlocked yet? It needs the quest \"{places()[name]['quest']}\""
+        note(ctx, "locked", what=name, message=f"{name.replace('_', ' ')}: {why}. Looking again every "
+             f"{LOCKED_S // 3600} hours")
     return "locked"
 
 
@@ -722,15 +744,19 @@ def _letters(text):
 
 def menu_seen(ctx, titles):
     """The quest menu was read (titles: its quests; None: it couldn't be). A machine whose quest is still in there isn't
-    unlocked: no need to go and look. Once the quest is gone it is worth a look at once."""
-    before = ctx.state.get("shut")
+    unlocked: no need to go and look. Once the quest is gone it is worth a look at once; gone in two readings in a row, as
+    each one that misses a heading would be a walk for nothing."""
+    before = ctx.state.get("shut") or set()
     if titles is None:
-        ctx.state["shut"] = before or set()
+        ctx.state["shut"] = before
         return
     titles = [_letters(t) for t in titles]
-    ctx.state["shut"] = shut = {name for name, place in places().items()
-                                if place.get("quest") and any(_letters(place["quest"]) in t for t in titles)}
-    for name in (before or set()) - shut:
+    shut = {name for name, place in places().items()
+            if place.get("quest") and any(_letters(place["quest"]) in t for t in titles)}
+    gone = before - shut
+    done = gone & ctx.state.get("shut_missed", set())
+    ctx.state["shut"], ctx.state["shut_missed"] = shut | gone - done, gone - done
+    for name in done:
         ctx.errands.mark(name, ctx.now(), wait=0)
 
 

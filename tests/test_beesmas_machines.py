@@ -76,6 +76,22 @@ class Prompts(unittest.TestCase):
             for text in (f"Spekdz25 Snowflakes to {READY[name]}", f"ucve 10 Coconuts to {its}", f"{READY[name]} (10)"):
                 self.assertIn(judge(name, text)[0], ("refused", "other"), f"{text} at {name}")  # however it is misread
 
+    def test_one_that_takes_something_without_a_number(self):
+        for name in st.BEESMAS:
+            its = "the " + READY[name].split(" the ")[-1] if " the " in READY[name] else READY[name].split(" ", 1)[1]
+            for text in (f"Use a Gumdrop to {READY[name]}", f"Fill {its} with Royal Jelly", f"Contribute Coconuts to {its}",
+                         f"Don te to {its}", f"{READY[name]} for Star Jelly", f"Upgrade {its}", f"{READY[name]} 1jCoconuts",
+                         f"{READY[name]} for5 Cloud Vials", f"Insert 2d Bitterberries in {its}", f"{READY[name]} (1e Eggs)"):
+                self.assertEqual(judge(name, text)[0], "refused", f"{text} at {name}")
+        for name, text in (("feast", "Dig 1nto the Beesmas Feast"), ("feast", "Dig In to the Beesmas Feast"),
+                           ("lid_art", "Gander at 0nett's Lid Art"), ("gingerbread", "Check the Gingerbread H0use")):
+            self.assertEqual(judge(name, text), ("ready", None), text)
+
+    def test_two_words_that_are_no_wreath(self):
+        for text in ("Rea the Sign", "Browse the Treat Sh p"):
+            self.assertNotEqual(judge("wreath", text)[0], "ready", text)
+        self.assertEqual(judge("wreath", "Admire the Honey Wr eath"), ("ready", None))
+
     def test_the_summoner_and_the_like_are_no_machines_of_ours(self):
         for text in ("Summon the Snowbear", "Use the Snowbear Summoner", "Talk to Black Bear", "Talk to Onett", "Talk to Gummy Bear",
                      "Use the Treat Dispenser", "Use the Vending Machine", "Use the Robo Party Cake", "Open the Presents",
@@ -126,6 +142,13 @@ class Trips(Case):
                     said, = rig.said("locked")
                     self.assertIn(f"not unlocked yet? It needs the quest \"{errands.places()[name]['quest']}\"", said["message"])
                     self.assertEqual(rig.said("warn")[presses // 3 * again:], [])
+
+    def test_one_that_asks_for_something_is_said_to(self):
+        rig = self.rig({self.way("samovar"): "Spend 5 Tickets to Use the Samovar"}, settings=on("samovar"))
+        self.assertEqual(collect(rig.ctx, "samovar"), "locked")
+        self.assertEqual((rig.presses, rig.trips.count(self.way("samovar"))), ([], 1))
+        self.assertIn("asks for something", rig.said("locked")[0]["message"])
+        self.assertAlmostEqual(self.left(rig, "samovar"), LOCKED_S, delta=60)
 
     def test_e_shows_that_it_is_not_unlocked(self):
         rig = self.rig({self.way("samovar"): [READY["samovar"], LOCKED["samovar"]]}, settings=on("samovar"))
@@ -216,8 +239,13 @@ class Order(Case):
         errands.menu_seen(ctx, None)  # couldn't be read this time
         self.assertEqual(ctx.state["shut"], {"stockings", "feast"})
         ctx.errands.mark("feast", ctx.now(), wait=LOCKED_S)
+        errands.menu_seen(ctx, menu[:1])  # turned in, or its heading was missed
+        self.assertEqual(DispenserTask.next(ctx), "gingerbread")
+        errands.menu_seen(ctx, menu)  # missed: no walk for nothing
+        errands.menu_seen(ctx, menu[:1])
+        self.assertEqual((ctx.state["shut"], DispenserTask.next(ctx)), ({"stockings", "feast"}, "gingerbread"))
         errands.menu_seen(ctx, menu[:1])  # turned in
-        self.assertEqual(DispenserTask.next(ctx), "feast")
+        self.assertEqual((ctx.state["shut"], DispenserTask.next(ctx)), ({"stockings"}, "feast"))
         ctx.state["shut"] = None
         errands.menu_seen(ctx, None)
         self.assertEqual(ctx.state["shut"], set())
