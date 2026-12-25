@@ -14,7 +14,7 @@ from bss.macro.engine import Engine, TaskFailed, load_fields
 from bss.macro.errands import ErrandState
 from bss.macro.quests import NAME_LOST, Objective, Plan, Quest, load_data, parse_objective
 from bss.macro.settings import DEFAULTS
-from bss.macro.tasks import ConvertTask, GatherTask, QuestTask, RotationTask
+from bss.macro.tasks import ConvertTask, GatherTask, QuestTask, RotationTask, beesmas_turn, took_its_turn
 
 
 def quest(giver, name, done=False, text="Collect 5 Pollen from the Rose Field."):
@@ -68,6 +68,20 @@ class Staying(unittest.TestCase):
         self.assertTrue(GatherTask("Rose", "gtf_rose", check=lambda ctx: None, stay=True).stay)
 
 
+class TakingTurns(unittest.TestCase):
+    """Beesmas quests and the givers' share the time in the fields."""
+
+    def test_whose_turn(self):
+        ctx, snow, tour = types.SimpleNamespace(state={}), quest("", "Bucko Bee's Snow Machine"), quest("Bucko Bee", "Tour")
+        self.assertFalse(beesmas_turn(ctx))  # the givers' first
+        for q, seconds, after in ((None, 900, False), (tour, 600, True), (snow, 300, True), (snow, 400, False),
+                                  (tour, 9999, True)):
+            took_its_turn(ctx, q, seconds)
+            self.assertIs(beesmas_turn(ctx), after, (q and q.title, seconds))
+        took_its_turn(ctx, snow, 2701)  # what it missed for hours isn't all made up for at once
+        self.assertFalse(beesmas_turn(ctx))
+
+
 class Trips(unittest.TestCase):
     """What QuestTask does with plans that aren't gathering."""
 
@@ -97,6 +111,18 @@ class Trips(unittest.TestCase):
         self.assertEqual(self.gathered, [])
         self.assertEqual([i["new"] for _e, i in self.events if "new" in i], ["Bucko Bee: Picnic"])
         self.assertEqual(self.marks, [])
+
+    def test_a_beesmas_quest_handed_in(self):
+        """It comes only once, and its giver may have no other: no reason to doubt it, or to wait before the next talk."""
+        done, tour, more = quest("", "Beesmas Begins", done=True), quest("Bucko Bee", "Tour"), quest("", "Beesmas Goes On")
+        for after, new in (([tour], None), ([tour, more], "Beesmas Goes On")):
+            t = self.task([[done, tour], after], Plan(None, "", done, action="turn_in", giver="Bee Bear"))
+            t.quests = [done, tour]
+            t.run(self.ctx)
+            self.assertEqual((self.marks, [i["new"] for _e, i in self.events if "new" in i]), ([], [new]))
+        t = self.task([[done, tour]] * 2, Plan(None, "", done, action="turn_in", giver="Bee Bear"))
+        t.run(self.ctx)
+        self.assertEqual(self.marks, [("giver:Bee Bear", 600)])  # still there
 
     def test_talked_but_nothing_new_waits_before_going_back(self):
         done = quest("Bucko Bee", "Goo", done=True)

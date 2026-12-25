@@ -29,6 +29,10 @@
    "route": "gtq_polar", "expect": "Talk to Polar Bear", "words": [["talk"], ["polar"]],
    "wait": 300, "seen": "Talk to Polar Bear", "sources": "as Bucko Bee"
   },
+  "giver:Bee Bear": {
+   "route": "gtq_bee", "home": "home_approach", "expect": "Talk to Bee Bear", "words": [["talk"], ["beebear"]],
+   "wait": 600, "seen": "Talk to Bee Bear", "sources": "Only during Beesmas. Read in the game on 2026-12-25; the two words count as one, as bee and bear are in nearly every prompt. Wait: ours"
+  },
   "giver:Riley Bee": {
    "route": "gtq_riley", "expect": "Talk to Riley Bee", "words": [["talk"], ["riley"]],
    "wait": 300, "seen": "Talk to Gifted Riley Bee", "sources": "as Bucko Bee"

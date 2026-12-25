@@ -44,11 +44,11 @@ class Game:
         self.quests, self.notch, self.opened, self.at = list(quests), notch, opened, at
         self.clicks, self.wheels, self.misread, self.shift = [], [], {}, 0
         self.stuck = False  # the button does nothing
-        self.window = True
+        self.window, self.title, self.lost = True, 0, 0  # title: how tall it is; lost: scrolls that do nothing
 
     def rows(self):
         """[(top, kind, what)] from the top of the menu's contents."""
-        y, out = 10, []
+        y, out = 10 + self.title, []
         for heading, boxes in self.quests:
             out.append((y, "head", heading))
             y += 40
@@ -75,7 +75,9 @@ class Game:
     def wheel(self, _x, _y, notches):
         self.wheels.append(notches)
         self.rows()
-        if self.opened:
+        if self.lost:
+            self.lost -= 1
+        elif self.opened:
             self.at = max(0, min(self.length - 720, self.at - notches * self.notch))
 
     def crop(self, _x, _y, w, h):
@@ -298,6 +300,15 @@ class Show(unittest.TestCase):
         game.menu().hide()
         game.menu().hide()
         self.assertEqual((game.clicks, game.opened), ([q.BUTTON], False))
+
+    def test_read_from_the_top_wherever_it_was_left(self):
+        """2026-12-25: it opened in the middle, the one scroll up got lost, and Polar Bear's quest counted as gone."""
+        for title in (0, 68):
+            for lost in (0, 1, 2):
+                game = Game(BUCKO, RILEY, TALL, SOLO, POLAR, at=700)
+                game.title, game.lost = title, lost
+                got = game.menu().read()
+                self.assertEqual([x.title for x in got], [BUCKO[0], RILEY[0], f"Science Bear: {TALL[0]}", SOLO[0], POLAR[0]], (title, lost))
 
     def test_hidden_where_no_heading_shows_it_goes_up_first(self):
         """The menu may open there again, and read() knows it by its headings."""

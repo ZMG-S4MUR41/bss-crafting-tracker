@@ -719,10 +719,39 @@ class Beesmas(unittest.TestCase):
                 self.assertEqual(self.go(snow_done, self.TOUR_DONE, auto_quests=bucko), (self.BUCKO[0], "Bucko Bee"))
                 self.assertEqual(self.go(snow_done, self.BUCKO, auto_quests=bucko, waits=["giver:Bucko Bee"]),
                                  (self.BUCKO[0], "Pine Tree"))
-                # finished without a word about whom to talk to; and nobody goes to one who isn't switched on
+                # finished without a word about whom to talk to; and with the Beesmas quests off nobody goes to one who
+                # isn't switched on
                 bare = heading, self.SNOW[1] + " Complete!", self.SNOW[2] + " Complete!"
                 self.assertEqual(shown(bare)[0].turn_in_to, "Bucko Bee")
-                self.assertIsNone(self.go(snow_done, auto_quests=[]))
+                self.assertEqual(self.go(snow_done, auto_quests=[]), (title, "Bucko Bee"))
+                self.assertIsNone(self.go(snow_done, auto_quests=[], beesmas={"quests": False}))
+
+    def test_a_finished_one_is_handed_in_wherever_there_is_a_way(self):
+        begins = ("Beesmas Begins", "Make 1,000 Honey. Complete! Talk to Bee Bear.")
+        candles = ("Riley Bee's Honeyday Candles", "Collect 5 Pollen from the Rose Field. Complete! Talk to Riley Bee.")
+        skirmish = ("Riley Bee: Skirmish", "Collect 5 Pollen from the Rose Field. Complete! Talk to Riley Bee.")
+        for quest, giver in ((begins, "Bee Bear"), (candles, "Riley Bee")):
+            self.assertEqual(self.go(quest, self.BUCKO, auto_quests=["Bucko Bee"]), (quest[0], giver))
+            self.assertEqual(self.go(quest, self.BUCKO, auto_quests=["Bucko Bee"], waits=[f"giver:{giver}"]),
+                             (self.BUCKO[0], "Pine Tree"))
+            self.assertEqual(self.go(quest, self.BUCKO, auto_quests=["Bucko Bee"], beesmas={"quests": False}),
+                             (self.BUCKO[0], "Pine Tree"))
+        # only that one: Riley Bee isn't switched on, and nobody has a way to Panda Bear
+        for quest in (skirmish, ("Panda Bear's Snowbear", "Defeat 5 Spiders. Complete! Talk to Panda Bear.")):
+            self.assertEqual(self.go(quest, self.BUCKO, auto_quests=["Bucko Bee"]), (self.BUCKO[0], "Pine Tree"))
+
+    def test_taking_turns(self):
+        found = shown(self.SNOW, self.POLAR, self.BUCKO)
+        def go(first, **settings):
+            p = q.choose(found, dict(self.ON, **settings), errands=due(), wall=0.0, beesmas_first=first)
+            return p and p.quest.title
+        self.assertEqual((go(False), go(True)), ("Polar Bear: Trail Mix", self.SNOW[0]))
+        self.assertEqual(go(True, beesmas={"quests": False}), "Polar Bear: Trail Mix")
+        stuck = ("Stick Bug's Nymph Hats", "Defeat 10 Cogmowers.")  # nothing to do in theirs: no turn
+        p = q.choose(shown(stuck, self.POLAR, self.BUCKO), self.ON, errands=due(), wall=0.0, beesmas_first=True)
+        self.assertEqual(p.quest.title, "Polar Bear: Trail Mix")
+        done = q.choose(shown(self.SNOW, self.TOUR_DONE), self.ON, errands=due(), wall=0.0, beesmas_first=True)
+        self.assertEqual(done.action, "turn_in")  # that comes before any gathering
 
     def test_handed_in(self):
         tour, snow, snow_done = shown(self.BUCKO), shown(self.SNOW), shown(self.SNOW_DONE)

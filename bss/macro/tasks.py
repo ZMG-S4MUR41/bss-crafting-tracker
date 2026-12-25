@@ -17,7 +17,7 @@ from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Pac
 from bss.macro.middle import beside, walk_to_middle
 from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
-from bss.macro.quests import UNSURE, handed_in, in_words, load_data
+from bss.macro.quests import UNSURE, beesmas_name, handed_in, in_words, load_data
 from bss.macro.routes import RouteError, RouteFailed
 from bss.macro.sprinkler import LOST_S, Track, spin
 
@@ -1171,6 +1171,23 @@ class OneFieldTask(Task):
         gather.run(ctx)
 
 
+TURN_S = 2700  # so far behind at most: a kind of quest that had nothing to do for hours doesn't get them all at once
+
+
+def took_its_turn(ctx, quest, seconds):
+    """Count a stay for the kind of quest it was for: Beesmas or the givers' (quests.shared)."""
+    if quest:
+        times = ctx.state.setdefault("turns", {True: 0.0, False: 0.0})
+        kind = beesmas_name(quest.title) is not None
+        times[kind] = min(times[kind] + seconds, times[not kind] + TURN_S)
+
+
+def beesmas_turn(ctx):
+    """Whether the Beesmas quests had less time in the fields so far than the givers'."""
+    times = ctx.state.get("turns") or {True: 0.0, False: 0.0}
+    return times[True] < times[False]
+
+
 class QuestTask(Task):
     """Work on quests: read the menu at the hive, go to the best field for the next one, and look again.
 
@@ -1181,7 +1198,8 @@ class QuestTask(Task):
 
     trips: {"turn_in" | "ant" | "booster": trip(ctx, plan) -> True if it worked}, for plans that aren't
     gathering (errands.py). Without them those plans don't come up. auto: the givers whose finished quests
-    are turned in here; the others' are reported and left to the player.
+    are turned in here; the others' are reported and left to the player. hands_in(quest): whether this finished one is
+    turned in here, if it goes by more than that.
 
     make_watch(quest title, objective): the quests.QuestWatch that keeps the menu open during a stay for that
     objective. Without one, and when it gives up, check() reads the whole menu every 3 minutes.
@@ -1205,7 +1223,8 @@ class QuestTask(Task):
     TELL_S = 900   # a talk in an earlier run: by then the player may have handed the quest in, and counted it
 
     def __init__(self, read, plan, make_gather, fallback, minutes=10, mob_minutes=3, trips=None, auto=(),
-                 stuck=None, make_watch=None, errand=None, meanwhile=None, waits=None):
+                 stuck=None, make_watch=None, errand=None, meanwhile=None, waits=None, hands_in=None):
+        self.hands_in = hands_in or (lambda quest: quest.turn_in_to in self.auto)
         self.read, self.plan, self.make_gather, self.make_watch = read, plan, make_gather, make_watch
         self.waits = waits or (lambda quests, ctx: [])
         self.trips, self.auto, self.stuck, self.errand = trips or {}, set(auto), stuck, errand
@@ -1255,7 +1274,7 @@ class QuestTask(Task):
         for q in quests:
             if q.done and q.title not in self.told:
                 self.told.add(q.title)
-                note(ctx, "quest", done=q.title, message="finished" if q.turn_in_to in self.auto else
+                note(ctx, "quest", done=q.title, message="finished" if self.hands_in(q) else
                      "finished: turn it in yourself")
         for title, text in self.stuck(quests) if self.stuck else []:
             if (title, text) not in self.told:
@@ -1364,8 +1383,13 @@ class QuestTask(Task):
             for key in [k for k in self.stays if k[0] == plan.quest.title]:
                 del self.stays[key]
                 self.once_more.discard(key)
+        before = {q.title for q in self.quests}
         if not self.look(ctx):
             self.quests = []  # the finished quest is gone from the menu: don't go by the old list
+            return
+        if plan.quest and beesmas_name(plan.quest.title) and handed_in(self.quests, plan.giver, plan.quest.name):
+            self.in_vain.pop(plan.giver, None)  # such a quest comes only once, and often no other after it
+            note(ctx, "quest", new=", ".join(q.title for q in self.quests if q.title not in before) or None)
             return
         theirs = [q for q in self.quests if q.turn_in_to == plan.giver]
         if theirs and not any(q.done for q in theirs):
@@ -1489,6 +1513,7 @@ class QuestTask(Task):
             gather.run(ctx)
             if getattr(gather.watch, "done", None) and not getattr(gather.watch, "called", False):
                 self.doubted.add(key)
+            took_its_turn(ctx, plan and plan.quest, ctx.controller.clock.now() - now)
         except BrokenOff:  # you moved the character: that was no stay, and no fault of the field's
             if plan is not None:
                 self.stays.pop(self._key(plan.quest, plan.objective), None)

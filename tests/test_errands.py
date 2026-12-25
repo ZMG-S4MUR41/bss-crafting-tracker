@@ -27,6 +27,7 @@ GRASS = (70, 130, 50)
 
 READY = {
     "giver:Black Bear": "Talk to Black Bear", "giver:Brown Bear": "Talk to Brown Bear",
+    "giver:Bee Bear": "Talk to Bee Bear",
     "giver:Bucko Bee": "Talk to Bucko Bee", "giver:Honey Bee": "Talk to Honey Bee",
     "giver:Polar Bear": "Talk to Polar Bear", "giver:Riley Bee": "Talk to Riley Bee",
     "blueberry": "Use the Blueberry Dispenser", "strawberry": "Use the Strawberry Dispenser",

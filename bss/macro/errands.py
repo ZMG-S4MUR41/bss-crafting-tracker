@@ -29,7 +29,7 @@ from pathlib import Path
 from bss.core.contracts import StopRequested
 from bss.macro.engine import Task, TaskFailed
 from bss.macro.fieldcheck import feed_lines
-from bss.macro.quests import giver_name
+from bss.macro.quests import beesmas_name, giver_name
 from bss.macro.routes import ROUTES_DIR, RouteError, RouteFailed, all_route_names, load_route
 from bss.macro.session import lasted
 from bss.macro.died import Died, expected
@@ -1063,10 +1063,13 @@ def converse(ctx, name, most_clicks=150, most_s=90):
 
 def talk(ctx, giver, quest=None):
     """Go to a quest giver, hand in the finished quest and take the next one (Natro: E and through the dialog,
-    twice over), and come home. True if there was a conversation. Only for the givers in settings["auto_quests"].
+    twice over), and come home. True if there was a conversation. Only for the givers in settings["auto_quests"], and
+    with the Beesmas quests on for a finished one of those.
     quest: the finished one's name, without the giver; noted as talked about (see tasks.QuestTask.settle_talk)."""
     name = f"giver:{giver}"
     listed = {giver_name(str(g)) for g in ctx.settings.get("auto_quests") or ()}
+    if (ctx.settings.get("beesmas") or {}).get("quests") and quest and beesmas_name(quest):
+        listed.add(giver)
     if giver not in listed or name not in places():
         why = "no way there" if giver in listed else "not in your list of quests to turn in"
         note(ctx, "warn", message=f"{giver}: {why}; not going")

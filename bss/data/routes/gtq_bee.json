@@ -1,0 +1,32 @@
+{
+ "name": "gtq_bee",
+ "measured": true,
+ "method": "walk",
+ "note": "To Bee Bear, who stands in front of the hives by the event's clock during Beesmas (measured 2026-12-25 from hive slot 3 at movespeed 29: 10 tiles out and 16 to the right). By the ramp's side, so that it is the same from every slot; then right past the hives' pads and out. Home with home_approach.",
+ "lands": "quest_giver",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "hive_to_ramp"
+  },
+  {
+   "walk": {
+    "tiles": 39.2,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8,
+    "keys": [
+     "w"
+    ]
+   }
+  }
+ ]
+}

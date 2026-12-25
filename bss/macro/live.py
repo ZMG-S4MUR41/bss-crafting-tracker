@@ -54,8 +54,8 @@ from bss.macro import quests as questlog
 from bss.macro import settings as macro_settings
 from bss.macro.webhook import Notifier
 from bss.tracker import handed_in
-from bss.macro.tasks import (ConvertTask, GatherTask, OneFieldTask, QuestTask, RotationTask, at_hive, on_pad,
-                             orient_at_hive, read_bag, recover, reset_to_hive, walk_home)
+from bss.macro.tasks import (ConvertTask, GatherTask, OneFieldTask, QuestTask, RotationTask, at_hive, beesmas_turn,
+                             on_pad, orient_at_hive, read_bag, recover, reset_to_hive, walk_home)
 
 
 def focus_game(drv):
@@ -657,7 +657,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         now = settings if left > errands.ANT_TRIP_S else {**settings, "ant_quests": False}
         return ask(quests, now, ctx.controller.clock.now(), ctx.state.get("mob_visits"),
                    blocked=ctx.state.get("quest_blocked", ()),
-                   errands=ctx.errands if left > errands.TRIP_S else None, wall=ctx.now())
+                   errands=ctx.errands if left > errands.TRIP_S else None, wall=ctx.now(),
+                   beesmas_first=beesmas_turn(ctx))
 
     def read_menu(ctx, only=None):
         quests = read_quests(only)
@@ -673,7 +674,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
             fallback=settings["field"], minutes=settings["quest_minutes"], trips=trips_for(ctx),
             auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings),
             make_watch=make_watch, errand=dispenser_ready if wanted else None, meanwhile=stand_in(settings),
-            waits=lambda quests, ctx: plan(quests, ctx, questlog.waiting)))
+            waits=lambda quests, ctx: plan(quests, ctx, questlog.waiting),
+            hands_in=lambda quest: questlog.takes_it_in(quest, settings)))
         return tasks
     turns = [f for f in settings["rotation"] if f in fields]
     if len(turns) > 1:

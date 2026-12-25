@@ -281,6 +281,8 @@ class MacroPage:
         quests = self.macro["mode"] == "quests"
         givers = self.macro["auto_quests"] if quests else []
         glue, ants = self.macro["dispensers"]["glue"], quests and self.macro["ant_quests"]
+        beesmas = quests and self.macro["beesmas"]["quests"]
+        hands_in = " It also hands in finished Beesmas quests, but none that costs you something." if beesmas else ""
         text = "It never spends anything"
         if glue or ants:
             text = ("It never spends honey or tickets, and uses up items only where a switch below says so: "
@@ -289,7 +291,9 @@ class MacroPage:
         if givers:
             return (text + ". It turns in and accepts quests only for the "
                     + (f"quest givers you switched on: {words(givers)}." if len(givers) < 4 else
-                       f"{len(givers)} quest givers you switched on."))
+                       f"{len(givers)} quest givers you switched on.") + hands_in)
+        if beesmas:
+            return text + "." + hands_in
         return text + (". It never accepts or turns in quests." if glue or ants else
                        ", and never accepts or turns in quests.")
 
@@ -736,7 +740,7 @@ class MacroPage:
                               "macro only looks every 2 hours. It never uses one that asks for anything.", 0,
                         pady=(0, 8))
         self.macro_collect_row(wrap, "beesmas", "quests", "Beesmas quests", "Gumdrops", "",
-                               "Gathers for them too, while the macro works on quests.", False, MUTED)
+                               "Half of the time in the fields. Hands in finished ones where it knows the way.", False, MUTED)
         for key, text, picture, every, gives in BEESMAS:
             self.macro_collect_row(wrap, "beesmas", key, text, picture, every, gives, True, MUTED)
         self.macro_text(wrap, "The macro gets to the Gummy Beacon only by cannon and parachute.", 4)

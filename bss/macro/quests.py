@@ -45,6 +45,7 @@ FILL, RED = (110, 255, 96), (244, 108, 85)
 FINISHED = ((95, 165), (200, 256), (85, 150))
 SIDE_X, BOX_X, BOX_W, BOX_H = 2, 9, 288, 40
 CORNER = 4            # its corners are round
+TITLE_H = 40  # at the top of the menu its title and "Always Pin" stand over the first quest (78); below it a gap of 10
 HEAD_H = 30
 FACE, PIN = 42, 281   # a heading's text is between the giver's face and the box to pin it with
 LIT = (60, 104, 48, 48)  # the menu's button: 1405 white pixels in here with the menu open, none with it closed
@@ -63,6 +64,7 @@ _FIELDS = sorted(((re.sub(r"[^a-z]", "", k.lower()), v) for k, v in GAME_NAMES.i
 REPEATERS = ("Black Bear", "Brown Bear", "Bucko Bee", "Honey Bee", "Polar Bear", "Riley Bee")
 GIVERS = REPEATERS + ("Mother Bear", "Panda Bear", "Science Bear", "Spirit Bear", "Dapper Bear", "Gummy Bear",
                       "Robo Bear", "Bee Bear", "Sun Bear", "Onett")
+WALKED_TO = ("Bee Bear",)  # the others errands.json has a way to
 HONEY_HUNT = "Honey Bee's Honey Hunt"  # the one repeating quest whose heading has no "Giver:" (live, 2026-12-21)
 
 # The quests of Beesmas 2026 and who gives them. Ten were read in the game (2026-12-25), the last six are from a guide.
@@ -773,8 +775,11 @@ class QuestMenu:
             if self.heads is None and not self.is_open(lines):
                 return None
         over = self._at((PANEL[0] + PANEL[2] // 2, PANEL[1] + 300))
-        self.driver.wheel(*over, 30)
-        self.wait(0.5)
+        if self.heads is None:
+            self.driver.wheel(*over, 30)
+            self.wait(0.5)
+        else:
+            self._to_top()
         pages, last = [], None
 
         def look():  # at the end the same screen again, but for a slip here and there
@@ -889,12 +894,18 @@ class QuestMenu:
         return False
 
     def _to_top(self):
-        """As far up as it goes: a menu of twenty quests is longer than 30 notches."""
-        before = None
+        """As far up as it goes: a menu of twenty quests is longer than 30 notches. There its title shows over the first
+        quest. It opens where it was left, and a scroll can get lost: on 2026-12-25 the reading began in the middle, and
+        the quests further up counted as gone."""
+        before, same = None, 0
         for _ in range(8):
             self._scroll(30 if before is None else 10)
-            now = self._screen()[1]
-            if now == before:
+            found = self._blocks()
+            if not found or found[0].head and found[0].top > TITLE_H:
+                return
+            now = [(b.top, b.end) for b in found]
+            same = same + 1 if now == before else 0
+            if same >= 2:  # once isn't enough: the game may hang, or the scroll got lost
                 return
             before = now
 
@@ -1228,6 +1239,20 @@ def _beesmas_on(settings):
     return bool((settings.get("beesmas") or {}).get("quests"))
 
 
+def takes_it_in(q, settings):
+    """Whether the macro hands this quest in once it is finished: those of the switched-on givers, and with the Beesmas
+    quests on every one of them whose giver it can walk to, unless that costs something."""
+    if q.turn_in_to in _switched_on(settings):
+        return True
+    return _beesmas_on(settings) and _seasonal(q) and q.done and q.turn_in_to in (*REPEATERS, *WALKED_TO)
+
+
+def shared(settings):
+    """Whether the time is shared between the givers' quests and those of Beesmas: with both switched on the givers
+    always have something left to do, and the others would never get their turn."""
+    return _beesmas_on(settings) and bool(_switched_on(settings) or settings["quests"])
+
+
 def pollen_left(q):
     """How much pollen or goo a quest still asks for, as far as its numbers were read."""
     return sum(max(0, o.need - (o.have or 0)) for o in q.objectives
@@ -1342,7 +1367,7 @@ def _to_giver(quests, settings, errands, wall):
             auto.remove(giver)
             yield Wait(giver, f"not going: {q.title} may cost you something, turn it in yourself first")
     for q in rank(quests, settings["quests"], auto=auto):
-        if q.turn_in_to in auto and q.done:
+        if q.done and (q.turn_in_to in auto or q.turn_in_to and _seasonal(q) and takes_it_in(q, settings)):
             due = errands.due(f"giver:{q.turn_in_to}", wall)
             yield Plan(None, f"{q.title} - finished", q, action="turn_in", giver=q.turn_in_to) if due else \
                 Wait(q.title, f"finished, back to {q.turn_in_to}", f"giver:{q.turn_in_to}")
@@ -1385,18 +1410,21 @@ def _step(q, o, settings, now, visited, data, blocked, errands, wall):
     return Wait(q.title, f"staying away from {', '.join(fields)}" if fields else f"needs you: {o.text}")
 
 
-def _weigh(quests, settings, now, visited, data, blocked, errands, wall):
+def _weigh(quests, settings, now, visited, data, blocked, errands, wall, beesmas_first=False):
     """Everything there is to do for the quests that count, in the order to do it: Plans, and Waits for what can't be
     done now. The arguments are choose()'s."""
-    data, visited, auto = data or load_data(), visited or {}, _switched_on(settings)
+    data, visited = data or load_data(), visited or {}
     if errands is not None:
         wall = time.time() if wall is None else wall
         yield from _to_giver(quests, settings, errands, wall)
-    for seasonal, some in groupby(_counting(quests, settings), _seasonal):
+    count = _counting(quests, settings)
+    if beesmas_first and shared(settings):
+        count = sorted(count, key=lambda q: not _seasonal(q))
+    for seasonal, some in groupby(count, _seasonal):
         later = []  # 1,000 snowflakes take days and come along anywhere: after the pollen of all the Beesmas quests
         for q in some:
             if q.done:
-                if q.turn_in_to not in auto:
+                if not takes_it_in(q, settings):
                     yield Wait(q.title, "turn it in yourself")
                 elif errands is None:
                     yield Wait(q.title, TOO_LATE)
@@ -1418,19 +1446,22 @@ def _weigh(quests, settings, now, visited, data, blocked, errands, wall):
             yield _step(q, o, settings, now, visited, data, blocked, errands, wall)
 
 
-def choose(quests, settings, now=0.0, visited=None, data=None, blocked=(), errands=None, wall=None):
+def choose(quests, settings, now=0.0, visited=None, data=None, blocked=(), errands=None, wall=None,
+           beesmas_first=False):
     """The next Plan, or None when no quest can be worked on now.
 
     visited: {(mob, field): when it was last fought there}; a mob field is left alone until the mob is back.
     blocked: fields that failed too often this run. When several objectives fit one field the first counts.
     errands: when each trip is possible again (errands.ErrandState), wall: the time it goes by (epoch seconds).
     With it, turning in comes first, then in each quest the trips that are ready, then the mobs that are back, then
-    the rest. Without it only pollen, mobs and petals are planned."""
-    found = _weigh(quests, settings, now, visited, data, blocked, errands, wall)
+    the rest. Without it only pollen, mobs and petals are planned.
+    beesmas_first: it is the Beesmas quests' turn (see shared)."""
+    found = _weigh(quests, settings, now, visited, data, blocked, errands, wall, beesmas_first)
     return next((x for x in found if isinstance(x, Plan)), None)
 
 
-def waiting(quests, settings, now=0.0, visited=None, data=None, blocked=(), errands=None, wall=None):
+def waiting(quests, settings, now=0.0, visited=None, data=None, blocked=(), errands=None, wall=None,
+            beesmas_first=False):
     """[(quest title or giver, what it waits for, seconds until then or None)]: why there is nothing to do, going by
     choose()'s own rules. Whatever could be done after all was kept from choose(): tasks.QuestTask set it aside."""
     wall, out = time.time() if wall is None else wall, []

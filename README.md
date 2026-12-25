@@ -149,7 +149,9 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   keeps your amulet.
 - **Beesmas** (every machine's way walked and its prompt read in the game on 2026-12-25; collecting is still untried): `--beesmas "stockings, feast"` collects from
   the machines of the event when they are ready: stockings, wreath, feast, gingerbread, snow_machine, candles, samovar, lid_art
-  and gummy_beacon (only by cannon). `quests` in that list works on the Beesmas quests too. All are off until you switch them on,
+  and gummy_beacon (only by cannon). `quests` in that list works on the Beesmas quests too: for half of the time in the
+  fields, so that they get their turn beside those of the givers you switched on. Finished ones are handed in to Bee Bear and
+  to the six givers above, unless that costs you something; the others you hand in yourself. All are off until you switch them on,
   here or on the Macro page under **Collect on the way**. A machine works only once the quest it is named after is done; until
   then the macro leaves it alone for 2 hours at a time. It never presses E on one that asks for anything. The machines wait for
   the next time home, and end a stay in a field only when they have been ready for 30 minutes. The Honey Wreath is visited
