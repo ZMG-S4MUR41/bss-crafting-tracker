@@ -2,7 +2,7 @@
  "name": "gtc_wreath_home",
  "measured": false,
  "method": "walk",
- "note": "After gtc-wreath.ahk: from Natro Macro's submacros/natro_macro.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7), converted by tools/natro_convert.py like the paths. Its way back to the hives, whether it collected or not. Ends with hive_from_ramp. Not yet checked in game.",
+ "note": "After gtc-wreath.ahk: from Natro Macro's submacros/natro_macro.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7), converted by tools/natro_convert.py like the paths. Its way back to the hives, whether it collected or not. Natro then goes on to the left until it sees the hive; here 12 tiles, or hive_from_ramp could start on the ramp's far side. Not yet checked in game.",
  "lands": "hive",
  "facing": "away_from_hive",
  "params": [
@@ -39,6 +39,14 @@
     "tiles": 6.0,
     "keys": [
      "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 12.0,
+    "keys": [
      "d"
     ]
    }

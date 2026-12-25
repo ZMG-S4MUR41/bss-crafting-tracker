@@ -359,7 +359,7 @@ class AfterE(unittest.TestCase):
             return [(s["walk"]["tiles"], "".join(s["walk"]["keys"])) for s in load_route(name)["steps"] if "walk" in s]
         self.assertEqual(walks("gtc_candles_after"), [(4, "a"), (6, "w"), (10, "s")])  # turned right twice on the way
         self.assertEqual(walks("gtc_feast_after")[:4], [(3, "w"), (1, "wd"), (5, "sd"), (1.5, "sa")])  # and once more, left
-        self.assertEqual(walks("gtc_wreath_home"), [(4, "w"), (12, "sa"), (24, "d"), (6, "wd")])
+        self.assertEqual(walks("gtc_wreath_home"), [(4, "w"), (12, "sa"), (24, "d"), (6, "wd"), (12, "d")])
         self.assertEqual(load_route("gtc_wreath_home")["steps"][-1], {"route": "hive_from_ramp"})
         for name in st.BEESMAS:
             after = errands.places()[name].get("after")

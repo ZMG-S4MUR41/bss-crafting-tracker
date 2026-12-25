@@ -142,7 +142,9 @@ nm_Walk(6, FwdKey)""", ""),
     "gtc_wreath_home": ("gtc-wreath", """nm_Walk(4, BackKey)
 nm_Walk(12, FwdKey, RightKey)
 nm_Walk(24, LeftKey)
-nm_Walk(6, BackKey, LeftKey)""", " Its way back to the hives, whether it collected or not. Ends with hive_from_ramp."),
+nm_Walk(6, BackKey, LeftKey)
+nm_Walk(12, LeftKey)""", " Its way back to the hives, whether it collected or not. Natro then goes on to the left until it "
+                         "sees the hive; here 12 tiles, or hive_from_ramp could start on the ramp's far side."),
 }
 
 # Natro key -> degrees clockwise from the camera's facing
