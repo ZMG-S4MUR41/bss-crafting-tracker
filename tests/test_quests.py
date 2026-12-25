@@ -673,6 +673,14 @@ class Beesmas(unittest.TestCase):
         self.assertEqual(seen, [
             ("Polar Bear: Trail Mix", "Sunflower"), ("Bucko Bee: Tour", "Pine Tree"), (self.SNOW[0], "Bamboo"),
             ("Panda Bear's Snowbear", "Rose"), (self.SNOW[0], "Sunflower")])  # the snowflakes last: they come anywhere
+        # the shortest first, but for one the player lists; what is collected already counts
+        long = ("Stick Bug's Nymph Hats", "Collect 5,000,000,000 Pollen from the Pineapple Patch. 7/5,000,000,000",
+                "Collect 2,000,000,000 Pollen from the Bamboo Field. 0/2,000,000,000")
+        near = ("Dapper Bear's Samovar", "Collect 6,000,000,000 Pollen from the Rose Field. 5,999,999,000/6,000,000,000")
+        short = ("Mother Bear's Gingerbread House", "Collect 10,000 Pollen from the Sunflower Field. 0/10,000")
+        for wanted, order in (([], [near, short, long]), ([long[0]], [long, near, short])):
+            self.assertEqual([x.title for x in q.rank(shown(long, short, near), wanted, beesmas=True)],
+                             [x[0] for x in order])
         # off: left alone, but for one the player lists
         off = dict(beesmas={"quests": False})
         self.assertIsNone(self.go(self.SNOW, ("Bucko Bee: Picnic", "Feed 5 Treats to your Bees."),

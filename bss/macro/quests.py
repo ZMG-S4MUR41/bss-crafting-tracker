@@ -1228,6 +1228,12 @@ def _beesmas_on(settings):
     return bool((settings.get("beesmas") or {}).get("quests"))
 
 
+def pollen_left(q):
+    """How much pollen or goo a quest still asks for, as far as its numbers were read."""
+    return sum(max(0, o.need - (o.have or 0)) for o in q.objectives
+               if o.kind in ("pollen", "goo") and o.need and not o.done)
+
+
 def rank(quests, wanted, only_listed=False, auto=(), beesmas=False):
     """Quests in the order to work on them: the ones in wanted (a giver, or "Giver: Quest") first.
 
@@ -1235,7 +1241,8 @@ def rank(quests, wanted, only_listed=False, auto=(), beesmas=False):
     quests on the list were handed in at midnight, the next ones had other names, and the macro stood in the chosen
     field for ten hours). It has the place of its own entry, else that of one about its giver, else the next after the
     list.
-    beesmas: the Beesmas quests count too, whoever gives them, after all of those. Without it they need an entry of
+    beesmas: the Beesmas quests count too, whoever gives them, after all of those, and the one with the least pollen left
+    first: most of them unlock something, and the menu begins with one of 7,000,000,000. Without it they need an entry of
     their own, like any other quest."""
     def place(q):
         own = [i for i, w in enumerate(wanted) if _names(w, q)]
@@ -1245,7 +1252,8 @@ def rank(quests, wanted, only_listed=False, auto=(), beesmas=False):
             return (own or [i for i, w in enumerate(wanted) if whose(w) == q.turn_in_to] or [len(wanted)])[0]
         return min(own + [i for i, w in enumerate(wanted) if w.strip().lower() == q.giver.lower()], default=None)
     places = [(place(q), q) for q in quests]
-    listed = sorted((x for x in places if x[0] is not None), key=lambda x: x[0])
+    listed = sorted((x for x in places if x[0] is not None),
+                    key=lambda x: (x[0], pollen_left(x[1]) if x[0] > len(wanted) else 0))
     return [q for _i, q in listed] + ([] if only_listed else [q for i, q in places if i is None])
 
 
