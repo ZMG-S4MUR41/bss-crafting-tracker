@@ -265,7 +265,8 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
 
 # The hive wall as seen from the spawn point with the camera all the way out (measured 2026-12-23, by day and by night,
 # all eight ways round): between the six hives stand five dark posts, evenly apart. Looking any other way there are
-# never three like that. The panels between them tell nothing: each has the colour its player chose.
+# never three like that. The panels between them tell nothing: each has the colour its player chose. During Beesmas the
+# posts are plain grey (80-88 by day, 2026-12-25).
 POST_ROWS = (0.055, 0.065, 0.075, 0.085, 0.095, 0.105)
 POST_WIDE = (14, 75)     # pixels at 1009 high, as all of these
 POST_APART = (185, 240)  # 211 from the spawn point, 195 from 2 tiles behind it
@@ -282,7 +283,8 @@ def hive_wall(frame):
         for row in POST_ROWS:
             i = (int(h * row) * w + x) * 4
             blue, green, red = b[i], b[i + 1], b[i + 2]
-            dark += 35 < red < 115 and 0.45 * red < green < 0.86 * red and blue < 0.62 * red and blue < green
+            dark += 35 < red < 115 and (0.45 * red < green < 0.86 * red and blue < 0.62 * red and blue < green
+                                        or max(red, green, blue) - min(red, green, blue) <= 0.1 * red)
         if dark >= 5:
             wide += 6
         elif wide:
