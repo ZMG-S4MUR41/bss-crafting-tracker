@@ -338,9 +338,9 @@ def face_hives(walker, frame_source, log=print, wait=time.sleep):
     walker.level()
     walker.zoom_out()
     # It faces them or the other way. Something behind it can stop the camera short at first, and there no zooming gets it
-    # past that; from the other way round, where it is all the way out, it comes back past it (2026-12-25). The last turn
-    # is back to the start
-    for turn in (4, 4, 1, 1, 1, 2, 1, 1, 1):
+    # past that. Where nothing is behind it, it gets all the way out, and in single steps round from there it stays so
+    # (2026-12-25; after half a turn at once it was a sixth too close). The last turn is back to the start
+    for turn in (4, 1, 1, 1, 1, 1, 1, 1, 1, 4):
         for _ in range(2):
             wait(0.4)
             frame = frame_source()
