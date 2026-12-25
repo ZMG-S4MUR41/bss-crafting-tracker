@@ -151,10 +151,10 @@ class Slips(unittest.TestCase):
             "Collect 90 Blueberry Tokens.": ("tokens", "blue", None, None),
             "Collect 90 Strawberries Tokens.": ("tokens", None, None, "Strawberry"),
             "Collect 512 Rage Tokens.": ("mob", None, q.ANY_MOB, None),
+            "Collect 25 Treats Tokens.": ("tokens", None, None, "Clover"),  # from farming there (wiki, Treat)
             # things, not something gathering brings
             "Collect 1 Glue Token.": ("other", None, None, None),
             "Collect 50 Gumdrops Tokens.": ("other", None, None, None),
-            "Collect 25 Treats Tokens.": ("other", None, None, None),
             "Collect 100 Sprout Tokens.": ("other", None, None, None),
             "Collect 30 Tokens from Blue Clay Planters.": ("other", None, None, None),
             "Collect 100 Blueberries from Planters. 64/100": ("other", None, None, None),
@@ -493,6 +493,253 @@ class Trips(unittest.TestCase):
         for text in ("Defeat 5 Ants.", "Use the Blue Field Booster 1 Time.", "Collect 5 Honey Tokens.",
                      "Collect 5 Goo.", "Collect 5 Rage Tokens."):
             self.assertIsNone(q.choose(shown(("Bucko Bee: Test", text)), s), text)
+
+
+# Every objective of the Beesmas quests of 2026 with its kind and where to go for it (field or colour). The first ten
+# quests were read in the game, the rest are from a guide. "other" is left to the player: it uses something up, or
+# gathering doesn't bring it.
+BEESMAS = {
+    "Beesmas Begins": [
+        ("Make 1,000 Honey.", "tokens", None), ("Collect 250 White Pollen.", "pollen", "white"),
+        ("Collect 250 Red Pollen.", "pollen", "red"), ("Collect 5 Snowflakes.", "tokens", None)],
+    "Stick Bug's Nymph Hats": [
+        ("Collect 5,000,000,000 Pollen from the Pineapple Patch.", "pollen", "Pineapple"),
+        ("Collect 2,000,000,000 Pollen from the Bamboo Field.", "pollen", "Bamboo"),
+        ("Collect 5,000 Tokens from Stick Bug.", "other", None),
+        ("Collect 4,000 Tokens from Stick Bug Defense Totems.", "other", None),
+        ("Defeat 50 Tenacious Brambles.", "other", None),
+        ('"Donate" 50 Beequips to the Nymphs by discarding them.', "other", None),
+        ("Defeat 10 Cogmowers.", "other", None),
+        ("Obtain 1 Walking Stick Nymph Sticker to give to Stick Bug.", "other", None)],
+    "Mother Bear's Gingerbread House": [
+        ("Collect 10,000 Pollen from the Sunflower Field.", "pollen", "Sunflower"),
+        ("Collect 100 Treat Tokens.", "tokens", "Clover"), ("Collect 100 Strawberries.", "tokens", "Strawberry"),
+        ("Collect 100 Blueberries.", "tokens", "blue"), ("Collect 100 Gumdrops.", "other", None),
+        ("Collect 10 Moon Charms.", "other", None)],
+    "Bucko Bee's Snow Machine": [
+        ("Collect 500,000,000 Pollen from the Bamboo Field.", "pollen", "Bamboo"),
+        ("Collect 1,000 Snowflakes.", "tokens", None), ("Catch 500 Blue Bloom Petals.", "petals", "blue"),
+        ("Catch 100 Cyan Bloom Petals.", "petals", "cyan"), ("Grow 50 Bamboo Shoots.", "other", None),
+        ("Collect 10 Blue Extracts from Bamboo Shoots.", "other", None),
+        ('Discover the "Explosively Cool" Hive Combo.', "other", None),
+        ('Discover the "Blue Team Go!" Hive Combo.', "other", None)],
+    "Brown Bear's Stockings": [
+        ("Collect 1,000,000 Pollen from the Clover Field.", "pollen", "Clover"),
+        ("Collect 500 Ability Tokens.", "tokens", None), ("Collect 250 Tokens from Sprouts.", "other", None),
+        ("Collect 25 Bitterberries.", "other", None), ("Collect 5 Field Dice.", "other", None),
+        ("Collect 5 Micro-Converters.", "other", None)],
+    "Science Bear's Beesmas Lights": [
+        ("Collect 400,000 Pollen with the Pulsar.", "other", None),
+        ("Collect 150,000 Pollen with the Electro-Magnet.", "other", None),
+        ("Level up the Sunflower Beams 10 times.", "other", None), ("Give a Bee a Mutation 5 times.", "other", None),
+        ("Discover a Hive Combo.", "other", None), ("Chase 77 Fireflies.", "other", None),
+        ("Obtain 1 Traffic Light Sticker to give to Science Bear.", "other", None)],
+    "Dapper Bear's Samovar": [
+        ("Collect 25,000,000 Blue Pollen.", "pollen", "blue"),
+        ("Collect 8 Hours of Refreshing Nectar.", "other", None), ("Collect 8 Hours of Comforting Nectar.", "other", None),
+        ("Collect 500 Tokens from Planters.", "other", None), ("Catch 50 Green Bloom Petals.", "petals", "green"),
+        ('Discover the "Leafy Landmines" Hive Combo.', "other", None),
+        ("Obtain 5 Lanceolate Leaf Stickers to give to Dapper Bear.", "other", None),
+        ("Obtain 1 Flying Rad Bee Sticker to give to Dapper Bear.", "other", None),
+        ("Obtain 1 Yellow Coffee Mug Sticker to give to Dapper Bear.", "other", None)],
+    "Panda Bear's Snowbear": [
+        ("Defeat 5 Spiders.", "mob", "spider"), ("Defeat 5 Vicious Bees.", "other", None),
+        ("Collect 5 Gingerbread Bears.", "other", None), ("Collect 100 Snowflake Tokens.", "tokens", None),
+        ("Earn 1 Battle Badge.", "other", None), ("Obtain 6 Blueberries to give to Panda Bear.", "other", None)],
+    "Polar Bear's Beesmas Feast": [
+        ("Collect 10,000,000 Pollen from the Pumpkin Patch.", "pollen", "Pumpkin"),
+        ("Collect 2 Hours of Satisfying Nectar.", "other", None),
+        ("Pop 10 Puffshrooms in the Pumpkin Patch.", "other", "Pumpkin"),
+        ("Pop 10 Puffshrooms in the Strawberry Field.", "other", "Strawberry"),
+        ("Pop 1 Rare Puffshroom.", "other", None), ("Collect 500 Sunflower Seeds.", "tokens", "Sunflower"),
+        ("Collect 10 Gingerbread Bears.", "other", None)],
+    "Riley Bee's Honeyday Candles": [
+        ("Collect 500,000,000 Pollen from the Rose Field.", "pollen", "Rose"), ("Collect 100 Soft Waxes.", "other", None),
+        ("Collect 1 Hour of Flame Heat.", "other", None), ("Defeat 10 Fire Ants.", "ant", None),
+        ("Defeat 500 Brambles.", "other", None), ("Collect 10 Red Extracts from the Rosebud.", "other", None),
+        ('Discover the "Mischief Maker" Hive Combo.', "other", None),
+        ('Discover the "Red Team Go!" Hive Combo.', "other", None)],
+    "Black Bear's Honey Wreath": [
+        ("Make 5,000 Honey.", "tokens", None), ("Collect 2,500 Pollen from White Flowers.", "pollen", "white"),
+        ("Catch 25 Bloom Petals.", "petals", None), ("Collect 25 Honey Tokens.", "tokens", None),
+        ("Collect 10 Tokens from Leaves.", "other", None), ("Collect 10 Snowflakes.", "tokens", None)],
+    "Onett's Yard Art on The Lid": [
+        ("Collect 100,000,000 Pollen from the Mountain Top Field.", "pollen", "Mountain Top"),
+        ("Collect 250 Stacks of Inspire.", "tokens", None), ("Catch 250 Lobs.", "other", None),
+        ("Activate 25 Anomalies.", "other", None),
+        ("Activate 1 Hive Combo in the Retro Swarm Challenge, then complete Round 10 or higher.", "other", None),
+        ("Earn the Hive Combo Hotshot Badge.", "other", None),
+        ("Obtain 1 Shining Star, Black Star or Cyan Star Sticker to give to Onett.", "other", None)],
+    "Gummy Bear's Goo Years Beacon": [
+        ("Collect 1,000,000,000,000 Goo from White Flowers.", "goo", "white"), ("Use 2,500 Gumdrops.", "other", None),
+        ("Activate 1,000 Gummy Bee Abilities.", "other", None),
+        ("Pop 1,000 Bubblegum Grenade Bubbles.", "other", None), ("Collect 5,000 Bomb Lobs.", "other", None),
+        ("Level up the Sunflower Beams 250 times.", "other", None),
+        ("Level up the Sunflower Beams to Level 13.", "other", None),
+        ("Deal 2,500,000 Damage with the Rocket Launcher.", "other", None),
+        ('Complete 10 "Collect Goo" quests in Robo Bear\'s Challenge.', "other", None),
+        ("Use the Blue Cannon 25 times.", "other", None), ("Use the Yellow Cannon 25 times.", "other", None),
+        ("Use the Red Cannon 25 times.", "other", None), ("Discover the Goo Unit Hive Combo.", "other", None)],
+    "Spirit Bear's Galentine Shrine": [
+        ("Collect 4,000,000,000 Pollen from White Flowers.", "pollen", "white"),
+        ("Collect 40,000,000 Goo.", "goo", None), ("Catch 4,000 White Bloom Petals.", "petals", "white"),
+        ("Collect 1,100 Tokens from Wild Windy Bee.", "other", None), ("Let Lobs bounce 400 times.", "other", None),
+        ("Share 400 Jelly Beans.", "other", None), ("Match 80 pairs in Memory Match.", "other", None),
+        ("Grow 1 Rosebud to Level 10.", "other", None), ("Donate 1 Star Jelly to the Wind Shrine.", "other", None),
+        ("Give Spirit Bear one sticker: Shrugging Heart, Pale Heart, Petal Wand or Pink Chair.", "other", None)],
+    "Honey Bee's Honey Wreath?": [
+        ("Make 999,999,999 Honey.", "tokens", None), ("Complete 99,999 Honey Conversion Links.", "other", None),
+        ("Collect 99,999 Honey Tokens.", "tokens", None), ("Collect 9,999 Tokens from Honeystorms.", "other", None),
+        ("Catch 999 Yellow Bloom Petals.", "petals", "yellow"),
+        ("Collect 999 Honey Tokens in the Hub Field.", "other", None), ("Collect 999 Honey Gift Lobs.", "other", None),
+        ("Discover The Handsome Hive Combo.", "other", None), ("Give Honey Bee a Honey Bee Bear sticker.", "other", None)],
+    "Robo Bear's Party Cake": [
+        ("Collect 134,217,728 Goo.", "goo", None), ("Collect 512 Cogs.", "other", None),
+        ("Complete 64 Rounds 5 or higher in Robo Bear's Challenge.", "other", None),
+        ("Activate 32 Hive Combos in Robo Bear's Challenge.", "other", None),
+        ("Defeat 8 Golden Cogmowers.", "other", None),
+        ('Complete 4 "Make Honey" quests in Robo Bear\'s Challenge.', "other", None),
+        ('Complete 2 "Collect Mountain Top Field Pollen" quests in Robo Bear\'s Challenge.', "other", None),
+        ('Complete 2 "Convert Pollen" quests in Robo Bear\'s Challenge.', "other", None),
+        ("Purchase the Autocomplete Upgrade in Robo Bear's Challenge.", "other", None),
+        ("Purchase the DDoS Upgrade in Robo Bear's Challenge.", "other", None),
+        ("Give Robo Bear a Barcode or Pink Cupcake sticker.", "other", None)]}
+
+
+class Beesmas(unittest.TestCase):
+    """The quests of Beesmas: one more beside the one a giver always has."""
+
+    ON = dict(DEFAULTS, quests=[], only_listed=True, auto_quests=["Bucko Bee", "Polar Bear"], beesmas={"quests": True})
+    BUCKO = ("Bucko Bee: Tour", "Collect 5 Pollen from the Pine Tree Forest.")
+    POLAR = ("Polar Bear: Trail Mix", "Collect 5 Pollen from the Sunflower Field.")
+    SNOW = ("Bucko Bee's Snow Machine", "Collect 5 Pollen from the Bamboo Field.", "Collect 1,000 Snowflakes.")
+    SNOW_DONE = (SNOW[0], "Collect 5 Pollen from the Bamboo Field. Complete! Talk to Gifted Bucko Bee.",
+                 "Collect 1,000 Snowflakes. Complete! Talk to Gifted Bucko Bee.")
+    TOUR_DONE = (BUCKO[0], "Collect 5 Pollen from the Pine Tree Forest. Complete! Talk to Gifted Bucko Bee.")
+
+    def go(self, *menu, waits=(), **changed):
+        p = q.choose(shown(*menu), {**self.ON, **changed}, errands=due(*waits), wall=0.0)
+        return p and (p.quest and p.quest.title, p.giver or p.field)
+
+    def test_every_objective(self):
+        for name, wanted in BEESMAS.items():
+            quest = shown((name, *(t for t, _kind, _where in wanted)), ("Mother Bear: Test", "Use 1 Oil."))[0]
+            self.assertEqual((quest.title, len(quest.objectives), quest.unread), (name, len(wanted), 0))
+            for text, kind, where in wanted:
+                need = int(q.re.sub(r"\D", "", (q.re.search(r"\d[\d,]*", text) or ["1"])[0]))
+                o = q.parse_objective(f"{text} 0/{need:,}".replace(",", "."))
+                with self.subTest(name, text=text):
+                    self.assertEqual((o.kind, o.field or o.colour or o.mob, o.need, o.done), (kind, where, need, False))
+                    fields = q.fields_for(o, self.ON, q.load_data())
+                    self.assertEqual(bool(fields), kind not in ("other", "ant"))
+                    if where in q.GAME_NAMES.values() and fields:
+                        self.assertEqual(fields, [where])
+
+    def test_the_name_however_it_is_written(self):
+        self.assertEqual(set(q.BEESMAS), set(BEESMAS))
+        for name in BEESMAS:
+            for heading in (name, name.replace("'s ", ": ", 1), name.replace("'", ""), name.replace("e", "c", 1),
+                            f"e {name}", f"\u00a9 {name}", f"8 {name}", f"Oo {name.replace(chr(39) + 's ', ': ', 1)}"):
+                self.assertEqual([x.title for x in shown((heading, "Collect 5 Snowflakes."))], [name], heading)
+        self.assertIsNone(q.heading("Use Bucko Bee's Snow Machine 3 Times. 0/3"))
+        self.assertIsNone(q.heading("Bucko Bee's Snow Machine. 0/3"))
+        lists = [x for lines in q.QUESTLINES.values()
+                 for x in (lines.values() if isinstance(lines, dict) else [lines])]
+        others = [x for quests in lists for x in quests] + [h for _g, h, _b in natro_quests()]
+        self.assertEqual([x for x in others if q.beesmas_name(x)], [])
+
+    def test_a_letter_from_the_picture_before_the_name(self):
+        for face in ("e", "8", "Oo", "\u00a9", "(\u2022", "@)"):
+            for heading, title in (("Bucko Bee: Tour", "Bucko Bee: Tour"), ("Honey Bee's Honey Hunt",) * 2,
+                                   ("The Sky Over The Stump", "Spirit Bear: The Sky Over The Stump"),
+                                   ("A Breath Of Blue", "Spirit Bear: A Breath Of Blue")):
+                got = shown((f"{face} {heading}", "Collect 5 Snowflakes."))
+                self.assertEqual([x.title for x in got], [title], face)
+        for name in ("A Breath Of Blue", "A Breath 0f Blue", "One Stop On The Tip Top", "QR Quest", "Is It Known"):
+            self.assertEqual(q._without_face(name), name)
+
+    def test_after_the_givers_and_before_the_chosen_field(self):
+        menu = self.SNOW, self.POLAR, ("Panda Bear's Snowbear", "Collect 5 Pollen from the Rose Field."), self.BUCKO, \
+            ("Brown Bear: Solo", "Collect 5 Pollen from the Clover Field.")
+        found, seen = shown(*menu), []
+        while (p := q.choose(found, self.ON, errands=due(), wall=0.0)) is not None:
+            seen.append((p.quest.title, p.field))
+            p.objective.done = True
+            found = [x for x in found if not x.done]
+            if p.quest.done and not q._seasonal(p.quest):  # the giver's next quest
+                found.append(q.Quest(p.quest.giver, "Next", [q.parse_objective("Feed 5 Treats to your Bees. 0/5")], 1))
+        self.assertEqual(seen, [
+            ("Polar Bear: Trail Mix", "Sunflower"), ("Bucko Bee: Tour", "Pine Tree"), (self.SNOW[0], "Bamboo"),
+            ("Panda Bear's Snowbear", "Rose"), (self.SNOW[0], "Sunflower")])  # the snowflakes last: they come anywhere
+        # off: left alone, but for one the player lists
+        off = dict(beesmas={"quests": False})
+        self.assertIsNone(self.go(self.SNOW, ("Bucko Bee: Picnic", "Feed 5 Treats to your Bees."),
+                                  auto_quests=["Bucko Bee"], **off))
+        for entry in (self.SNOW[0], "Bucko Bee: Snow Machine", "bucko bee's snow machinc"):
+            self.assertEqual(self.go(self.SNOW, self.BUCKO, quests=[entry], auto_quests=["Bucko Bee"], **off),
+                             (self.SNOW[0], "Bamboo"))
+            self.assertIsNone(q.whose(entry))
+        without = {k: v for k, v in self.ON.items() if k != "beesmas"}  # settings from before
+        self.assertIsNone(q.choose(shown(self.SNOW), dict(without, auto_quests=[]), errands=due(), wall=0.0))
+
+    def test_why_not(self):
+        found = shown(self.SNOW, self.BUCKO, ("Stick Bug's Nymph Hats", "Defeat 10 Cogmowers."),
+                      ("Panda Bear's Snowbear", "Defeat 5 Spiders. Complete! Talk to Panda Bear."))
+        how = dict(errands=types.SimpleNamespace(due=lambda name, now: True, wait_left=lambda name, now: 0), wall=0.0)
+        said = q.in_words(q.waiting(found, self.ON, **how))
+        self.assertIn("Stick Bug's Nymph Hats: needs you: Defeat 10 Cogmowers.", said)
+        self.assertIn("Panda Bear's Snowbear: turn it in yourself", said)
+        self.assertEqual([t for t, _text in q.stuck(found, self.ON)], ["Stick Bug's Nymph Hats"])
+        said = q.in_words(q.waiting(found, dict(self.ON, beesmas={"quests": False}), **how))
+        self.assertIn("Bucko Bee's Snow Machine: Beesmas quests are switched off", said)
+        self.assertEqual(q.stuck(found, dict(self.ON, beesmas={"quests": False})), [])
+
+    def test_both_of_one_giver_in_the_menu(self):
+        for heading in (self.SNOW[0], "Bucko Bee: Snow Machine"):
+            snow, snow_done = (heading, *self.SNOW[1:]), (heading, *self.SNOW_DONE[1:])
+            bucko, title = ["Bucko Bee"], self.SNOW[0]
+            with self.subTest(heading):
+                # his Beesmas quest isn't the one that keeps coming: he is asked for that one
+                self.assertEqual(self.go(snow, self.POLAR, auto_quests=bucko), (None, "Bucko Bee"))
+                self.assertEqual(self.go(snow, self.POLAR, auto_quests=bucko, waits=["giver:Bucko Bee"]), (title, "Bamboo"))
+                self.assertEqual(self.go(snow, self.BUCKO, auto_quests=bucko), (self.BUCKO[0], "Pine Tree"))
+                # either one is turned in when it is finished, the one that keeps coming first
+                self.assertEqual(self.go(snow, self.TOUR_DONE, auto_quests=bucko), (self.BUCKO[0], "Bucko Bee"))
+                self.assertEqual(self.go(snow_done, self.BUCKO, auto_quests=bucko), (title, "Bucko Bee"))
+                self.assertEqual(self.go(snow_done, self.TOUR_DONE, auto_quests=bucko), (self.BUCKO[0], "Bucko Bee"))
+                self.assertEqual(self.go(snow_done, self.BUCKO, auto_quests=bucko, waits=["giver:Bucko Bee"]),
+                                 (self.BUCKO[0], "Pine Tree"))
+                # finished without a word about whom to talk to; and nobody goes to one who isn't switched on
+                bare = heading, self.SNOW[1] + " Complete!", self.SNOW[2] + " Complete!"
+                self.assertEqual(shown(bare)[0].turn_in_to, "Bucko Bee")
+                self.assertIsNone(self.go(snow_done, auto_quests=[]))
+
+    def test_handed_in(self):
+        tour, snow, snow_done = shown(self.BUCKO), shown(self.SNOW), shown(self.SNOW_DONE)
+        polar, name, his = shown(self.POLAR), self.SNOW[0], "Bucko Bee"
+        self.assertTrue(q.handed_in(tour + polar, his, name))
+        self.assertTrue(q.handed_in(polar, his, name))
+        self.assertIsNone(q.handed_in([], his, name))
+        self.assertFalse(q.handed_in(tour + snow_done, his, name))
+        self.assertFalse(q.handed_in(tour + snow, his, name))  # it only looked finished
+        # and the other one doesn't count for his quest that keeps coming
+        self.assertTrue(q.handed_in(tour + snow_done, his, "Medley"))
+        self.assertTrue(q.handed_in(polar + snow, his, "Medley"))
+        self.assertFalse(q.handed_in(shown(self.TOUR_DONE) + snow, his, "Tour"))
+
+    def test_what_costs_something_is_left_to_the_player(self):
+        wreath = ("Honey Bee's Honey Wreath?", "Make 5 Honey. Complete! Talk to Honey Bee.",
+                  "Give Honey Bee a Honey Bee Bear sticker. Complete! Talk to Honey Bee.")
+        hunt = ("Honey Bee's Honey Hunt", "Collect 3,000 Honey Tokens. Complete! Talk to Honey Bee.")
+        for menu in ((wreath, self.POLAR), (wreath, hunt, self.POLAR)):
+            self.assertEqual(self.go(*menu, auto_quests=["Honey Bee", "Polar Bear"]), (self.POLAR[0], "Sunflower"))
+        found = shown(wreath, hunt)
+        self.assertEqual([x.turn_in_to for x in found], [None, "Honey Bee"])
+        unread = q.Quest(found[0].giver, found[0].name, found[0].objectives[:1], 2)  # the box that says so wasn't read
+        self.assertEqual((unread.done, unread.takes, unread.turn_in_to), (True, True, None))
+        self.assertIn("Honey Bee: not going", q.in_words(q.waiting(
+            found, dict(self.ON, auto_quests=["Honey Bee"]), errands=due(), wall=0.0)))
+        self.assertEqual(self.go(hunt, self.POLAR, auto_quests=["Honey Bee"]), (hunt[0], "Honey Bee"))
 
 
 # Every repeating quest of the six, as in Natro's tables (natro_macro.ahk, PolarBear ... RileyBee), in the order of

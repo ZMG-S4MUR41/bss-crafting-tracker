@@ -142,6 +142,22 @@ class Trips(unittest.TestCase):
         said = {i["done"]: i["message"] for _e, i in self.events if "done" in i}
         self.assertEqual(said, {"Bucko Bee: Goo": "finished", "Polar Bear: Pie": "finished: turn it in yourself"})
 
+    def test_a_beesmas_quest_beside_the_one_that_keeps_coming(self):
+        def snow(end):
+            return menu_quest("", "Bucko Bee's Snow Machine", f"Collect 9 Snowflakes. {end}")
+        done, goo = snow("Complete! Talk to Gifted Bucko Bee."), quest("Bucko Bee", "Goo", done=True)
+        # Bucko took Goo and had no new one: his other quest, still to do, isn't taken for it
+        t = self.task([[goo, snow("0/9")], [snow("0/9")]], Plan(None, "", goo, action="turn_in", giver="Bucko Bee"))
+        t.run(self.ctx)
+        self.assertEqual(self.marks, [("giver:Bucko Bee", 600)])
+        # the finished ones: Bucko's is handed in, Panda's is told once and left to the player
+        panda = menu_quest("", "Panda Bear's Snowbear", "Defeat 5 Spiders. Complete! Talk to Panda Bear.")
+        t = self.task([[done, panda], [done, panda]], None)
+        t.run(self.ctx)
+        t.run(self.ctx)
+        self.assertEqual([(i["done"], i["message"]) for _e, i in self.events if "done" in i], [
+            ("Bucko Bee's Snow Machine", "finished"), ("Panda Bear's Snowbear", "finished: turn it in yourself")])
+
     def test_says_once_what_only_the_player_can_do(self):
         stuck = [("Bucko Bee: Picnic", "Feed 25 Blueberries to your Bees.")]
         t = self.task([[], []], None, stuck=lambda quests: stuck)
@@ -208,6 +224,18 @@ class HandedIn(unittest.TestCase):
         task, ctx = self.start([PICNIC, OTHER], plan=Plan("Rose", "", OTHER, OTHER.objectives[0]))  # the next run
         task.run(ctx)
         self.assertEqual(len(self.counted), 1)
+
+    def test_a_beesmas_quest(self):
+        """It counts when it is gone from the menu, whatever his other quest looks like, and only once."""
+        name, tour = "Bucko Bee's Snow Machine", menu_quest("Bucko Bee", "Tour", "Collect 9 Blue Goo. 5/9")
+        snow = menu_quest("", name, "Collect 9 Snowflakes. Complete! Talk to Gifted Bucko Bee.")
+        plan = Plan(None, "", snow, action="turn_in", giver="Bucko Bee")
+        for after, counted in ([tour, OTHER], [("Bucko Bee", name)]), ([tour, snow, OTHER], []):
+            del self.counted[:]
+            task, ctx = self.start([tour, snow, OTHER], after, plan=plan)
+            for _ in range(3):
+                task.run(ctx)
+            self.assertEqual(self.counted, counted)
 
     def test_no_look_right_after(self):
         # each look that can't be read is taken three times

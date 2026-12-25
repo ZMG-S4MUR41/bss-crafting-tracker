@@ -6,6 +6,7 @@ work as long as their wording does. Only the quest menu's own button is clicked,
 QuestWatch leaves the menu open in a field and looks at one quest from a thread of its own.
 This file only reads and plans: choose() can say "go to Bucko Bee", but only for givers switched on in
 settings["auto_quests"], and the going and talking is errands.py. Other finished quests are left to you.
+Beesmas quests are worked on after those givers' quests, if settings["beesmas"]["quests"] is on.
 """
 
 import json
@@ -15,6 +16,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field as dc_field
 from functools import lru_cache
+from itertools import groupby
 from pathlib import Path
 from typing import NamedTuple
 
@@ -43,9 +45,9 @@ SIDE_X, BOX_X, BOX_W, BOX_H = 2, 16, 288, 40
 NOTCH = 80  # how far one notch of the wheel moves it, about; show() goes by what it sees
 
 GIVER = re.compile(r"\b(bear|bee|ant|beetle|crab|onett|gummy|chick)\b", re.I)
-VERB = re.compile(r"^(collect|defeat|kill|use|catch|gather|get|craft|feed|convert|grow|plant|harvest|find|raise|"
+VERB = re.compile(r"^\W{0,2}(collect|defeat|kill|use|catch|gather|get|craft|feed|convert|grow|plant|harvest|find|raise|"
                   r"complete|earn|make|obtain|ride|pop|hit|win|play|visit|discover|donate|purchase|buy|reach|spawn|"
-                  r"trade|deliver|talk|c\S*?\d)", re.I)
+                  r"trade|deliver|talk|(level up|give|activate|chase|deal|let|share|match)\b|c\S*?\d)", re.I)
 PETALS = ("red", "blue", "white", "scarlet", "cyan", "grey", "gray", "black", "yellow", "green", "pink", "violet",
           "merigold", "marigold", "periwinkle")
 _FIELDS = sorted(((re.sub(r"[^a-z]", "", k.lower()), v) for k, v in GAME_NAMES.items()), key=lambda x: -len(x[0]))
@@ -57,11 +59,30 @@ GIVERS = REPEATERS + ("Mother Bear", "Panda Bear", "Science Bear", "Spirit Bear"
                       "Robo Bear", "Bee Bear", "Sun Bear", "Onett")
 HONEY_HUNT = "Honey Bee's Honey Hunt"  # the one repeating quest whose heading has no "Giver:" (live, 2026-12-21)
 
-# Tokens that turn up while bees gather, whatever the field (wiki Ability Tokens page), and the berries Bucko and
-# Riley ask for: (colour, field) as Natro goes. Any other token (Glue, Treat, Sprout...) is an item.
+# The quests of Beesmas 2026 and who gives them. Ten were read in the game (2026-12-25), the last six are from a guide.
+# Everybody has only one of them, beside the quests that keep coming.
+BEESMAS = {
+    "Beesmas Begins": "Bee Bear", "Stick Bug's Nymph Hats": "Stick Bug",
+    "Mother Bear's Gingerbread House": "Mother Bear",
+    "Bucko Bee's Snow Machine": "Bucko Bee", "Brown Bear's Stockings": "Brown Bear",
+    "Science Bear's Beesmas Lights": "Science Bear", "Dapper Bear's Samovar": "Dapper Bear",
+    "Panda Bear's Snowbear": "Panda Bear", "Polar Bear's Beesmas Feast": "Polar Bear",
+    "Riley Bee's Honeyday Candles": "Riley Bee", "Black Bear's Honey Wreath": "Black Bear",
+    "Onett's Yard Art on The Lid": "Onett", "Gummy Bear's Goo Years Beacon": "Gummy Bear",
+    "Spirit Bear's Galentine Shrine": "Spirit Bear", "Honey Bee's Honey Wreath?": "Honey Bee",
+    "Robo Bear's Party Cake": "Robo Bear"}
+
+# Tokens that turn up while bees gather, whatever the field (wiki Ability Tokens page; snowflakes fall on every field),
+# and the food that does in some: (colour, field), the berries as Natro goes, the rest by the wiki's page of each.
+# Any other token (Glue, Gumdrops, Sprout...) is an item.
 GATHER_TOKENS = ("ability", "boost", "honey", "bomb", "focus", "haste", "mark", "melody", "love", "link", "inspire",
-                 "pulse", "morph")
-BERRIES = {"blueberr": ("blue", None), "strawberr": (None, "Strawberry")}  # "Blueberry Tokens", "Blueberries Tokens"
+                 "pulse", "morph", "snowflake")
+FOOD = {"blueberr": ("blue", None), "strawberr": (None, "Strawberry"),  # "Blueberry Tokens", "Blueberries Tokens"
+        "sunflower seed": (None, "Sunflower"), "treat": (None, "Clover")}
+ALONG = ("make honey", "collect snowflakes", "collect stacks of inspire")  # these come in any field, too
+# Not done by gathering, though there is "Goo", "Pollen" or "Honey Tokens" in it: 'Complete 10 "Collect Goo" quests in
+# Robo Bear's Challenge', "Discover the Goo Unit Hive Combo", "Collect 400,000 Pollen with the Pulsar" (a tool)
+ELSEWHERE = ("in robo bears challenge", "hive combo", "in the hub field", "pollen with the")
 ANTS = ("ants", "fire ants", "army ants", "flying ants", "giant ants")
 ANY_MOB = "any mob"  # in quest_fields.json: where to fight when it doesn't matter what
 TRIPS = ("ant", "booster")  # kinds that take a trip (errands.py) instead of gathering
@@ -179,8 +200,19 @@ class Quest:
 
     @property
     def turn_in_to(self):
-        """The giver's plain name: as a finished box says, else from the heading. None: not known."""
-        return next(filter(None, (_talk_to(o.text) for o in self.objectives)), None) or giver_name(self.giver)
+        """The giver's plain name: as a finished box says, else from the heading. None: not known, or a Beesmas quest
+        that isn't finished (he has another one, and that is the one that keeps coming) or that only you hand in."""
+        if _seasonal(self) and (self.takes or not self.done):
+            return None
+        return next(filter(None, (_talk_to(o.text) for o in self.objectives)), None) or giver_name(self.giver) or \
+            _seasonal_giver(self)
+
+    @property
+    def takes(self):
+        """Whether handing it in costs something of yours, "Obtain 1 ... Sticker to give to Onett.", or may do so, as
+        not every box could be read."""
+        shapes = [_shape(_task(o.text)) for o in self.objectives]
+        return self.unread > 0 or any(_has("to give to", s, 1) or s.startswith(_shape("give")) for s in shapes)
 
 
 def load_data(path=DATA):
@@ -247,11 +279,14 @@ def parse_objective(text):
     shape = "".join(words)
     if not shape:
         return o
+    if any(_has(x, shape, 1) for x in ELSEWHERE) or shape.startswith(_shape("give")):  # "... or a Petal Wand sticker"
+        return o
     pollen, petals = _has("pollen", shape, 1), "petal" in shape or "bloom" in shape or _has("bloom petal", shape, 2)
     goo = not pollen and _verb(text) and _GOO.search(task)
     o.field = field_of(task) if pollen or petals or goo else next((n for key, n in _FIELDS if key in squashed), None)
     colour = colour_of(task)
     plain = colour if colour in ("red", "blue", "white") else None
+    food = next((f for f in FOOD if _has(f, shape, len(f) // 6)), None)
     if o.field == "Ant" or _has("ant challenge", shape, 1) and _verb(text):
         o.kind, o.field = "ant", None
     elif petals:
@@ -263,11 +298,10 @@ def parse_objective(text):
         o.kind, o.field = "booster", None  # "Mountain Top Field Booster" isn't the field
         o.colour = colour if colour in ("red", "blue") else "mountain"  # that one is also just "the Field Booster"
     elif _has("token", shape, 1) and not pollen and _verb(text):
-        berry = next((b for b in BERRIES if _has(b, shape, 1)), None)
         if _has("ragetoken", shape, 1):  # rage only comes while fighting: gathering brings none (Natro: kill all)
             o.kind, o.mob = "mob", ANY_MOB
-        elif berry:
-            o.kind, (o.colour, o.field) = "tokens", BERRIES[berry]
+        elif food:
+            o.kind, (o.colour, o.field) = "tokens", FOOD[food]
         elif any(_has(t + "token", shape, 2 if t == "ability" else 1) for t in GATHER_TOKENS):
             o.kind, o.colour = "tokens", plain
     elif goo:
@@ -276,6 +310,10 @@ def parse_objective(text):
         o.kind, o.colour = "pollen", plain
         if o.field == "Blue Flower" and "bluepollen" not in squashed:
             o.colour = None
+    elif food and _close("collect", words[0], 2) and len(shape) < len(f"collect{food}") + 5:  # not "... from Planters"
+        o.kind, (o.colour, o.field) = "tokens", FOOD[food]
+    elif any(_close(_shape(x), shape, len(x) // 8) for x in ALONG):
+        o.kind = "tokens"
     return o
 
 
@@ -294,10 +332,41 @@ def _defeat(o, squashed, beaten):
             o.field = None
 
 
+@lru_cache(maxsize=2048)
+def beesmas_name(text):
+    """The Beesmas quest meant by "Bucko Bee's Snow Machine" or "Bucko Bee: Snow Machine", read with a slip or not: its
+    name in BEESMAS, or None."""
+    shape = _shape(text)
+    return next((name for name in BEESMAS for x in (_shape(name), _shape(name.replace("'s ", " ", 1)))
+                 if _close(x, shape, max(1, len(x) // 7))), None)
+
+
+def _without_face(text):
+    """A heading without what the reader makes of the giver's round picture before it. A letter or two are dropped only
+    if a giver or a quest that is known comes after them: "A Breath Of Blue" is one."""
+    text = re.sub(r"^([^\w\"'(]+|\W+\s)", "", text)
+    first, _, rest = text.partition(" ")
+    rest = re.sub(r"^\W+", "", rest)
+    if len(first) > 2 or not rest:
+        return text
+    if beesmas_name(rest) or giver_name(rest.partition(":")[0]) or giver_name(" ".join(rest.split()[:2])):
+        return rest
+    name = (_listed(rest) or [""])[0]
+    return rest if name and _slips(_letters(name), _letters(rest)) < _slips(_letters(name), _letters(text)) else text
+
+
 def heading(text, one_line=True, over_a_box=False):
     """(giver, name) of a line like "Bucko Bee: Booster", or None. A slip in the giver's name doesn't hide it, nor
     does a lost colon if the line stands over_a_box the way headings do (the bee menu has "Bucko Bee" in it too):
-    a quest that seems to be missing would send the macro off to its giver."""
+    a quest that seems to be missing would send the macro off to its giver.
+    A Beesmas quest is ("", its name in BEESMAS), whichever way it is written: its giver has another quest as well, and
+    that is the one that keeps coming."""
+    clean = _without_face(text)
+    if one_line and not VERB.match(clean) and not re.search(r"\.$|\d\s*/", clean) and beesmas_name(clean):
+        return "", beesmas_name(clean)
+    if clean != text and giver_of(clean):
+        return giver_of(clean), HONEY_HUNT if giver_of(clean) == "Honey Bee" else clean
+    text = clean
     m = re.match(r"^([A-Z][\w.' -]{2,30}?)\s*:\s*(\S.*)$", text)
     if m and GIVER.search(m[1]) and not VERB.match(text):
         return giver_name(m[1]) or m[1].strip(), m[2].strip()
@@ -354,16 +423,21 @@ def _letters(text):
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
-def giver_of(name):
-    """Who gives a quest whose heading is only its name, from the tracker's questlines; "" if it isn't there."""
+def _listed(name):
+    """(its name there, giver) of a quest in the tracker's questlines, or None."""
     want, shape = _letters(name), _shape(name)
     names = [(HONEY_HUNT, "Honey Bee")] + [
         (x, giver) for giver, lines in QUESTLINES.items()
         for quests in (lines.values() if isinstance(lines, dict) else [lines]) for x in quests]
-    exact = next((giver for x, giver in names if _letters(x) == want), None)
+    exact = next((x for x in names if _letters(x[0]) == want), None)
     if exact or len(shape) < 6:
-        return exact or ""
-    return next((giver for x, giver in names if _close(_shape(x), shape, len(shape) // 6)), "")
+        return exact
+    return next((x for x in names if _close(_shape(x[0]), shape, len(shape) // 6)), None)
+
+
+def giver_of(name):
+    """Who gives a quest whose heading is only its name; "" if it isn't in the tracker's questlines."""
+    return (_listed(name) or ("", ""))[1]
 
 
 NAME_LOST = "(name not read)"
@@ -1048,14 +1122,17 @@ class Plan:
 
 
 def whose(entry):
-    """The giver an entry of the priority list is about: "Bucko Bee", or "Bucko Bee: Medley". None: nobody known."""
-    return giver_name(entry.partition(":")[0]) or giver_of(entry) or None
+    """The giver an entry of the priority list is about: "Bucko Bee", or "Bucko Bee: Medley". None: nobody known, or it
+    is only about his Beesmas quest."""
+    return None if beesmas_name(entry) else giver_name(entry.partition(":")[0]) or giver_of(entry) or None
 
 
 def _names(entry, q):
     """Whether an entry of the priority list is this very quest, by its title or its name, read with a slip or not."""
     if _letters(entry) in (_letters(q.title), _letters(q.name)):
         return True
+    if beesmas_name(entry):
+        return beesmas_name(entry) == beesmas_name(q.title)
     giver, _, name = entry.rpartition(":")
     if q.giver in REPEATERS:
         return _same_quest(q, Quest(giver_name(giver), name))
@@ -1064,7 +1141,14 @@ def _names(entry, q):
 
 def _seasonal(q):
     """"Bucko Bee's Snow Machine": it has a giver's name in it, but isn't one of those he gives without end."""
-    return (_shapes(f"{q.giver} {q.name}")[1:2] or [""])[0] in ("bees", "bears")
+    return beesmas_name(q.title) is not None or (_shapes(f"{q.giver} {q.name}")[1:2] or [""])[0] in ("bees", "bears")
+
+
+def _seasonal_giver(q):
+    """Whose seasonal quest it is, by its name; None if it is none, or nobody known."""
+    if not _seasonal(q):
+        return None
+    return giver_name(BEESMAS.get(beesmas_name(q.title)) or " ".join(q.name.split()[:2]))
 
 
 def _switched_on(settings):
@@ -1072,21 +1156,34 @@ def _switched_on(settings):
     return list(dict.fromkeys(filter(None, map(giver_name, settings["auto_quests"]))))
 
 
-def rank(quests, wanted, only_listed=False, auto=()):
+def _beesmas_on(settings):
+    return bool((settings.get("beesmas") or {}).get("quests"))
+
+
+def rank(quests, wanted, only_listed=False, auto=(), beesmas=False):
     """Quests in the order to work on them: the ones in wanted (a giver, or "Giver: Quest") first.
 
     auto: givers whose quests are turned in, so whichever they have now counts, whatever its name (2026-12-24: both
     quests on the list were handed in at midnight, the next ones had other names, and the macro stood in the chosen
     field for ten hours). It has the place of its own entry, else that of one about its giver, else the next after the
-    list."""
+    list.
+    beesmas: the Beesmas quests count too, whoever gives them, after all of those. Without it they need an entry of
+    their own, like any other quest."""
     def place(q):
         own = [i for i, w in enumerate(wanted) if _names(w, q)]
-        if q.turn_in_to in auto and not _seasonal(q):
+        if _seasonal(q):
+            return min(own + [len(wanted) + 1] * beesmas, default=None)
+        if q.turn_in_to in auto:
             return (own or [i for i, w in enumerate(wanted) if whose(w) == q.turn_in_to] or [len(wanted)])[0]
         return min(own + [i for i, w in enumerate(wanted) if w.strip().lower() == q.giver.lower()], default=None)
     places = [(place(q), q) for q in quests]
     listed = sorted((x for x in places if x[0] is not None), key=lambda x: x[0])
     return [q for _i, q in listed] + ([] if only_listed else [q for i, q in places if i is None])
+
+
+def _counting(quests, settings):
+    """The quests the settings want worked on, in their order."""
+    return rank(quests, settings["quests"], settings["only_listed"], _switched_on(settings), _beesmas_on(settings))
 
 
 def fields_for(o, settings, data):
@@ -1109,15 +1206,17 @@ def fields_for(o, settings, data):
 
 
 def lacks_quest(quests, giver):
-    """Whether this giver surely has no quest in the menu. Only if the menu was read (at least one other giver's
-    quest, whole) and none of the headings that say nothing could be this giver's."""
+    """Whether this giver surely has no quest in the menu, but for one of Beesmas. Only if the menu was read (at least
+    one other giver's quest, whole) and none of the headings that say nothing could be this giver's."""
     def could_be_theirs(q):
-        if _seasonal(q):
-            return False
         names = "".join(_shapes(f"{q.giver} {q.name}")[:2]), _shape(re.split("[:;]", q.giver or q.name)[0])
         return min(_slips(_shape(giver), name) for name in names) <= len(giver) // 2
-    if any(q.turn_in_to == giver or q.turn_in_to is None and could_be_theirs(q) for q in quests):
+    if any(q.turn_in_to == giver or q.turn_in_to is None and could_be_theirs(q) for q in quests if not _seasonal(q)):
         return False
+    return _well_read(quests)
+
+
+def _well_read(quests):
     return any(q.turn_in_to and (q.objectives or q.aside) and not q.unread for q in quests)
 
 
@@ -1125,8 +1224,13 @@ def handed_in(quests, giver, name):
     """Whether this giver took the finished quest he was talked to about, as the menu shows it now. None: can't tell.
     He has one quest at a time: one of his that is finished is still the old one, however its heading was read, and one
     with something left to do is the next. With the same name it can come round again, but then all of it is still to
-    do: with some of it done it is the old one, which only looked finished before."""
-    theirs = [q for q in quests if q.turn_in_to == giver]
+    do: with some of it done it is the old one, which only looked finished before.
+    His Beesmas quest is one more beside it, and comes only once: gone from the menu it was handed in."""
+    if _seasonal(Quest(giver_of(name), name)):
+        if any(_seasonal(q) and _same_quest(q, Quest("", name)) for q in quests):
+            return False
+        return True if _well_read(quests) else None
+    theirs = [q for q in quests if q.turn_in_to == giver and not _seasonal(q)]
     if not theirs:
         return True if lacks_quest(quests, giver) else None
     if any(q.done for q in theirs):
@@ -1156,13 +1260,18 @@ TOO_LATE = "too close to the end of the run"
 def _to_giver(quests, settings, errands, wall):
     """Plans to turn quests in, and to get one from a giver that has none running; or Waits."""
     auto = _switched_on(settings)
+    for q in quests:  # any talk with him might hand this one in as well
+        giver = _seasonal_giver(q)
+        if giver in auto and q.done and q.takes:
+            auto.remove(giver)
+            yield Wait(giver, f"not going: {q.title} may cost you something, turn it in yourself first")
     for q in rank(quests, settings["quests"], auto=auto):
         if q.turn_in_to in auto and q.done:
             due = errands.due(f"giver:{q.turn_in_to}", wall)
             yield Plan(None, f"{q.title} - finished", q, action="turn_in", giver=q.turn_in_to) if due else \
                 Wait(q.title, f"finished, back to {q.turn_in_to}", f"giver:{q.turn_in_to}")
     for giver in auto:
-        if any(q.turn_in_to == giver for q in quests):
+        if any(q.turn_in_to == giver and not _seasonal(q) for q in quests):
             continue
         if not lacks_quest(quests, giver):
             yield Wait(giver, UNSURE)
@@ -1207,23 +1316,30 @@ def _weigh(quests, settings, now, visited, data, blocked, errands, wall):
     if errands is not None:
         wall = time.time() if wall is None else wall
         yield from _to_giver(quests, settings, errands, wall)
-    for q in rank(quests, settings["quests"], settings["only_listed"], auto):
-        if q.done:
-            if q.turn_in_to not in auto:
-                yield Wait(q.title, "turn it in yourself")
-            elif errands is None:
+    for seasonal, some in groupby(_counting(quests, settings), _seasonal):
+        later = []  # 1,000 snowflakes take days and come along anywhere: after the pollen of all the Beesmas quests
+        for q in some:
+            if q.done:
+                if q.turn_in_to not in auto:
+                    yield Wait(q.title, "turn it in yourself")
+                elif errands is None:
+                    yield Wait(q.title, TOO_LATE)
+                continue
+            left = [o for o in q.objectives if not o.done]
+            todo = left if errands is not None else \
+                [o for o in left if o.kind not in (*TRIPS, "tokens", "goo") and o.mob != ANY_MOB]
+            if len(todo) < len(left):
                 yield Wait(q.title, TOO_LATE)
-            continue
-        left = [o for o in q.objectives if not o.done]
-        todo = left if errands is not None else \
-            [o for o in left if o.kind not in (*TRIPS, "tokens", "goo") and o.mob != ANY_MOB]
-        if len(todo) < len(left):
-            yield Wait(q.title, TOO_LATE)
-        # Trips have to wait hours in between and mobs minutes; that time runs while it gathers for the rest
-        for o in sorted(todo, key=lambda o: 0 if o.kind in TRIPS else 1 if o.kind == "mob" else 2):
+            # Trips have to wait hours in between and mobs minutes; that time runs while it gathers for the rest
+            for o in sorted(todo, key=lambda o: 0 if o.kind in TRIPS else 1 if o.kind == "mob" else 2):
+                if seasonal and o.kind == "tokens":
+                    later.append((q, o))
+                else:
+                    yield _step(q, o, settings, now, visited, data, blocked, errands, wall)
+            if q.unread:
+                yield Wait(q.title, "needs you: an objective that couldn't be read")
+        for q, o in sorted(later, key=lambda x: not (x[1].field or x[1].colour)):  # those of any field last
             yield _step(q, o, settings, now, visited, data, blocked, errands, wall)
-        if q.unread:
-            yield Wait(q.title, "needs you: an objective that couldn't be read")
 
 
 def choose(quests, settings, now=0.0, visited=None, data=None, blocked=(), errands=None, wall=None):
@@ -1248,8 +1364,9 @@ def waiting(quests, settings, now=0.0, visited=None, data=None, blocked=(), erra
             continue
         left = errands.wait_left(x.errand, wall) if x.errand else x.seconds
         out.append((x.quest, x.what if left is None else f"{x.what} in {max(1, round(left / 60))} min", left))
-    count = rank(quests, settings["quests"], settings["only_listed"], _switched_on(settings))
-    return out + [(q.title, "not on your list", None) for q in quests if not any(q is x for x in count)]
+    count = _counting(quests, settings)
+    return out + [(q.title, "Beesmas quests are switched off" if _seasonal(q) else "not on your list", None)
+                  for q in quests if not any(q is x for x in count)]
 
 
 def in_words(waits):
@@ -1264,7 +1381,7 @@ def stuck(quests, settings):
     """[(quest title, objective text)] of quests that get no further without you: nothing left in them that the
     macro does (feeding, crafting, donating; ants without the ant_quests switch), or a box it can't read."""
     out = []
-    for q in rank(quests, settings["quests"], settings["only_listed"], _switched_on(settings)):
+    for q in _counting(quests, settings):
         left = [o for o in q.objectives if not o.done]
         if q.done or any(o.kind != "other" and (o.kind != "ant" or settings["ant_quests"]) for o in left):
             continue
