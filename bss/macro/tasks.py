@@ -14,7 +14,7 @@ from bss.macro.crab import FIELD as CRABS_FIELD, JUMP, WAY_HOME, Crab, Steps, le
 from bss.macro.died import Died, expected, has_died
 from bss.macro.engine import Task, TaskFailed, let_go
 from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Paced, WalkingHands, fit, round_about
-from bss.macro.middle import walk_to_middle
+from bss.macro.middle import beside, walk_to_middle
 from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
 from bss.macro.quests import UNSURE, handed_in, in_words, load_data
@@ -797,12 +797,13 @@ class GatherTask(Task):
         self.go(ctx, self.home)
         self.next_round(ctx)
 
-    def find_middle(self, ctx, turned=0):
+    def find_middle(self, ctx, turned=0, refused=False):
         """Walk to the field's middle as the picture shows it (middle.py). A way in may end 20 tiles from where it did the
         last time (2026-12-23, Pumpkin), so the steps counted from its end are gone by only when the picture doesn't
         tell. All that follows, the way home too, goes by field_middle, which is then where the character stands, as
         well as anybody knows. False when it can't look round, and then it hasn't walked either.
-        turned: the camera, in presses to the right of the field's arrival view."""
+        turned: the camera, in presses to the right of the field's arrival view. refused: the game has just refused the
+        sprinkler where the character stands, so it is beside the field, wherever it was thought to be."""
         sight = getattr(ctx, "field_sight", None)
         if not sight or not self.sprinkler_key:
             return False
@@ -817,16 +818,18 @@ class GatherTask(Task):
             self.step(ctx, 0, y)
             self.step(ctx, x, 0)
             ctx.controller.wait(0.3)
-        counted = spin(self.field_middle, turned)
+        middle = spin(self.field_middle, turned)
+        spot = self.spot if self.ahk else middle  # where it stands by the count when it presses the sprinkler's key
+        counted = tuple(m - s for m, s in zip(middle, spot)) if refused else middle
 
-        def look(left, again):
-            found = sight.look(self.field, turn_and_wait, turned, left, again)
+        def look(left, again, before):
+            found = sight.look(self.field, turn_and_wait, turned, left, again, before)
             if self.steps and found and found.sure:  # the crab comes just when it looks and walks there
-                self.steps.place = tuple(a - b for a, b in zip(counted, found.middle))
+                self.steps.place = tuple(a - b for a, b in zip(middle, found.middle))
             return found
-        off, looks, why = walk_to_middle(look, step, counted)
+        off, looks, why = walk_to_middle(look, step, counted, beside(self.field) if refused else None)
         if self.steps:
-            self.steps.place = counted
+            self.steps.place = middle
         if why:
             note(ctx, "warn", task=self.name, message=f"not sure where the middle of {self.field} is ({why}): walked "
                                                       f"{off}, the sprinkler may stand off it")
@@ -876,17 +879,21 @@ class GatherTask(Task):
         note(ctx, "centred", pattern=self.ahk.name, from_sprinkler=tuple(
             round(o + v - a, 1) for o, v, a in zip(round_what, average, at)), left_out=round(out), of=round(r.tiles))
 
-    def place_once(self, ctx, step=6.0, further=11.0):
+    def place_once(self, ctx, step=8.0, further=11.0):
         """Place the sprinkler: one press. Only when the game itself refuses because the character isn't in a
-        field (the way in can end on the grass beside it) move over and press again, first close by and then in a
-        circle further out; a refused press places nothing, so there is never more than one."""
-        at = (0.0, 0.0)
+        field (the way in can end on the grass beside it) look round once more, knowing that, and press again where that
+        led. Refused there too, move over and press again, first close by and then in a circle further out. No field is
+        less than 17 tiles wide, so a step doesn't lead past its middle. A refused press places nothing, so there is
+        never more than one."""
+        at, looked = (0.0, 0.0), False
         self.refused, self.already = [], False
         near = ((0.0, 0.0), (0.0, -step), (0.0, step), (-step, 0.0), (step, 0.0))
         slant = further * math.sqrt(0.5)
         circle = ((slant, slant), (0.0, further), (-slant, slant), (-further, 0.0), (-slant, -slant), (0.0, -further),
                   (slant, -slant), (further, 0.0))
-        for x, y in near + circle:
+        places = [*near, *circle]
+        while places:
+            x, y = places.pop(0)
             self.step(ctx, x - at[0], y - at[1])
             at = (x, y)
             why = self.press_sprinkler(ctx, "field")
@@ -896,9 +903,27 @@ class GatherTask(Task):
                 self.arrived = True  # in a field, so the way home starts from it
                 self.moved, self.already = at, bool(why)
                 return
-            self.refused.append(at)
+            if not looked and self.back_to_spot(ctx):
+                places.insert(0, at)
+            else:
+                self.refused.append(at)
+            looked = True
         ctx.state["field_here"] = None
         raise TaskFailed(f"not in {self.field}: the game won't let a sprinkler be placed here")
+
+    def back_to_spot(self, ctx):
+        """Refused where the sprinkler should go: look round again and walk to where that is. False if it can't look."""
+        if not self.ahk:
+            return self.find_middle(ctx, -self.view, refused=True)
+        turn(ctx, -self.setup.turns)  # which may be an eighth, and it looks along the field's sides
+        ctx.walker.zoom_out()
+        ctx.controller.wait(0.2)
+        walked = self.find_middle(ctx, refused=True)
+        if walked:
+            self.step(ctx, *(s - m for s, m in zip(self.spot, self.field_middle)))
+        turn(ctx, self.setup.turns)
+        ctx.controller.wait(0.2)
+        return walked
 
     def press_sprinkler(self, ctx, *old):
         """One press of the sprinkler's key, and what the game says to it (vision's sprinkler_refusal). old: answers of

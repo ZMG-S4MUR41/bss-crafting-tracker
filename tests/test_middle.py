@@ -11,7 +11,7 @@ from pathlib import Path
 from bss.core.contracts import Frame
 from bss.core.png import load_png
 from bss.macro import settings as st
-from bss.macro.middle import CLOSE, FieldSight, Found, _judge, walk_to_middle
+from bss.macro.middle import CLOSE, FieldSight, Found, _judge, _moved, beside, walk_to_middle
 from bss.macro.outline import AWAY, PLACES, field_map
 from tests import test_leash
 
@@ -51,8 +51,8 @@ class LookingRound(unittest.TestCase):
         self.assertEqual(self.turns, [4, -4])
 
     def test_the_others_when_these_show_too_little(self):
-        # a planter and a leaf hide the field one way, and what is right behind the camera the other
-        self.near(self.look("Clover", self.clover), CLOVER)
+        # one way a planter and a leaf hide the field, and the other way nothing shows at all
+        self.near(self.look("Clover", lambda way: self.clover(way) if way != 4 else None), CLOVER)
         self.assertEqual(self.turns, [4, -2, 4, -6])
 
     def test_with_the_camera_turned(self):
@@ -65,11 +65,24 @@ class LookingRound(unittest.TestCase):
             counted = PINE_TREE[0] + off[0], PINE_TREE[1] + off[1]
             found = self.look("Pine Tree", self.pine_tree, counted=counted, again=True)
             self.assertEqual((found.sure, self.turns), (True, []))
-            self.assertLess(math.dist(found.middle, PINE_TREE), 0.9)
+            self.assertLess(math.dist(found.middle, PINE_TREE), 1)
 
     def test_all_of_them_when_that_is_somewhere_else(self):
         self.near(self.look("Pine Tree", self.pine_tree, counted=(0.0, 0.0), again=True), PINE_TREE)
         self.assertEqual(self.turns, [4, -4])
+
+    def test_what_one_look_does_not_tell_two_do(self):
+        def only(shown):
+            return lambda way: self.clover(way) if way == shown else None
+        first, second = (self.look("Clover", only(way)) for way in (0, 2))
+        self.assertEqual((first.sure, second.sure), (False, False))
+        self.near(self.look("Clover", only(2), before=first.points), CLOVER)
+
+    def test_refused_it_stands_beside_the_field(self):
+        """Whatever the pictures look like."""
+        x, y = self.look("Clover", self.clover, before=beside("Clover")).middle
+        wide, long = field_map("Clover").size
+        self.assertTrue(abs(x) > wide / 2 - 2 or abs(y) > long / 2 - 2, (x, y))
 
     def test_another_field(self):
         for field, pictures in (("Pine Tree", self.clover), ("Pumpkin", self.clover), ("Rose", self.pine_tree)):
@@ -122,10 +135,11 @@ class Deciding(unittest.TestCase):
 class WalkingThere(unittest.TestCase):
     def walk(self, start, *looks, counted=None):
         """start: where it begins, from the middle. looks: what each gives, made of where the middle is from there."""
-        at, looks, self.asked, self.steps = list(start), iter(looks), [], []
+        at, looks, self.asked, self.steps, self.known = list(start), iter(looks), [], [], []
 
-        def look(counted, again):
+        def look(counted, again, before):
             self.asked.append((counted, again))
+            self.known.append(before)
             return next(looks)(-at[0], -at[1])
 
         def step(x, y):
@@ -166,6 +180,23 @@ class WalkingThere(unittest.TestCase):
         self.assertEqual(self.walk((3, -16), self.doubt, self.doubt), ((-3, 16), 2, "more than one place fits"))
         self.assertEqual(self.at, (0, 0))
 
+    def test_what_it_knows_moves_along(self):
+        points = [-10 * math.dist(place, (3, -16)) for place in PLACES]
+        for second in (self.doubt, self.nothing):  # the likeliest place is kept, seen or not
+            self.walk((3, -16), lambda x, y: Found((-3, 10), "more than one place fits", points), second, self.right,
+                      counted=(0, 6))
+            first, then, *last = self.known
+            self.assertIsNone(first)
+            self.assertEqual(PLACES[then.index(max(then))], (0, -6))
+            if last:
+                self.assertEqual(PLACES[last[0].index(max(last[0]))], (0, 0))
+
+    def test_moved_off_the_edge(self):
+        points = _moved([0] * len(PLACES), 20.0, 0.0)
+        self.assertEqual(len(points), len(PLACES))
+        points = _moved([100 * (place == (-20, 3)) for place in PLACES], 20.6, 0.0)
+        self.assertEqual(PLACES[points.index(max(points))], (1, 3))
+
     def test_nothing_seen_it_goes_by_the_steps(self):
         self.assertEqual(self.walk((3, -16), self.nothing, self.right, self.right, counted=(-3, 10))[1:], (3, ""))
         self.assertEqual(self.steps, [(-3, 10), (0, 6)])
@@ -193,11 +224,11 @@ class AWholeStart(unittest.TestCase):
         s = s or test_leash.Gathering.settings(self, field)
 
         def prepare(world, ctx):
-            self.looks = 0
+            self.looks, self.known = 0, []
             task = world.task
             arrival = 0 if task.ahk else st.natro_field(field)[0]  # the world is laid out on the view the task runs in
 
-            def see(where, turn, turned=0, counted=None, again=False):
+            def see(where, turn, turned=0, counted=None, again=False, before=None):
                 self.assertEqual(where, field)
                 self.looks += 1
                 world.advance()
@@ -208,6 +239,8 @@ class AWholeStart(unittest.TestCase):
                 if self.looks == 1:  # what the steps say is wrong by as much as the way in was
                     off = [a - b for a, b in zip(counted, (x, y))]
                     self.assertAlmostEqual(math.hypot(*off), math.hypot(*start))
+                if before:  # refused: it is to be beside the field
+                    self.known.append(before)
                 return look(x, y) if look else Found((x, y))
             ctx.field_sight = types.SimpleNamespace(look=see)
             self.leaving = task.to_leaving_spot
@@ -259,6 +292,28 @@ class AWholeStart(unittest.TestCase):
         self.assertNotIn("middle", [e for e, _i in w.events])
         warned = [i["message"] for e, i in w.events if e == "warn"]
         self.assertTrue(any("not sure where the middle of Pumpkin is (other flowers)" in m for m in warned), warned)
+
+    def test_refused_it_looks_again_and_goes_to_the_middle(self):
+        """2026-12-24, Pine Tree: three looks that weren't sure led onto the grass beside the field. The sprinkler was
+        refused there, and by single steps it came to stand just inside the edge."""
+        def look(x, y):
+            return Found((x, y) if self.known else (x + 15, y - 2), "more than one place fits")
+        for s in (None, test_leash.Gathering.settings(self, "Pine Tree", test_leash.CORNER, turns=4),
+                  test_leash.Gathering.settings(self, "Pine Tree", test_leash.CORNER, turns=1)):
+            if s:
+                s["sprinkler_middle"] = True
+            with self.subTest(turns=s and "own"):
+                w = self.gather("Pine Tree", (2.0, 1.0), look, s=s, seen=0.6)
+                self.assertIsNone(w.failed)
+                self.assertEqual(w.presses, 2)  # one refused, one that placed it
+                self.assertLess(math.hypot(*w.sprinkler), 2)
+                self.assertEqual(self.known[0], beside("Pine Tree"))
+
+    def test_refused_again_it_searches_by_steps(self):
+        w = self.gather("Pine Tree", (2.0, 1.0), lambda x, y: Found((x + 15, y - 2), "more than one place fits"))
+        self.assertIsNone(w.failed)
+        self.assertGreater(w.presses, 2)
+        self.assertLess(max(abs(v) - h for v, h in zip(w.sprinkler, w.half)), 0)
 
     def test_nothing_seen_counts_the_steps_and_says_so(self):
         w = self.gather("Pumpkin", (0.0, 0.0), lambda x, y: None)

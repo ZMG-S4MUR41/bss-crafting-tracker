@@ -526,7 +526,7 @@ class Stays(Field):
         seen, before = [], 0
 
         def prepare(world, ctx):
-            def look(field, turn, turned, counted, again):
+            def look(field, turn, turned, counted, again, before):
                 for _ in range(4):
                     turn(2)
                 world.advance()
@@ -556,7 +556,7 @@ class Stays(Field):
         def prepare(world, ctx):
             looks.clear()
 
-            def look(field, turn, turned, counted, again):
+            def look(field, turn, turned, counted, again, before):
                 world.advance()
                 looks.append(world.clock.now())
                 return Found((-6.0, -4.0) if len(looks) == 1 else (-world.x, -world.y))
