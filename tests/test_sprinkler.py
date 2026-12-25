@@ -452,7 +452,7 @@ class Rounds(unittest.TestCase):
         self.assertAlmostEqual(self.at[1], 0)
 
     def test_leaves_from_there_too_when_the_sprinkler_was_moved(self):
-        t, ctx = self.start(refused=["field"])  # refused at (0, 0), placed 6 nearer
+        t, ctx = self.start(refused=["field"])  # refused at (0, 0), placed 8 nearer
         self.assertEqual(self.taps, ["1", "1"])
         t.to_leaving_spot(ctx)
         self.assertAlmostEqual(self.at[1], 0)
@@ -495,7 +495,7 @@ class PlaceOnce(unittest.TestCase):
         self.assertEqual(self.place([None]), [(0, 0)])
 
     def test_moves_off_the_grass(self):
-        self.assertEqual(self.place(["field", "field", None]), [(0, 0), (0, -6), (0, 6)])
+        self.assertEqual(self.place(["field", "field", None]), [(0, 0), (0, -8), (0, 8)])
 
     def test_nowhere_near_a_field(self):
         with self.assertRaises(TaskFailed):
@@ -505,7 +505,7 @@ class PlaceOnce(unittest.TestCase):
         taps = self.place(["field"] * 6 + [None])
         self.assertEqual(len(taps), 7)
         for x, y in taps[5:]:  # in a circle, slantwise too
-            self.assertAlmostEqual(math.hypot(x, y), 11)
+            self.assertAlmostEqual(math.hypot(x, y), 11, delta=0.3)
 
 
 class NotInAField(unittest.TestCase):

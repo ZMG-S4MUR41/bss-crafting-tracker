@@ -4,11 +4,17 @@ A field is told from what is round it by its ground, a green with more blue in i
 flowers on it. Which flower grows where is new on every server, but the field's edges and the lawns, walls and fields
 beside it always stand the same. So bss/data/field_maps.json says of every half tile in and round a field how likely it
 is field or lawn. It was worked out from 380 pictures of 94 places (December 2026), and so was how often each of these
-shows as what: the further off, the less clearly. (Coconut came last, with only nine pictures.)
+shows as what: the further off, the less clearly. (Coconut came last, with only nine pictures.) Where one field lies
+beside another (Pine Tree, Pumpkin and Cactus), its map goes on with the other one's.
 
 A picture is read in squares of a tile round the character (the camera's place is known, see camera.py), and the
 character stands where the squares and the map agree best. One edge hidden by a tree or by bees doesn't matter: every
-square counts. A wall behind the camera pushes it closer. How close tell the flowers, which stand a tile apart
+square counts. On a full server bees, players and see-through domes hide most of the ground. That looked like the walls
+and trees far outside a field (2026-12-24, Pine Tree: taken to be 20 tiles from where it was). So pictures that don't
+tell are read once more as ones with a part of the ground hidden (crowded), where a square that shows neither field nor
+lawn says little.
+
+A wall behind the camera pushes it closer. How close tell the flowers, which stand a tile apart
 everywhere (distance): a picture without that beat shows no field, or not enough of it to go by.
 
 Places are (x, y) in tiles, x right and y ahead on the field's arrival view, whichever way the camera looks.
@@ -32,11 +38,12 @@ FIELD, LAWN, END, UNSEEN = range(4)  # what a square shows. END: something else,
 
 CLOSEST, FURTHER = 0.26, 1.06  # the camera's distance, 1 being all the way out, that is looked for
 ALL_OUT = 0.975   # what is taken for all the way out
-BEAT, BEATS = 0.03, 1.5  # how strong the flowers' beat must be, and how much stronger than at any other distance
+BEAT, BEATS = 0.015, 1.5  # how strong the flowers' beat must be, and how much stronger than at any other distance
 POINTS = 4        # looked at along each side of a square
 HEIGHT = 1009
 # What lies over the ground, in pixels of 1920x1009: the hotbar, the messages, the menu buttons and the honey bar
 COVERED = ((685, 860, 1355, 1009), (1555, 785, 1920, 1009), (0, 0, 330, 120), (1500, 0, 1920, 40))
+CROWDS = 0.0, 0.3, 0.7  # the share of the squares that bees, players and domes hide, as it is tried
 COLUMNS = 192     # the picture's width is cut into so many to tell what is behind what
 
 HALF = 32         # tiles from the middle of a map to its edges
@@ -189,19 +196,23 @@ def _chances(code):
     return field, lawn, 1 - field - lawn
 
 
-@lru_cache(1)
-def _levels():
-    """levels[distance][what a square shows]: how well that fits each code of a map, as a table to translate it with.
-    The distances are those between two numbers of "far", in tiles from the camera."""
+@lru_cache(len(CROWDS))
+def _levels(crowd):
+    """(levels, chance), each [distance][what a square shows]. levels: how well that fits each code of a map, as a table
+    to translate it with. chance: the logarithm of how likely it is over a spot nobody has seen. The distances are those
+    between two numbers of "far", in tiles from the camera. crowd: the share of the squares that is hidden."""
     shows = _data()["shows"]  # shows[what is there][distance][what it shows]: how often
-    out = []
+    out, unknown = [], []
     for far in range(len(shows[0])):
         out.append([])
+        unknown.append([])
         for what in (FIELD, LAWN, END):
             chances = [sum(p * there[far][what] for p, there in zip(_chances(code), shows)) for code in range(128)]
+            chances = [(1 - crowd) * c + crowd * (what == END) for c in chances]
             levels = (ZERO + round(math.log(c / chances[UNKNOWN]) / STEP) for c in chances)
             out[-1].append(bytes([min(2 * ZERO - 2, max(0, v)) for v in levels]) + bytes(128))
-    return out
+            unknown[-1].append(math.log(chances[UNKNOWN]))
+    return out, unknown
 
 
 def _number(values):
@@ -222,17 +233,18 @@ class FieldMap:
         self.codes, self.size, self.mix = codes, size, mix
         self._rows = {}
 
-    def row(self, way, j, far):
+    def row(self, way, j, far, crowd):
         """A row across the map as a camera turned `way` presses to the right sees it, j half tiles from its near end:
-        three numbers to multiply those of Seen.rows with. far: which of the distances it is seen from."""
-        key = way, j, far
+        three numbers to multiply those of Seen.rows with. far: which of the distances it is seen from. crowd: as
+        _levels has it."""
+        key = way, j, far, crowd
         if key not in self._rows:
             p, k = self.codes, SIDE - 1 - j
             line = bytes([UNKNOWN]) * SIDE if not 0 <= j < SIDE else p[j::SIDE] if way == 0 else \
                 p[k::SIDE][::-1] if way == 4 else p[j * SIDE:j * SIDE + SIDE][::-1] if way == 2 else \
                 p[k * SIDE:k * SIDE + SIDE]
             line = bytes([UNKNOWN]) * PAD + line[::2] + bytes([UNKNOWN]) * PAD
-            self._rows[key] = [_number(line.translate(levels)) for levels in _levels()[far]]
+            self._rows[key] = [_number(line.translate(levels)) for levels in _levels(crowd)[0][far]]
         return self._rows[key]
 
 
@@ -327,16 +339,25 @@ _LINE = range(-AWAY, AWAY + 1)
 PLACES = [(x, y) for x in _LINE for y in _LINE]  # where the character may stand, from the field's middle
 
 
-def fits(seen, field_map, way):
+def crowded(seen, field_map, way):
+    """fits, with that one of CROWDS hidden that explains the picture best."""
+    def likely(crowd, points):
+        chance = _levels(crowd)[1]
+        return max(points) + sum(n.bit_count() * c for _ahead, far, row in seen.rows for n, c in zip(row, chance[far]))
+    tried = [(crowd, fits(seen, field_map, way, crowd)) for crowd in CROWDS]
+    return max(tried, key=lambda t: likely(*t))[1]
+
+
+def fits(seen, field_map, way, crowd=0.0):
     """How well what is seen fits with the character standing at each of PLACES: a list of points, 0 being no better than
-    chance."""
+    chance. crowd: the share of the squares that is hidden."""
     first = 2 * (REACH + HALF + PAD - AWAY)  # byte of the product with the leftmost place
     cut, most = struct.Struct(f"<{first}x{len(_LINE)}H"), 2 * (2 * REACH + 1 + 2 * PAD + 2 * HALF + 1)
     out = []
     for at in _LINE:
         total = 0
         for ahead, far, (field, lawn, end) in seen.rows:
-            a, b, c = field_map.row(way, 2 * (ahead + at + HALF), far)
+            a, b, c = field_map.row(way, 2 * (ahead + at + HALF), far, crowd)
             total += field * a + lawn * b + end * c
         out.append(cut.unpack_from(total.to_bytes(most, "little")))
     if way in (0, 4):

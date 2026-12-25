@@ -2,6 +2,7 @@
 
 import functools
 import math
+import random
 import unittest
 
 from bss.core.contracts import Frame
@@ -9,7 +10,7 @@ from bss.macro import outline, settings as st
 from bss.macro.camera import BACK, view
 from bss.macro.engine import load_fields
 from bss.macro.outline import (BLUE, END, FIELD, GRASS, GROUND, HALF, LAWN, OTHER, PLACES, RED, SIDE, UNKNOWN, WHITE,
-                               FieldMap, Seen, distance, fits, kind)
+                               FieldMap, Seen, crowded, distance, fits, kind)
 
 W, H = 480, 252
 GREEN, GRASS_GREEN, BLACK = (63, 155, 74), (72, 139, 43), (0, 0, 0)  # r, g, b
@@ -28,10 +29,13 @@ MAP = FieldMap(bytes({FIELD: 15 * 8, LAWN: 7, END: 0}[there(x, y)] for x in LINE
 
 
 @functools.lru_cache(None)
-def picture(place, way=0, closer=1.0, flowers=True, box=None):
+def picture(place, way=0, closer=1.0, flowers=True, box=None, bees=0):
     """What the game shows from a place in it, the camera turned `way` presses to the right. box: something in front of
-    the ground, (left, top, right, bottom) in shares of the picture."""
-    v, data = view(back=BACK * closer), bytearray(4 * W * H)
+    the ground, (left, top, right, bottom) in shares of the picture. bees: how many of them are in front of it."""
+    v, data, rng = view(back=BACK * closer), bytearray(4 * W * H), random.Random(way)
+    hidden = set()
+    for x, y in [(rng.randrange(W), rng.randrange(H)) for _ in range(bees)]:
+        hidden.update((x + i, y + j) for i in range(-9, 10) for j in range(-9, 10))
     for py in range(int(v.horizon * H) + 1, H):
         far = v.drop / (py / H - v.horizon)
         for px in range(W if far < 60 else 0):
@@ -42,7 +46,7 @@ def picture(place, way=0, closer=1.0, flowers=True, box=None):
             colour = {FIELD: GREEN, LAWN: GRASS_GREEN, END: BLACK}[what]
             if what == FIELD and flowers and math.hypot(x - i - 0.5, y - j - 0.5) < 0.33:
                 colour = FLOWERS[(i * 7919 + j * 104729 + i * j * 31) % 10]
-            if box and box[0] < px / W < box[2] and box[1] < py / H < box[3]:
+            if (px, py) in hidden or box and box[0] < px / W < box[2] and box[1] < py / H < box[3]:
                 colour = BLACK
             n = 4 * (py * W + px)
             data[n:n + 4] = bytes((*colour[::-1], 255))
@@ -78,7 +82,7 @@ class Reading(unittest.TestCase):
 
 
 class Where(unittest.TestCase):
-    def best(self, place, *ways, closer=1.0, **kw):
+    def best(self, place, *ways, closer=1.0, fits=fits, **kw):
         """The places that fit best, by the pictures of these ways together."""
         points = [sum(line) for line in zip(*(fits(Seen(picture(place, way, closer, **kw), closer), MAP, way)
                                               for way in ways))]
@@ -107,8 +111,21 @@ class Where(unittest.TestCase):
         """Bees, a tree or a planter at the edge: the rest still tells, only less sharply."""
         self.near((3, -2), 0, 4, box=(0.6, 0.0, 1.0, 1.0), tiles=2)
 
+    def test_in_a_crowd(self):
+        """So many bees in front of the ground that it looks like what is far outside the field."""
+        place = (3, -2)
+        self.assertGreater(min(math.dist(at, place) for at in self.best(place, 0, 4, bees=400)), 5)
+        self.near(place, 0, 4, bees=400, fits=crowded, tiles=2)
+        self.near(place, 0, 4, fits=crowded)  # and with nothing in front
+
 
 class Maps(unittest.TestCase):
+    def test_a_field_beside_another(self):
+        """Pumpkin's flowers show from the edge of Pine Tree and from the strip between them."""
+        for field, there in (("Pine Tree", (26, 0)), ("Pumpkin", (-26, 0)), ("Pumpkin", (0, -20)), ("Cactus", (0, -20))):
+            x, y = (2 * (v + HALF) for v in there)
+            self.assertGreater(outline.field_map(field).codes[x * SIDE + y] >> 3, 7, (field, there))
+
     def test_every_field_has_one(self):
         for field, info in load_fields().items():
             with self.subTest(field):
