@@ -266,12 +266,15 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
 # The hive wall as seen from the spawn point with the camera all the way out (measured 2026-12-23, by day and by night,
 # all eight ways round): between the six hives stand five dark posts, evenly apart. Looking any other way there are
 # never three like that. The panels between them tell nothing: each has the colour its player chose. During Beesmas the
-# posts are plain grey (80-88 by day, 2026-12-25).
+# posts are plain grey (80-88 by day, 2026-12-25), and in a haze of snow a little blue: up to (109, 119, 123).
 POST_ROWS = (0.055, 0.065, 0.075, 0.085, 0.095, 0.105)
 POST_WIDE = (14, 75)     # pixels at 1009 high, as all of these
 POST_APART = (185, 240)  # 211 from the spawn point, 195 from 2 tiles behind it
 PAD_Y = (372, 420)
-ARROW = 60  # pixels of the game's red arrow on a pad: 124-540 on free ones, at most 9 on others
+# Pixels of the game's red arrow on a pad: 124-540 on free ones, at most 9 on others. In a haze it is paler, but parts of
+# it still have less blue than green, unlike the red side of a bag. A hive's own colour can be like that too, so this
+# counts only when no arrow is clearly red
+ARROW = 60
 
 
 def hive_wall(frame):
@@ -283,8 +286,8 @@ def hive_wall(frame):
         for row in POST_ROWS:
             i = (int(h * row) * w + x) * 4
             blue, green, red = b[i], b[i + 1], b[i + 2]
-            dark += 35 < red < 115 and (0.45 * red < green < 0.86 * red and blue < 0.62 * red and blue < green
-                                        or max(red, green, blue) - min(red, green, blue) <= 0.1 * red)
+            dark += (35 < red < 115 and 0.45 * red < green < 0.86 * red and blue < 0.62 * red and blue < green
+                     or 35 < red < 125 and red - 6 <= green <= blue + 6 and blue <= 1.22 * red + 4)
         if dark >= 5:
             wide += 6
         elif wide:
@@ -314,15 +317,19 @@ def free_slots(frame, wall):
     """The slots of hive_wall() with the tip of the game's red arrow on their pad: hives nobody has. Slot 5's pad is
     mostly hidden behind a board."""
     w, b, k = frame.width, frame.bgra, frame.height / 1009
-    out = []
+    clear, pale = [], []
     for slot, x in wall.items():
-        tip = 0
+        tip = hazy = 0
         for y in range(int(PAD_Y[0] * k), int(PAD_Y[1] * k)):
             for i in range((y * w + max(0, int(x - 45 * k))) * 4, (y * w + min(w, int(x + 45 * k))) * 4, 4):
-                tip += b[i + 2] >= 230 and b[i + 1] <= 60 and b[i] <= 40
+                if b[i + 2] >= 230 and b[i + 1] <= 100:
+                    tip += b[i + 1] <= 60 and b[i] <= 40
+                    hazy += b[i] <= b[i + 1] - 12
         if tip >= ARROW * k * k:
-            out.append(slot)
-    return out
+            clear.append(slot)
+        if hazy >= ARROW * k * k:
+            pale.append(slot)
+    return clear or pale
 
 
 def face_hives(walker, frame_source, log=print, wait=time.sleep):

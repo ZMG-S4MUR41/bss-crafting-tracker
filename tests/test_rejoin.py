@@ -257,7 +257,8 @@ class Hives(unittest.TestCase):
     for a sign of a free hive behind it: the run walked into Sunflower and ended there)."""
 
     def test_the_free_ones_by_day_and_by_night_and_whatever_colours_the_others_have(self):
-        for name, free in (("day", [1, 4]), ("night", [1, 4]), ("colours", [6]), ("snow", [3])):
+        for name, free in (("day", [1, 4]), ("night", [1, 4]), ("colours", [6]), ("snow", [3]),
+                           ("haze", [2, 3])):
             frame = hives(name)
             self.assertEqual(rj.free_slots(frame, rj.hive_wall(frame)), free, name)
 
