@@ -182,7 +182,7 @@ class Wreath(Case):
         task = WreathTask()
         self.assertGreater(task.priority, live.ConvertTask.priority)
         task.run(rig.ctx)
-        self.assertEqual(rig.trips, ["gtc_wreath", "gtc_wreath_after", "gtc_wreath_home"])  # no reset, no honey made first
+        self.assertEqual(rig.trips, ["gtc_wreath", "gtc_wreath_after", "leave_alcove"])  # no reset, no honey made first
         self.assertTrue(rig.ctx.state["need_convert"])  # the balloon, and what the wreath left
         self.assertFalse(task.ready(rig.ctx))
 
@@ -195,7 +195,7 @@ class Wreath(Case):
             for works in (set(), {"wreath"}):
                 rig = self.wreath(80, texts, machines_work=works)
                 WreathTask().run(rig.ctx)
-                self.assertEqual(rig.trips, ["gtc_wreath", "gtc_wreath_home"], (texts, works))
+                self.assertEqual(rig.trips, ["gtc_wreath", "leave_alcove"], (texts, works))
                 self.assertGreaterEqual(self.left(rig, "wreath"), errands.RETRY_S - 60)
 
 
@@ -251,7 +251,7 @@ class ADay(Case):
             "gtc_stockings_cannon": 15, "gtc_feast_cannon": 15, "gtc_gingerbread": 16, "gtc_snow_machine_cannon": 15,
             "gtc_candles": 19, "gtc_samovar_cannon": 25, "gtc_lid_art_cannon": 29, "gtc_gummy_beacon_cannon": 14, "gtc_wreath": 9.5,
             "gtc_stockings_after": 7, "gtc_feast_after": 8, "gtc_candles_after": 7, "gtc_samovar_after": 12.5,
-            "gtc_lid_art_after": 9, "gtc_snow_machine_after": 39, "gtc_wreath_after": 12, "gtc_wreath_home": 18, "reset_to_hive": 13}
+            "gtc_lid_art_after": 9, "gtc_snow_machine_after": 39, "gtc_wreath_after": 12, "leave_alcove": 30, "reset_to_hive": 13}
     OUT_S, HOME_S = 45, 30  # to the field and its sprinkler, and back to the hive
 
     def play(self, hours=24, bag=0, **settings):
@@ -263,7 +263,7 @@ class ADay(Case):
 
         def run(route, *_):
             clock.sleep(self.TRIP.get(route, 1))
-            rig.at = "hive" if route in ("reset_to_hive", "gtc_wreath_home") else route
+            rig.at = "hive" if route in ("reset_to_hive", "leave_alcove") else route
         ctx.runner = types.SimpleNamespace(run=run, folder=errands.ROUTES_DIR)
 
         def prompt():
@@ -342,8 +342,6 @@ class AfterE(unittest.TestCase):
             return [(s["walk"]["tiles"], "".join(s["walk"]["keys"])) for s in load_route(name)["steps"] if "walk" in s]
         self.assertEqual(walks("gtc_candles_after"), [(4, "a"), (6, "w"), (10, "s")])  # turned right twice on the way
         self.assertEqual(walks("gtc_feast_after")[:4], [(3, "w"), (1, "wd"), (5, "sd"), (1.5, "sa")])  # and once more, left
-        self.assertEqual(walks("gtc_wreath_home"), [(4, "w"), (12, "sa"), (24, "d"), (6, "wd")])
-        self.assertEqual(load_route("gtc_wreath_home")["steps"][-1], {"route": "hive_from_ramp"})
         for name in st.BEESMAS:
             after = errands.places()[name].get("after")
             self.assertEqual(after is None, name in ("gingerbread", "gummy_beacon"), name)

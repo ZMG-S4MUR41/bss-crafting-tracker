@@ -107,7 +107,7 @@
    "sources": "A guess from its name alone; no quest speaks of using it. There is no way on foot. The wiki names no cost; before the quest: 'The satellite dish isn't working, but it still emits bad vibes...'. Wait: Natro and the wiki, 8 h"
   },
   "wreath": {
-   "route": "gtc_wreath", "after": "gtc_wreath_after", "home": "gtc_wreath_home", "quest": "Black Bear's Honey Wreath",
+   "route": "gtc_wreath", "after": "gtc_wreath_after", "home": "leave_alcove", "quest": "Black Bear's Honey Wreath",
    "expect": "Admire the Honey Wreath; on cooldown with (25:10) behind it",
    "words": [["wreath"]], "also": ["black", "honey"], "wait": 1800, "seen": "Admire the Honey Wreath",
    "sources": "as stockings: 'Admire Black Bear's Honey Wreath'. Before the quest: 'This Wreath looks frankly uninspired...'. It makes honey of the bag at once, so it is visited with a bag to empty. Wait: Natro and the wiki, 30 min"

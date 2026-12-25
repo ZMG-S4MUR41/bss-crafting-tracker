@@ -38,7 +38,9 @@ double-click shortcut, point a Windows shortcut at `pythonw.exe` with `bss_track
   before changing anything. Honey is read from the counter at the top centre of the screen. Counts
   it isn't sure of are read again more closely; the review lists the values to check first, then
   what changed. Press F8 (or another key you choose) in the game to scan without switching windows.
-  Scan history shows what changed between the scans you saved.
+  Scan history shows what changed between the scans you saved. Both looks of the inventory work: the list
+  with names, and **Grid View** (since December 2026), where items are told by their pictures and counts by the
+  shapes of their digits.
 - **Macro**: choose whether the macro gathers in one field or works on your quests first, put quests in
   order, import gather patterns, and start it (see below).
 
@@ -145,7 +147,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   the Wealth Clock and its prompt too, but not yet collected): `--dispensers "blueberry, strawberry, ant pass, wealth clock"` collects them when they are ready. The
   Wealth Clock gives tickets every hour, for free. `glue` uses up a Gumdrop each time. `--ant-quests` uses an Ant Pass for quests that need ants, and always
   keeps your amulet.
-- **Beesmas** (from Natro's ways and the wiki, nothing of it tried in the game yet): `--beesmas "stockings, feast"` collects from
+- **Beesmas** (every machine's way walked and its prompt read in the game on 2026-12-25; collecting is still untried): `--beesmas "stockings, feast"` collects from
   the machines of the event when they are ready: stockings, wreath, feast, gingerbread, snow_machine, candles, samovar, lid_art
   and gummy_beacon (only by cannon). `quests` in that list works on the Beesmas quests too. All are off until you switch them on,
   here or on the Macro page under **Collect on the way**. A machine works only once the quest it is named after is done; until
@@ -197,6 +199,7 @@ Screen positions were measured on a 1920x1009 window.
 | `bss/tracker/data.py` | Recipes, goals, quests, quest lines, shops, default inventory |
 | `bss/tracker/planning.py` | Crafting maths: plan, shopping, craft order, gather rates, time to goal |
 | `bss/tracker/ocr_parse.py` | Turning OCR text into items and counts; merging the screens of a scan |
+| `bss/tracker/inventory_grid.py`, `inventory_counts.py` | The inventory in Grid View: which item a cell shows, and its count |
 | `bss/tracker/inventory_scan.py` | Opening, scrolling and screenshotting the in-game inventory |
 | `bss/core/ocr.py` | Running `bss_ocr.ps1` through PowerShell |
 | `bss/core/capture.py` | Screen capture, the Roblox window, mouse input |
