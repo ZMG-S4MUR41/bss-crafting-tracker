@@ -153,6 +153,8 @@ class Slips(unittest.TestCase):
             "Collect 90 Blueberry Tokens.": ("tokens", "blue", None, None),
             "Collect 90 Strawberries Tokens.": ("tokens", None, None, "Strawberry"),
             "Collect 512 Rage Tokens.": ("mob", None, q.ANY_MOB, None),
+            "Collect 25 Tokens in the Mushroom Field. 0/25": ("tokens", None, None, "Mushroom"),
+            "Collect 25 Tokens ln the Clover Field.": ("tokens", None, None, "Clover"),
             "Collect 25 Treats Tokens.": ("tokens", None, None, "Clover"),  # from farming there (wiki, Treat)
             # things, not something gathering brings
             "Collect 1 Glue Token.": ("other", None, None, None),
@@ -504,6 +506,14 @@ BEESMAS = {
     "Beesmas Begins": [
         ("Make 1,000 Honey.", "tokens", None), ("Collect 250 White Pollen.", "pollen", "white"),
         ("Collect 250 Red Pollen.", "pollen", "red"), ("Collect 5 Snowflakes.", "tokens", None)],
+    "The Basics of Beesmas": [
+        ("Collect 5,000 Pollen.", "pollen", None), ("Collect 25 Tokens in the Clover Field.", "tokens", "Clover"),
+        ("Collect 25 Tokens in the Mushroom Field.", "tokens", "Mushroom"), ("Use a Royal Jelly.", "other", None),
+        ("Feed any Treat to a Bee.", "other", None)],
+    "Our First Delivery": [
+        ("Collect 25,000 Red Pollen.", "pollen", "red"), ("Collect 50 Bloom Petals.", "petals", None),
+        ("Collect 50 Snowflakes.", "tokens", None), ("Defeat 5 Ladybugs.", "mob", "ladybug"),
+        ("Deliver a Present.", "other", None)],
     "Stick Bug's Nymph Hats": [
         ("Collect 5,000,000,000 Pollen from the Pineapple Patch.", "pollen", "Pineapple"),
         ("Collect 2,000,000,000 Pollen from the Bamboo Field.", "pollen", "Bamboo"),

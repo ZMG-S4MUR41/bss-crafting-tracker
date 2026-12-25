@@ -67,10 +67,11 @@ GIVERS = REPEATERS + ("Mother Bear", "Panda Bear", "Science Bear", "Spirit Bear"
 WALKED_TO = ("Bee Bear",)  # the others errands.json has a way to
 HONEY_HUNT = "Honey Bee's Honey Hunt"  # the one repeating quest whose heading has no "Giver:" (live, 2026-12-21)
 
-# The quests of Beesmas 2026 and who gives them. Ten were read in the game (2026-12-25), the last six are from a guide.
-# Everybody has only one of them, beside the quests that keep coming.
+# The quests of Beesmas 2026 and who gives them. Eleven were read in the game (2026-12-25), the others are from guides.
+# Everybody but Bee Bear has only one of them, beside the quests that keep coming.
 BEESMAS = {
-    "Beesmas Begins": "Bee Bear", "Stick Bug's Nymph Hats": "Stick Bug",
+    "Beesmas Begins": "Bee Bear", "The Basics of Beesmas": "Bee Bear", "Our First Delivery": "Bee Bear",
+    "Stick Bug's Nymph Hats": "Stick Bug",
     "Mother Bear's Gingerbread House": "Mother Bear",
     "Bucko Bee's Snow Machine": "Bucko Bee", "Brown Bear's Stockings": "Brown Bear",
     "Science Bear's Beesmas Lights": "Science Bear", "Dapper Bear's Samovar": "Dapper Bear",
@@ -312,6 +313,8 @@ def parse_objective(text):
             o.kind, (o.colour, o.field) = "tokens", FOOD[food]
         elif any(_has(t + "token", shape, 2 if t == "ability" else 1) for t in GATHER_TOKENS):
             o.kind, o.colour = "tokens", plain
+        elif o.field and _has("tokens in the", shape, 1):  # "Collect 25 Tokens in the Clover Field.": of any kind
+            o.kind = "tokens"
     elif goo:
         o.kind, o.colour = "goo", None if o.field else plain
     elif pollen:
