@@ -4,7 +4,7 @@
  "never_beesmas": ["spend", "give", "exchange", "offer", "sacrifice", "sell", "craft", "discard", "need", "requires", "dispenser", "treat", "summon", "summoner", "shrine", "match", "play", "booster", "leaderboard", "printer", "blender", "presents", "snowflake", "snowflakes", "naughty", "list", "badge", "guild"],
  "locked": ["uninspired", "barren", "mantle", "without", "empty", "plate", "where", "complete", "missing", "parts", "integral", "trouble", "lighting", "rusty", "strange", "impactful", "satellite", "working", "vibes"],
  "alias": {"tickets": "ticket", "passes": "pass", "gumdrop": "gumdrops", "block": "black", "clack": "clock"},
- "neutral": ["the", "your", "you", "with", "from", "have", "has", "cannot", "can", "this", "that", "bear", "bee", "gifted", "field", "top", "fire", "enter", "start", "stop", "open", "leave", "claim", "honey", "spend", "inside", "enough", "ready", "next", "use", "dispenser", "check", "admire", "gander", "activate", "beesmas", "having"],
+ "neutral": ["the", "your", "you", "with", "from", "have", "has", "cannot", "can", "this", "that", "bear", "bee", "gifted", "field", "top", "fire", "enter", "start", "stop", "open", "leave", "claim", "honey", "spend", "inside", "enough", "ready", "next", "use", "dispenser", "check", "admire", "gander", "activate", "beesmas", "having", "into", "house", "light", "onett", "onetts", "gummy", "mother", "dapper"],
  "waiting": ["cooldown", "wait", "available", "later"],
  "places": {
   "giver:Black Bear": {
