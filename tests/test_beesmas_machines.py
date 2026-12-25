@@ -24,6 +24,17 @@ LOCKED = {"wreath": "This Wreath looks frankly uninspired...",
           "lid_art": "This art is missing something... It's not very impactful.",
           "gummy_beacon": "The satellite dish isn't working, but it still emits bad vibes..."}
 
+# What the game showed and the macro read at each on 2026-12-25, before their quests were done
+READ = {"stockings": "This mantle looks so barren | without Stockings on the hooks...",
+        "feast": "An empty plate... Where's the | Beesmas Feast, Polar Bear? | An empty plate... Wherels the",
+        "gingerbread": "This Gingerbread House is far | from complete...",
+        "snow_machine": "The Snow Machine is missing | someontegral parts... | some integral parts...",
+        "candles": "The Red Bees are having | trouble lighting the candles...",
+        "samovar": "This strange thing is looking a | little rusty...",
+        "lid_art": "This art is missing something. | It's not very impactful... | Itrs not very impactful...",
+        "gummy_beacon": "This satellite dish isn't working, | but it still emits bad vibes... | This satellite dish "
+                        "isnrt working,"}
+
 
 def on(*names):
     return {"beesmas": {**st.DEFAULTS["beesmas"], **dict.fromkeys(names, True)}}
@@ -85,7 +96,7 @@ class Prompts(unittest.TestCase):
                 self.assertNotEqual(judge(name, text)[0], "ready", f"{text} at {name}")
 
     def test_before_the_quest_is_done(self):
-        for name, text in LOCKED.items():
+        for name, text in (*LOCKED.items(), *READ.items()):
             for other in st.BEESMAS:
                 self.assertNotIn(judge(other, text)[0], ("ready", "cooldown"), f"{text} at {other}")
             self.assertEqual(judge(name, text)[0], "locked", name)

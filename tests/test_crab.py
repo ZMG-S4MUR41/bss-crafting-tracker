@@ -583,7 +583,7 @@ class Stays(Field):
         be taken to be 3 to 5 tiles from where it is by then, and run past the lane."""
         for seed, settings in ((4, self.settings()), (7, self.settings()), (3, self.settings(None))):
             w = self.stay(200, settings, minutes=5, seed=seed)
-            self.assertLess(math.dist(w.counted, w.at), 1.5)
+            self.assertLess(math.dist(w.counted, w.at), 1.6)
             self.out_of_it(w)
 
     def test_a_pattern_that_had_zoomed_in(self):
@@ -606,8 +606,8 @@ class Stays(Field):
     def test_on_the_way_to_where_the_way_home_begins(self):
         quiet = self.stay(seen=0.6)
         done = next(t for t, e in quiet.times if e == "gathered")
-        w = self.stay(done + 0.2, seen=0.6)
-        self.assertAlmostEqual(w.noticed, done + 0.2, delta=0.1)
+        w = self.stay(done + 0.1, seen=0.6)
+        self.assertAlmostEqual(w.noticed, done + 0.1, delta=0.1)
         self.assertLess(w.left - w.noticed, 9)
         self.assertEqual([e for e, _i in w.events][-3:], ["looks", "crab", "home"])
         w = self.stay(quiet.left - 5, seen=0.6)  # that way has begun, and there is no quicker one

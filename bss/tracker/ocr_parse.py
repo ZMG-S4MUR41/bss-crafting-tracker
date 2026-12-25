@@ -242,6 +242,8 @@ def _row_for(name, rows):
 
 def count_spots(ocr):
     """Where each item title's count should be: the bottom-left of its picture. [(x, y, w, h)]"""
+    if ocr.get("grid"):
+        return [tuple(cell["spot"]) for cell in ocr["grid"] if cell.get("count") is None]
     names, _numbers = _names_and_numbers(ocr)
     rows = _row_height(names)
     words = [w for line in ocr.get("lines", []) for w in line.get("words", [])]
@@ -311,6 +313,27 @@ def add_count_reads(ocr, spots, reads):
     return ocr
 
 
+def _grid_items(ocr):
+    """Grid View (inventory_grid): the pictures told the items and the digits' shapes the counts. Where those weren't
+    clear, the zoomed OCR reads at the item's spot are what there is, and never sure."""
+    reads = [w for line in ocr.get("lines", []) for w in line.get("words", []) if w.get("z")]
+    found = {}
+    for cell in ocr["grid"]:
+        x, y, w, h = cell["spot"]
+        bx, by, bw, bh = cell["box"]
+        known = {"item": cell["item"], "score": 0, "name_box": {"x": bx, "y": by, "w": bw, "h": bh}, "spot": (x, y, w, h)}
+        if cell.get("count") is not None:
+            found[cell["item"]] = {**known, "value": cell["count"], "confidence": "high",
+                                   "num_box": {"x": x, "y": y, "w": w, "h": h}}
+            continue
+        read = next((r for r in reads if x <= r["x"] < x + w and y <= r["y"] < y + h), None)
+        if read is None or cell["item"] in found:
+            continue
+        found[cell["item"]] = {**known, "value": _top_vote(read["votes"]), "confidence": "medium",
+                               "num_box": {k: read[k] for k in "xywh"}, "votes": read["votes"]}
+    return found
+
+
 def parse_ocr(ocr):
     """Match item names to the counts printed next to them.
 
@@ -359,6 +382,8 @@ def parse_ocr(ocr):
                        "name_box": names[ni]["box"], "num_box": numbers[mi]["box"]}
         if numbers[mi].get("votes"):
             found[item]["votes"] = numbers[mi]["votes"]
+    if ocr.get("grid"):
+        found = _grid_items(ocr)
 
     honey = read_honey(ocr)
     if honey:

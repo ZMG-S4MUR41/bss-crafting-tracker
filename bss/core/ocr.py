@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from bss.paths import OCR_SCRIPT
+from bss.tracker.inventory_grid import add_grid
 from bss.tracker.ocr_parse import _count_votes, _top_vote, add_count_reads, count_spots
 
 
@@ -31,7 +32,7 @@ def run_ocr(image=None, capture=None, timeout=90, counts=True):
         err = proc.stderr.decode("utf-8", "replace").strip().splitlines()
         raise RuntimeError(next((e for e in err if e.strip()), "Windows OCR didn't return any text."))
     result = json.loads(out)
-    return read_counts([result])[0] if counts else result
+    return read_counts([add_grid(result)])[0] if counts else result
 
 
 def read_counts(ocrs, timeout=300):
@@ -88,7 +89,7 @@ def run_ocr_many(paths, progress=None, timeout=600):
             progress(len(paths), len(paths), "counts")  # tell the caller the count pass has started
         except TypeError:
             pass  # a caller that only takes (done, total)
-    return read_counts(results)
+    return read_counts([add_grid(o) for o in results])
 
 
 def _run_crops(jobs, timeout=300):
@@ -137,7 +138,7 @@ def recheck_counts(merged, ocrs, per_page, budget=120, progress=None):
         for pd in dets:
             if pd["item"] not in unsure or not pd.get("name_box") or seen[pd["item"]] >= per_item:
                 continue
-            spot = _spot_for(o, pd["name_box"])
+            spot = pd.get("spot") or _spot_for(o, pd["name_box"])
             if not spot:
                 continue
             seen[pd["item"]] += 1

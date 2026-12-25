@@ -35,6 +35,7 @@ from bss.macro.session import lasted
 from bss.macro.died import Died, expected
 from bss.macro.tasks import ConvertTask, after_death, at_hive, note, orient_at_hive, read_bag, reset_to_hive, walk_home
 from bss.paths import HERE
+from bss.tracker import inventory_grid
 from bss.tracker.inventory_scan import INVENTORY_BUTTON, inventory_layout
 from bss.tracker.ocr_parse import _names_and_numbers
 
@@ -842,38 +843,53 @@ def item_rows(ctx):
     return {n["item"]: y + n["box"]["y"] * k for n in _names_and_numbers(result)[0]}
 
 
+def item_pictures(ctx):
+    """{item: (x, y) of its picture's middle in the window} in the open item menu, or None when it isn't open. In Grid
+    View (since December 2026) there are only pictures; else a title stands beside each."""
+    frame = ctx.frame()
+    if frame is None:
+        return None
+    x, y, w = LIST
+    crop = frame.crop(x, y, w, frame.height - y)
+    if len(inventory_grid.cells(crop)) >= 2 * inventory_grid.COLUMNS:  # only cells that are in view whole
+        return {i["item"]: (x + i["box"][0] + i["box"][2] // 2, y + i["box"][1] + i["box"][3] // 2)
+                for i in inventory_grid.items_in(crop)}
+    rows = item_rows(ctx)
+    lowest = frame.height - 115 - 80  # its picture must be in view too
+    return None if rows is None else {i: (PICTURE[0], int(at) + PICTURE[1]) for i, at in rows.items() if at <= lowest}
+
+
 def use_gumdrop(ctx, item="Gumdrops", pages=30):
     """Drag one Gumdrop from the item menu onto the screen's middle, where a click there would drop it. Dragged
-    once, from a row that was just read twice as Gumdrops at the same place. "used", "none" (no such row),
+    once, from a place that was just read twice as Gumdrops. "used", "none" (not there),
     or "closed" (the menu couldn't be opened or read)."""
-    rows = item_rows(ctx)
+    rows = item_pictures(ctx)
     for _ in range(3):
         if rows is not None:
             break
         ctx.click(*INVENTORY_BUTTON)
         ctx.controller.wait(1.2)
-        rows = item_rows(ctx)
+        rows = item_pictures(ctx)
     if rows is None:
         note(ctx, "warn", message="item menu: couldn't open it")
         return "closed"
-    over = (LIST[2] // 2, 400)
+    over = (LIST[2] // 2, 400)  # between two columns of the grid: over a cell its name would cover others
     ctx.wheel(*over, 100)
     ctx.controller.wait(0.6)
     how, last = "none", None
     for _ in range(pages):
-        rows, frame = item_rows(ctx) or {}, ctx.frame()
-        lowest = frame.height - 115 - 80 if frame is not None else 0  # its picture must be in view too
-        if item in rows and rows[item] <= lowest:
+        rows, frame = item_pictures(ctx) or {}, ctx.frame()
+        if item in rows and frame is not None:
             ctx.controller.wait(0.3)  # the list may still be sliding
-            again = item_rows(ctx) or {}
-            if abs(again.get(item, -99) - rows[item]) <= 4:
+            again = item_pictures(ctx) or {}
+            if item in again and max(abs(a - b) for a, b in zip(again[item], rows[item])) <= 4:
                 ctx.errands.mark("glue", ctx.now())  # before the drag: a stop during it mustn't cost another one
-                ctx.drag(PICTURE[0], int(again[item]) + PICTURE[1], frame.width // 2, frame.height // 2)
+                ctx.drag(*again[item], frame.width // 2, frame.height // 2)
                 how = "used"
-                note(ctx, "item", used=item, row=int(again[item]))
+                note(ctx, "item", used=item, row=again[item][1])
                 break
             continue
-        at = {i: round(y / 8) for i, y in rows.items()}
+        at = {i: round(y / 8) for i, (_x, y) in rows.items()}
         if at and at == last:
             break  # the end of the list
         last = at
@@ -884,7 +900,7 @@ def use_gumdrop(ctx, item="Gumdrops", pages=30):
         ctx.wheel(*over, 100)  # it opens again where it was left
     for _ in range(3):  # an open menu hides the left of the view
         ctx.controller.wait(0.4)
-        if item_rows(ctx) is None:
+        if item_pictures(ctx) is None:
             break
         ctx.click(*INVENTORY_BUTTON)
     return how

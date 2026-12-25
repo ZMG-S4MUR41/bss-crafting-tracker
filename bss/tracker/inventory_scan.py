@@ -6,8 +6,10 @@ import time
 from pathlib import Path
 
 from bss.core.capture import ScreenDriver, changed_fraction, write_png
+from bss.core.contracts import Frame
 from bss.core.ocr import run_ocr
 from bss.paths import SCAN_DIR
+from bss.tracker import inventory_grid
 from bss.tracker.ocr_parse import _center, _key, _names_and_numbers, _row_height
 
 
@@ -58,7 +60,15 @@ def prepare_inventory(sd, report):
     check = Path(tempfile.gettempdir()) / "bss_scan_check.png"
     clicks = 0
     while True:
-        write_png(check, gw, gh, sd.grab(gl, gt, gw, gh))
+        shot = sd.grab(gl, gt, gw, gh)
+        found = inventory_grid.cells(Frame(gw, gh, bytes(shot)))
+        if len(found) >= 2 * inventory_grid.COLUMNS:
+            x, y = inventory_grid.between_columns(found)
+            if hwnd:
+                sd.focus(hwnd)
+            sd.move(gl + x, gt + y)  # wherever it was: over a cell it would bring up a name that covers others
+            return gl + x, gt + y
+        write_png(check, gw, gh, shot)
         layout = inventory_layout(run_ocr(image=check, counts=False))
         if layout:
             break
