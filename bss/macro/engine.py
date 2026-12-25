@@ -21,6 +21,11 @@ WORKED_S = 1800  # a task that fails after so long did its work until then
 BUGS = (TypeError, ValueError, AttributeError, NameError, LookupError, ArithmeticError, AssertionError)
 
 
+def why(stop):
+    """What a StopRequested says about itself: that another window came in front, or nothing for the stop key."""
+    return {"why": str(stop)} if str(stop) else {}
+
+
 class TaskFailed(Exception):
     """A task couldn't finish; the engine recovers and may try it again later."""
 
@@ -146,9 +151,9 @@ class Engine:
                 self.run_task(task)
             self.log("end", reason="max tasks")
             return "max tasks"
-        except StopRequested:
+        except StopRequested as e:
             let_go(ctrl)
-            self.log("end", reason="stopped")
+            self.log("end", reason="stopped", **why(e))
             return "stopped"
 
     def pause(self):

@@ -4,9 +4,11 @@ import threading
 import types
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest import mock
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
+from bss.core.png import load_png
 from bss.macro import quests as q
 from bss.macro.engine import TaskFailed
 from bss.macro.routes import RouteError
@@ -722,6 +724,73 @@ class Menu(unittest.TestCase):
         for hitch in ({}, {"late": 1}, {"lost": 1}):
             with self.subTest(hitch):
                 self.assertEqual(self.scroll(**hitch), whole)
+
+
+def recorded(name):
+    """A game picture with the left side as recorded on 2026-12-25, the first day of Beesmas."""
+    part = load_png(Path(__file__).parent / "pictures" / f"{name}.png")  # from (0, 100) on
+    w, h = 1920, 1009
+    data = bytearray(Frame.solid(w, h, (190, 220, 238)).bgra)
+    for r in range(part.height):
+        at = (100 + r) * w * 4
+        data[at:at + part.width * 4] = part.bgra[r * part.width * 4:(r + 1) * part.width * 4]
+    return Frame(w, h, bytes(data))
+
+
+class NewMenu(unittest.TestCase):
+    """Beesmas 2026: seasonal quests have a green heading over red, the boxes moved a little, and pinned quests show
+    on the screen while the menu is closed."""
+    TEXTS = {136: "Panda Bear's Snowbear", 174: "Defeat 5 Spiders.", 190: "1/5", 484: "Honey Bee's Honey Hunt",
+             524: "Collect 3,500 Honey Tokens.", 540: "734/3,500", 586: "Polar Bear's Beesmas Feast",
+             624: "Collect 10,000,000 Pollen from the", 640: "Pumpkin Patch. 46,580/10,000,000"}
+
+    def menu(self, name, texts=None):
+        self.crops = []
+
+        def ocr(crop):
+            self.crops.append(crop)
+            return {"width": 306, "lines": [{"text": t, "words": [{"x": 50, "y": y, "h": 14}]} for y, t in
+                                            (self.TEXTS if texts is None else texts).items()] if crop.width == 306 else []}
+        frame = recorded(name)
+        return q.QuestMenu(types.SimpleNamespace(game_frame=lambda: frame), ocr, None)
+
+    def test_its_quests_by_their_colours(self):
+        found = self.menu("menu_beesmas")._blocks()
+        self.assertEqual([(b.top, b.head, b.season, b.cut, len(b.boxes)) for b in found],
+                         [(0, False, True, False, 2), (128, True, True, False, 6), (478, True, False, False, 1),
+                          (578, True, True, True, 2)])
+        self.assertEqual([(round(b.filled, 1), b.finished) for b in found[1].boxes],
+                         [(0.2, False), (0, False), (0.8, False), (0.3, False), (1, True), (1, True)])
+
+    def test_each_box_belongs_to_the_heading_above_it(self):
+        menu = self.menu("menu_beesmas")
+        quests = q.merge([q.parse_page(menu.lines(), menu.red, menu.heads)])
+        self.assertEqual([(x.name, len(x.objectives)) for x in quests],
+                         [("Panda Bear's Snowbear", 1), ("Honey Bee's Honey Hunt", 1), ("Polar Bear's Beesmas Feast", 1)])
+        self.assertEqual(quests[1].giver, "Honey Bee")
+
+    def test_a_heading_that_was_not_read_does_not_lend_its_boxes_to_the_quest_above(self):
+        """Stick Bug's boxes went to Polar Bear's quest, which then would never have been finished."""
+        texts = {y: t for y, t in self.TEXTS.items() if y != 586}
+        menu = self.menu("menu_beesmas", texts)
+        page = q.parse_page(menu.lines(), menu.red, menu.heads)
+        quests = q.merge([page])
+        self.assertEqual([len(x.objectives) for x in quests], [1, 1, 1])
+        self.assertEqual(quests[2].name, q.NAME_LOST)
+        menu = self.menu("menu_beesmas")  # read on the next screen: then it is there once
+        self.assertEqual(len(q.merge([page, q.parse_page(menu.lines(), menu.red, menu.heads)])), 3)
+
+    def test_white_letters_on_green_are_dark_on_white_for_the_reader(self):
+        self.menu("menu_beesmas").lines()
+        crop = self.crops[0]
+        row = [max(crop.pixel(x, 143)) for x in range(306)]
+        self.assertTrue(all(v == 255 for v in row[:q.FACE] + row[q.PIN:]))  # neither the face nor the box to pin it
+        self.assertLess(min(row), 60)
+        self.assertGreater(sorted(row)[len(row) // 2], 180)
+
+    def test_pinned_quests_are_not_the_open_menu(self):
+        menu = self.menu("menu_pinned", {22: "Polar Bear: Ladybug Poppers", 58: "Defeat 30 Ladybugs. 0/30"})
+        self.assertEqual((menu.lines(), menu.heads, self.crops), ([], None, []))
 
 
 class Working(unittest.TestCase):

@@ -161,6 +161,15 @@ class Back(unittest.TestCase):
         self.assertEqual(did, ["home", "home", "claim"])
         self.assertTrue(row.ctx.state["away"])  # so nobody reads of a lost connection
 
+    def test_a_run_started_right_after_joining(self):
+        """Nobody claims a hive for whoever joins by hand (2026-12-25): the first way home that fails is enough."""
+        row, did = self.row(slot_unknown=True), []
+        with mock.patch.object(live, "walk_home", side_effect=TaskFailed("couldn't reset to the hive")), \
+                mock.patch.object(live, "on_pad", return_value=False), \
+                mock.patch.object(live, "back_in_game", side_effect=lambda *_a: did.append("claim")):
+            self.bring_back(row)
+        self.assertEqual((did, self.paused(row)), (["claim"], []))
+
     def test_on_its_own_pad_after_all(self):
         row = self.row(combs=True, away=True)
         self.bring_back(row)

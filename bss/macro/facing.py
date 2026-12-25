@@ -43,8 +43,10 @@ LEANS = 22         # degrees a wall may lean from a way at most: beyond half an 
 LINES = 4          # so many a picture must have to count: a plain wall has two, its foot and its top
 SHOWS = 40         # points of one picture that count as seeing the hives in it
 HEIGHT = 1009
-# What lies over the picture, in pixels of 1920x1009: the buttons and buffs, the honey bar, the hotbar, the messages
-COVERED = ((0, 0, 340, 170), (650, 0, 1260, 62), (690, 860, 1360, 1009), (1555, 785, 1920, 1009))
+# What lies over the picture, in pixels of 1920x1009: the buttons and buffs, the honey bar, the hotbar, the messages,
+# pinned quests and the event's clock
+COVERED = ((0, 0, 340, 170), (650, 0, 1260, 62), (690, 860, 1360, 1009), (1555, 785, 1920, 1009), (0, 170, 260, 380),
+           (1800, 388, 1920, 480))
 
 
 def _box(low, high):

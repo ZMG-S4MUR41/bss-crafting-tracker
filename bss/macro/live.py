@@ -36,7 +36,7 @@ from bss.macro.detect import Detect
 from bss.macro.died import DeathWatch, Died, expected, shows_death
 from bss.macro.session import HoneyMeter, Tally, Uptime, past_runs, read_honey, run_name, save_run, short
 from bss.macro.dryrun import route_names
-from bss.macro.engine import PAUSES, Engine, in_short, let_go, load_fields, rest
+from bss.macro.engine import PAUSES, Engine, TaskFailed, in_short, let_go, load_fields, rest, why
 from bss.macro.facing import HiveSight
 from bss.macro.buffs import HasteReader, LiveSpeed
 from bss.macro.lookout import Lookout
@@ -174,7 +174,12 @@ def go_to_hive(ctx, ocr, drv):
         face_the_routes_way(ctx)
     else:
         ctx.log("start", task="walk_home")
-        walk_home(ctx)
+        try:
+            walk_home(ctx)
+        except (RouteFailed, TaskFailed):  # not even a reset ended on a pad of its own: whoever just joined has none
+            ctx.log("hive", message="no hive of your own found: looking for a free one")
+            ctx.state["away"] = True
+            return back_in_game(ctx, ocr, drv)
     ctx.state["where"] = "hive"
     if ctx.state.get("slot_unknown"):  # still: the way home may have walked along the row for it already
         find_slot_at_start(ctx, ocr, drv, own)
@@ -886,9 +891,9 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
                     let_go(ctx.controller)
                     log("broken_off", task="start", why=str(e))
             ctx.result = engine.run(max_tasks=None)
-        except StopRequested:
+        except StopRequested as e:
             ctx.result = "stopped"
-            log("end", reason="stopped")
+            log("end", reason="stopped", **why(e))
         except Exception:
             if not drv.minimized():
                 raise

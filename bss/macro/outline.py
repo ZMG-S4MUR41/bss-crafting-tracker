@@ -41,8 +41,10 @@ ALL_OUT = 0.975   # what is taken for all the way out
 BEAT, BEATS = 0.015, 1.5  # how strong the flowers' beat must be, and how much stronger than at any other distance
 POINTS = 4        # looked at along each side of a square
 HEIGHT = 1009
-# What lies over the ground, in pixels of 1920x1009: the hotbar, the messages, the menu buttons and the honey bar
-COVERED = ((685, 860, 1355, 1009), (1555, 785, 1920, 1009), (0, 0, 330, 120), (1500, 0, 1920, 40))
+# What lies over the ground, in pixels of 1920x1009: the hotbar, the messages, the menu buttons, the honey bar, two or
+# three pinned quests and the event's clock
+COVERED = ((685, 860, 1355, 1009), (1555, 785, 1920, 1009), (0, 0, 330, 120), (1500, 0, 1920, 40), (0, 175, 260, 380),
+           (1800, 388, 1920, 480))
 CROWDS = 0.0, 0.3, 0.7  # the share of the squares that bees, players and domes hide, as it is tried
 COLUMNS = 192     # the picture's width is cut into so many to tell what is behind what
 
