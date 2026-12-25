@@ -1,0 +1,344 @@
+"""The machines of Beesmas: their prompts, what comes after E, the ones that aren't unlocked, the Honey Wreath, and how
+much of a run they take (against tests/test_errands.Rig, which fails the test when E goes down on anything but the
+prompt it has just read)."""
+
+import types
+import unittest
+
+from bss.macro import errands, live
+from bss.macro import settings as st
+from bss.macro.engine import Engine
+from bss.macro.errands import LOCKED_S, MACHINES, PATIENCE_S, DispenserTask, WreathTask, collect, judge
+from bss.macro.rejoin import PromptText
+from bss.macro.routes import load_route
+from tests.test_errands import NOW, READY, Case
+
+# What the wiki has them say before their quest is done
+LOCKED = {"wreath": "This Wreath looks frankly uninspired...",
+          "stockings": "This mantle looks so barren without Stockings on the hooks...",
+          "feast": "An empty plate... where's the Beesmas Feast, Polar Bear?",
+          "gingerbread": "This Gingerbread House is far from complete...",
+          "snow_machine": "The Snow Machine is missing some integral parts...",
+          "candles": "The red bees are having trouble lighting the candles...",
+          "samovar": "This strange thing is looking a little rusty...",
+          "lid_art": "This art is missing something... It's not very impactful.",
+          "gummy_beacon": "The satellite dish isn't working, but it still emits bad vibes..."}
+
+
+def on(*names):
+    return {"beesmas": {**st.DEFAULTS["beesmas"], **dict.fromkeys(names, True)}}
+
+
+def red(text):
+    out = PromptText(text)
+    out.red, out.key = True, False
+    return out
+
+
+def left(seconds):
+    s = int(seconds)
+    return f"({s // 3600}:{s // 60 % 60:02}:{s % 60:02})"
+
+
+class Prompts(unittest.TestCase):
+    def test_all_of_them_and_nothing_else(self):
+        self.assertEqual(sorted(LOCKED), sorted(st.BEESMAS))
+        self.assertEqual(sorted((*MACHINES, "wreath")), sorted(st.BEESMAS))
+        self.assertEqual(sorted(n for n, p in errands.places().items() if p.get("quest")), sorted(st.BEESMAS))
+        self.assertFalse(any(st.DEFAULTS["beesmas"].values()))
+
+    def test_however_the_game_words_it(self):
+        """None has been read in the game: any verb, the owner's name or not, and the reader's slips."""
+        for name, texts in {
+                "stockings": ("Check the Stockings", "Check Inside Brown Bear's Stockings", "Use the Stockings", "Stockings"),
+                "wreath": ("Admire Black Bear's Honey Wreath", "Use the Honey Wreath", "Admire the Wreath", "Admire the H0ney Wrcath"),
+                "feast": ("Dig into Polar Bear's Beesmas Feast", "Use the Beesmas Feast", "Dig Into the Feast"),
+                "gingerbread": ("Check Mother Bear's Gingerbread House", "Use the Gingerbread House", "Check the Ginger bread House"),
+                "snow_machine": ("Use Bucko Bee's Snow Machine", "Activate the Snow Machine", "Use the SnowMachine", "Use the 5now Machlne"),
+                "candles": ("Admire Riley Bee's Honeyday Candles", "Light the Honeyday Candles", "Admire the Honey day Candles"),
+                "samovar": ("Use Dapper Bear's Samovar", "Use the Sam0var", "Activate the Samovar"),
+                "lid_art": ("Gander at the Lid Art", "Gander at Onetts LidArt", "Use Onett's Lid Art", "Gander at the Art on The Lid"),
+                "gummy_beacon": ("Activate the Gummy Beacon", "Use Gummy Bear's Beacon")}.items():
+            for text in texts:
+                self.assertEqual(judge(name, text), ("ready", None), text)
+                self.assertEqual(judge(name, text + " (28:05)"), ("cooldown", 1685), text)
+
+    def test_one_that_asks_for_anything_is_refused(self):
+        for name in st.BEESMAS:
+            its = READY[name].split(" ", 1)[1]
+            for text in (f"Spend 5 Tickets to Use {its}", f"Spend 1 Snowflake to {READY[name]}", f"Donate to {its}",
+                         f"Buy {its}", f"{READY[name]} for 1,000,000 Honey", f"{READY[name]} (10 Tickets)",
+                         f"Give 6 Blueberries to {its}", f"Trade for {its}", f"Exchange Gumdrops at {its}",
+                         f"You need 10 Gingerbread Bears for {its}", f"{READY[name]} | Shop", f"Purchase {its}",
+                         f"Sacrifice a Bee to {its}", f"Craft {its}", f"{READY[name]} 25 Robux"):
+                self.assertEqual(judge(name, text)[0], "refused", f"{text} at {name}")
+
+            for text in (f"Spekdz25 Snowflakes to {READY[name]}", f"ucve 10 Coconuts to {its}", f"{READY[name]} (10)"):
+                self.assertIn(judge(name, text)[0], ("refused", "other"), f"{text} at {name}")  # however it is misread
+
+    def test_the_summoner_and_the_like_are_no_machines_of_ours(self):
+        for text in ("Summon the Snowbear", "Use the Snowbear Summoner", "Talk to Black Bear", "Talk to Onett", "Talk to Gummy Bear",
+                     "Use the Treat Dispenser", "Use the Vending Machine", "Use the Robo Party Cake", "Open the Presents",
+                     "Donate to the Wind Shrine", "Check the Naughty List", "Use the Winter Memory Match",
+                     "Talk to Riley Bee | Admire the Honeyday Candles"):
+            for name in st.BEESMAS:
+                self.assertNotEqual(judge(name, text)[0], "ready", f"{text} at {name}")
+
+    def test_before_the_quest_is_done(self):
+        for name, text in LOCKED.items():
+            for other in st.BEESMAS:
+                self.assertNotIn(judge(other, text)[0], ("ready", "cooldown"), f"{text} at {other}")
+            self.assertEqual(judge(name, text)[0], "locked", name)
+
+
+class Trips(Case):
+    def way(self, name):
+        return errands.places()[name]["route"]
+
+    def test_collects_and_picks_up_what_it_drops(self):
+        for name in st.BEESMAS:
+            place, state = errands.places()[name], {}
+            wait = place["wait"]
+            rig = self.rig({self.way(name): [READY[name], f"{READY[name]} {left(wait - 2)}"]}, settings=on(name), state=state)
+            self.assertEqual(collect(rig.ctx, name), "collected", name)
+            self.assertEqual(rig.presses, [READY[name]])
+            self.assertEqual(rig.trips, [r for r in (self.way(name), place.get("after"), place.get("home", "reset_to_hive")) if r])
+            self.assertAlmostEqual(self.left(rig, name), wait - 2, delta=5, msg=name)
+            self.assertEqual(rig.ctx.state["where"], "hive")
+
+    def test_nothing_is_walked_over_when_nothing_was_collected(self):
+        for name in st.BEESMAS:
+            for texts in (f"{READY[name]} (28:00)", LOCKED[name], "", [READY[name]], "Use the Treat Dispenser"):
+                rig = self.rig({self.way(name): texts}, settings=on(name))
+                self.assertNotEqual(collect(rig.ctx, name), "collected", (name, texts))
+                self.assertNotIn(errands.places()[name].get("after"), rig.trips)
+
+    def test_one_that_is_not_unlocked_is_left_alone(self):
+        """Its own text, none at all, or a prompt that E doesn't change: not there again for two hours, said once."""
+        for name in st.BEESMAS:
+            for text, presses in ((LOCKED[name], 0), ("", 0), (red(""), 0), ([READY[name]], 3)):
+                rig = self.rig({self.way(name): text}, settings=on(name))
+                for again in (1, 2):
+                    self.assertEqual(collect(rig.ctx, name), "locked", (name, text))
+                    self.assertEqual(rig.trips.count(self.way(name)), again)
+                    self.assertAlmostEqual(self.left(rig, name), LOCKED_S, delta=60)
+                    self.assertEqual(len(rig.presses), presses * again)
+                    said, = rig.said("locked")
+                    self.assertIn(f"not unlocked yet? It needs the quest \"{errands.places()[name]['quest']}\"", said["message"])
+                    self.assertEqual(rig.said("warn")[presses // 3 * again:], [])
+
+    def test_e_shows_that_it_is_not_unlocked(self):
+        rig = self.rig({self.way("samovar"): [READY["samovar"], LOCKED["samovar"]]}, settings=on("samovar"))
+        self.assertEqual(collect(rig.ctx, "samovar"), "locked")
+        self.assertEqual(len(rig.presses), 1)
+        self.assertAlmostEqual(self.left(rig, "samovar"), LOCKED_S, delta=60)
+
+    def test_one_that_worked_before_was_only_missed(self):
+        rig = self.rig({self.way("feast"): [READY["feast"], f"{READY['feast']} (1:29:58)", ""]}, settings=on("feast"))
+        collect(rig.ctx, "feast")
+        self.assertEqual(collect(rig.ctx, "feast"), "missed")
+        self.assertEqual(rig.trips.count(self.way("feast")), 3)  # once, and then tried twice
+        self.assertAlmostEqual(self.left(rig, "feast"), errands.RETRY_S, delta=60)
+        self.assertEqual(rig.said("locked"), [])
+
+    def test_a_red_box_without_a_time_we_can_read(self):
+        """On cooldown, or a text we don't know: not back there every ten minutes."""
+        rig = self.rig({self.way("candles"): red(READY["candles"])}, settings=on("candles"))
+        self.assertEqual(collect(rig.ctx, "candles"), "cooldown")
+        self.assertEqual((rig.presses, self.left(rig, "candles") // 60), ([], 120 - 1))
+
+    def test_an_after_walk_that_fails_costs_nothing(self):
+        rig = self.rig({self.way("candles"): [READY["candles"], f"{READY['candles']} (3:59:58)"]}, settings=on("candles"),
+                       fail=("gtc_candles_after",))
+        self.assertEqual(collect(rig.ctx, "candles"), "collected")
+        self.assertEqual(rig.ctx.state["where"], "hive")
+
+
+class Wreath(Case):
+    def wreath(self, bag, prompts=None, **state):
+        rig = self.rig({"gtc_wreath": [READY["wreath"], f"{READY['wreath']} (29:58)"] if prompts is None else prompts}, settings=on("wreath"),
+                       state={"need_convert": True, "facing_unknown": False, **state})
+        look = rig.ctx.detect
+        rig.ctx.detect = type("Bag", (), {
+            "value": lambda _s, name: bag if name == "backpack_pct" else False if name == "hive_banner" else look(name),
+            "__call__": lambda _s, name: _s.value(name)})()
+        return rig
+
+    def test_with_half_a_bag_and_before_the_honey_is_made(self):
+        for bag, goes in ((50, True), (310, True), (49, False), (None, False)):
+            self.assertEqual(WreathTask().ready(self.wreath(bag).ctx), goes, bag)
+        rig = self.wreath(80)
+        task = WreathTask()
+        self.assertGreater(task.priority, live.ConvertTask.priority)
+        task.run(rig.ctx)
+        self.assertEqual(rig.trips, ["gtc_wreath", "gtc_wreath_after", "gtc_wreath_home"])  # no reset, no honey made first
+        self.assertTrue(rig.ctx.state["need_convert"])  # the balloon, and what the wreath left
+        self.assertFalse(task.ready(rig.ctx))
+
+    def test_only_from_the_hive(self):
+        for state in ({"where": "field"}, {"need_convert": False}, {"facing_unknown": True}, {"needs_you": "x"}):
+            self.assertFalse(WreathTask().ready(self.wreath(80, **state).ctx), state)
+
+    def test_the_bag_is_never_lost_to_a_reset(self):
+        for texts in ("", LOCKED["wreath"], [READY["wreath"]], "Talk to Black Bear"):
+            for works in (set(), {"wreath"}):
+                rig = self.wreath(80, texts, machines_work=works)
+                WreathTask().run(rig.ctx)
+                self.assertEqual(rig.trips, ["gtc_wreath", "gtc_wreath_home"], (texts, works))
+                self.assertGreaterEqual(self.left(rig, "wreath"), errands.RETRY_S - 60)
+
+
+class Order(Case):
+    def test_after_the_clock_and_the_pass(self):
+        every = {"dispensers": dict.fromkeys(errands.DISPENSERS, True), **on(*st.BEESMAS), "move": "cannon"}
+        self.assertEqual(errands.switched_on(every), ["wealth_clock", "ant_pass", *MACHINES, "blueberry", "strawberry", "glue"])
+        self.assertNotIn("gummy_beacon", errands.switched_on({**every, "move": "walk"}))  # no way on foot
+        self.assertEqual(errands.switched_on({**every, "beesmas": {}}), list(errands.DISPENSERS))
+        self.assertEqual(errands.switched_on({**every, "dispensers": {"glue": True, "ant_pass": True}, "beesmas": {"feast": True}}),
+                         ["ant_pass", "feast", "glue"])
+
+    def test_a_machine_waits_for_the_next_time_home(self):
+        rig = self.rig(settings=on("feast"))
+        rig.errands.mark("feast", NOW, wait=0)
+        for late, calls in ((0, False), (PATIENCE_S - 1, False), (PATIENCE_S, True)):
+            rig.clock.sleep(NOW + late - rig.ctx.now())
+            self.assertEqual((errands.due(rig.ctx, "feast"), errands.calls_home(rig.ctx, "feast")), (True, calls))
+        self.assertEqual(errands.ready_text("candles"), "candles are ready")
+        self.assertEqual(errands.ready_text("lid_art"), "lid art is ready")
+
+    def test_the_quest_menu_tells_which_are_not_unlocked(self):
+        rig = self.rig(settings={**on(*MACHINES), "move": "cannon"}, state={"shut": None})
+        ctx, menu = rig.ctx, ["Brown Bear's Stockings", "Polar Bear: Polar Bear's Beesmas Feast", "Beesmas Begins"]
+        self.assertIsNone(DispenserTask.next(ctx))  # not before the menu was read
+        errands.menu_seen(ctx, menu)
+        self.assertEqual(ctx.state["shut"], {"stockings", "feast"})
+        self.assertEqual(DispenserTask.next(ctx), "gingerbread")
+        errands.menu_seen(ctx, None)  # couldn't be read this time
+        self.assertEqual(ctx.state["shut"], {"stockings", "feast"})
+        ctx.errands.mark("feast", ctx.now(), wait=LOCKED_S)
+        errands.menu_seen(ctx, menu[:1])  # turned in
+        self.assertEqual(DispenserTask.next(ctx), "feast")
+        ctx.state["shut"] = None
+        errands.menu_seen(ctx, None)
+        self.assertEqual(ctx.state["shut"], set())
+
+    def test_a_run_on_quests_asks_the_menu_first(self):
+        rig = self.rig()
+        settings = {**st.DEFAULTS, **on("feast", "quests"), "mode": "quests"}
+        quest = types.SimpleNamespace(title="Polar Bear's Beesmas Feast")
+        task = live.make_tasks(rig.ctx, settings, None, (), {}, lambda only=None: [quest])[-1]
+        self.assertIsNone(rig.ctx.state["shut"])
+        self.assertEqual(task.read(rig.ctx), [quest])
+        self.assertEqual(rig.ctx.state["shut"], {"feast"})
+        task.read(rig.ctx, "Polar Bear's Beesmas Feast")  # a look at one quest says nothing about the others
+
+
+class ADay(Case):
+    """A run of a day with everything on. The trips take as long as the routes do at movespeed 29, by cannon."""
+
+    TRIP = {"gtc_clock_cannon": 19.5, "gtc_ant_pass": 32, "gtc_blueberry_cannon": 24, "gtc_strawberry": 72,
+            "gtc_stockings_cannon": 15, "gtc_feast_cannon": 15, "gtc_gingerbread": 16, "gtc_snow_machine_cannon": 15,
+            "gtc_candles": 19, "gtc_samovar_cannon": 25, "gtc_lid_art_cannon": 29, "gtc_gummy_beacon_cannon": 14, "gtc_wreath": 9.5,
+            "gtc_stockings_after": 7, "gtc_feast_after": 8, "gtc_candles_after": 7, "gtc_samovar_after": 12.5,
+            "gtc_lid_art_after": 9, "gtc_snow_machine_after": 39, "gtc_wreath_after": 12, "gtc_wreath_home": 18, "reset_to_hive": 13}
+    OUT_S, HOME_S = 45, 30  # to the field and its sprinkler, and back to the hive
+
+    def play(self, hours=24, bag=0, **settings):
+        """(share of the time spent in the field, {place: how often it was collected from})"""
+        rig = self.rig()
+        ctx, clock, ready_at, field = rig.ctx, rig.clock, {}, [0.0]
+        ways = {p["route"]: name for name, p in errands.places().items() if name in READY and not name.startswith(("giver", "boost", "ant_c"))}
+        got = dict.fromkeys(ways.values(), 0)
+
+        def run(route, *_):
+            clock.sleep(self.TRIP.get(route, 1))
+            rig.at = "hive" if route in ("reset_to_hive", "gtc_wreath_home") else route
+        ctx.runner = types.SimpleNamespace(run=run, folder=errands.ROUTES_DIR)
+
+        def prompt():
+            clock.sleep(0.4)
+            name = ways.get(rig.at.removesuffix("_cannon")) or ways.get(rig.at)
+            wait = ready_at.get(name, 0) - clock.now()
+            text = "" if name is None else READY[name] if wait <= 0 else f"{READY[name]} {left(wait)}"
+            rig.read = (text, clock.now())
+            return text
+        ctx.prompt = prompt
+
+        def pressed():
+            name = next(n for n in got if READY[n] == rig.read[0])
+            got[name] += 1
+            ready_at[name] = clock.now() + errands.places()[name]["wait"]
+        rig.pressed_e = pressed
+        s = {**st.json.loads(st.json.dumps(st.DEFAULTS)), "move": "cannon", "balloon": False, **settings}
+        ctx.settings = s
+
+        class Gather:
+            name, priority, rest_s, max_failures, cooldown_s = "gather", 1, 600, 5, 0
+            field, check, stay, check_s, max_s = "Pine Tree", None, True, 600, 900
+
+            def ready(self, ctx):
+                return not ctx.state.get("need_convert")
+
+            def run(self, ctx):
+                clock.sleep(ADay.OUT_S)
+                rig.at, since = "field", clock.now()
+                while clock.now() < hours * 3600:
+                    clock.sleep(self.check_s)
+                    if self.check and self.check(ctx) or bag and clock.now() - since >= self.max_s:
+                        break
+                field[0] += clock.now() - since
+                clock.sleep(ADay.HOME_S)
+                rig.at = "hive"
+                ctx.state.update(where="hive", need_convert=True)
+
+            def time_passed(self, _s):
+                pass
+        look = ctx.detect
+        ctx.detect = type("Bag", (), {"value": lambda _s, n: bag if n == "backpack_pct" else look(n),
+                                      "__call__": lambda _s, n: _s.value(n)})()
+        engine = Engine(ctx, live.make_tasks(ctx, s, Gather(), (), {}, None), log=ctx.log)
+        pick = engine.pick
+        engine.pick = lambda: pick() if clock.now() < hours * 3600 else ctx.controller.stop.set()
+        engine.run()
+        self.assertEqual(rig.said("fail"), [])
+        return field[0] / clock.now(), got
+
+    def test_what_they_cost(self):
+        clock = {"dispensers": {**st.DEFAULTS["dispensers"], "wealth_clock": True, "ant_pass": True}}
+        without, _got = self.play(**clock)
+        share, got = self.play(**clock, **on(*MACHINES))
+        self.assertGreater(without, 0.95)
+        self.assertGreater(share, without - 0.08)
+        for name in MACHINES:
+            most = 24 * 3600 / errands.places()[name]["wait"]
+            self.assertGreaterEqual(got[name], 0.6 * most, name)
+        self.assertEqual(got["wreath"], 0)
+
+    def test_the_wreath_calls_nobody_home(self):
+        """Every 30 minutes at most, and only when it is home with a bag anyway."""
+        alone, got = self.play(**on("wreath"))
+        self.assertEqual((got["wreath"], alone > 0.99), (0, True))  # the tool keeps the bag near empty: it stays out
+        plain, _got = self.play(bag=90)
+        share, got = self.play(bag=90, **on("wreath"))
+        self.assertGreater(got["wreath"], 30)
+        self.assertGreater(share, plain - 0.03)
+
+
+class AfterE(unittest.TestCase):
+    def test_natros_walks(self):
+        """Read off natro_macro.ahk by hand: in our own way of facing, which is where the way there leaves Natro's camera."""
+        def walks(name):
+            return [(s["walk"]["tiles"], "".join(s["walk"]["keys"])) for s in load_route(name)["steps"] if "walk" in s]
+        self.assertEqual(walks("gtc_candles_after"), [(4, "a"), (6, "w"), (10, "s")])  # turned right twice on the way
+        self.assertEqual(walks("gtc_feast_after")[:4], [(3, "w"), (1, "wd"), (5, "sd"), (1.5, "sa")])  # and once more, left
+        self.assertEqual(walks("gtc_wreath_home"), [(4, "w"), (12, "sa"), (24, "d"), (6, "wd")])
+        self.assertEqual(load_route("gtc_wreath_home")["steps"][-1], {"route": "hive_from_ramp"})
+        for name in st.BEESMAS:
+            after = errands.places()[name].get("after")
+            self.assertEqual(after is None, name in ("gingerbread", "gummy_beacon"), name)
+            if after:
+                self.assertFalse([s for s in load_route(after)["steps"] if set(s) - {"walk", "wait", "keys"}], after)
+
+
+if __name__ == "__main__":
+    unittest.main()

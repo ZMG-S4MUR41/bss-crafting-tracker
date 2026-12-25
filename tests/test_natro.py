@@ -14,11 +14,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import natro_convert as nc  # noqa: E402
 
 FIELDS = list(nc.FIELDS.values())
-CANNON = ("gtq_brown", "gtq_bucko", "gtq_honey", "gtq_polar", "gtc_blueberry", "gtc_glue", "gtc_clock",
+CANNON = ("gtq_brown", "gtq_bucko", "gtq_honey", "gtq_polar", "gtc_blueberry", "gtc_glue", "gtc_clock", "gtc_stockings",
+          "gtc_feast", "gtc_snow_machine", "gtc_samovar", "gtc_lid_art",
           "gtb_blue", "gtb_red", "gtb_mountain")  # the other trips Natro has a way for "Cannon" for
-OTHERS = sorted([name for name, _lands in nc.OTHERS.values()] + ["gtc_strawberry_short"]
+OTHERS = sorted([name for name, _lands in nc.OTHERS.values() if name != "gtc_gummy_beacon"]
+                + ["gtc_strawberry_short", "gtc_gummy_beacon_cannon"]  # there is no way on foot to the beacon
                 + [f"{name}_cannon" for name in CANNON])
 BY_HAND = ["ant_stand", "ant_to_challenge", "glue_inside"]
+AFTER = sorted(nc.AFTER)  # the walks over what the machines of Beesmas drop, and home from the wreath
 
 
 class Convert(unittest.TestCase):
@@ -230,6 +233,9 @@ class Others(unittest.TestCase):
         for name, r in made.items():
             shipped = json.loads((ROUTES_DIR / "natro" / f"{name}.json").read_text(encoding="utf-8"))
             self.assertEqual(shipped, r, f"{name}: rerun tools/natro_convert.py")
+        for name in AFTER:
+            shipped = json.loads((ROUTES_DIR / "natro" / f"{name}.json").read_text(encoding="utf-8"))
+            self.assertEqual(shipped, nc.convert_after(name), f"{name}: rerun tools/natro_convert.py")
 
     def test_by_hand_ones_go_natros_way(self):
         """nm_Ant and nm_GlueDis, from the camera heading the path before them ends with."""
@@ -245,7 +251,7 @@ class Others(unittest.TestCase):
                 self.assertEqual(load_route(name)["steps"], conv.steps, f"{name} after {r['name']}")
 
     def test_every_route_runs_and_lets_go_of_every_key(self):
-        for name in OTHERS + BY_HAND:
+        for name in OTHERS + BY_HAND + AFTER:
             for step in load_route(name)["steps"]:  # the runner lets go at the end of a sequence whatever happens
                 held = set()
                 for op in step.get("keys", {}).get("ops", ()):
@@ -264,7 +270,7 @@ class Others(unittest.TestCase):
                     self.assertLess(c.clock.now(), 120)  # Natro gives a path 120 s
 
     def test_e_only_to_fire_the_cannon_and_only_when_it_is_seen(self):
-        for name in OTHERS + BY_HAND:
+        for name in OTHERS + BY_HAND + AFTER:
             runner, backend, _c = self.rig()
             runner.run(name)
             presses = [k for _t, k, what in backend.events if what == "down" and k not in ("w", "a", "s", "d", "space")]
@@ -283,11 +289,15 @@ class Others(unittest.TestCase):
     FLIGHTS = {"gtq_brown_cannon": ([1600], (100, 9600)), "gtq_bucko_cannon": ([800, 5250], (100, 5250)),
                "gtq_honey_cannon": ([1250], (100, 6300)), "gtq_polar_cannon": ([900, 3000], (100, 900)),
                "gtc_glue_cannon": ([1270], (100, 1270)), "gtc_blueberry_cannon": ([800, 5250], (100, 5250)),
-               "gtc_clock_cannon": ([1600], (100, 9600)),
+               "gtc_clock_cannon": ([1600], (100, 9600)), "gtc_stockings_cannon": ([1280, 6230], (100, 6230)),
+               "gtc_feast_cannon": ([860, 3060], (100, 3060)), "gtc_snow_machine_cannon": ([1350, 6200], (100, 6200)),
+               "gtc_samovar_cannon": ([2100, 7450], (100, 6800)), "gtc_lid_art_cannon": ([1500, 3250], (100, 2600)),
+               "gtc_gummy_beacon_cannon": ([1170, 5570], (100, 3370)),
                "gtb_blue_cannon": ([800, 5250], (100, 5250)), "gtb_mountain_cannon": ([], (3100, 9100))}
 
     def test_flights_keep_natros_times(self):
-        self.assertEqual(sorted(self.FLIGHTS), sorted(f"{n}_cannon" for n in CANNON if n != "gtb_red"))
+        self.assertEqual(sorted(self.FLIGHTS), sorted(
+            [f"{n}_cannon" for n in CANNON if n != "gtb_red"] + ["gtc_gummy_beacon_cannon"]))
         for name, (spaces, steer) in self.FLIGHTS.items():
             runner, backend, _c = self.rig()
             runner.run(name)

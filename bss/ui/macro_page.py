@@ -43,6 +43,16 @@ DISPENSERS = (("blueberry", "Blueberries", "Every 4 hours"), ("strawberry", "Str
 USES_UP = {"glue": "Uses up one Gumdrop from your inventory each time."}
 PICTURES = {"blueberry": "Blueberry", "strawberry": "Strawberry", "glue": "Glue", "ant_pass": "Ant Pass",
             "wealth_clock": "Ticket"}
+# The machines of Beesmas: what each is called here, its picture, how often it is ready and what it gives
+BEESMAS = (("stockings", "Stockings", "Brown Bear", "Every hour", "A Beequip and two other items."),
+           ("wreath", "Honey Wreath", "Black Bear", "Every 30 minutes", "Makes honey of a bag that is at least half full."),
+           ("feast", "Beesmas Feast", "Polar Bear", "Every 90 minutes", "Bond, treats, berries and seeds."),
+           ("gingerbread", "Gingerbread House", "Mother Bear", "Every 2 hours", "A Gingerbread Bear. They pile up."),
+           ("snow_machine", "Snow Machine", "Bucko Bee", "Every 2 hours", "Snow on every field. The server is told your name."),
+           ("candles", "Honeyday Candles", "Riley Bee", "Every 4 hours", "Three red bees for 30 minutes, and waxes."),
+           ("samovar", "Samovar", "Honeysuckle", "Every 6 hours", "Nectar, Honeysuckle and other items."),
+           ("lid_art", "Lid Art", "Onett", "Every 8 hours", "Three bees, seeds and other items."),
+           ("gummy_beacon", "Gummy Beacon", "Gummy Mask", "Every 8 hours", "Gumdrops on five fields. The server is told your name."))
 OWN_TIME, FIXED_TIME = "The field's own time", "A fixed time"
 QUEST_MINUTES = 10  # what a fixed time starts at
 LIMIT_MINUTES = 60  # and a time limit
@@ -155,7 +165,12 @@ def summary(s):
         out = [f"Gathers in {s['field']} for {lasts(minutes(s['field']))} at a time."]
     collects = [{"glue": "glue", "ant_pass": "Ant Passes", "wealth_clock": "tickets"}.get(key, name.lower())
                 for key, name, _every in DISPENSERS if s["dispensers"][key]]
-    return (out + ([f"Collects {words(collects)} on the way."] if collects else [])
+    beesmas = s["beesmas"]
+    machines = [f"the {name}" for key, name, *_ in BEESMAS if beesmas[key]]
+    if machines:
+        collects.append(words(machines) if len(machines) == 1 else f"from {len(machines)} Beesmas machines")
+    return (out + (["Works on the quests of Beesmas too."] if s["mode"] == "quests" and beesmas["quests"] else [])
+            + ([f"Collects {words(collects)} on the way."] if collects else [])
             + (["Sends messages to your Discord channel."] if s["webhook"]["on"] else []))
 
 
@@ -168,7 +183,7 @@ class MacroPage:
                   "Discord": "macro_discord_tab", "Log": "macro_log_tab"}
     MACRO_PARTS = {"Hive balloon": "What to do", "Time limit": "What to do", "Which quests first": "Quests",
                    "Quest givers": "Quests", "Ants": "Quests", "Import patterns": "Gather patterns",
-                   "Autoclicker": "Keys"}
+                   "Autoclicker": "Keys", "Beesmas": "Collect on the way"}
 
     def macro_init(self):
         self.macro = tidy(macro_settings.load(), load_fields())
@@ -715,16 +730,30 @@ class MacroPage:
     def macro_collect_tab(self, wrap):
         self.macro_text(wrap, "When one is ready, the macro goes there before the next field.", 0, pady=(0, 8))
         for i, (key, text, every) in enumerate(DISPENSERS):
-            row = self.macro_row(wrap, line=i > 0, pad=8)
-            self.icon(row, PICTURES[key], 28).pack(side="left", padx=(0, 12))
-            name = tk.Frame(row, bg=BG, width=170, height=28)
-            name.pack(side="left")
-            name.pack_propagate(False)
-            self.macro_switch(name, text, self.macro["dispensers"][key], lambda on, k=key: self.macro_set(
-                "dispensers", {**self.macro["dispensers"], k: on}), S(11)).pack(side="left")
-            self.label(row, every, B(10), MUTED, width=14, anchor="w").pack(side="left")
-            if key in USES_UP:
-                self.label(row, USES_UP[key], B(10), CREAM).pack(side="left")
+            self.macro_collect_row(wrap, "dispensers", key, text, PICTURES[key], every, USES_UP.get(key, ""), i > 0)
+        self.anchor("Macro", "Beesmas", self.section(wrap, "Beesmas"))
+        self.macro_text(wrap, "A machine works only once you have finished the quest it is named after. Until then the "
+                              "macro only looks every 2 hours. It never uses one that asks for anything.", 0,
+                        pady=(0, 8))
+        self.macro_collect_row(wrap, "beesmas", "quests", "Beesmas quests", "Gumdrops", "",
+                               "Gathers for them too, while the macro works on quests.", False, MUTED)
+        for key, text, picture, every, gives in BEESMAS:
+            self.macro_collect_row(wrap, "beesmas", key, text, picture, every, gives, True, MUTED)
+        self.macro_text(wrap, "The macro gets to the Gummy Beacon only by cannon and parachute.", 4)
+
+    def macro_collect_row(self, wrap, group, key, text, picture, every, note, line, fg=CREAM):
+        """One thing to collect, or the like: its switch, how often it is ready and a few words about it."""
+        row = self.macro_row(wrap, line=line)
+        self.icon(row, picture, 28).pack(side="left", padx=(0, 12))
+        name = tk.Frame(row, bg=BG, width=200, height=33)
+        name.pack(side="left")
+        name.pack_propagate(False)
+        self.macro_switch(name, text, self.macro[group][key], lambda on: self.macro_set(
+            group, {**self.macro[group], key: on}), S(11)).pack(side="left")
+        if every:
+            self.label(row, every, B(10), MUTED, width=16, anchor="w").pack(side="left")
+        if note:
+            self.label(row, note, B(10), fg).pack(side="left")
 
     def macro_travel_tab(self, wrap):
         self.macro_choice(self.macro_row(wrap), "Travel", MOVES[self.macro["move"]], list(MOVES.values()),

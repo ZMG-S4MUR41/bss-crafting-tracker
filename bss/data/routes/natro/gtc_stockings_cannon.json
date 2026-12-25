@@ -1,0 +1,69 @@
+{
+ "name": "gtc_stockings_cannon",
+ "measured": false,
+ "method": "cannon",
+ "note": "Converted from Natro Macro paths/gtc-stockings.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). The cannon way: E only on a confirmed 'Fire the Red Cannon' prompt. Not yet checked in game.",
+ "lands": "beesmas",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "route": "natro_cannon"
+  },
+  {
+   "interact": {
+    "detector": "cannon_prompt",
+    "wait_ms": 0
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "d"
+     ],
+     [
+      "down",
+      "s"
+     ],
+     [
+      "ms",
+      1180
+     ],
+     [
+      "tap",
+      "space",
+      2
+     ],
+     [
+      "ms",
+      4950
+     ],
+     [
+      "up",
+      "s"
+     ],
+     [
+      "up",
+      "d"
+     ],
+     [
+      "tap",
+      "space",
+      1
+     ],
+     [
+      "ms",
+      1500
+     ]
+    ]
+   }
+  }
+ ]
+}

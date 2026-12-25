@@ -181,13 +181,13 @@ class Lasting(unittest.TestCase):
     def test_every_task_is_tried_again_after_a_rest(self):
         """With one left out for good after a few failures, a run could come to stand on the pad, or end."""
         fields, names = load_fields(), live.route_names()
-        every = dict.fromkeys(errands.DISPENSERS, True)
+        every, beesmas = dict.fromkeys(errands.DISPENSERS, True), dict.fromkeys(macro_settings.DEFAULTS["beesmas"], True)
         ctx = mock.Mock(state={})
         for changes in ({}, {"field": "Coconut"}, {"rotation": ["Sunflower", "Rose"]}, {"mode": "quests"}):
-            s = settings(**changes, dispensers=every)
+            s = settings(**changes, dispensers=every, beesmas=beesmas)
             gather = live.gather_task(s, s["field"], names, fields)
             tasks = live.make_tasks(ctx, s, gather, names, fields, lambda only=None: [])
-            self.assertGreaterEqual(len(tasks), 3)
+            self.assertGreaterEqual(len(tasks), 4)
             for task in tasks:
                 self.assertTrue(task.rest_s, task.name)
         self.assertTrue(OneFieldTask.rest_s)

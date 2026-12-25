@@ -33,6 +33,10 @@ READY = {
     "glue": "Use the Glue Dispenser", "ant_pass": "Use the Free Ant Pass Dispenser",
     "wealth_clock": "Use the Wealth Clock", "ant_challenge": "Spend an Ant Pass to Play the Ant Challenge", "booster:blue": "Use the Blue Field Booster",
     "booster:red": "Use the Red Field Booster", "booster:mountain": "Use the Field Booster",
+    "stockings": "Check Inside the Stockings", "feast": "Dig Into the Beesmas Feast",
+    "gingerbread": "Check the Gingerbread House", "snow_machine": "Use the Snow Machine",
+    "candles": "Admire the Honeyday Candles", "samovar": "Use the Samovar", "lid_art": "Gander at Onett's Lid Art",
+    "gummy_beacon": "Use the Gummy Beacon", "wreath": "Admire the Honey Wreath",
 }
 OTHERS = ["Make Honey", "Stop Making Honey", "Claim Hive", "Fire the Red Cannon", "Send Trade Request to Bucko123",
           "Send Trade Request to TalkToBlackBear", "Open Shop", "Leave Shop", "Enter the Portal",
@@ -41,7 +45,8 @@ OTHERS = ["Make Honey", "Stop Making Honey", "Claim Hive", "Fire the Red Cannon"
           "Spend 5 Tickets to Play Memory Match", "Spend a Robo Pass to Play the Robo Bear Challenge",
           "Claim Free Robo Pass", "Buy a Free Ant Pass", "Talk to Black Bear for 5 Tickets",
           "Use the Blueberry Dispenser for 1.68B Honey", "You need an Ant Pass to Play the Ant Challenge", "", " | ",
-          "Summon a Honeystorm", "Check Inside Your Stocking", "Claim Royal Jelly", "Use the Wealth Clock for 5 Tickets"]
+          "Summon a Honeystorm", "Summon the Snowbear", "Spend 10 Tickets to Play Winter Memory Match", "Donate to the Wind Shrine",
+          "Spend 25 Snowflakes to Use the Snow Machine", "Give 10 Gingerbread Bears to the Gingerbread House", "Claim Royal Jelly", "Use the Wealth Clock for 5 Tickets"]
 
 
 def line(text, x=20, y=20, h=16):
@@ -336,7 +341,7 @@ class Prompts(unittest.TestCase):
             if place["seen"]:  # what the game said on 2026-12-22 (it had 10 Ant Passes already)
                 self.assertEqual(judge(name, place["seen"])[0], "full" if name == "ant_pass" else "ready", name)
             else:
-                self.assertIn(name, ("glue", "wealth_clock"))
+                self.assertIn(name, ("glue", *errands.MACHINES, "wreath"))
             text = re.split("[;]", place["expect"])[0]
             self.assertEqual(judge(name, text)[0], "ready", name)
 
@@ -344,7 +349,7 @@ class Prompts(unittest.TestCase):
         runner = RouteRunner(None, None, None)
         for place in errands.places().values():
             for route in filter(None, (place["route"], place.get("home"), place.get("onward"), place.get("stand"),
-                                       place.get("inside"))):
+                                       place.get("inside"), place.get("after"))):
                 self.assertTrue(route_path(route, ROUTES_DIR).exists(), route)
                 runner.check(route)
 

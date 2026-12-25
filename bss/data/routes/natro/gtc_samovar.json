@@ -1,0 +1,232 @@
+{
+ "name": "gtc_samovar",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtc-samovar.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Not yet checked in game.",
+ "lands": "beesmas",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "walk": {
+    "tiles": 67.5,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 45.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 58.5,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 18.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "d"
+     ],
+     [
+      "ms",
+      200
+     ],
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "ms",
+      800
+     ],
+     [
+      "up",
+      "d"
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 63.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 45.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 27.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "w"
+     ],
+     [
+      "tiles",
+      3.0
+     ],
+     [
+      "up",
+      "w"
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 10.0,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "w",
+     "a"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "w"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "tiles",
+      3.5
+     ],
+     [
+      "up",
+      "w"
+     ],
+     [
+      "up",
+      "a"
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.0,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "w+d"
+     ],
+     [
+      "tiles",
+      6.0
+     ],
+     [
+      "up",
+      "w+d"
+     ]
+    ]
+   }
+  }
+ ]
+}

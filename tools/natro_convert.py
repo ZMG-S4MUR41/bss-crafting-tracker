@@ -1,8 +1,9 @@
 """Convert Natro Macro's paths (third_party/natro/paths/*.ahk, GPL-3.0) into route files.
 
     python tools/natro_convert.py            writes to bss/data/routes/natro/: {gtf,wf}_<field>.json,
-                                             gtq_<giver>, gtc_<dispenser> and gtb_<booster>.json, and
-                                             <name>_cannon.json where Natro has a way for "Cannon"
+                                             gtq_<giver>, gtc_<dispenser> and gtb_<booster>.json,
+                                             <name>_cannon.json where Natro has a way for "Cannon", and
+                                             <name>_after.json for what it walks there after pressing E
 
 Natro's paths are AutoHotkey: nm_Walk(tiles, key[, key]) moves, camera turns with RotLeft/RotRight,
 and a few raw key sequences (a jump part way through a walk). A Natro tile is 4 studs, the same as
@@ -34,6 +35,9 @@ looks at the screen for Haste, which takes a moment; on the way to Pepper the ch
 by then and now and then missed the ledge: 2026-12-23), and in one Send the taps go last (ours take 30 ms,
 Natro's none, and a key let go in that Send shouldn't wait for them).
 
+The Beesmas machines drop their tokens on the ground. Natro's walk over them is not in a path file but in its main
+script (AFTER, below), and goes on from the camera heading the way there ended with.
+
 ant_to_challenge, ant_stand and glue_inside in the same folder are written by hand, from nm_Ant and
 nm_GlueDis in Natro's submacros/natro_macro.ahk; this script doesn't touch them.
 """
@@ -62,8 +66,84 @@ OTHERS = {"gtq-black": ("gtq_black", "quest_giver"), "gtq-brown": ("gtq_brown", 
           "gtc-blueberrydis": ("gtc_blueberry", "dispenser"),
           "gtc-strawberrydis": ("gtc_strawberry", "dispenser"),
           "gtc-clock": ("gtc_clock", "dispenser"),
+          "gtc-stockings": ("gtc_stockings", "beesmas"), "gtc-feast": ("gtc_feast", "beesmas"),
+          "gtc-gingerbread": ("gtc_gingerbread", "beesmas"), "gtc-snowmachine": ("gtc_snow_machine", "beesmas"),
+          "gtc-candles": ("gtc_candles", "beesmas"), "gtc-samovar": ("gtc_samovar", "beesmas"),
+          "gtc-lidart": ("gtc_lid_art", "beesmas"), "gtc-gummybeacon": ("gtc_gummy_beacon", "beesmas"),
+          "gtc-wreath": ("gtc_wreath", "beesmas"),
           "gtb-blue": ("gtb_blue", "booster"), "gtb-red": ("gtb_red", "booster"),
           "gtb-mountain": ("gtb_mountain", "booster")}
+
+# What Natro walks after pressing E, from submacros/natro_macro.ahk: nm_Stockings, nm_Feast, nm_Candles, nm_Samovar,
+# nm_LidArt, nm_Wreath, and for the Snow Machine the walk down to Dandelion in nm_Honeystorm(1) and over the field there.
+# route -> (the path it goes on from, the statements, what is different here). It has none for the other two.
+ZIGZAG = """
+Loop %d {
+nm_Walk(%s, BackKey)
+nm_Walk(%s, LeftKey)
+nm_Walk(%s, FwdKey)
+nm_Walk(%s, LeftKey)
+}
+nm_Walk(%s, BackKey)"""
+JUMP = 'send "{space down}"\nHyperSleep(500)\nsend "{space up}"\n'
+AFTER = {
+    "gtc_stockings_after": ("gtc-stockings", f"""Sleep 500
+nm_Walk(8, FwdKey)
+nm_Walk(2.5, BackKey)
+nm_Walk(3, RightKey)
+{JUMP}nm_Walk(3, RightKey)
+Sleep 200
+nm_Walk(9, LeftKey)
+{JUMP}nm_Walk(3, LeftKey)
+Sleep 200
+nm_Walk(6, RightKey)""", " Natro waits 600 ms less the walk's own time after each jump; here 200."),
+    "gtc_feast_after": ("gtc-feast", """Sleep 3000
+send "{" RotLeft "}"
+nm_Walk(3, FwdKey, RightKey)
+nm_Walk(1, RightKey)""" + ZIGZAG % (2, 5, 1.5, 5, 1.5, 5), ""),
+    "gtc_candles_after": ("gtc-candles", """Sleep 4000
+nm_Walk(4, FwdKey)
+nm_Walk(6, RightKey)
+nm_Walk(10, LeftKey)""", ""),
+    "gtc_samovar_after": ("gtc-samovar", """Sleep 5000
+nm_Walk(4, FwdKey, RightKey)
+nm_Walk(1, RightKey)""" + ZIGZAG % (3, 6, 1.25, 6, 1.25, 6), ""),
+    "gtc_lid_art_after": ("gtc-lidart", """Sleep 5000
+nm_Walk(3, FwdKey, RightKey)""" + ZIGZAG % (2, 4.5, 1.25, 4.5, 1.25, 4.5), ""),
+    "gtc_snow_machine_after": ("gtc-snowmachine", """nm_Walk(18, LeftKey)
+nm_Walk(7, RightKey)
+nm_Walk(11, FwdKey)
+nm_Walk(2, LeftKey)
+nm_Walk(11, FwdKey)
+Loop 3 {
+nm_Walk(20, LeftKey)
+nm_Walk(3, FwdKey)
+nm_Walk(20, RightKey)
+nm_Walk(3, FwdKey)
+}
+nm_Walk(1.5, FwdKey)
+Loop 2 {
+nm_Walk(20, LeftKey)
+nm_Walk(3, BackKey)
+nm_Walk(20, RightKey)
+nm_Walk(3, BackKey)
+}""", " Natro stops this walk after 35 s; it ends after about as long here."),
+    "gtc_wreath_after": ("gtc-wreath", """Sleep 4000
+nm_Walk(1, BackKey)
+nm_Walk(4.5, BackKey, LeftKey)
+nm_Walk(1, LeftKey)
+Loop 3 {
+nm_Walk(6, FwdKey)
+nm_Walk(1.25, RightKey)
+nm_Walk(6, BackKey)
+nm_Walk(1.25, RightKey)
+}
+nm_Walk(6, FwdKey)""", ""),
+    "gtc_wreath_home": ("gtc-wreath", """nm_Walk(4, BackKey)
+nm_Walk(12, FwdKey, RightKey)
+nm_Walk(24, LeftKey)
+nm_Walk(6, BackKey, LeftKey)""", " Its way back to the hives, whether it collected or not. Ends with hive_from_ramp."),
+}
 
 # Natro key -> degrees clockwise from the camera's facing
 # In the Blue HQ the shop's prompt begins right in front of the portal's. A step too far (2026-12-24, 3 of 12 times) and
@@ -186,8 +266,13 @@ def _branches_on(nodes, *conditions):
     return any(n[0] == "if" and any(c in n[1].replace(" ", "").lower() for c in conditions) for n in nodes)
 
 
+def only_cannon(nodes):
+    """No way on foot at all: the Gummy Beacon."""
+    return ("stmt", "nm_gotocannon()") in nodes
+
+
 def has_cannon(nodes):
-    return _branches_on(nodes, 'movemethod="cannon"', 'movemethod="walk"')
+    return only_cannon(nodes) or _branches_on(nodes, 'movemethod="cannon"', 'movemethod="walk"')
 
 
 def has_short(nodes):
@@ -274,7 +359,8 @@ class Converter:
         low = st.lower()
         m = re.match(r"nm_walk\(\s*([\d.]+)\s*,\s*(\w+)\s*(?:,\s*(\w+)\s*)?\)$", low)
         if m:
-            if self.held or self.tight and self.ops[-1:] == [["up", "space"]]:  # part of what's going on
+            # part of what's going on
+            if self.held or self.jumping or self.tight and self.ops[-1:] == [["up", "space"]]:
                 keys = [VARS[k] for k in m.groups()[1:] if k]
                 for what in ("down", "up"):
                     for k in keys:
@@ -347,6 +433,8 @@ class Converter:
             else:
                 self.ops.append(["tap", "space", int(what)])
         elif name in KEY_OFFSET:
+            if what == "down" and name in self.held:  # nm_Walk with the key it holds already: no second press
+                return
             if what == "down":
                 self.held[name] = self.ours(name)
                 self.check_held()
@@ -383,10 +471,10 @@ def fix_launch(steps):
 
 
 def convert(path, heading=START_HEADING, cannon=False, short=False, tight=False):
-    """-> (steps, camera heading at the end). With cannon (or short), None when the path has no cannon
-    way (or no shorter one for hives with many bees)."""
+    """-> (steps, camera heading at the end). None instead of the steps when the path has no such way: none for the
+    cannon, no shorter one for hives with many bees, or none on foot."""
     nodes = parse(tokens(path.read_text(encoding="utf-8-sig")))[0]
-    if cannon and not has_cannon(nodes) or short and not has_short(nodes):
+    if cannon and not has_cannon(nodes) or short and not has_short(nodes) or only_cannon(nodes) and not cannon:
         return None, heading
     stmts = flatten(nodes, cannon, short)
     conv = Converter(heading, cannon, tight)
@@ -430,6 +518,24 @@ def convert_other(natro):
     return out
 
 
+def convert_after(name):
+    """One of the AFTER walks."""
+    natro, text, extra = AFTER[name]
+    headings = {heading for _route, heading in convert_other(natro)}
+    if len(headings) != 1:
+        raise ConvertError(f"{natro}: its ways end facing different ways, so what comes after isn't one walk")
+    conv = Converter(headings.pop(), tight=True)
+    for st in flatten(parse(tokens(text))[0]):
+        conv.statement(st)
+    conv.flush()
+    home = name.endswith("_home")
+    return {**route(name, conv.steps + [{"route": "hive_from_ramp"}] * home, f"{natro}.ahk", "hive" if home else "beesmas",
+                    extra),
+            "note": f"After {natro}.ahk: from Natro Macro's submacros/natro_macro.ahk (GPL-3.0, NatroTeam/NatroMacro "
+                    f"commit {COMMIT[:7]}), converted by tools/natro_convert.py like the paths.{extra} Not yet checked "
+                    "in game."}
+
+
 def to_pad(steps):
     """Our own end of a way home. Most of Natro's push 35 tiles to the left at the end: they are at the ramp's side
     already, and 40 more tiles against it were 6 seconds of standing still on every way home (seen 2026-12-23)."""
@@ -464,6 +570,10 @@ def main():
             (OUT / f"{r['name']}.json").write_text(json.dumps(r, indent=1) + "\n", encoding="utf-8")
             done.append(r["name"])
             n += 1
+    for name in AFTER:
+        (OUT / f"{name}.json").write_text(json.dumps(convert_after(name), indent=1) + "\n", encoding="utf-8")
+        done.append(name)
+        n += 1
     print(f"wrote {n} routes to {OUT.relative_to(ROOT)}: {', '.join(done)}")
 
 

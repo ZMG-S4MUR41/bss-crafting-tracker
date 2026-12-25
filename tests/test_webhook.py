@@ -395,6 +395,9 @@ class Said(unittest.TestCase):
         s.update(mode="quests", auto_quests=["Bucko Bee"])
         self.assertIn("Works on quests, and gathers in Sunflower in between.", webhook.about(s))
         self.assertIn("Turns quests in for Bucko Bee.", webhook.about(s))
+        s["beesmas"].update(quests=True, lid_art=True)
+        self.assertIn("Works on quests, those of Beesmas too, and gathers", webhook.about(s))
+        self.assertIn("ready: ant pass, wealth clock, lid art.", webhook.about(s))
 
     def test_a_bad_address_is_said_but_not_shown(self):
         log = []

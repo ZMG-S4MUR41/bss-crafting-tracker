@@ -1,0 +1,124 @@
+{
+ "name": "gtc_stockings_after",
+ "measured": false,
+ "method": "walk",
+ "note": "After gtc-stockings.ahk: from Natro Macro's submacros/natro_macro.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7), converted by tools/natro_convert.py like the paths. Natro waits 600 ms less the walk's own time after each jump; here 200. Not yet checked in game.",
+ "lands": "beesmas",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "wait": 500
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.5,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      500
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "tiles",
+      3.0
+     ],
+     [
+      "up",
+      "a"
+     ],
+     [
+      "ms",
+      200
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 9.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      500
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "d"
+     ],
+     [
+      "tiles",
+      3.0
+     ],
+     [
+      "up",
+      "d"
+     ],
+     [
+      "ms",
+      200
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 6.0,
+    "keys": [
+     "a"
+    ]
+   }
+  }
+ ]
+}

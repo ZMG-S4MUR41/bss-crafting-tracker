@@ -18,7 +18,7 @@ from bss.macro import stopping
 from bss.macro.engine import load_fields
 from bss.macro.quests import Quest, rank
 from bss.macro.session import uptime
-from bss.ui.macro_page import (DISPENSERS, FIXED_TIME, GIVERS, LOG_LINES, NEWS, OWN_TIME, is_set_up, move_quest,
+from bss.ui.macro_page import (BEESMAS, DISPENSERS, FIXED_TIME, GIVERS, LOG_LINES, NEWS, OWN_TIME, is_set_up, move_quest,
                                summary, tidy)
 from bss.ui.widgets import B, BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry, walk
 
@@ -106,6 +106,16 @@ class Summary(unittest.TestCase):
                 " Collects blueberries on the way."))
             self.assertTrue(self.says(mode=mode, dispensers={d: True for d in off}).endswith(
                 " Collects blueberries, strawberries, glue, Ant Passes and tickets on the way."))
+
+    def test_beesmas(self):
+        off = macro_settings.DEFAULTS["beesmas"]
+        self.assertTrue(self.says(beesmas={**off, "feast": True}).endswith(" Collects the Beesmas Feast on the way."))
+        self.assertTrue(self.says(beesmas=dict.fromkeys(off, True), dispensers={
+            **macro_settings.DEFAULTS["dispensers"], "glue": True}).endswith(
+                " Collects glue and from 9 Beesmas machines on the way."))
+        on = {**off, "quests": True}
+        self.assertIn(" Works on the quests of Beesmas too.", self.says(mode="quests", beesmas=on))
+        self.assertNotIn("Beesmas", self.says(beesmas=on))  # it doesn't work on quests
 
 
     def test_discord(self):
@@ -277,6 +287,10 @@ class Page(unittest.TestCase):
         off = macro_settings.DEFAULTS["dispensers"]
         self.assertEqual([d[0] for d in DISPENSERS], list(off))
         switches += [(text, {"dispensers": {**off, key: True}}) for key, text, _note in DISPENSERS]
+        off = macro_settings.DEFAULTS["beesmas"]
+        self.assertEqual(["quests", *(b[0] for b in BEESMAS)], list(off))
+        switches += [(text, {"beesmas": {**off, key: True}})
+                     for key, text in [("quests", "Beesmas quests"), *(b[:2] for b in BEESMAS)]]
         switches += [("Use an Ant Pass for quests that need ants", {"ant_quests": True}),
                      ("Leave every other quest alone", {"only_listed": True})]
         self.open(mode="quests")
@@ -363,12 +377,12 @@ class Page(unittest.TestCase):
             self.open(mode="quests", quests=order, auto_quests=["Bucko Bee"], only_listed=True)
             self.assertEqual([self.after(t, tk.Label).cget("text") for t in order], said, name)
 
-    def quests_tab(self, wide):
-        """The Quests tab, laid out as wide as it gets in a window that is 308 wider. Nothing of it is shown."""
+    def quests_tab(self, wide, build=None):
+        """The Quests tab (or another), laid out as wide as it gets in a window that is 308 wider. Nothing of it is shown."""
         page = tk.Frame(self.root)
         self.addCleanup(page.destroy)
         page.place(x=0, y=0, width=wide, height=1400)
-        self.app.macro_quests_tab(page)
+        (build or self.app.macro_quests_tab)(page)
         for _ in range(3):
             for w in walk(page):
                 w.winfo_id()  # a window that was never shown gets no events before this
@@ -400,6 +414,10 @@ class Page(unittest.TestCase):
             self.app.macro["auto_quests"] = givers
             for window in (1020, 1166, 1170, 1200, 1250, 1300, 1315, 1316, 1320, 1400):
                 self.assertEqual(self.cut(self.quests_tab(window - 308)), [], (window, givers))
+
+    def test_what_to_collect_fits_its_window(self):
+        for window in (1020, 1170, 1400):
+            self.assertEqual(self.cut(self.quests_tab(window - 308, self.app.macro_collect_tab)), [], window)
 
     def test_a_note_goes_under_a_long_name(self):
         """And back behind it when it says something shorter."""
@@ -815,6 +833,7 @@ class Page(unittest.TestCase):
         damaged = {"mode": "sideways", "field": "Atlantis", "move": "swim", "bloom_field": "Atlantis",
                    "rotation": ["Atlantis", 7, "Rose", "Rose", "Clover"],
                    "auto_quests": ["Mother Bear", None, "Bucko Bee"], "dispensers": {"glue": "yes", "robux": True},
+                   "beesmas": {"feast": "yes", "robux": True},
                    "quest_minutes": "long", "hive_bees": "many", "ant_quests": 1, "speed": None, "minutes": [],
                    "fields": {"Rose": {"minutes": "x"}, "Clover": 5, "Pepper": {"size": "XXL"}, "Stump": {"reps": [1]}}}
         for name, text in (("older", json.dumps(older)), ("damaged", json.dumps(damaged)), ("not json", "{oops"),
@@ -829,7 +848,8 @@ class Page(unittest.TestCase):
                         self.app.macro_setup_field = field
                         self.open(mode=mode)
                         self.assertIn("Start the macro", self.texts())
-                self.assertEqual(self.app.macro["dispensers"], macro_settings.DEFAULTS["dispensers"])
+                for group in ("dispensers", "beesmas"):
+                    self.assertEqual(self.app.macro[group], macro_settings.DEFAULTS[group])
                 self.assertIs(self.app.macro["ant_quests"], False)
                 self.assertIsNone(self.app.macro["quest_minutes"])
                 self.assertEqual(self.app.macro["auto_quests"], ["Bucko Bee"] if name == "damaged" else [])

@@ -11,12 +11,15 @@ What comes from Natro:
 - `paths/gtq-*.ahk`: the way to the quest givers Black Bear, Brown Bear, Bucko Bee, Honey Bee, Polar Bear and
   Riley Bee, unchanged.
 - `paths/gtc-*.ahk`: the way to the Ant Pass, Glue, Blueberry and Strawberry dispensers and to the
-  Wealth Clock, unchanged.
+  Wealth Clock, and to the machines of Beesmas (Stockings, Honey Wreath, Beesmas Feast, Gingerbread House, Snow
+  Machine, Honeyday Candles, Samovar, Lid Art, Gummy Beacon), unchanged.
 - `paths/gtb-*.ahk`: the way to the blue, red and Mountain Top field boosters, unchanged.
 - `bss/data/routes/natro/`: those paths converted into this project's route files by
   `tools/natro_convert.py` (our camera faces away from the hives, so the directions are rewritten;
   distances and timings are Natro's). `ant_to_challenge`, `ant_stand` and `glue_inside` there are the
   short walks inside `nm_Ant` and `nm_GlueDis` (`submacros/natro_macro.ahk`), written as routes by hand.
+  `gtc_*_after` and `gtc_wreath_home` are the walks over what those machines drop and home from the wreath, from the
+  same file (`AFTER` in the converter has their text).
 - `bss/data/routes/natro_ramp.json` and `natro_cannon.json`: Natro's `nm_gotoRamp` and
   `nm_gotoCannon` (from `submacros/natro_macro.ahk` at the same commit) written as routes.
 

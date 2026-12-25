@@ -622,7 +622,9 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
     convert = ConvertTask(balloon=settings["balloon"])
     tasks = [convert]
     # In DispenserTask's order: QuestTask takes one that is still ready after a stay ended for it for one nobody does
-    wanted = [name for name in errands.DISPENSERS if settings["dispensers"].get(name)]
+    wanted = errands.switched_on(settings)
+    if settings["beesmas"]["wreath"]:
+        tasks.append(errands.WreathTask())
     if wanted:
         collecting = errands.DispenserTask()
         tasks.append(collecting)
@@ -642,8 +644,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
     def dispenser_ready(ctx):
         if errands.time_left(ctx) < 2 * errands.TRIP_S:  # the way home, and then DispenserTask wants TRIP_S
             return None
-        ready = [name for name in wanted if ctx.errands.due(name, ctx.now())]
-        return f"{errands.spoken(ready[0])} is ready" if ready else None
+        ready = [name for name in wanted if errands.calls_home(ctx, name)]
+        return errands.ready_text(ready[0]) if ready else None
 
     def plan(quests, ctx, ask=questlog.choose):
         left = errands.time_left(ctx)  # near the run's end no trip is started that would go on past it
@@ -652,9 +654,16 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
                    blocked=ctx.state.get("quest_blocked", ()),
                    errands=ctx.errands if left > errands.TRIP_S else None, wall=ctx.now())
 
+    def read_menu(ctx, only=None):
+        quests = read_quests(only)
+        if only is None:
+            errands.menu_seen(ctx, None if quests is None else [q.title for q in quests])
+        return quests
+
     if settings["mode"] == "quests":
+        ctx.state["shut"] = None  # which machines of Beesmas aren't unlocked: the quest menu tells
         tasks.append(QuestTask(
-            read=lambda ctx, only=None: read_quests(only), plan=plan,
+            read=read_menu, plan=plan,
             make_gather=lambda f, mins, check: gather_in(f, minutes=mins, check=check),
             fallback=settings["field"], minutes=settings["quest_minutes"], trips=trips_for(ctx),
             auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings),

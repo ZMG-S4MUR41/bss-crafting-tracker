@@ -23,6 +23,8 @@ FILE = HERE / "bss_macro_settings.json"
 PATTERN_DIR = HERE / "bss_patterns"
 NATRO_FIELDS = Path(__file__).resolve().parent.parent / "data" / "natro_fields.json"
 SPOTS = ("Center", "Upper Left", "Upper", "Upper Right", "Right", "Lower Right", "Lower", "Lower Left", "Left")
+BEESMAS = ("stockings", "wreath", "feast", "gingerbread", "snow_machine", "candles", "samovar", "lid_art",
+           "gummy_beacon")  # the machines of the event that ask for nothing
 GIVERS = ("Black Bear", "Brown Bear", "Bucko Bee", "Honey Bee", "Polar Bear", "Riley Bee")  # quests without end
 CLICK_MS = (20, 10000)
 SPARE_KEYS = ("F6", "F7", "F10", "F5", "Insert", "Home", "Pause")
@@ -52,6 +54,8 @@ DEFAULTS = {
     "auto_quests": [],        # givers to walk to when their quest is done: turn it in and take the next one
     "dispensers": {"blueberry": False, "strawberry": False, "glue": False, "ant_pass": False, "wealth_clock": False},
                               # collect when ready; glue also uses up one Gumdrop from the inventory
+    "beesmas": {"quests": False, **dict.fromkeys(BEESMAS, False)},
+                              # quests: work on the event's quests too; the machines: collect when ready
     "ant_quests": False,      # quests that need ants: use an Ant Pass for the Ant Challenge
     "hive_bees": 25,          # Natro has a shorter way to some places with more than 25 bees
     "webhook": {              # messages to a Discord channel, see webhook.py. url is a secret: never print it
@@ -104,7 +108,7 @@ def load(path=None):
                 continue
             if k == "colour_fields":
                 s[k].update({c: f for c, f in v.items() if f is None or isinstance(f, str)})
-            elif k == "dispensers":
+            elif k in ("dispensers", "beesmas"):
                 s[k].update({d: on for d, on in v.items() if d in s[k] and isinstance(on, bool)})
             elif k == "webhook":
                 groups = v.pop("groups", None)

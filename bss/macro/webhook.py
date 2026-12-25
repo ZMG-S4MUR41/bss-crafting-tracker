@@ -222,11 +222,13 @@ def send_test(address, ping_id="", send=post):
 
 def about(settings):
     """What a run with these settings does, in a few sentences."""
-    turns = settings["rotation"]
+    turns, beesmas = settings["rotation"], settings["beesmas"]
     where = ", ".join(turns[:-1]) + " and " + turns[-1] + ", in turn" if len(turns) > 1 else settings["field"]
-    out = [f"Works on quests, and gathers in {settings['field']} in between." if settings["mode"] == "quests"
+    quests = "quests, those of Beesmas too" if beesmas["quests"] else "quests"
+    out = [f"Works on {quests}, and gathers in {settings['field']} in between." if settings["mode"] == "quests"
            else f"Gathers in {where}."]
-    collects = [name.replace("_", " ") for name, on in settings["dispensers"].items() if on]
+    collects = [name.replace("_", " ") for name, on in (*settings["dispensers"].items(), *beesmas.items())
+                if on and name != "quests"]
     if collects:
         out.append(f"Collects from these when they are ready: {', '.join(collects)}.")
     if settings["mode"] == "quests" and settings["auto_quests"]:

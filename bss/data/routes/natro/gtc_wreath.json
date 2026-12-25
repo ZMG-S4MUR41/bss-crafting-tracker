@@ -1,0 +1,71 @@
+{
+ "name": "gtc_wreath",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtc-wreath.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Not yet checked in game.",
+ "lands": "beesmas",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "tiles",
+      2.0
+     ],
+     [
+      "down",
+      "s"
+     ],
+     [
+      "tiles",
+      1.8
+     ],
+     [
+      "up",
+      "s"
+     ],
+     [
+      "tiles",
+      19.0
+     ],
+     [
+      "up",
+      "a"
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.5,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  }
+ ]
+}

@@ -43,6 +43,9 @@ def main(argv=None):
     r.add_argument("--auto-quests", help='turn finished quests in and take the next from these givers, e.g. "Bucko Bee"')
     r.add_argument("--dispensers", help="collect these when ready: blueberry, strawberry, glue (uses a Gumdrop), "
                                          "ant_pass, wealth_clock")
+    r.add_argument("--beesmas", help="collect from these machines of the event when ready, once their quests are done: "
+                                      "stockings, wreath, feast, gingerbread, snow_machine, candles, samovar, lid_art, "
+                                      "gummy_beacon; quests: work on its quests too")
     r.add_argument("--ant-quests", action="store_true", help="use an Ant Pass for quests that need ants")
     r.add_argument("--quest-minutes", type=float, help="longest stay in a field for a quest (default: the field's own)")
     r.add_argument("--quests", help='work on these first, e.g. "Brown Bear, Riley Bee: Extraction"')
@@ -83,8 +86,9 @@ def main(argv=None):
         settings["ant_quests"] = args.ant_quests or settings["ant_quests"]
         if args.quest_minutes:
             settings["quest_minutes"] = args.quest_minutes
-        for key, text, known in (("auto_quests", args.auto_quests, st.GIVERS), ("dispensers", args.dispensers,
-                                                                             settings["dispensers"])):
+        for key, text, known in (("auto_quests", args.auto_quests, st.GIVERS),
+                                 ("dispensers", args.dispensers, settings["dispensers"]),
+                                 ("beesmas", args.beesmas, settings["beesmas"])):
             if text is None:
                 continue
             chosen = names_from(text, known)
@@ -180,7 +184,8 @@ def show_quests(settings):
     if found is None:
         print("Couldn't open the quest menu")
         return 1
-    for q in quests.rank(found, settings["quests"], settings["only_listed"], settings["auto_quests"]):
+    for q in quests.rank(found, settings["quests"], settings["only_listed"], settings["auto_quests"],
+                         settings["beesmas"]["quests"]):
         print(q.title + ("  (finished: turn it in)" if q.done else ""))
         for o in q.objectives:
             trip = {"ant": "Ant Challenge", "booster": f"{o.colour} field booster"}.get(o.kind)
