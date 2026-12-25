@@ -1,5 +1,6 @@
 """The quest menu left open in a field: finding one quest in it, reading it at a glance, and leaving when it is done."""
 
+import re
 import threading
 import types
 import unittest
@@ -37,6 +38,7 @@ SOLO = ("Brown Bear: Solo", [box("Collect 150.000.000 Blue Pollen.", "0/150.000.
 class Game:
     """The quest menu as the game draws it, what the reader makes of it, and the mouse. Only what is on the screen
     can be known from it."""
+    SEASON = re.compile("'s ")
 
     def __init__(self, *quests, notch=80, opened=False, at=0):
         self.quests, self.notch, self.opened, self.at = list(quests), notch, opened, at
@@ -86,14 +88,15 @@ class Game:
         if self.opened:
             for top, kind, what in self.rows():
                 if kind == "head":
-                    paint(top, 30, 0, w, q.HEAD_COLOUR)
+                    season = self.SEASON.search(what)
+                    paint(top, 30, 0, w, q.SEASON_HEAD if season else q.HEAD_COLOUR)
                     heading = top + 30
                 elif kind == "end":
-                    paint(heading, top - heading, 0, w, q.SIDE_COLOUR)
+                    paint(heading, top - heading, 0, w, q.SEASON_SIDE if season else q.SIDE_COLOUR)
                     for y, b in boxes:
-                        seam = 304 if b[2] is None else 16 + round(288 * b[2])
-                        paint(y, 40, 16, seam, GREEN if b[2] is None else q.FILL)
-                        paint(y, 40, seam, 304, q.RED)
+                        seam = 297 if b[2] is None else 9 + round(288 * b[2])
+                        paint(y, 40, 9, seam, GREEN if b[2] is None else q.FILL)
+                        paint(y, 40, seam, 297, q.RED)
                     boxes = []
                 if kind == "head":
                     boxes = []

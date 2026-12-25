@@ -33,13 +33,19 @@ BOX_GAP = 22  # lines further apart than this are in different boxes
 HEAD_GAP = (35, 43)  # from a heading's line to its first box's (box to box it is 34 or 50, never both ways)
 BOX_STEP = 50  # from one box to the next; from one heading to the next it is this for every box, and once more
 
-# Its colours (red, green, blue), the same in every picture of 2026-12-22, by day and by night. Between two quests the
-# game shows through. A box fills up from the left with FILL, over RED. A finished one is one colour all over that
+# Its colours (red, green, blue), the same in every picture of 2026-12-22, by day and by night, and in the new menu of
+# Beesmas (2026-12-25), where the seasonal quests have a green heading over red. Between two quests the game shows
+# through. A box fills up from the left with FILL, over RED. A finished one is one colour all over that
 # never rests: red 105..151, green 210..255, blue 95..140, now and then nearly FILL.
 HEAD_COLOUR, SIDE_COLOUR = (229, 240, 247), (150, 195, 222)
+SEASON_HEAD, SEASON_SIDE = (59, 176, 88), (208, 47, 29)
 FILL, RED = (110, 255, 96), (244, 108, 85)
 FINISHED = ((95, 165), (200, 256), (85, 150))
-SIDE_X, BOX_X, BOX_W, BOX_H = 2, 16, 288, 40
+SIDE_X, BOX_X, BOX_W, BOX_H = 2, 9, 288, 40
+CORNER = 4            # its corners are round
+HEAD_H = 30
+FACE, PIN = 42, 281   # a heading's text is between the giver's face and the box to pin it with
+LIT = (60, 104, 48, 48)  # the menu's button: 1405 white pixels in here with the menu open, none with it closed
 NOTCH = 80  # how far one notch of the wheel moves it, about; show() goes by what it sees
 
 GIVER = re.compile(r"\b(bear|bee|ant|beetle|crab|onett|gummy|chick)\b", re.I)
@@ -313,11 +319,14 @@ def heading(text, one_line=True, over_a_box=False):
     return (giver, m[2].strip()) if giver else None
 
 
-def parse_page(lines, red=()):
+def parse_page(lines, red=(), heads=None):
     """[(top, text)] of one screen of the menu -> [("quest", giver, name) | ("objective", text) |
     ("boxes", how many the quest before has)]. red: the upper edges of boxes with red in their bar; their objectives are
-    ("objective", text, "red")."""
+    ("objective", text, "red"). heads: the upper edges of the headings, if the menu's colours tell; then those are the
+    headings and nothing else, and one that couldn't be read has the name NAME_LOST."""
     boxes = []
+    if heads:
+        lines = list(lines) + [(y + 8, NAME_LOST) for y in heads if not any(y - 2 <= top < y + HEAD_H for top, _t in lines)]
     for top, text in sorted(lines):
         text = text.strip()
         if not text:
@@ -333,8 +342,10 @@ def parse_page(lines, red=()):
         # One line, a little closer to its first box than boxes are. Story quests show only their name there
         gap = boxes[i + 1][0] - last if i + 1 < len(boxes) else None
         over_a_box = gap is not None and HEAD_GAP[0] <= gap <= HEAD_GAP[1] and first == last
-        head = heading(text, first == last, over_a_box)
-        if head is None and first == last and not text.endswith("."):
+        if heads is not None:
+            over_a_box = any(y - 2 <= first < y + HEAD_H for y in heads)
+        head = heading(text, first == last, over_a_box) if over_a_box or heads is None else None
+        if head is None and (over_a_box or heads is None) and first == last and not text.endswith("."):
             giver = giver_of(text)
             if giver or over_a_box:
                 head = giver, HONEY_HUNT if giver == "Honey Bee" else text
@@ -372,16 +383,17 @@ NAME_LOST = "(name not read)"
 def merge(pages):
     """Quests from the menu's screens, top to bottom; screens overlap, so a box can show twice."""
     quests, current, before, here = [], None, [], []  # before, here: the quests on the screen before, and on this one
+    lost = []  # quests whose heading showed but wasn't read; mostly it is on another screen
     for page in pages:
         above = True  # above the screen's first heading: boxes of a quest that was on the screen before, too
         before, here = here or before, []
         for item in page:
             if item[0] == "quest":
                 above, new = False, Quest(item[1], item[2])
-                current = next((q for q in quests if _same_quest(q, new)), None)
+                current = None if item[2] == NAME_LOST else next((q for q in quests if _same_quest(q, new)), None)
                 if current is None:
                     current = new
-                    quests.append(current)
+                    (lost if item[2] == NAME_LOST else quests).append(current)
                 here.append(current)
             elif current is None:
                 continue
@@ -408,6 +420,9 @@ def merge(pages):
                         current.objectives.append(o)
                 elif o.done or (twin.have or 0) < (o.have or 0) or len(o.text) > len(twin.text) and not twin.done:
                     current.objectives[current.objectives.index(twin)] = o
+    for q in lost:
+        if q.objectives and not any(_owner(quests, o) for o in q.objectives):
+            quests.append(q)
     return quests
 
 
@@ -450,6 +465,26 @@ def without_colours(frame):
     return Frame(frame.width, frame.height, bytes(out))
 
 
+def for_reading(panel, found):
+    """The menu's picture for the text reader: dark letters on white, only the text in the headings. found: its Blocks.
+    The seasonal headings are white letters on green."""
+    out, w = without_colours(panel), panel.width * 4
+    b = bytearray(out.bgra)
+    for block in found:
+        if not block.head:
+            continue
+        for y in range(max(0, block.top - 3), min(panel.height, block.top + BOX_H - 1)):
+            b[y * w:y * w + FACE * 4] = b"\xff" * (FACE * 4)  # the face is a little taller than the heading
+            if y < block.top + HEAD_H:
+                b[y * w + PIN * 4:(y + 1) * w] = b"\xff" * (w - PIN * 4)
+                if block.season and y >= block.top:
+                    row = panel.bgra[y * w + FACE * 4:y * w + PIN * 4]
+                    v = bytes(255 - min(c) for c in zip(row[0::4], row[1::4], row[2::4]))
+                    for i in range(3):
+                        b[y * w + FACE * 4 + i:y * w + PIN * 4:4] = v
+    return Frame(out.width, out.height, bytes(b))
+
+
 def larger(frame, k):
     """The frame k times as large, each pixel repeated."""
     w, b = frame.width * 4, frame.bgra
@@ -472,19 +507,21 @@ class Box:
 class Block:
     """One quest of the open menu, or as much of it as shows: where it is by the menu's colours."""
     top: int     # its heading's upper edge
+    end: int     # its lower edge
     head: bool   # the heading shows
     cut: bool    # goes on below the menu's edge
     boxes: list  # the whole ones
     quest: Quest = None
+    season: bool = False  # in the colours of a Beesmas quest
 
 
 def bar(panel, y):
     """(filled, finished) of the box with its upper edge at y. Two rows below the edge there are no letters yet."""
-    row = [panel.pixel(x, y + 2) for x in range(BOX_X + 1, BOX_X + BOX_W - 1)]
+    row = [panel.pixel(x, y + 2) for x in range(BOX_X + CORNER, BOX_X + BOX_W - CORNER)]
     red = next((i for i, c in enumerate(row) if _near(c, RED)), None)
     if red is not None:
         good = all(_near(c, RED) for c in row[red + 2:]) and all(_near(c, FILL) for c in row[:max(0, red - 2)])
-        return (red / len(row), False) if good else (None, False)
+        return ((red + CORNER) / BOX_W if red else 0, False) if good else (None, False)
     if not all(_near(c, row[0], 3) for c in row) or not all(a <= v < b for v, (a, b) in zip(row[0], FINISHED)):
         return None, False
     return 1.0, not _near(row[0], FILL, 12)
@@ -495,14 +532,16 @@ def blocks(panel):
     if panel.width < BOX_X + BOX_W or not panel.height:
         return []
     side = [panel.pixel(SIDE_X, y) for y in range(panel.height)]
-    rows = "".join("h" if _near(c, HEAD_COLOUR) else "s" if _near(c, SIDE_COLOUR) else "." for c in side)
+    rows = "".join("h" if _near(c, HEAD_COLOUR) or _near(c, SEASON_HEAD) else
+                   "s" if _near(c, SIDE_COLOUR) or _near(c, SEASON_SIDE) else "." for c in side)
     out = []
     for m in re.finditer("(h*)(s{9,})|h{9,}", rows):
-        box = "".join("b" if c == "s" and not _near(panel.pixel(BOX_X + 2, y), SIDE_COLOUR) else " "
+        box = "".join("b" if c == "s" and not _near(panel.pixel(BOX_X + CORNER + 1, y), side[y]) else " "
                       for y, c in enumerate(m[0], m.start()))
         found = [Box(m.start() + b.start(), *bar(panel, m.start() + b.start()))
                  for b in re.finditer("b+", box) if BOX_H - 2 <= len(b[0]) <= BOX_H + 2]
-        out.append(Block(m.start(), bool(m[1]) or m[0][0] == "h", m.end() == len(rows), found))
+        out.append(Block(m.start(), m.end(), bool(m[1]) or m[0][0] == "h", m.end() == len(rows), found,
+                         season=any(_near(side[m.start()], c) for c in (SEASON_HEAD, SEASON_SIDE))))
     return out if any(b.filled is not None for block in out for b in block.boxes) else []
 
 
@@ -555,17 +594,31 @@ class QuestMenu:
         self.max_pages = max_pages
         self.always_close = always_close  # during a run: an open menu hides the left of the field
         self.red = []      # the boxes with red in their bar, in the picture lines() last read
+        self.heads = None  # its headings; None: its colours aren't known here
         self.shown = None  # the quest as show() last saw it
         self.gone = False  # show() went through all of the menu, could read every heading, and the quest wasn't there
 
     def lines(self):
-        frame = self.driver.game_frame()
+        frame, self.red, self.heads = self.driver.game_frame(), [], None
         if frame is None:
-            self.red = []
             return []
         panel, h = self._panel(frame)
-        self.red = [box.top for b in blocks(panel) for box in b.boxes if box.filled is not None and box.filled < 1]
-        return self._lines(panel, h)
+        found = blocks(panel)
+        if found:
+            self.red = [box.top for b in found for box in b.boxes if box.filled is not None and box.filled < 1]
+            self.heads = [b.top for b in found if b.head]
+        elif not self._lit(frame):
+            return []  # closed: a pinned quest shows in the same place
+        return self._lines(panel, h, found)
+
+    @staticmethod
+    def _lit(frame):
+        """Whether the menu's button looks like the menu is open."""
+        x, y, w, h = LIT
+        b = frame.crop(x, y, w, h)
+        if (b.width, b.height) != (w, h):
+            return True
+        return sum(min(c) >= 245 for c in zip(b.bgra[0::4], b.bgra[1::4], b.bgra[2::4])) > 600
 
     @staticmethod
     def _panel(frame):
@@ -574,9 +627,9 @@ class QuestMenu:
         h = min(h, frame.height - y - 115)
         return frame.crop(x, y, w, h), h
 
-    def _lines(self, panel, h):
+    def _lines(self, panel, h, found=()):
         w = PANEL[2]
-        panel = without_colours(panel)
+        panel = for_reading(panel, found)
         result = self.ocr(panel) or {}
         k = w / (result.get("width") or w)
         out = []
@@ -584,9 +637,24 @@ class QuestMenu:
             words = line.get("words") or []
             if words:
                 top, tall = words[0]["y"] * k, words[0]["h"] * k
+                if found and not any(b.top - 2 <= top < b.end for b in found):
+                    continue  # the menu's own title, or the game between two quests
                 if top > 4 and top + tall < h - 6:  # a line cut off by the menu's edge shows on the next screen
                     out.append((top, line["text"]))
-        return out + self._second_lines(panel, sorted(out))
+        return out + self._second_lines(panel, sorted(out)) + self._headings(panel, out, found, h)
+
+    def _headings(self, panel, lines, found, h):
+        """The headings that were passed over, looked at again on their own and larger."""
+        out = []
+        for b in found:
+            if b.head and b.top >= 0 and b.top + HEAD_H < h and not any(b.top - 2 <= y < b.top + HEAD_H for y, _t in lines):
+                strip = panel.crop(FACE, b.top, PIN - FACE, HEAD_H)
+                for size in (2, 3):
+                    text = " ".join(line["text"] for line in (self.ocr(larger(strip, size)) or {}).get("lines", []))
+                    if len(_letters(text)) > 3:
+                        out.append((b.top + 8, text))
+                        break
+        return out
 
     def _second_lines(self, panel, lines):
         """The lines like "0/1,410,000,000" that were passed over: under a box's only line, looked at again on
@@ -621,14 +689,14 @@ class QuestMenu:
         was_open = lines = None
         for attempt in range(3):
             lines = self.lines()
-            if self.is_open(lines):
+            if self.heads is not None or self.is_open(lines):
                 was_open = attempt == 0
                 break
             self.driver.click(*self._at(BUTTON))
             self.wait(CLOSED_WAIT)
         else:
             lines = self.lines()
-            if not self.is_open(lines):
+            if self.heads is None and not self.is_open(lines):
                 return None
         over = self._at((PANEL[0] + PANEL[2] // 2, PANEL[1] + 300))
         self.driver.wheel(*over, 30)
@@ -652,7 +720,7 @@ class QuestMenu:
                     if texts == last or not texts:
                         break
             last = texts
-            pages.append(parse_page(lines, self.red))
+            pages.append(parse_page(lines, self.red, self.heads))
             if only and self._passed(merge(pages), only):
                 break
             self.driver.wheel(*over, -5)
@@ -677,7 +745,7 @@ class QuestMenu:
         found = blocks(panel) if panel else []
         if not found:
             return [], []
-        lines = sorted(self._lines(panel, h))
+        lines = sorted(self._lines(panel, h, found))
         for b in found:
             def text(top, tall):
                 return " ".join(t for y, t in lines if top - 2 <= y < top + tall - 4)
@@ -700,7 +768,7 @@ class QuestMenu:
         for i, o in enumerate(own):
             o.place = i
         first = same[0]
-        return Block(first.top, True, same[-1].cut, [box for b in same for box in b.boxes],
+        return Block(first.top, same[-1].end, True, same[-1].cut, [box for b in same for box in b.boxes],
                      Quest(first.quest.giver, first.quest.name, own, sum(b.quest.boxes for b in same)))
 
     def glance(self, title):

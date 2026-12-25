@@ -831,7 +831,8 @@ class SeamInTheBar(unittest.TestCase):
                 return {**heads, "width": 306}
             looks.append(crop.width // 288)
             return {"lines": [{"text": "0/1.410.OOO.OOO"}] if crop.width == 2 * 288 else []}
-        driver = types.SimpleNamespace(game_frame=lambda: Frame.solid(1920, 1009, (200, 220, 240)))
+        driver = types.SimpleNamespace(game_frame=lambda: Frame.solid(1920, 1009, (200, 220, 240)).with_rect(
+            60, 104, 48, 48, (255, 255, 255)))  # the menu's button: open
         lines = q.QuestMenu(driver, ocr, None).lines()
         self.assertEqual(looks, [1, 2])  # once small, once larger; the finished one wasn't looked at again
         quests = q.merge([q.parse_page(lines)])
