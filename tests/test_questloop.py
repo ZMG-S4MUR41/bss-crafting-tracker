@@ -78,6 +78,9 @@ class TakingTurns(unittest.TestCase):
                                   (tour, 9999, True)):
             took_its_turn(ctx, q, seconds)
             self.assertIs(beesmas_turn(ctx), after, (q and q.title, seconds))
+        took_its_turn(ctx, quest("", "Brown Bear's Frost Forge"), 9999)  # not a known one, but choose() counts it as such
+        self.assertFalse(beesmas_turn(ctx))
+        ctx.state["turns"] = {True: 800.0, False: 3500.0}
         took_its_turn(ctx, snow, 2701)  # what it missed for hours isn't all made up for at once
         self.assertFalse(beesmas_turn(ctx))
 
@@ -120,6 +123,12 @@ class Trips(unittest.TestCase):
             t.quests = [done, tour]
             t.run(self.ctx)
             self.assertEqual((self.marks, [i["new"] for _e, i in self.events if "new" in i]), ([], [new]))
+        # the same talk brought his other quest once more: that one is told about again when it is finished
+        snow = quest("", "Bucko Bee's Snow Machine", done=True)
+        t = self.task([[snow, tour], [tour]], Plan(None, "", snow, action="turn_in", giver="Bucko Bee"))
+        t.quests, t.told, t.doubted = [snow, tour], {tour.title}, {("x", "y")}
+        t.run(self.ctx)
+        self.assertEqual((tour.title in t.told, len(t.doubted)), (False, 0))
         t = self.task([[done, tour]] * 2, Plan(None, "", done, action="turn_in", giver="Bee Bear"))
         t.run(self.ctx)
         self.assertEqual(self.marks, [("giver:Bee Bear", 600)])  # still there

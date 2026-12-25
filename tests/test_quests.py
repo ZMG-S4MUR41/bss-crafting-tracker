@@ -678,7 +678,7 @@ class Beesmas(unittest.TestCase):
             seen.append((p.quest.title, p.field))
             p.objective.done = True
             found = [x for x in found if not x.done]
-            if p.quest.done and not q._seasonal(p.quest):  # the giver's next quest
+            if p.quest.done and not q.of_beesmas(p.quest):  # the giver's next quest
                 found.append(q.Quest(p.quest.giver, "Next", [q.parse_objective("Feed 5 Treats to your Bees. 0/5")], 1))
         self.assertEqual(seen, [
             ("Polar Bear: Trail Mix", "Sunflower"), ("Bucko Bee: Tour", "Pine Tree"), (self.SNOW[0], "Bamboo"),
@@ -750,6 +750,30 @@ class Beesmas(unittest.TestCase):
         for quest in (skirmish, ("Panda Bear's Snowbear", "Defeat 5 Spiders. Complete! Talk to Panda Bear.")):
             self.assertEqual(self.go(quest, self.BUCKO, auto_quests=["Bucko Bee"]), (self.BUCKO[0], "Pine Tree"))
 
+    def test_one_that_may_cost_something_isn_t_handed_in_even_if_that_box_was_missed(self):
+        """Last in the menu nothing says how many boxes it has. Only the ones known to be free are handed in."""
+        wreath = ("Honey Bee's Honey Wreath?", "Make 5 Honey. Complete! Talk to Honey Bee.")
+        forge = ("Brown Bear's Frost Forge", "Make 5 Honey. Complete! Talk to Brown Bear.")  # nobody knows what it takes
+        for quest, giver in ((wreath, "Honey Bee"), (forge, "Brown Bear")):
+            for menu in ((quest, self.BUCKO), (self.BUCKO, quest)):
+                found = shown(*menu)
+                self.assertEqual(self.go(*menu, auto_quests=["Bucko Bee"]), (self.BUCKO[0], "Pine Tree"))
+                self.assertIn(f"{quest[0]}: turn it in yourself", q.in_words(q.waiting(
+                    found, dict(self.ON, auto_quests=["Bucko Bee"]), errands=due(), wall=0.0)))
+                self.assertNotEqual(self.go(*menu, auto_quests=["Bucko Bee", giver])[1], giver)
+        self.assertLess(q.FREE, set(q.BEESMAS))
+        for name, objectives in BEESMAS.items():
+            costs = any("give to" in t or t.startswith("Give ") and "Mutation" not in t for t, _kind, _where in objectives)
+            self.assertFalse(costs and name in q.FREE, name)
+
+    def test_what_comes_along_anywhere_needs_no_turn(self):
+        """1,000 snowflakes take days, and come while it gathers for Bucko Bee as well."""
+        found = shown((self.SNOW[0], "Collect 1,000 Snowflakes."), self.BUCKO)
+        p = q.choose(found, self.ON, errands=due("giver:Polar Bear"), wall=0.0, beesmas_first=True)
+        self.assertEqual(p.quest.title, "Bucko Bee: Tour")
+        p = q.choose(found[:1], self.ON, errands=due("giver:Polar Bear", "giver:Bucko Bee"), wall=0.0, beesmas_first=True)
+        self.assertEqual(p.quest.title, self.SNOW[0])
+
     def test_taking_turns(self):
         found = shown(self.SNOW, self.POLAR, self.BUCKO)
         def go(first, **settings):
@@ -771,6 +795,14 @@ class Beesmas(unittest.TestCase):
         self.assertIsNone(q.handed_in([], his, name))
         self.assertFalse(q.handed_in(tour + snow_done, his, name))
         self.assertFalse(q.handed_in(tour + snow, his, name))  # it only looked finished
+        # a finished one of his whose heading wasn't made out may be this one
+        begins = ("Make 1,000 Honey. Complete! Talk to Bee Bear.",)
+        for heading in ("Bccsmas Bcglns", "Beesmas Bcgms"):
+            self.assertIsNot(q.handed_in(shown((heading, *begins)) + polar, "Bee Bear", "Beesmas Begins"), True, heading)
+        lost = q.Quest("Bee Bear", q.NAME_LOST, [q.parse_objective(begins[0])])
+        self.assertIsNone(q.handed_in([lost] + polar, "Bee Bear", "Beesmas Begins"))
+        self.assertIsNot(q.handed_in(shown(("Bucko Bee's Snwo Mcahnie", *self.SNOW_DONE[1:])) + polar, his, name), True)
+        self.assertTrue(q.handed_in(shown(self.TOUR_DONE) + polar, his, name))  # that one is another
         # and the other one doesn't count for his quest that keeps coming
         self.assertTrue(q.handed_in(tour + snow_done, his, "Medley"))
         self.assertTrue(q.handed_in(polar + snow, his, "Medley"))

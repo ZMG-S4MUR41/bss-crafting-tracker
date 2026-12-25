@@ -17,7 +17,7 @@ from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Pac
 from bss.macro.middle import beside, walk_to_middle
 from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
-from bss.macro.quests import UNSURE, beesmas_name, handed_in, in_words, load_data
+from bss.macro.quests import UNSURE, handed_in, in_words, load_data, of_beesmas
 from bss.macro.routes import RouteError, RouteFailed
 from bss.macro.sprinkler import LOST_S, Track, spin
 
@@ -1178,7 +1178,7 @@ def took_its_turn(ctx, quest, seconds):
     """Count a stay for the kind of quest it was for: Beesmas or the givers' (quests.shared)."""
     if quest:
         times = ctx.state.setdefault("turns", {True: 0.0, False: 0.0})
-        kind = beesmas_name(quest.title) is not None
+        kind = of_beesmas(quest)
         times[kind] = min(times[kind] + seconds, times[not kind] + TURN_S)
 
 
@@ -1387,17 +1387,17 @@ class QuestTask(Task):
         if not self.look(ctx):
             self.quests = []  # the finished quest is gone from the menu: don't go by the old list
             return
-        if plan.quest and beesmas_name(plan.quest.title) and handed_in(self.quests, plan.giver, plan.quest.name):
-            self.in_vain.pop(plan.giver, None)  # such a quest comes only once, and often no other after it
-            note(ctx, "quest", new=", ".join(q.title for q in self.quests if q.title not in before) or None)
-            return
         theirs = [q for q in self.quests if q.turn_in_to == plan.giver]
-        if theirs and not any(q.done for q in theirs):
+        # A Beesmas quest comes only once, and often there is no other after it
+        seasonal = plan.quest and of_beesmas(plan.quest) and handed_in(self.quests, plan.giver, plan.quest.name)
+        if seasonal or theirs and not any(q.done for q in theirs):
             self.doubted.clear()  # the same quest can come round again
             self.in_vain.pop(plan.giver, None)
             for q in theirs:
-                self.told.discard(q.title)  # the same quest can come round again
-            note(ctx, "quest", new=", ".join(q.title for q in theirs))
+                if not q.done:
+                    self.told.discard(q.title)  # the same quest can come round again
+            new = [q for q in self.quests if q.title not in before] if seasonal else theirs
+            note(ctx, "quest", new=", ".join(q.title for q in new) or None)
             return
         # Talked, and still nothing new (or the menu misread): not straight back there, and later each time
         note(ctx, "warn", task=self.name, message=f"talked to {plan.giver}, but the quest menu shows no new quest")

@@ -80,6 +80,11 @@ BEESMAS = {
     "Onett's Yard Art on The Lid": "Onett", "Gummy Bear's Goo Years Beacon": "Gummy Bear",
     "Spirit Bear's Galentine Shrine": "Spirit Bear", "Honey Bee's Honey Wreath?": "Honey Bee",
     "Robo Bear's Party Cake": "Robo Bear"}
+# Those that take nothing when they are handed in. The others want stickers or berries of yours, and the box that says so
+# may not have been read: only these are ever handed in.
+FREE = {"Beesmas Begins", "The Basics of Beesmas", "Our First Delivery", "Mother Bear's Gingerbread House",
+        "Bucko Bee's Snow Machine", "Brown Bear's Stockings", "Polar Bear's Beesmas Feast",
+        "Riley Bee's Honeyday Candles", "Black Bear's Honey Wreath", "Gummy Bear's Goo Years Beacon"}
 
 # Tokens that turn up while bees gather, whatever the field (wiki Ability Tokens page; snowflakes fall on every field),
 # and the food that does in some: (colour, field), the berries as Natro goes, the rest by the wiki's page of each.
@@ -211,7 +216,7 @@ class Quest:
     def turn_in_to(self):
         """The giver's plain name: as a finished box says, else from the heading. None: not known, or a Beesmas quest
         that isn't finished (he has another one, and that is the one that keeps coming) or that only you hand in."""
-        if _seasonal(self) and (self.takes or not self.done):
+        if of_beesmas(self) and (self.takes or not self.done):
             return None
         return next(filter(None, (_talk_to(o.text) for o in self.objectives)), None) or giver_name(self.giver) or \
             _seasonal_giver(self)
@@ -219,9 +224,9 @@ class Quest:
     @property
     def takes(self):
         """Whether handing it in costs something of yours, "Obtain 1 ... Sticker to give to Onett.", or may do so, as
-        not every box could be read."""
+        not every box could be read, or it is a Beesmas quest that isn't known to be free."""
         shapes = [_shape(_task(o.text)) for o in self.objectives]
-        return self.unread > 0 or any(_has("to give to", s, 1) or s.startswith(_shape("give")) for s in shapes)
+        return self.unread > 0 or of_beesmas(self) and beesmas_name(self.title) not in FREE or any(_has("to give to", s, 1) or s.startswith(_shape("give")) for s in shapes)
 
 
 def load_data(path=DATA):
@@ -901,14 +906,14 @@ class QuestMenu:
         quest. It opens where it was left, and a scroll can get lost: on 2026-12-25 the reading began in the middle, and
         the quests further up counted as gone."""
         before, same = None, 0
-        for _ in range(8):
+        for _ in range(16):  # half a second each
             self._scroll(30 if before is None else 10)
             found = self._blocks()
             if not found or found[0].head and found[0].top > TITLE_H:
                 return
             now = [(b.top, b.end) for b in found]
             same = same + 1 if now == before else 0
-            if same >= 2:  # once isn't enough: the game may hang, or the scroll got lost
+            if same >= 12:  # the game can hang for seconds, or a few scrolls get lost
                 return
             before = now
 
@@ -1221,14 +1226,14 @@ def _names(entry, q):
     return bool(_named([(q, q)], entry))
 
 
-def _seasonal(q):
+def of_beesmas(q):
     """"Bucko Bee's Snow Machine": it has a giver's name in it, but isn't one of those he gives without end."""
     return beesmas_name(q.title) is not None or (_shapes(f"{q.giver} {q.name}")[1:2] or [""])[0] in ("bees", "bears")
 
 
 def _seasonal_giver(q):
     """Whose seasonal quest it is, by its name; None if it is none, or nobody known."""
-    if not _seasonal(q):
+    if not of_beesmas(q):
         return None
     return giver_name(BEESMAS.get(beesmas_name(q.title)) or " ".join(q.name.split()[:2]))
 
@@ -1247,7 +1252,7 @@ def takes_it_in(q, settings):
     quests on every one of them whose giver it can walk to, unless that costs something."""
     if q.turn_in_to in _switched_on(settings):
         return True
-    return _beesmas_on(settings) and _seasonal(q) and q.done and q.turn_in_to in (*REPEATERS, *WALKED_TO)
+    return _beesmas_on(settings) and of_beesmas(q) and q.done and q.turn_in_to in (*REPEATERS, *WALKED_TO)
 
 
 def shared(settings):
@@ -1274,7 +1279,7 @@ def rank(quests, wanted, only_listed=False, auto=(), beesmas=False):
     their own, like any other quest."""
     def place(q):
         own = [i for i, w in enumerate(wanted) if _names(w, q)]
-        if _seasonal(q):
+        if of_beesmas(q):
             return min(own + [len(wanted) + 1] * beesmas, default=None)
         if q.turn_in_to in auto:
             return (own or [i for i, w in enumerate(wanted) if whose(w) == q.turn_in_to] or [len(wanted)])[0]
@@ -1315,9 +1320,14 @@ def lacks_quest(quests, giver):
     def could_be_theirs(q):
         names = "".join(_shapes(f"{q.giver} {q.name}")[:2]), _shape(re.split("[:;]", q.giver or q.name)[0])
         return min(_slips(_shape(giver), name) for name in names) <= len(giver) // 2
-    if any(q.turn_in_to == giver or q.turn_in_to is None and could_be_theirs(q) for q in quests if not _seasonal(q)):
+    if any(q.turn_in_to == giver or q.turn_in_to is None and could_be_theirs(q) for q in quests if not of_beesmas(q)):
         return False
     return _well_read(quests)
+
+
+def _asks_for(q):
+    """The giver a finished quest sends you to, whether the macro may hand it in or not."""
+    return next(filter(None, (_talk_to(o.text) for o in q.objectives)), None) or giver_name(q.giver) or _seasonal_giver(q)
 
 
 def _well_read(quests):
@@ -1330,11 +1340,14 @@ def handed_in(quests, giver, name):
     with something left to do is the next. With the same name it can come round again, but then all of it is still to
     do: with some of it done it is the old one, which only looked finished before.
     His Beesmas quest is one more beside it, and comes only once: gone from the menu it was handed in."""
-    if _seasonal(Quest(giver_of(name), name)):
-        if any(_seasonal(q) and _same_quest(q, Quest("", name)) for q in quests):
+    if of_beesmas(Quest(giver_of(name), name)):
+        if any(of_beesmas(q) and _same_quest(q, Quest("", name)) for q in quests):
             return False
+        if any(q.done and _asks_for(q) == giver and not beesmas_name(q.title) and
+               (not q.giver or q.name == NAME_LOST or of_beesmas(q)) for q in quests):
+            return None  # a finished one of his whose heading wasn't made out: it may be this one
         return True if _well_read(quests) else None
-    theirs = [q for q in quests if q.turn_in_to == giver and not _seasonal(q)]
+    theirs = [q for q in quests if q.turn_in_to == giver and not of_beesmas(q)]
     if not theirs:
         return True if lacks_quest(quests, giver) else None
     if any(q.done for q in theirs):
@@ -1370,12 +1383,12 @@ def _to_giver(quests, settings, errands, wall):
             auto.remove(giver)
             yield Wait(giver, f"not going: {q.title} may cost you something, turn it in yourself first")
     for q in rank(quests, settings["quests"], auto=auto):
-        if q.done and (q.turn_in_to in auto or q.turn_in_to and _seasonal(q) and takes_it_in(q, settings)):
+        if q.done and (q.turn_in_to in auto or q.turn_in_to and of_beesmas(q) and takes_it_in(q, settings)):
             due = errands.due(f"giver:{q.turn_in_to}", wall)
             yield Plan(None, f"{q.title} - finished", q, action="turn_in", giver=q.turn_in_to) if due else \
                 Wait(q.title, f"finished, back to {q.turn_in_to}", f"giver:{q.turn_in_to}")
     for giver in auto:
-        if any(q.turn_in_to == giver and not _seasonal(q) for q in quests):
+        if any(q.turn_in_to == giver and not of_beesmas(q) for q in quests):
             continue
         if not lacks_quest(quests, giver):
             yield Wait(giver, UNSURE)
@@ -1420,10 +1433,10 @@ def _weigh(quests, settings, now, visited, data, blocked, errands, wall, beesmas
     if errands is not None:
         wall = time.time() if wall is None else wall
         yield from _to_giver(quests, settings, errands, wall)
-    count = _counting(quests, settings)
+    count, anywhere = _counting(quests, settings), []
     if beesmas_first and shared(settings):
-        count = sorted(count, key=lambda q: not _seasonal(q))
-    for seasonal, some in groupby(count, _seasonal):
+        count = sorted(count, key=lambda q: not of_beesmas(q))
+    for seasonal, some in groupby(count, of_beesmas):
         later = []  # 1,000 snowflakes take days and come along anywhere: after the pollen of all the Beesmas quests
         for q in some:
             if q.done:
@@ -1445,8 +1458,12 @@ def _weigh(quests, settings, now, visited, data, blocked, errands, wall, beesmas
                     yield _step(q, o, settings, now, visited, data, blocked, errands, wall)
             if q.unread:
                 yield Wait(q.title, "needs you: an objective that couldn't be read")
-        for q, o in sorted(later, key=lambda x: not (x[1].field or x[1].colour)):  # those of any field last
-            yield _step(q, o, settings, now, visited, data, blocked, errands, wall)
+        anywhere += [x for x in later if not (x[1].field or x[1].colour)]
+        for q, o in later:
+            if o.field or o.colour:
+                yield _step(q, o, settings, now, visited, data, blocked, errands, wall)
+    for q, o in anywhere:  # last of all, whosever turn it is: they come while it gathers for the givers, too
+        yield _step(q, o, settings, now, visited, data, blocked, errands, wall)
 
 
 def choose(quests, settings, now=0.0, visited=None, data=None, blocked=(), errands=None, wall=None,
@@ -1475,7 +1492,7 @@ def waiting(quests, settings, now=0.0, visited=None, data=None, blocked=(), erra
         left = errands.wait_left(x.errand, wall) if x.errand else x.seconds
         out.append((x.quest, x.what if left is None else f"{x.what} in {max(1, round(left / 60))} min", left))
     count = _counting(quests, settings)
-    return out + [(q.title, "Beesmas quests are switched off" if _seasonal(q) else "not on your list", None)
+    return out + [(q.title, "Beesmas quests are switched off" if of_beesmas(q) else "not on your list", None)
                   for q in quests if not any(q is x for x in count)]
 
 

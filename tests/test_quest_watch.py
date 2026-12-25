@@ -304,10 +304,11 @@ class Show(unittest.TestCase):
     def test_read_from_the_top_wherever_it_was_left(self):
         """2026-12-25: it opened in the middle, the one scroll up got lost, and Polar Bear's quest counted as gone."""
         for title in (0, 68):
-            for lost in (0, 1, 2):
+            for lost in (0, 1, 2, 8):
                 game = Game(BUCKO, RILEY, TALL, SOLO, POLAR, at=700)
                 game.title, game.lost = title, lost
                 got = game.menu().read()
+                self.assertLess(len(game.wheels), 40)
                 self.assertEqual([x.title for x in got], [BUCKO[0], RILEY[0], f"Science Bear: {TALL[0]}", SOLO[0], POLAR[0]], (title, lost))
 
     def test_hidden_where_no_heading_shows_it_goes_up_first(self):
