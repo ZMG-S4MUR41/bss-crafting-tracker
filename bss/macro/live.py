@@ -373,7 +373,7 @@ def after_a_pause(ctx, drv, ocr, menu, before, key, resting, flying):
         except FocusLost:
             return "the game isn't in front any more", None
         try:
-            pause.settle(0.5)
+            pause.settle(0.85)
         finally:
             back.key_up("o")
         aim(drv)

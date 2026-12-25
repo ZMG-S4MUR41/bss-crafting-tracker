@@ -211,8 +211,9 @@ class Walker:
     def zoom_out(self):
         """All the way out, after a turn and before a look. Whatever is behind the camera (a tree, the ramp, a hive)
         pushes it closer, and there it stays when nothing is behind it any more (2026-12-23), so one thing in the way
-        spoiled every look after it. 0.4 seconds took it from beside the character to where it goes no further."""
-        self.controller.tap("o", 0.5)
+        spoiled every look after it. It took 0.4 seconds from beside the character to where it goes no further, and up
+        to 0.75 since the snow fell (2026-12-25)."""
+        self.controller.tap("o", 0.85)
 
     def tilt(self, n):
         """Tilt n presses: positive = Page Up, negative = Page Down."""
