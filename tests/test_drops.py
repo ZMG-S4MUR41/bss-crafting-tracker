@@ -76,9 +76,24 @@ class Lines(unittest.TestCase):
 class Counting(unittest.TestCase):
     def test_three_things(self):
         for source in ("Stockings", "Brown Bear's Stockings", "Stockinqs", "5tockings", "Stock ings", "Stckings"):
-            drops = after_e([f"+1 Elf Cap (from {source})", f"+1 Treat (from {source})", f"+1 Oil (from {source})"])
-            self.assertEqual((drops.count(), drops.looks), (3, 1), source)
+            look = [f"+1 Elf Cap (from {source})", f"+1 Treat (from {source})", f"+1 Oil (from {source})"]
+            self.assertEqual(after_e(look).items(), [("Oil", 1)])  # the only one in the tracker's list
+            drops = after_e(look, look)
+            self.assertEqual((drops.count(), drops.looks), (3, 2), source)
             self.assertEqual(drops.items(), [("Elf Cap", 1), ("Treat", 1), ("Oil", 1)])
+
+    def test_a_misread_name_is_no_other_item(self):
+        """One wrong letter in a short name made a third item of two, and the last one was left lying there."""
+        treat, oil = "+1 Treat (from Stockings)", "+1 Oil (from Stockings)"
+        for wrong in ("Oll", "OiI", "0il", "Ojl"):
+            drops = after_e([treat, oil], [treat, f"+1 {wrong} (from Stockings)"], [treat, oil])
+            self.assertEqual((drops.count(), drops.items()), (2, [("Treat", 1), ("Oil", 1)]), wrong)
+
+    def test_a_beequip_said_twice_over(self):
+        look = ["+1 Treat (from Stockings)", "+1 Elf Cap (from Stockings)", "You found a Beequip!"]
+        self.assertEqual(after_e(look, look).count(), 2)
+        look = ["+1 Glue (from Stockings)", "+1 Oil (from Stockings)", "You found a Beequip!"]
+        self.assertEqual(after_e(look, look).count(), 3)
 
     def test_the_same_line_many_times(self):
         looks = [["+1 Treat (from Stockings)"]] * 5 + [["+1 Trea (from Stockings)"], [], ["+1 Treat (from Stockings)"]] * 3

@@ -237,7 +237,7 @@ class PickedUp(Case):
         return rig
 
     def test_all_three_at_once(self):
-        rig = self.visit("stockings", [self.TREAT, self.OIL, self.CAP], looks=1)
+        rig = self.visit("stockings", [self.TREAT, self.OIL, self.CAP], looks=2)
         said, = rig.said("picked_up")
         self.assertEqual(said, {"what": "stockings", "count": 3, "of": 3, "items": "Treat, Oil, Elf Cap", "walks": 1,
                                 "feed": [self.TREAT, self.OIL, self.CAP], "message": "stockings: 3 of 3: Treat, Oil, Elf Cap"})

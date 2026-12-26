@@ -21,7 +21,7 @@ from collections import namedtuple
 
 from bss.macro.crab import Steps, _marks, _table
 from bss.macro.died import Died
-from bss.macro.engine import Task
+from bss.macro.engine import Task, TaskFailed
 from bss.macro.errands import TRIP_S, ready_to_leave, time_left
 from bss.macro.fieldcheck import GAME_NAMES
 from bss.macro.leash import MARGIN
@@ -199,27 +199,35 @@ class HuntTask(Task):
     priority = 6  # after the honey is made, before the dispensers: the bee doesn't wait
     rest_s = 600
     # Seconds after it got dark (NIGHT_S is how long the spike stays)
-    CALL_S = 100   # until then a stay in a field ends for it: the way home and making honey take up to 100 more
-    START_S = 200  # until then a hunt begins, and until NIGHT_S it goes into another field
+    CALL_S = 80    # until then a stay in a field ends for it: the way home and making honey take up to 150 more
+    START_S = 240  # until then a hunt begins, and until NIGHT_S it goes into another field
     HUNT_S = 360   # before the run's end none begins any more
     VAIN, VAIN_S = 3, 1800
     FIGHT_S = 240
     SIDE, STOP_S = 4.0, 1.0  # the square walked in the fight, and the stop at each of its corners
     NEAR = 2.0     # tiles from the edge where that square turns round
     OWN_S = 2      # the player's own line comes after the bee's
+    LISTEN_S = 1.5  # after a search: the message about a bee beside the last steps may still be on its way
 
     def __init__(self, ways, every_minutes=60, during_quests=False):
         self.ways, self.every_s, self.during_quests = ways, every_minutes * 60, during_quests
         self.quest = False
         self.night = self.dark = self.looked = None  # since when it is dark; the last look that said so; the last look
         self.hunted = False    # in this night
+        self.called = None     # since when it was dark when a stay ended for a hunt that hasn't begun
+        self.until = None      # the end of the fight at the latest
         self.done_at, self.vain = None, 0
         self.last = None       # the field searched last
 
     def time_passed(self, seconds):
-        for name in ("night", "dark", "looked", "done_at"):
+        for name in ("night", "dark", "looked", "done_at", "called", "until"):
             if getattr(self, name) is not None:
                 setattr(self, name, getattr(self, name) - seconds)
+
+    def other_server(self):
+        """After a disconnect: there it need not be night."""
+        self.night = self.dark = self.looked = self.called = None
+        self.hunted = False
 
     # -- when
     def saw(self, ctx, when, dark):
@@ -242,6 +250,9 @@ class HuntTask(Task):
 
     def due(self, ctx, within=START_S, spare=0):
         now = ctx.controller.clock.now()
+        if self.called is not None and now - self.called > self.START_S:  # it came home too late: as good as vain
+            self.called, self.done_at = None, now
+            self.vain += 1
         if self.night is None or self.hunted or now - self.night > within or time_left(ctx) <= self.HUNT_S + spare:
             return False
         wait = self.every_s if not self.quest else self.VAIN_S if self.vain >= self.VAIN else 0
@@ -250,7 +261,10 @@ class HuntTask(Task):
     def calls_home(self, ctx, for_quest=False):
         """Whether it ends a stay in a field. for_quest: that is one for a quest, which come first; another quest's
         Vicious Bees are as good a reason to be out."""
-        return (self.quest or self.during_quests or not for_quest) and self.due(ctx, self.CALL_S, TRIP_S)
+        if not (self.quest or self.during_quests or not for_quest) or not self.due(ctx, self.CALL_S, TRIP_S):
+            return False
+        self.called = self.night
+        return True
 
     def ready(self, ctx):
         state = ctx.state
@@ -268,20 +282,26 @@ class HuntTask(Task):
         clock, watch = ctx.controller.clock, ctx.vicious
         began, todo = clock.now(), self.order()
         field = result = None
-        self.fought, searched, died = False, 0, False
-        self.hunted = True  # whatever comes: not again tonight
+        self.fought, searched, died, again = False, 0, False, False
+        self.hunted, self.called = True, None  # whatever comes: not again tonight
+        self.vain += 1  # until it is known better: also when it breaks off with an error
         watch.begin()
         try:
             ready_to_leave(ctx)  # a death costs what is in the bag
-            while todo and clock.now() - self.night < NIGHT_S:
-                if watch.over or watch.where and watch.where not in todo:  # heard on the way home
+            while clock.now() - self.night < NIGHT_S and not watch.over:
+                if watch.where and watch.where not in todo:  # heard on the way home, or somebody else woke it since
+                    if self.fought or again or watch.where not in self.ways:
+                        break
+                    again, todo = True, [watch.where, *todo]
+                if not todo:
                     break
                 field = watch.where or todo[0]
                 todo.remove(field)
                 searched += 1
                 note(ctx, "hunt", field=field, attempt=searched)
                 ctx.state["need_convert"] = True  # the tool collects pollen on the way
-                self.last, result = field, self.visit(ctx, field)
+                self.last = field  # first: with a way that fails, the next hunt begins after it
+                result = self.visit(ctx, field)
                 if result == "died" and self.fought and not died:  # once more: it may still be there
                     died, todo = True, [field, *todo]
                 elif result not in ("nothing", "elsewhere"):
@@ -289,10 +309,11 @@ class HuntTask(Task):
             result = self.outcome(watch, result)
             note(ctx, "vicious", result=result, field=field, searched=searched, seconds=round(clock.now() - began),
                  gifted=watch.gifted, own_line=watch.own)
-            self.vain = 0 if result == "defeated" else self.vain + 1
+            if result == "defeated":
+                self.vain = 0
         finally:
             watch.end()
-            self.done_at = clock.now()
+            self.done_at, self.until = clock.now(), None
 
     def outcome(self, watch, result):
         """What came of it: defeated | left | taken (by others) | elsewhere | died | timeout | nothing."""
@@ -307,8 +328,14 @@ class HuntTask(Task):
             result = self.out(ctx, field)
         except Died:  # walk_home knows
             result = "died"
+        self.connected(ctx)  # else the whole way home would be tried against Roblox's message
         walk_home(ctx)
         return result
+
+    @staticmethod
+    def connected(ctx):
+        if ctx.detect("disconnected") is True:
+            raise TaskFailed("disconnected")
 
     def out(self, ctx, field):
         c, state, watch, view = ctx.controller, ctx.state, ctx.vicious, natro_field(field)[0]
@@ -319,7 +346,9 @@ class HuntTask(Task):
         result = "nothing"
         try:
             known = watch.where == field
-            watch.search(None if known else field, Steps(c, ctx.walker.speed_fn, view, state.get("turned", 0)))
+            steps = Steps(c, ctx.walker.speed_fn, view, state.get("turned", 0))
+            watch.search(None if known else field, steps)
+            ctx.walker.late = steps.late
             try:
                 if known:
                     raise News()
@@ -327,6 +356,7 @@ class HuntTask(Task):
                 for corner in search_way(field):
                     self.go(ctx, corner)
                 self.go(ctx, (0.0, 0.0))
+                c.wait(self.LISTEN_S)
             except News:
                 if watch.over or watch.where != field:
                     result = self.outcome(watch, None)
@@ -337,6 +367,7 @@ class HuntTask(Task):
         finally:
             c.up("lmb")
             watch.leave()
+            ctx.walker.late = None
         ctx.walker.zoom_out()  # something behind the camera may have pushed it closer
         return result
 
@@ -365,8 +396,9 @@ class HuntTask(Task):
         if known:
             self.go(ctx, middle)
         low, high = (edges(field, self.NEAR)[i:i + 2] for i in (0, 2))
-        end = c.clock.now() + self.FIGHT_S
-        while not watch.over and c.clock.now() < end:
+        self.until = c.clock.now() + self.FIGHT_S  # sooner after a pause (time_passed): the bee doesn't wait
+        while not watch.over and c.clock.now() < self.until:
+            self.connected(ctx)
             for axis, way in ((1, 1), (0, 1), (1, -1), (0, -1)):  # ahead, right, back, left
                 place = list(watch.steps.place)
                 to = place[axis] + way * self.SIDE

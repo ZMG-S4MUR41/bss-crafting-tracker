@@ -147,6 +147,11 @@ class Steps:
         self.turned += ("period" in held - self.held) - ("comma" in held - self.held)
         self.last, self.held, self.was_told = now, held, told
 
+    def late(self, studs):
+        """Walker.late: Haste changed on the way, and was noticed only now."""
+        x, y = shift(self.held, studs / 4, self.turned - self.view)
+        self.place = self.place[0] + x, self.place[1] + y
+
 
 # Along the field's right side runs a lane, two tiles higher. As far as pictures show (two ways home, 2026-12-22 and -23)
 # the way home gets onto it over the side of the giant coconut (x 9 to 13, y -3 to 5), follows it to its near end

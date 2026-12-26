@@ -38,8 +38,9 @@ def _alike(a, b):
 
 
 def _stem(name):
-    """Its letters, one or many: "Blueberries" is the Blueberry."""
-    return re.sub("ies$", "y", _letters(name)).rstrip("s")
+    """Its letters, one or many ("Blueberries" is the Blueberry), with those that look alike as one: "OiI" is Oil."""
+    letters = _letters(name.translate(str.maketrans("1|!0", "lllo")))
+    return re.sub("ies$", "y", letters).rstrip("s").replace("i", "l")
 
 
 _KNOWN = {_stem(item): item for item in ITEMS if item != "Honey"}
@@ -179,7 +180,7 @@ class Drops:
         """As it was first read: one that isn't in the tracker's list comes a little different each time."""
         if name not in _KNOWN.values():
             for other in self._names:
-                if _alike(_letters(name), _letters(other)) >= 0.8:
+                if _alike(_stem(name), _stem(other)) >= 0.8:
                     return other
         if name not in self._names:
             self._names.append(name)
@@ -200,9 +201,13 @@ class Drops:
 
     def _counted(self):
         """{name: _Seen} of what counts. A line without a source does when it was there twice, and nothing says that
-        this item came from elsewhere."""
+        this item came from elsewhere; one with a name that isn't in the tracker's list when it was there twice. That
+        may be the Beequip, which then doesn't count for a line of its own."""
+        strange = {name for name in self._sure if name not in _KNOWN.values()}
+        sure = {name: s for name, s in self._sure.items() if name not in strange or s.looks >= SURE_LOOKS}
         return {**{name: s for name, s in self._maybe.items()
-                   if s.looks >= SURE_LOOKS and name not in self._elsewhere}, **self._sure}
+                   if s.looks >= SURE_LOOKS and name not in self._elsewhere and not (name == "Beequip" and strange)},
+                **sure}
 
     def _of(self, item):
         amounts = item.sure_amounts()

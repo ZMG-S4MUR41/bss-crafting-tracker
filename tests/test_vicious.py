@@ -13,10 +13,10 @@ from unittest import mock
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend, StopRequested
 from bss.macro import live, lookout, quests, vicious
-from bss.macro.crab import CrabWatch
+from bss.macro.crab import CrabWatch, Steps
 from bss.macro.died import DeathWatch
 from bss.macro.dryrun import route_names
-from bss.macro.engine import load_fields
+from bss.macro.engine import TaskFailed, load_fields
 from bss.macro.errands import ErrandState
 from bss.macro.movement import Walker
 from bss.macro.session import Tally, hunted
@@ -308,6 +308,105 @@ class Hunt(unittest.TestCase):
         self.assertEqual((rig.result, rig.deaths_seen, len(rig.said("hunt"))), ("died", 2, 2))
         self.assertEqual(rig.hunt.vain, 1)
 
+    def test_a_way_that_fails_is_not_tried_first_again(self):
+        """Every hunt began with that field, and no other was ever searched."""
+        rig = Rig(HuntTask(ways("Clover", "Rose")), bee=("none", None))
+        run = rig.ctx.runner.run
+
+        def fails(name, *part):
+            if name == "gtf_clover":
+                raise TaskFailed("no cannon")
+            run(name, *part)
+        rig.ctx.runner.run = fails
+        self.assertRaises(TaskFailed, rig.go)
+        self.assertEqual((rig.hunt.order(), rig.hunt.vain, rig.watch.on), (["Rose", "Clover"], 1, False))
+        self.assertEqual(rig.hunt.done_at, rig.clock.now())
+        rig.at, rig.ctx.state["where"] = "hive", "hive"
+        self.assertRaises(TaskFailed, rig.go)
+        self.assertEqual([i["field"] for i in rig.said("hunt")], ["Clover", "Rose", "Clover"])
+
+    def test_a_lost_connection_ends_the_fight_and_the_way_home(self):
+        for lost_at, found in ((23, False), (60, True)):
+            with self.subTest(lost_at):
+                rig = Rig(HuntTask(ways("Rose")), bee=("Rose", (0, 0)) if found else ("none", None), lasts=9e9)
+                detect = rig.ctx.detect.value
+                rig.ctx.detect = lambda n: rig.clock.now() > lost_at if n == "disconnected" else detect(n)
+                with self.assertRaisesRegex(TaskFailed, "disconnected"):
+                    rig.go()
+                self.assertEqual((bool(rig.said("found")), rig.trips), (found, ["gtf_rose"]))
+                self.assertLess(rig.clock.now(), 80)
+                self.assertEqual((rig.world.held, rig.c.held, rig.ctx.walker.late), (set(), set(), None))
+
+    def test_after_a_pause_the_fight_is_over_sooner(self):
+        rig = Rig(HuntTask(ways("Rose")), bee=("Rose", (0, 0)), lasts=9e9)
+        play, paused = rig.play, []
+
+        def pause():
+            play()
+            if rig.said("found") and not paused:
+                paused.append(rig.clock.now())
+                rig.hunt.time_passed(600)
+        rig.play = pause
+        self.after(rig.go())
+        self.assertEqual(rig.result, "timeout")
+        self.assertLess(rig.clock.now() - paused[0], 45)
+        self.assertIsNone(rig.hunt.until)
+
+    def test_a_message_that_comes_just_after_the_search(self):
+        """It is heard while the character stands there a moment, or on the way home; then it goes back, once."""
+        for after, trips in ((1, 1), (10, 2)):
+            with self.subTest(after):
+                rig = Rig(HuntTask(ways("Rose")), bee=("none", None))
+                play, end, found = rig.play, [], []
+                go = rig.hunt.go
+
+                def goes(ctx, goal):
+                    go(ctx, goal)
+                    if goal == (0.0, 0.0) and not end:
+                        end.append(rig.clock.now())
+
+                def late():
+                    if end and rig.clock.now() > end[0] + after:
+                        rig.lines = attack("Rose")
+                    if rig.said("found"):
+                        found.append(rig.clock.now())
+                        if found[-1] > found[0] + 20:
+                            rig.lines = ["Vicious Bee has been defeated!"]
+                    play()
+                rig.play = late
+                with mock.patch.object(rig.hunt, "go", goes):
+                    self.after(rig.go())
+                self.assertEqual((rig.result, len(rig.said("hunt"))), ("defeated", trips))
+
+    def test_goes_back_only_once(self):
+        rig = Rig(HuntTask(ways("Rose")), bee=("none", None))
+        with mock.patch.object(rig.hunt, "visit", lambda ctx, field: (setattr(rig.watch, "where", field), "nothing")[1]):
+            rig.go()
+        self.assertEqual((len(rig.said("hunt")), rig.result), (2, "elsewhere"))
+
+    def test_haste_that_is_noticed_late(self):
+        """The steps in the field are put right as the walk itself is."""
+        class Speed:
+            real = 27.0
+            late = 0.0
+
+            def __call__(self):
+                return 27.0
+
+            def on_the_way(self, _walking_s):
+                late, self.late = self.late, 0.0
+                return late
+        rig, speed = Rig(HuntTask(ways("Rose"))), Speed()
+        rig.at = "Rose"
+        walker = rig.ctx.walker = Walker(rig.c, speed)
+        steps = Steps(rig.c, speed, 0, 0)
+        rig.watch.search("Rose", steps)
+        walker.late = steps.late
+        speed.late = 8.0  # studs that nobody counted
+        walker.walk(10, "d")
+        self.assertAlmostEqual(steps.place[0], 10, delta=0.3)
+        self.assertAlmostEqual(steps.place[1], 0)
+
     def test_a_fight_without_an_end(self):
         rig = self.after(Rig(HuntTask(ways("Rose")), bee=("Rose", (0, 0)), lasts=9e9).go())
         self.assertEqual(rig.result, "timeout")
@@ -390,7 +489,7 @@ class When(unittest.TestCase):
         self.assertFalse(self.hunt.ready(self.ctx))
         self.dark()
         self.assertTrue(self.hunt.ready(self.ctx) and self.hunt.calls_home(self.ctx))
-        self.hunt.hunted, self.hunt.done_at = True, self.clock.now()
+        self.hunt.hunted, self.hunt.done_at, self.hunt.called = True, self.clock.now(), None  # as run does
         self.assertFalse(self.hunt.ready(self.ctx))
         self.clock.sleep(900)
         self.dark()
@@ -416,8 +515,29 @@ class When(unittest.TestCase):
         self.dark()
         self.clock.sleep(100)
         self.assertEqual((self.hunt.calls_home(self.ctx), self.hunt.ready(self.ctx)), (False, True))
-        self.clock.sleep(100)
+        self.clock.sleep(150)
         self.assertFalse(self.hunt.ready(self.ctx))
+        self.assertEqual(self.hunt.vain, 0)  # no stay was ended for it
+
+    def test_a_stay_that_was_ended_in_vain(self):
+        """The way home took too long, night after night: then it is left alone for a while."""
+        self.hunt.quest = True
+        for night in range(4):
+            self.dark()
+            self.assertEqual(self.hunt.calls_home(self.ctx), night < 3)
+            self.clock.sleep(300)
+            self.assertFalse(self.hunt.ready(self.ctx))
+            self.assertEqual(self.hunt.vain, min(night + 1, 3))
+            self.clock.sleep(150)
+
+    def test_another_server(self):
+        """There it is day, or a night of its own."""
+        self.dark()
+        self.hunt.hunted = True
+        self.hunt.other_server()
+        self.assertFalse(self.hunt.ready(self.ctx))
+        self.dark()
+        self.assertTrue(self.hunt.ready(self.ctx))
 
     def test_not_near_the_end_of_the_run(self):
         self.dark()
@@ -435,7 +555,7 @@ class When(unittest.TestCase):
     def test_a_pause(self):
         """The game's night goes on while the run's clock stands still."""
         self.dark()
-        self.hunt.time_passed(200)
+        self.hunt.time_passed(240)
         self.assertFalse(self.hunt.ready(self.ctx))
 
 

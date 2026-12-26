@@ -232,6 +232,8 @@ def back_in_game(ctx, ocr, drv):
         ctx.state["gave_up"] = True
         raise RuntimeError("couldn't get back into the game")
     ctx.state["gave_up"] = False
+    if getattr(ctx, "hunt", None):
+        ctx.hunt.other_server()
     to_the_front(ctx, drv, 5)  # let the character and camera settle after loading
     if ctx.state.get("wandered"):  # looked for a hive in this server before
         ctx.runner.run("respawn")

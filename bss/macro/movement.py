@@ -140,6 +140,7 @@ class Walker:
         self.speed_fn = speed_fn
         self.rotate_deg = rotate_deg
         self.turn_s = TURN_S
+        self.late = None  # told of studs that were covered but only counted later (below 0: too many were), at once
 
     def walk(self, tiles, *keys):
         """Hold keys until tiles x 4 studs are covered. Returns the seconds held."""
@@ -173,8 +174,11 @@ class Walker:
             v = self._speed()
             done += (v_prev + v) / 2 * (now - last)
             last, v_prev = now, v
-            if news:
-                done += news(now - start)
+            studs = news(now - start) if news else 0.0
+            if studs:
+                done += studs
+                if self.late:
+                    self.late(studs)
         return last - start
 
     def refresh_speed(self):
