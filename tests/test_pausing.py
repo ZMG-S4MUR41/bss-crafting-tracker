@@ -565,7 +565,7 @@ class Time(Case):
     def test_haste_is_looked_at_again(self):
         """The run's clock says that the last look was just now."""
         model, seen = SpeedModel.from_entered_speed(28), [5]
-        speed = LiveSpeed(model, lambda: None, types.SimpleNamespace(stacks=lambda _f: seen[0]), now=self.clock.now)
+        speed = LiveSpeed(model, lambda: None, types.SimpleNamespace(read=lambda _f: (seen[0], False)), now=self.clock.now)
         speed.after_pause()
         self.assertEqual(model.haste_stacks, 5)
         seen[0] = 0

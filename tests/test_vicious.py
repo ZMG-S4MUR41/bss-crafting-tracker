@@ -19,6 +19,7 @@ from bss.macro.died import DeathWatch
 from bss.macro.dryrun import route_names
 from bss.macro.engine import TaskFailed, load_fields
 from bss.macro.errands import ErrandState
+from bss.macro.middle import Found
 from bss.macro.movement import Walker
 from bss.macro.session import Tally, hunted
 from bss.macro.settings import DEFAULTS, field_half, field_middle, natro_field
@@ -429,6 +430,53 @@ class Hunt(unittest.TestCase):
     def test_it_left(self):
         rig = self.after(Rig(HuntTask(ways("Rose")), bee=("Rose", (0, 0)), ends="The Vicious Bee has left.").go())
         self.assertEqual((rig.result, rig.hunt.vain), ("left", 1))
+
+    def test_a_way_in_that_ends_elsewhere(self):
+        """2026-12-26, Cactus: it searched beside the field, and then didn't find home (Rig.run looks where that way
+        begins)."""
+        for field in FIELDS:
+            for sure in (True, False):
+                rig = Rig(HuntTask(ways(field)), bee=("none", None))
+                off = [half - 3 + m for half, m in zip(HALF[field], field_middle(field))]  # to the far right corner
+                run, turned, looked = rig.ctx.runner.run, [], []
+
+                def lands(name, *part):
+                    run(name, *part)
+                    if name.startswith("gtf"):
+                        rig.world.x, rig.world.y = rig.world.x + off[0], rig.world.y + off[1]
+
+                def look(_field, turn, turned, counted, again, before):
+                    turn(4)
+                    turn(-4)
+                    looked.append(rig.place())
+                    return Found(tuple(-v for v in looked[-1]), "" if sure or len(looked) > 1 else "other flowers")
+                rig.ctx.runner.run, rig.ctx.field_sight = lands, types.SimpleNamespace(look=look)
+                with self.subTest(field=field, sure=sure):
+                    self.after(rig.go())
+                    self.assertEqual(rig.result, "nothing")
+                    self.assertGreater(len(looked), 2)  # there, in the middle, and before the way home
+                    self.assertEqual(rig.said("middle")[0]["field"], field)
+
+    def test_heard_while_it_looks_round(self):
+        """The camera isn't left turned (Rig.run), and the bee is found all the same."""
+        rig = Rig(HuntTask(ways("Rose")), bee=("Rose", (0, 0)))
+
+        def look(_field, turn, turned, counted, again, before):
+            rig.lines = rig.lines or attack("Rose")
+            rig.hit = rig.hit or rig.clock.now()
+            turn(4)
+            rig.c.wait(2)
+            turn(-4)
+            return Found(tuple(-v for v in rig.place()))
+        rig.ctx.field_sight = types.SimpleNamespace(look=look)
+        self.after(rig.go())
+        self.assertEqual((rig.result, len(rig.said("found"))), ("defeated", 1))
+
+    def test_no_picture_shows_the_field(self):
+        rig = Rig(HuntTask(ways("Rose")), bee=("none", None))
+        rig.ctx.field_sight = types.SimpleNamespace(look=lambda *_a: None)
+        self.after(rig.go())
+        self.assertEqual(rig.said("middle")[0]["unsure"], "no field seen")
 
     def test_fights_at_the_edge_without_leaving_the_field(self):
         for field in FIELDS:

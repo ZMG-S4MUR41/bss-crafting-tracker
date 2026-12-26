@@ -25,6 +25,7 @@ from bss.macro.engine import Task, TaskFailed
 from bss.macro.errands import TRIP_S, ready_to_leave, time_left
 from bss.macro.fieldcheck import GAME_NAMES
 from bss.macro.leash import MARGIN
+from bss.macro.middle import walk_to_middle
 from bss.macro.quests import _shape, _slips
 from bss.macro.settings import field_half, field_middle, natro_field
 from bss.macro.tasks import note, turn, walk_home
@@ -367,6 +368,7 @@ class HuntTask(Task):
             watch.search(None if known else field, steps)
             ctx.walker.late = steps.late
             try:
+                self.find_middle(ctx, field)
                 if known:
                     raise News()
                 self.swing(ctx)
@@ -380,6 +382,8 @@ class HuntTask(Task):
                 else:
                     result = self.fight(ctx, field, known)
             c.up("lmb")
+            watch.searching = None  # what is heard from here on is for the next trip
+            self.look_round(ctx, field)
             self.go(ctx, (0.0, 0.0))  # where the way home begins
         finally:
             c.up("lmb")
@@ -387,6 +391,43 @@ class HuntTask(Task):
             ctx.walker.late = None
         ctx.walker.zoom_out()  # something behind the camera may have pushed it closer
         return result
+
+    @staticmethod
+    def look_round(ctx, field, counted=None, again=False, before=None):
+        """Where in the field the character stands, by the pictures (middle.FieldSight.look). When that is sure, the steps
+        go on from there. Nothing that is heard meanwhile breaks it off: the camera would stay turned."""
+        sight, watch, middle = getattr(ctx, "field_sight", None), ctx.vicious, field_middle(field)
+        if not sight:
+            return None
+
+        def turn_and_wait(presses):
+            turn(ctx, presses)
+            ctx.walker.zoom_out()
+            ctx.controller.wait(0.3)
+        searching, watch.searching = watch.searching, None
+        try:
+            found = sight.look(field, turn_and_wait, 0, counted or tuple(m - p for m, p in zip(middle, watch.steps.place)),
+                               again, before)
+        finally:
+            watch.searching = searching
+        if found and found.sure:
+            watch.steps.place = tuple(m - f for m, f in zip(middle, found.middle))
+        return found
+
+    def find_middle(self, ctx, field):
+        """To the field's middle, as when it gathers there. (2026-12-26, Cactus: the way in ended 9 tiles further on than
+        it should, so half of the search went past the field, and the way home ended in the Ticket Shop.)"""
+        if not getattr(ctx, "field_sight", None):
+            return
+        steps, middle = ctx.vicious.steps, field_middle(field)
+
+        def step(right, ahead):
+            self.go(ctx, (steps.place[0] + right, steps.place[1] + ahead))
+            ctx.controller.wait(0.3)
+        off, _looks, why = walk_to_middle(lambda *a: self.look_round(ctx, field, *a), step,
+                                          tuple(m - p for m, p in zip(middle, steps.place)))
+        steps.place = middle
+        note(ctx, "middle", field=field, was_off=off, **({"unsure": why} if why else {}))
 
     @staticmethod
     def swing(ctx):

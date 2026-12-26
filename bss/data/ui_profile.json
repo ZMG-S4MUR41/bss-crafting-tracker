@@ -156,7 +156,7 @@
     },
     "hive_prompt": {
       "calibrated": true,
-      "note": "measured: standing on your own hive pad the E prompt reads 'Make Honey' (even with an empty bag). OCR only, as for the cannon: another player's pad shows 'Send Trade Request' in the same place.",
+      "note": "measured: standing on your own hive pad the E prompt reads 'Make Honey' (even with an empty bag). Light bees in the hive shine through it, and then it was read as 'Make' for as long as the character stood there (2026-12-26, after 4 of 10 respawns): hence 'clearer'. OCR only, as for the cannon: another player's pad shows 'Send Trade Request' in the same place.",
       "combine": "first",
       "strategies": [
         {
@@ -167,6 +167,14 @@
           ],
           "mode": "any",
           "threshold": 0.8,
+          "clearer": {
+            "with": "mak",
+            "without": "honey",
+            "masks": [
+              0.22,
+              0.35
+            ]
+          },
           "anchor_as": "prompt_text"
         }
       ]
@@ -185,6 +193,14 @@
           ],
           "mode": "any",
           "threshold": 0.8,
+          "clearer": {
+            "with": "mak",
+            "without": "honey",
+            "masks": [
+              0.22,
+              0.35
+            ]
+          },
           "thresholds": {
             "Making Honey": 0.905
           }

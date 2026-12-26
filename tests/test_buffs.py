@@ -1,6 +1,7 @@
 import json
 import types
 import unittest
+from pathlib import Path
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
 from bss.core.png import load_png
@@ -40,21 +41,21 @@ class Haste(unittest.TestCase):
         self.reader = HasteReader()
 
     def test_no_icon_no_haste(self):
-        self.assertEqual(self.reader.stacks(Frame(W, H, bytes(blank()))), 0)
+        self.assertEqual(self.reader.read(Frame(W, H, bytes(blank()))), (0, False))
 
     def test_icon_found_in_its_slot_one_stack(self):
         buf = blank()
         paste(buf, self.icon, 5)
         f = Frame(W, H, bytes(buf))
-        self.assertEqual(self.reader.find(f), 5)
-        self.assertEqual(self.reader.stacks(f), 1)
+        self.assertEqual(self.reader.find(f), [5])
+        self.assertEqual(self.reader.read(f), (1, False))
 
     def test_count_read_from_digit(self):
         for digit, want in (("3", 3), ("6", 6), ("0", 10)):
             buf = blank()
             paste(buf, self.icon, 2)
             draw_digit(buf, 2, digit)
-            self.assertEqual(self.reader.stacks(Frame(W, H, bytes(buf))), want, digit)
+            self.assertEqual(self.reader.read(Frame(W, H, bytes(buf))), (want, False), digit)
 
     def test_icon_that_runs_out_is_read_to_the_end(self):
         """2026-12-23, Bamboo: x6 half faded read as no Haste, and the walk home went far past the ramp."""
@@ -64,7 +65,7 @@ class Haste(unittest.TestCase):
             buf = blank()
             paste(buf, Frame(ICON, ICON, b"".join(map(bytes, rows))), 5)
             draw_digit(buf, 5, "6")
-            self.assertEqual(self.reader.stacks(Frame(W, H, bytes(buf))), 6, gone)
+            self.assertEqual(self.reader.read(Frame(W, H, bytes(buf))), (6, False), gone)
 
     def test_a_wall_behind_the_bar_is_not_haste(self):
         """Its shades differ by a little, and a little can look like anything."""
@@ -73,13 +74,23 @@ class Haste(unittest.TestCase):
             faint[i:i + 3] = [60 + v // 32 for v in faint[i:i + 3]]
         buf = blank()
         paste(buf, Frame(ICON, ICON, bytes(faint)), 7)
-        self.assertEqual(self.reader.stacks(Frame(W, H, bytes(buf))), 0)
+        self.assertEqual(self.reader.read(Frame(W, H, bytes(buf))), (0, False))
 
     def test_colourful_icon_is_not_haste(self):
         buf = blank()
         red = Frame(ICON, ICON, bytes((30, 30, 220, 255)) * (ICON * ICON))
         paste(buf, red, 4)
-        self.assertEqual(self.reader.stacks(Frame(W, H, bytes(buf))), 0)
+        self.assertEqual(self.reader.read(Frame(W, H, bytes(buf))), (0, False))
+
+    def test_coconut_haste(self):
+        """2026-12-26, Spider: 1, 2 and 3 seconds after the character caught a falling coconut. The bar as it was."""
+        for name, want in (("coconut_haste_1", (1, True)), ("coconut_haste_2", (2, True)), ("coconut_haste_3", (2, True)),
+                           ("coconut_haste_4", (2, False))):
+            bar, buf = load_png(Path(__file__).parent / "pictures" / f"{name}.png"), blank()
+            for y in range(bar.height):
+                o = (BAR_Y + y) * W * 4
+                buf[o:o + bar.width * 4] = bar.bgra[y * bar.width * 4:(y + 1) * bar.width * 4]
+            self.assertEqual(self.reader.read(Frame(W, H, bytes(buf))), want, name)
 
 
 class Live(unittest.TestCase):
@@ -87,9 +98,9 @@ class Live(unittest.TestCase):
         def __init__(self, answers):
             self.answers, self.calls = list(answers), 0
 
-        def stacks(self, frame):
+        def read(self, frame):
             self.calls += 1
-            return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+            return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0], False
 
     def test_refresh_sets_stacks_and_waits_between_looks(self):
         t = [0.0]
@@ -141,7 +152,7 @@ class Live(unittest.TestCase):
         clock = FakeClock()
         c = Controller(RecordingBackend(clock), clock)
         model = SpeedModel(base=20)
-        reader = types.SimpleNamespace(stacks=lambda frame: stacks(clock.now()))
+        reader = types.SimpleNamespace(read=lambda frame: (stacks(clock.now()), False))
         live = LiveSpeed(model, lambda: None, reader, now=clock.now, background=lambda: None, start=lambda look: look())
         model.haste_stacks = stacks(0)
         walked = [0.0]
@@ -158,6 +169,22 @@ class Live(unittest.TestCase):
         self.assertAlmostEqual(self.walk_with(lambda t: 7 if t < 3 else 0, 60), 60, delta=3.5)  # was: 40
         self.assertAlmostEqual(self.walk_with(lambda t: 0 if t < 2.0 else 3, 60), 60, delta=1.6)
         self.assertAlmostEqual(self.walk_with(lambda t: 2, 60), 60, delta=0.1)
+
+    def test_a_coconut_caught_on_the_way(self):
+        """4 seconds of Coconut Haste (10 on the base speed of 27, before Haste): counted, it doesn't walk past."""
+        clock, walked = FakeClock(), [0.0]
+        c, model = Controller(RecordingBackend(clock), clock), SpeedModel(base=27)
+        caught = lambda: 1 <= clock.now() < 5  # noqa: E731
+        live = LiveSpeed(model, lambda: None, types.SimpleNamespace(read=lambda _f: (int(caught()), caught())),
+                         now=clock.now, background=lambda: None, start=lambda look: look())
+        sleep = clock.sleep
+
+        def moving(seconds):
+            walked[0] += seconds / 4 * (37 * 1.1 if caught() else 27) * bool(c.held)
+            sleep(seconds)
+        clock.sleep = moving
+        Walker(c, live).walk(50, "w")
+        self.assertAlmostEqual(walked[0], 50, delta=3)  # was: 61
 
     def test_timed_key_sequence_does_not_look(self):
         clock = FakeClock()

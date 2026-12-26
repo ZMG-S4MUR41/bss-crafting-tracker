@@ -28,13 +28,13 @@ READ = {"bag": 2.0, "disconnected": 4.0, "night": 4.0, "fields": 6.0, "hive": 4.
 
 
 class Lookout:
-    """make_eyes() gives look() -> (places, Haste stacks) or None; make_reader() gives read(name), name as in READ.
+    """make_eyes() gives look() -> (places, Haste as HasteReader reads it) or None; make_reader() gives read(name), name as in READ.
     Both are called on the thread that uses what they give, as ScreenDriver wants it."""
 
     def __init__(self, make_eyes, make_reader, now=time.perf_counter):
         self.make_eyes, self.make_reader, self.now = make_eyes, make_reader, now
         self.hurry = self.doubtful = False
-        self.pictures = deque(maxlen=20)  # (when it was taken, places, Haste stacks), not taken in yet
+        self.pictures = deque(maxlen=20)  # (when it was taken, places, Haste), not taken in yet
         self.last = None                  # when the last one was
         self.facts = {}                   # name -> (when it was read, what it said)
         self.taken = self.seen = 0

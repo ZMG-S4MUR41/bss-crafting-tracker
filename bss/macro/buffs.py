@@ -7,11 +7,16 @@ with "xN" in its bottom-right corner when there is more than one stack. As a buf
 turns see-through from the top down, and there light and dark change places. So it's matched in 4-row
 bands, each with the full look and the see-through one (2026-12-23: with the full look alone the last
 third of a buff read as no Haste, and at six stacks a walk home went 60 % too far).
+
+Coconut Haste, for 4 seconds after a falling coconut is caught, has the same icon, to the right of Haste's; it adds 10 to
+the base speed. Both as Natro has it (lib/Walk.ahk, GPL-3.0). Not counted, a character with speed 27 went a third too
+far (2026-12-26, hunting in Spider: over the field's edge).
 """
 
 import json
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from bss.core.png import load_png
@@ -21,7 +26,7 @@ BAR_Y = 58
 SLOTS = 14
 BAND = 4
 COUNT_X, COUNT_Y = 14, 20  # the "xN" corner, left out of the shape match
-MATCH = 0.5                # mean band correlation; every icon above it in 2,364 saved frames was Haste
+MATCH = 0.5                # mean band correlation; every icon above it in 2,870 saved frames was a running figure
 FLAT = 12                  # shades of grey: a band with less between its lightest and darkest is wall or sky
 MAX_STACKS = 10
 ICONS = Path(__file__).resolve().parent.parent / "data" / "icons"
@@ -110,13 +115,8 @@ class HasteReader:
         return total / weight if weight else 0.0
 
     def find(self, frame):
-        """The slot of the Haste icon, or None."""
-        best, slot = 0.0, None
-        for s in range(SLOTS):
-            v = self.score(frame, s)
-            if v > best:
-                best, slot = v, s
-        return slot if best >= MATCH else None
+        """The slots with a running figure, from the left."""
+        return [s for s in range(SLOTS) if self.score(frame, s) >= MATCH]
 
     def count(self, frame, slot):
         """The number in an icon's bottom-right corner: None with no text, else 2-10 (0 means 10)."""
@@ -135,13 +135,14 @@ class HasteReader:
             return None
         return 10 if digit == "0" else int(digit)
 
-    def stacks(self, frame):
-        """Haste stacks showing: 0 with no icon, 1 with no count, else the count (at most 10)."""
-        slot = self.find(frame)
-        if slot is None:
-            return 0
-        n = self.count(frame, slot)
-        return n if n and 1 <= n <= MAX_STACKS else 1
+    def read(self, frame):
+        """(Haste stacks showing, whether Coconut Haste is too): 0 with no icon, 1 with no count, else the count (at
+        most 10). One figure alone is taken for Haste, which comes with every catch too and lasts longer."""
+        slots = self.find(frame)
+        if not slots:
+            return 0, False
+        n = self.count(frame, slots[0])
+        return n if n and 1 <= n <= MAX_STACKS else 1, len(slots) > 1
 
 
 def _on_a_thread(look):
@@ -166,7 +167,7 @@ class LiveSpeed:
         self.min_gap_s, self.now, self.log = min_gap_s, now, log
         self.background, self.start = background, start
         self._last = None
-        self._candidate = None  # the previous look's stacks
+        self._candidate = None  # what the previous look read
         self._since = 0.0       # when that look was
         self._agreed = None     # the last look that showed the speed in use
         self._looking = False   # a look on the way is still going on
@@ -204,42 +205,46 @@ class LiveSpeed:
     def _look(self, grab):
         t = self._last = self.now()
         try:
-            n = self.reader.stacks(grab())
+            haste = self.reader.read(grab())
         except Exception:
             return
-        change = self._believe(n, t)
+        change = self._believe(haste, t)
         if change:
             before, since, _agreed = change
             self._late = self.model.speed() - before, since
 
-    def _believe(self, n, t, more_at_once=False):
-        """n stacks seen at t. When that changes the speed: (the speed before, when they were first seen, when the old
-        ones were last seen or None)."""
+    def _faster(self, haste):
+        """By how much the character is faster with that than the model has it now."""
+        return replace(self.model, haste_stacks=haste[0], coconut_haste=int(haste[1])).speed() - self.model.speed()
+
+    def _believe(self, haste, t, more_at_once=False):
+        """haste, as HasteReader.read has it, seen at t. When that changes the speed: (the speed before, when it was
+        first seen, when the old one was last seen or None)."""
         # One look can miss the icon behind field effects (2026-12-21 on Sunflower: 6, 0, 6 within
         # seconds, 122 changes in 37 minutes). Change the speed only when two looks in a row agree.
-        candidate, since, self._candidate, self._since = self._candidate, self._since, n, t
-        more = more_at_once and n > self.model.haste_stacks
-        if more and n != candidate:
+        candidate, since, self._candidate, self._since = self._candidate, self._since, haste, t
+        more = more_at_once and self._faster(haste) > 0
+        if more and haste != candidate:
             since = t
-        if n == self.model.haste_stacks:
+        if haste == (self.model.haste_stacks, bool(self.model.coconut_haste)):
             self._agreed = t
-        elif n == candidate or more:
+        elif haste == candidate or more:
             if self.log:
-                self.log("haste", stacks=n)
+                self.log("haste", stacks=haste[0], **({"coconut": True} if haste[1] else {}))
             before, agreed, self._agreed = self.model.speed(), self._agreed, t
-            self.model.haste_stacks = n
+            self.model.haste_stacks, self.model.coconut_haste = haste[0], int(haste[1])
             return before, since, agreed
         return None
 
-    def noted(self, n, t):
-        """Stacks somebody else read off a picture of time t. When that changes the speed: (how many times as fast,
+    def noted(self, haste, t):
+        """What somebody else read off a picture of time t. When that changes the speed: (how many times as fast,
         since when about), for the steps counted at the old speed meanwhile; else None. More Haste is believed at once:
         an icon can be hidden but nothing else looks like it, and nobody stands still meanwhile (seven stacks more are
         five tiles a second further than counted, over the field's edge). Less is, as ever, at the second look."""
-        if n is None or n == self._candidate and n < self.model.haste_stacks and t - self._since < HIDDEN_S:
+        if haste is None or haste == self._candidate and self._faster(haste) < 0 and t - self._since < HIDDEN_S:
             return None
         self._last = t
-        change = self._believe(n, t, more_at_once=True)
+        change = self._believe(haste, t, more_at_once=True)
         if not change:
             return None
         before, since, agreed = change

@@ -406,6 +406,26 @@ class Profiles(unittest.TestCase):
                      "To Make Honey, Collect Pollen From Flower Fields"):
             self.assertIs(says(text)[0], False, text)
 
+    def test_a_prompt_that_is_read_badly_is_read_again(self):
+        """2026-12-26: only "Make" was read of "Make Honey" before light bees, for 8 seconds, and the way home began anew."""
+        p, frame, asked = load_profile(), Frame.solid(320, 180, GREY), []
+
+        def reader(first, clearer):
+            def ocr(crop, masks=None):
+                asked.append(masks)
+                return fake_ocr(clearer if masks else first)(crop)
+            return ocr
+        for first, clearer, making, offer in (("Make", "Make Make Honey", False, True), ("Make Hy.ey.", "Make Honey", False, True),
+                                              ("Making", "Stop Making Honey", True, None), ("Make", "Make", False, False)):
+            ocr = reader(first, clearer)
+            self.assertIs(p.run("hive_converting", frame, ocr=ocr).value, making, first)
+            if offer is not None:
+                self.assertIs(p.run("hive_prompt", frame, ocr=ocr).value, offer, first)
+        asked.clear()  # and otherwise one look is enough
+        for text in ("", "Make Honey", "Stop Making Honey", "Check inside the Stockings", "Send Trade Request"):
+            p.run("hive_prompt", frame, ocr=reader(text, text))
+        self.assertEqual(asked, [None] * 5)
+
     def test_check_profile_reports_uncalibrated(self):
         p = load_profile(DEFAULT_PROFILE)
         statuses = check_profile(p, Frame.solid(320, 180, GREY), ocr=fake_ocr(""))

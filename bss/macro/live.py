@@ -573,13 +573,13 @@ def aim(drv):
 
 
 def field_eyes(sight, haste):
-    """lookout.Lookout's look() -> (places the character may stand in, Haste stacks), or None without a picture. Made on
+    """lookout.Lookout's look() -> (places the character may stand in, its Haste), or None without a picture. Made on
     its thread. sight: the run's SprinklerSight, which knows whether the quest menu is open."""
     drv = ScreenDriver()
 
     def look():
         frame = drv.game_frame()
-        return None if frame is None else (sight.places(frame), haste.stacks(frame))
+        return None if frame is None else (sight.places(frame), haste.read(frame))
     return look
 
 

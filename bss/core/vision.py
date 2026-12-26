@@ -245,8 +245,10 @@ def _ocr_words(result):
 def ocr_text(frame, spec, ctx):
     """Whether keywords are printed in the region, read by the injected OCR callable.
 
-    spec: {"region", "keywords": [...], "mode": "any"|"all", "threshold": 0.8, "thresholds"?, "anchor_as"?}
+    spec: {"region", "keywords": [...], "mode": "any"|"all", "threshold": 0.8, "thresholds"?, "clearer"?, "anchor_as"?}
     "thresholds": {keyword: its own threshold}.
+    "clearer": {"with": "mak", "without": "honey", "masks": [levels]}: what is read has the one in it but not the other,
+    so it was read badly: once more, the bright letters alone too.
     ctx["ocr"](frame_crop) must return the tracker's OCR JSON (lines -> words with t/x/y/w/h in the
     crop's pixels). Keywords may be several words ("Make Honey"); matching is fuzzy (difflib ratio).
     With "anchor_as", the first matched word's centre is saved as an anchor for later regions.
@@ -257,9 +259,15 @@ def ocr_text(frame, spec, ctx):
     if ocr is None or rect is None or not keywords:
         return None
     rx, ry, rw, rh = rect
-    result = _call_ocr(ocr, frame.crop(rx, ry, rw, rh), spec.get("masks"))
+    crop, clearer = frame.crop(rx, ry, rw, rh), spec.get("clearer")
+    result = _call_ocr(ocr, crop, spec.get("masks"))
     if not isinstance(result, dict):
         return None
+    if clearer:
+        text = "".join(_key(w.get("t", "")) for words in _ocr_words(result) for w in words)
+        if clearer["with"] in text and clearer["without"] not in text:
+            again = _call_ocr(ocr, crop, clearer["masks"])
+            result = again if isinstance(again, dict) else result
     # OCR may have read an upscaled copy; its width/height say so
     sx = rw / result["width"] if result.get("width") else 1.0
     sy = rh / result["height"] if result.get("height") else 1.0

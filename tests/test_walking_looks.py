@@ -75,7 +75,7 @@ class Filmed(World):
             place = World.once(self, (0, 0), 1e9)  # brings the character to where it was at t
             self.clock = real
             places = [(place[0] + film.beside, place[1])] if place else []
-            film.queue.append((t + self.rng.uniform(*film.delay), (t, places, 0)))
+            film.queue.append((t + self.rng.uniform(*film.delay), (t, places, (0, False))))
         super().advance()
 
 
@@ -148,24 +148,24 @@ class Haste(unittest.TestCase):
         self.speed = LiveSpeed(self.model, lambda: None, None, now=lambda: 0.0)
 
     def test_more_counts_at_once_and_from_between_the_two_pictures(self):
-        self.assertIsNone(self.speed.noted(0, 10.0))
-        times, since = self.speed.noted(5, 10.8)
+        self.assertIsNone(self.speed.noted((0, False), 10.0))
+        times, since = self.speed.noted((5, False), 10.8)
         self.assertAlmostEqual(times, 1.5)
         self.assertAlmostEqual(since, 10.4)
         self.assertEqual(self.model.haste_stacks, 5)
 
     def test_less_only_at_the_second_look_and_not_right_after(self):
-        self.speed.noted(5, 10.0)
-        self.assertIsNone(self.speed.noted(0, 10.8))  # behind an effect?
-        self.assertIsNone(self.speed.noted(0, 11.0))
+        self.speed.noted((5, False), 10.0)
+        self.assertIsNone(self.speed.noted((0, False), 10.8))  # behind an effect?
+        self.assertIsNone(self.speed.noted((0, False), 11.0))
         self.assertEqual(self.model.haste_stacks, 5)
-        times, since = self.speed.noted(0, 11.6)
+        times, since = self.speed.noted((0, False), 11.6)
         self.assertAlmostEqual(times, 1 / 1.5)
         self.assertAlmostEqual(since, 10.4)
 
     def test_hidden_for_one_picture_changes_nothing(self):
-        self.speed.noted(5, 10.0)
-        self.assertEqual([self.speed.noted(n, t) for n, t in ((0, 10.8), (5, 11.6), (0, 12.4), (5, 13.2))], [None] * 4)
+        self.speed.noted((5, False), 10.0)
+        self.assertEqual([self.speed.noted((n, False), t) for n, t in ((0, 10.8), (5, 11.6), (0, 12.4), (5, 13.2))], [None] * 4)
 
     def test_nothing_read(self):
         self.assertIsNone(self.speed.noted(None, 10.0))
@@ -326,7 +326,7 @@ class Walking(unittest.TestCase):
 
     def test_a_picture_on_the_way_does_not_change_the_length(self):
         h = self.hands()
-        self.film.queue.append((1.0, (0.8, [(0.0, SPEED * 0.8 + 2)], 0)))  # two tiles further than counted
+        self.film.queue.append((1.0, (0.8, [(0.0, SPEED * 0.8 + 2)], (0, False))))  # two tiles further than counted
         h.walk(20, "w")
         h.finish()
         self.assertAlmostEqual(self.clock.now(), 20 / SPEED, delta=0.06)
@@ -335,7 +335,7 @@ class Walking(unittest.TestCase):
 
     def test_seen_outside_it_goes_back_in_there_and_then(self):
         h = self.hands(half=(30.0, 10.0))
-        self.film.queue.append((0.45, (0.3, [(0.0, 5 + SPEED * 0.3 + 2.9)], 0)))
+        self.film.queue.append((0.45, (0.3, [(0.0, 5 + SPEED * 0.3 + 2.9)], (0, False))))
         self.track.y = 5.0
         self.l.new_round()
         h.walk(8, "w")
@@ -351,7 +351,7 @@ class Walking(unittest.TestCase):
             asked.append(self.clock.now())
             return "bag full" if self.clock.now() > 1 else None
         h = self.hands(leave=leave)
-        self.film.queue.append((1.5, (1.4, [], 0)))
+        self.film.queue.append((1.5, (1.4, [], (0, False))))
         with self.assertRaises(LeaveRound):
             h.walk(25, "w")
         self.assertEqual(self.c.held, set())

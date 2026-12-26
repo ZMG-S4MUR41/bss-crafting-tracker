@@ -180,5 +180,21 @@ class RealFrame(unittest.TestCase):
             self.assertFalse(profile.run("cannon_prompt", load_png(LOCAL / "trade_prompt.png"), ocr=svc).value)
 
 
+@unittest.skipUnless(shutil.which("powershell"), "needs Windows OCR")
+class RealPrompt(unittest.TestCase):
+    def test_the_offer_to_make_honey_before_light_bees(self):
+        from bss.core.png import load_png
+        part = load_png(Path(__file__).parent / "pictures" / "make_honey_bees.png")
+        width, height, x, y = 1920, 1009, 768, 55  # where in the game's picture it was
+        picture = bytearray(width * height * 4)
+        for row in range(part.height):
+            at = ((y + row) * width + x) * 4
+            picture[at:at + part.width * 4] = part.bgra[row * part.width * 4:(row + 1) * part.width * 4]
+        profile, frame = load_profile(), Frame(width, height, bytes(picture))
+        with OcrService() as svc:
+            self.assertIs(profile.run("hive_prompt", frame, ocr=svc).value, True)
+            self.assertIs(profile.run("hive_converting", frame, ocr=svc).value, False)
+
+
 if __name__ == "__main__":
     unittest.main()
