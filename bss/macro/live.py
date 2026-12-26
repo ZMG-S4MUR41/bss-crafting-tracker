@@ -35,7 +35,7 @@ from bss.macro.crab import FIELD as CRABS_FIELD, Crab, CrabWatch, left_alone, st
 from bss.macro.detect import Detect
 from bss.macro.died import DeathWatch, Died, expected, shows_death
 from bss.macro.drops import FeedWatch
-from bss.macro.session import HoneyMeter, Tally, Uptime, past_runs, read_honey, run_name, save_run, short
+from bss.macro.session import HoneyMeter, Tally, Uptime, hunted, past_runs, read_honey, run_name, save_run, short
 from bss.macro.dryrun import route_names
 from bss.macro.engine import PAUSES, Engine, TaskFailed, in_short, let_go, load_fields, rest, why
 from bss.macro.facing import HiveSight
@@ -54,6 +54,7 @@ from bss.macro.stopping import stoppable
 from bss.core.contracts import BrokenOff, StopRequested
 from bss.macro import quests as questlog
 from bss.macro import settings as macro_settings
+from bss.macro.vicious import FIELDS as VICIOUS_FIELDS, HuntTask, ViciousWatch, night_in
 from bss.macro.webhook import Notifier
 from bss.tracker import handed_in
 from bss.macro.tasks import (ConvertTask, GatherTask, OneFieldTask, QuestTask, RotationTask, at_hive, beesmas_turn,
@@ -576,16 +577,21 @@ def field_eyes(sight, haste):
     return look
 
 
-def field_reader(ocr, clock):
-    """lookout.Lookout's read(name), made on its thread. Nothing in it could press a key or click."""
+def field_reader(ocr, clock, night=False):
+    """lookout.Lookout's read(name), made on its thread. Nothing in it could press a key or click. night: whether
+    anybody wants to know if it is dark."""
     drv = ScreenDriver()
     detect = Detect(load_profile(), drv.game_frame, clock, ocr=ocr)
 
     def feed():
         frame = drv.game_frame()
         return None if frame is None else fields_here(frame, ocr)
+
+    def dark():
+        frame = detect.frame() if night else None
+        return None if frame is None else night_in(frame)
     reads = {"bag": lambda: detect.value("backpack_pct"), "disconnected": lambda: detect.value("disconnected"),
-             "hive": lambda: at_hive(detect), "fields": feed}
+             "hive": lambda: at_hive(detect), "fields": feed, "night": dark}
     return lambda name: reads[name]()
 
 
@@ -614,6 +620,30 @@ def feed_look(ocr):
 def crab_eyes():
     """crab.CrabWatch's grab(), made on its thread."""
     return ScreenDriver().game_frame
+
+
+def feed_reader(ocr):
+    """vicious.ViciousWatch's read(), made on its thread."""
+    drv = ScreenDriver()
+
+    def read():
+        frame = drv.game_frame()
+        return None if frame is None else feed_lines(frame, ocr)
+    return read
+
+
+def hunt_task(ctx, settings, names):
+    """The hunt for the Vicious Bee, if it is switched on and there is a field to look in, else None."""
+    chosen = settings["vicious"]
+    if not chosen["on"]:
+        return None
+    ways = {f: field_route(f, settings["move"], names) for f, (bees, _way) in VICIOUS_FIELDS.items()
+            if chosen["fields"].get(f) and (settings["hive_bees"] or 0) > bees}
+    ways = {f: route for f, route in ways.items() if route in names and f"wf_{f.lower().replace(' ', '_')}" in names}
+    if not ways:
+        ctx.log("warn", message="no Vicious Bee hunting: no field is left to look in with that many bees in the hive")
+        return None
+    return HuntTask(ways, chosen["every_minutes"], chosen["during_quests"])
 
 
 class SpareOcr:
@@ -658,6 +688,11 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         tasks.append(collecting)
         # Near the run's end the balloon, up to 10 minutes, would use up the time a stay was ended for
         convert.errand = lambda ctx: errands.time_left(ctx) < errands.TRIP_S + 30 and collecting.ready(ctx)
+    hunt = ctx.hunt = hunt_task(ctx, settings, names)
+    if hunt:
+        tasks.append(hunt)
+        other = convert.errand  # the night is shorter than the balloon takes; that is converted after the hunt
+        convert.errand = lambda ctx: hunt.due(ctx) or bool(other and other(ctx))
 
     def gather_in(field, **kw):
         """gather_task for a field that the player didn't choose for this run: that its set-up names a pattern which was
@@ -687,6 +722,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         quests = read_quests(only)
         if only is None:
             errands.menu_seen(ctx, None if quests is None else [q.title for q in quests])
+            if hunt and quests is not None:
+                hunt.quest = questlog.wants_vicious(quests, settings)
         return quests
 
     if settings["mode"] == "quests":
@@ -740,13 +777,15 @@ def wire_errands(ctx, settings, drv, ocr):
     ctx.wheel = lambda x, y, notches: drv.wheel(*(int(v) for v in at(x, y)), notches)
 
 
-def wire_watches(ctx, deaths, crabs, hide_menu):
+def wire_watches(ctx, deaths, crabs, hide_menu, vicious=None):
     """Whoever waits on the controller hears from them. hide_menu closes the quest menu, if it is open."""
-    ctx.deaths, ctx.crabs, ctx.hide_menu = deaths, crabs, hide_menu
+    ctx.deaths, ctx.crabs, ctx.hide_menu, ctx.vicious = deaths, crabs, hide_menu, vicious
 
     def interrupt():
         deaths.check()  # first: who has died needn't run from anything any more
         crabs.check()
+        if vicious:
+            vicious.check()
     ctx.controller.interrupt = interrupt
 
 
@@ -862,14 +901,15 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             contextlib.closing(SpareOcr()) as field_ocr, high_resolution_timer(), stay_awake(), ctx.uptime, \
             ShopGuard(read_prompt, stop, log=log, paused=paused) as guard, \
             DeathWatch(lambda: death_look(field_ocr, ctx.controller.clock), log=log, pause=pause) as deaths, \
-            CrabWatch(crab_eyes, log=log, now=ctx.controller.clock.now, paused=paused) as crabs:
+            CrabWatch(crab_eyes, log=log, now=ctx.controller.clock.now, paused=paused) as crabs, \
+            ViciousWatch(lambda: feed_reader(field_ocr), paused=paused) as vicious:
         ctx.guard = guard
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
         ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
         ctx.field_sight = FieldSight(drv.game_frame)
         ctx.hive_sight = HiveSight(drv.game_frame)
         ctx.lookout = lambda: Lookout(lambda: field_eyes(ctx.sprinkler, HasteReader()),
-                                      lambda: field_reader(field_ocr, ctx.controller.clock),
+                                      lambda: field_reader(field_ocr, ctx.controller.clock, bool(ctx.hunt)),
                                       ctx.controller.clock.now).start()
         ctx.field_here = lambda: current_field(drv.game_frame(), ocr)
         ctx.fields_here = lambda: fields_here(drv.game_frame(), ocr)
@@ -886,7 +926,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         wire_errands(ctx, settings, drv, ocr)
         menu = questlog.QuestMenu(CheckedMouse(drv, lambda: before_click(ctx)), ocr, ctx.controller.wait,
                                   log=lambda m: write("warn", message=m), always_close=True)
-        wire_watches(ctx, deaths, crabs, menu.hide)
+        wire_watches(ctx, deaths, crabs, menu.hide, vicious)
         # spare_ocr is free then: the quest watch only reads during a stay in a field
         ctx.feed_watch = lambda drops: FeedWatch(lambda: feed_look(spare_ocr), drops, ctx.controller.clock.now, paused)
 
@@ -968,4 +1008,5 @@ def summary_text(s):
     ev = s["events"]
     return (f"{s['field']}, {s['minutes']} min: {ev.get('gathered', 0)} gather cycles, "
             f"{ev.get('converted', 0)} converts, {ev.get('home_reset', 0)} resets, {ev.get('fail', 0)} failed tasks.\n"
+            + (f"Vicious Bee: {hunted(ev)}.\n" if hunted(ev) else "")
             + honey)

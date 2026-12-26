@@ -23,6 +23,7 @@ from bss.macro.sprinkler import LOST_S, Track, spin
 
 
 AT_HIVE = "back at the hive"  # why a round is broken off, see GatherTask.told
+NIGHT = "night: looking for a Vicious Bee"  # and a stay, see GatherTask.dark
 BALLOON_AGAIN_S = 2700  # the Balloon Blessing runs out after about an hour: home for one after 45 minutes
 
 
@@ -70,6 +71,8 @@ class GatherTask(Task):
     rest_s = 600   # left out for good, it stood on the pad for the rest of the night after half an hour of trouble
     CENTRED = 8.0  # tiles; see natro_start
     SAY_S = 60     # between two lines in the log about how far the objective is
+    for_quest = False  # whether this stay is for a quest (QuestTask says so)
+    left_for = None    # why the last stay ended
     ASTRAY_S = 12  # seconds the feed has to name only other fields: near an edge it does so for a moment
     REACH = 6.0    # tiles a round should have on every side; closer to the edge it goes round a point further in
 
@@ -178,6 +181,7 @@ class GatherTask(Task):
             self.look_out(ctx)
             self.open_menu(ctx)
             cycles, reason, bag = self.rounds(ctx)
+            self.left_for = reason
             note(ctx, "gathered", task=self.name, cycles=cycles, reason=reason, bag=bag,
                  seconds=round(clock.now() - start, 1))
             self.close_menu(ctx)
@@ -282,6 +286,9 @@ class GatherTask(Task):
             if deadline is not None and clock.now() >= deadline:
                 reason = "run time"
                 break
+            if self.dark(ctx):
+                reason = NIGHT
+                break
             self.tend_menu(ctx)
             if self.watch and self.watch.done:  # while the menu was put right
                 reason = self.watch.done
@@ -353,7 +360,20 @@ class GatherTask(Task):
         bag = out.fact("bag", newer_than=self.bag_at)
         if bag:  # one reading alone may be wrong
             self.bag_at, self.full = bag[0], self.full + 1 if bag[1] >= self.until_pct else 0
-        return "bag full" if self.full >= 2 else None
+        return "bag full" if self.full >= 2 else NIGHT if self.dark(ctx) else None
+
+    def dark(self, ctx):
+        """Whether to go home as it got dark, for the hunt for the Vicious Bee (vicious.py)."""
+        hunt = getattr(ctx, "hunt", None)
+        if not hunt:
+            return False
+        if self.lookout:
+            night = self.lookout.fact("night")
+            if night:
+                hunt.saw(ctx, *night)
+        else:
+            hunt.look(ctx)
+        return hunt.calls_home(ctx, self.for_quest)
 
     def astray(self, ctx, when, names):
         """The feed at that time named these fields: fails when it has been only others for a while (check_field)."""
@@ -1510,6 +1530,7 @@ class QuestTask(Task):
             return "quest objective done" if same and all(o.done for o in same) else None
         try:
             gather = self.make_gather(field, minutes, check)
+            gather.for_quest = plan is not None
             key = self._key(plan.quest, plan.objective) if plan else None
             watched = plan and self.make_watch and key not in self.doubted
             gather.watch = self.make_watch(plan.quest.title, plan.objective) if watched else None
@@ -1533,6 +1554,9 @@ class QuestTask(Task):
         self.field_failures.pop(field, None)
         if field in left_alone(ctx):  # it had to run from there: that was no stay
             self.stays.pop(key, None)
+        elif getattr(gather, "left_for", None) == NIGHT:  # cut short: that was none either, nor surely a fight
+            self.stays.pop(key, None)
+            self.met(ctx, field, now, over=True)
         elif plan is not None and plan.objective.kind == "mob":  # fought: not back there before it respawns
             ctx.state.setdefault("mob_visits", {})[(plan.objective.mob, field)] = ctx.controller.clock.now()
         else:

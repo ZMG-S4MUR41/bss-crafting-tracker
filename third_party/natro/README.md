@@ -27,6 +27,9 @@ What comes from Natro:
   `nm_setSprinkler`.
 - `natro_claim`, `free_slots` and their tables in `bss/macro/rejoin.py`: `nm_claimHiveSlot`,
   `nm_detectHiveSlots` and `slotMove`, rewritten in Python.
+- In `bss/macro/vicious.py`: the fields of the Vicious Bee, the bees each wants, the lines walked through them
+  (`nm_locateVB`, fitted into our field maps), the square walked in the fight (`nm_killVB`) and the ground's two colours
+  at night, rewritten in Python.
 - The idea of lining up on the Supreme Saturator (`nm_fieldDriftCompensation`); `bss/macro/sprinkler.py` is
   our own code.
 

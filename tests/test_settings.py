@@ -196,6 +196,26 @@ class Saved(Folder):
         self.assertEqual(s["sprinkler_key"], "1")  # slots 2-7 hold items
         self.assertIsNone(st.setup_for({"fields": {"Rose": {"size": "huge"}}}, "Rose"))
 
+    def test_vicious(self):
+        f = self.root / "s.json"
+        plain = st.DEFAULTS["vicious"]
+        self.assertIs(plain["on"], False)
+        f.write_text('{"field": "Rose"}')  # a file from before
+        self.assertEqual(st.load(f)["vicious"], plain)
+        s = st.load(f)
+        s["vicious"].update(on=True, every_minutes=30)
+        s["vicious"]["fields"]["Rose"] = False
+        st.save(s, f)
+        self.assertEqual(st.load(f), s)
+        self.assertIs(plain["fields"]["Rose"], True)
+        f.write_text('{"vicious": {"on": 1, "every_minutes": 2, "during_quests": true, "x": 1, '
+                     '"fields": {"Rose": false, "Clover": 0, "Bamboo": true}}}')
+        self.assertEqual(st.load(f)["vicious"],
+                         {**plain, "during_quests": True, "fields": {**plain["fields"], "Rose": False}})
+        for bad in ('[]', 'null', '"x"', '{"fields": []}', '{"fields": null}', '{"every_minutes": NaN}'):
+            f.write_text(f'{{"vicious": {bad}}}')
+            self.assertEqual(st.load(f)["vicious"], plain, bad)
+
     def test_webhook(self):
         f = self.root / "s.json"
         s = st.load(f)

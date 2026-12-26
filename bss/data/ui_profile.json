@@ -30,13 +30,6 @@
       "h": 0.34,
       "note": "measured: Roblox's centred dialog (Disconnected: x 760-1160, y 380-630 at 1920x1009)"
     },
-    "sky": {
-      "x": 0.3,
-      "y": 0.18,
-      "w": 0.4,
-      "h": 0.1,
-      "note": "placeholder: patch of sky used for the night tint"
-    },
     "world": {
       "x": 0.1,
       "y": 0.2,
@@ -128,15 +121,6 @@
       "rgb": [
         60,
         60,
-        60
-      ],
-      "tol": 40,
-      "note": "placeholder"
-    },
-    "night_sky": {
-      "rgb": [
-        20,
-        25,
         60
       ],
       "tol": 40,
@@ -300,35 +284,6 @@
           ],
           "mode": "any",
           "threshold": 0.8
-        }
-      ]
-    },
-    "night": {
-      "calibrated": false,
-      "note": "placeholder: dark blue sky tint at night; real colours unknown",
-      "combine": "first",
-      "strategies": [
-        {
-          "type": "colour_probe",
-          "region": "sky",
-          "mode": "all",
-          "points": [
-            {
-              "x": 0.25,
-              "y": 0.5,
-              "colour": "night_sky"
-            },
-            {
-              "x": 0.5,
-              "y": 0.5,
-              "colour": "night_sky"
-            },
-            {
-              "x": 0.75,
-              "y": 0.5,
-              "colour": "night_sky"
-            }
-          ]
         }
       ]
     },

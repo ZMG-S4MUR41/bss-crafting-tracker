@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from bss.core.contracts import StopRequested
-from bss.macro.session import lasted, short, uptime
+from bss.macro.session import hunted, lasted, short, uptime
 
 GROUPS = ("run", "honey", "quests", "fields", "collected", "problems")
 HONEY, GREEN, RED, BLUE = 0xF5B82E, 0x57B368, 0xD9534F, 0x5B9BD5  # the stripe beside a message
@@ -231,6 +231,8 @@ def about(settings):
                 if on and name != "quests"]
     if collects:
         out.append(f"Collects from these when they are ready: {', '.join(collects)}.")
+    if settings["vicious"]["on"]:
+        out.append("Hunts the Vicious Bee at night.")
     if settings["mode"] == "quests" and settings["auto_quests"]:
         out.append(f"Turns quests in for {', '.join(settings['auto_quests'])}.")
     limit = settings["minutes"]
@@ -400,6 +402,15 @@ class Notifier:
         if "quests" in self.groups:
             self._put(embed(f"Turned in to {plain(info.get('giver'))}", plain(info.get("quest")), GREEN))
 
+    def _on_vicious(self, info):
+        if "quests" not in self.groups:
+            return
+        field, took = plain(info.get("field")), f"The hunt took {lasted(info.get('seconds') or 0)}."
+        if info.get("result") == "defeated":
+            self._put(embed(f"{'Gifted ' if info.get('gifted') else ''}Vicious Bee defeated in {field}", took, GREEN))
+        elif info.get("result") == "timeout":
+            self._put(embed(f"Gave up on the Vicious Bee in {field}", took))
+
     @staticmethod
     def _picked(info):
         name = plain(str(info.get("what")).replace("_", " ").capitalize())
@@ -547,6 +558,8 @@ class Notifier:
                       ("Per hour", short(s["honey_per_hour"]) if measured else "not measured"),
                       ("Gathers", ev.get("gathered", 0)), ("Converts", ev.get("converted", 0)),
                       ("Resets", ev.get("home_reset", 0)), ("Failed tasks", ev.get("fail", 0))]
+            if hunted(ev):
+                fields.append(("Vicious Bee", hunted(ev)))
         self._put(embed(title, text, RED if error else GREEN if title.endswith("done") else HONEY, fields),
                   ping=bool(error) and "problems" in self.groups, picture=True)
 

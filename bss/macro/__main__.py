@@ -47,6 +47,7 @@ def main(argv=None):
                                       "stockings, wreath, feast, gingerbread, snow_machine, candles, samovar, lid_art, "
                                       "gummy_beacon; quests: work on its quests too")
     r.add_argument("--ant-quests", action="store_true", help="use an Ant Pass for quests that need ants")
+    r.add_argument("--vicious", action="store_true", help="hunt the Vicious Bee at night (the character can die)")
     r.add_argument("--quest-minutes", type=float, help="longest stay in a field for a quest (default: the field's own)")
     r.add_argument("--quests", help='work on these first, e.g. "Brown Bear, Riley Bee: Extraction"')
     r.add_argument("--only-listed", action="store_true", help="leave quests not named in --quests alone, but for those "
@@ -84,6 +85,7 @@ def main(argv=None):
                 settings[key] = value
         settings["only_listed"] = args.only_listed or settings["only_listed"]
         settings["ant_quests"] = args.ant_quests or settings["ant_quests"]
+        settings["vicious"]["on"] = args.vicious or settings["vicious"]["on"]
         if args.quest_minutes:
             settings["quest_minutes"] = args.quest_minutes
         for key, text, known in (("auto_quests", args.auto_quests, st.GIVERS),
@@ -188,7 +190,8 @@ def show_quests(settings):
                          settings["beesmas"]["quests"]):
         print(q.title + ("  (finished: turn it in)" if q.done else ""))
         for o in q.objectives:
-            trip = {"ant": "Ant Challenge", "booster": f"{o.colour} field booster"}.get(o.kind)
+            trip = {"ant": "Ant Challenge", "booster": f"{o.colour} field booster",
+                    "vicious": "a Vicious Bee, at night"}.get(o.kind)
             where = "done" if o.done else trip or "/".join(quests.fields_for(o, settings, quests.load_data())) \
                 or "not something it can do"
             print(f"    {o.text}  -> {where}")

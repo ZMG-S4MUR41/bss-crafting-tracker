@@ -180,7 +180,8 @@ def _talk_to(text):
 @dataclass
 class Objective:
     text: str
-    # pollen | mob | petals | tokens | goo | ant (ants, Ant Field, Ant Challenge) | booster | other (left to you)
+    # pollen | mob | petals | tokens | goo | ant (ants, Ant Field, Ant Challenge) | booster | vicious (a hunt at night,
+    # vicious.py) | other (left to you)
     kind: str = "other"
     field: str = None
     colour: str = None  # booster: blue, red or mountain
@@ -343,6 +344,9 @@ def _defeat(o, squashed, beaten):
     """Which mob an objective wants beaten; beaten: the shape of what comes after "Defeat 8"."""
     if beaten == "ant" or any(_close(_shape(a), beaten, 1) for a in ANTS):
         o.kind = "ant"
+        return
+    if _has("vicious bee", beaten, 2):
+        o.kind = "vicious"
         return
     mobs = [m for m in load_data()["mobs"] if m != ANY_MOB]
     mob = next((m for m in mobs if m.replace(" ", "") in squashed), None) or \
@@ -1278,6 +1282,16 @@ def _beesmas_on(settings):
     return bool((settings.get("beesmas") or {}).get("quests"))
 
 
+def _hunting(settings):
+    return bool((settings.get("vicious") or {}).get("on"))
+
+
+def wants_vicious(quests, settings):
+    """Whether a quest that counts still asks for Vicious Bees."""
+    return any(o.kind == "vicious" and not o.done
+               for q in _counting(quests, settings) if not q.done for o in q.objectives)
+
+
 def takes_it_in(q, settings):
     """Whether the macro hands this quest in once it is finished: those of the switched-on givers, and with the Beesmas
     quests on every one of them whose giver it can walk to, unless that costs something."""
@@ -1463,6 +1477,8 @@ def _step(q, o, settings, now, visited, data, blocked, errands, wall):
         name = f"booster:{o.colour}"
         return Plan(None, why, q, o, action="booster", colour=o.colour) if errands.due(name, wall) else \
             Wait(q.title, f"{o.colour} booster", name)
+    if o.kind == "vicious":  # tasks of its own, not a Plan: it can't be done before it gets dark
+        return Wait(q.title, "a Vicious Bee, at night" if _hunting(settings) else "Vicious Bee hunting is switched off")
     fields, back = fields_for(o, settings, data), []
     for f in fields:
         if f in blocked:
@@ -1557,11 +1573,11 @@ def in_words(waits):
 
 def stuck(quests, settings):
     """[(quest title, objective text)] of quests that get no further without you: nothing left in them that the
-    macro does (feeding, crafting, donating; ants without the ant_quests switch), or a box it can't read."""
-    out = []
+    macro does (feeding, crafting, donating; ants or Vicious Bees with those switched off), or a box it can't read."""
+    out, off = [], {"other", *([] if settings["ant_quests"] else ["ant"]), *([] if _hunting(settings) else ["vicious"])}
     for q in _counting(quests, settings):
         left = [o for o in q.objectives if not o.done]
-        if q.done or any(o.kind != "other" and (o.kind != "ant" or settings["ant_quests"]) for o in left):
+        if q.done or any(o.kind not in off for o in left):
             continue
         out += [(q.title, o.text) for o in left]
         if q.unread:

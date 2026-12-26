@@ -125,7 +125,7 @@ class SimDetect:
             return self.ctx.state.get("where") in ("arriving", "field")
         if name == "health_empty":
             return True
-        if name in ("disconnected", "night"):
+        if name == "disconnected":
             return False
         return None
 

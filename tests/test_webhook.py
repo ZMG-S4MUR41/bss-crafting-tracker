@@ -367,6 +367,21 @@ class Said(unittest.TestCase):
         n.event("crab", {"field": "Coconut", "hours": 2})
         self.assertEqual(self.said(n), [there, left])
 
+    def test_the_vicious_bee(self):
+        def told(groups, **info):
+            n = self.notifier(groups=groups)
+            n.event("vicious", {"field": "Rose", "seconds": 240, "gifted": False, **info})
+            return self.said(n)
+        self.assertEqual([title for title, _text in told(only("quests"), result="defeated")],
+                         ["Vicious Bee defeated in Rose"])
+        self.assertEqual([title for title, _text in told(only("quests"), result="defeated", gifted=True)],
+                         ["Gifted Vicious Bee defeated in Rose"])
+        self.assertEqual([title for title, _text in told(only("quests"), result="timeout")],
+                         ["Gave up on the Vicious Bee in Rose"])
+        for result in ("nothing", "taken", "left", "elsewhere", "died"):
+            self.assertEqual(told(only("quests"), result=result), [], result)
+        self.assertEqual(told(only("run"), result="defeated"), [])
+
     def test_events_never_raise(self):
         n = self.notifier()
         for name in [m[4:] for m in dir(n) if m.startswith("_on_")]:
@@ -419,6 +434,9 @@ class Said(unittest.TestCase):
         s["beesmas"].update(quests=True, lid_art=True)
         self.assertIn("Works on quests, those of Beesmas too, and gathers", webhook.about(s))
         self.assertIn("ready: ant pass, wealth clock, lid art.", webhook.about(s))
+        self.assertNotIn("Vicious", webhook.about(s))
+        s["vicious"]["on"] = True
+        self.assertIn("Hunts the Vicious Bee at night.", webhook.about(s))
 
     def test_a_bad_address_is_said_but_not_shown(self):
         log = []

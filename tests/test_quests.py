@@ -555,7 +555,7 @@ BEESMAS = {
         ("Obtain 1 Flying Rad Bee Sticker to give to Dapper Bear.", "other", None),
         ("Obtain 1 Yellow Coffee Mug Sticker to give to Dapper Bear.", "other", None)],
     "Panda Bear's Snowbear": [
-        ("Defeat 5 Spiders.", "mob", "spider"), ("Defeat 5 Vicious Bees.", "other", None),
+        ("Defeat 5 Spiders.", "mob", "spider"), ("Defeat 5 Vicious Bees.", "vicious", None),
         ("Collect 5 Gingerbread Bears.", "other", None), ("Collect 100 Snowflake Tokens.", "tokens", None),
         ("Earn 1 Battle Badge.", "other", None), ("Obtain 6 Blueberries to give to Panda Bear.", "other", None)],
     "Polar Bear's Beesmas Feast": [
@@ -643,7 +643,7 @@ class Beesmas(unittest.TestCase):
                 with self.subTest(name, text=text):
                     self.assertEqual((o.kind, o.field or o.colour or o.mob, o.need, o.done), (kind, where, need, False))
                     fields = q.fields_for(o, self.ON, q.load_data())
-                    self.assertEqual(bool(fields), kind not in ("other", "ant"))
+                    self.assertEqual(bool(fields), kind not in ("other", "ant", "vicious"))
                     if where in q.GAME_NAMES.values() and fields:
                         self.assertEqual(fields, [where])
 
