@@ -35,7 +35,8 @@ class Pages(unittest.TestCase):
         leave_the_desktop()
         cls.root = tk.Tk()
         cls.addClassCleanup(cls.root.destroy)
-        for target in ("bss.ui.app.App.save", "bss.ui.app.App.apply_hotkey", "bss.macro.settings.save"):
+        for target in ("bss.ui.app.App.save", "bss.ui.app.App.apply_hotkey", "bss.macro.settings.save",
+                       "bss.macro.bot.ensure"):
             p = mock.patch(target)
             p.start()
             cls.addClassCleanup(p.stop)

@@ -143,6 +143,7 @@ class Pause:
 
     def __init__(self, signal, stop, say=cue):
         self.signal, self.stop, self.cue = signal, stop, say
+        self.hold = None        # a Signal: set, the player wants it paused, whatever it was that began the pause
         self.clock = self.hands = None
         self.log = lambda event, **info: None
         self.prompt = lambda: ""
@@ -202,6 +203,8 @@ class Pause:
 
     def _by_itself(self):
         """Paused because the game went out of the front: whether that is over."""
+        if self._held():
+            return
         now = time.monotonic()
         if now < self._look_at:
             return
@@ -214,6 +217,15 @@ class Pause:
             self._end("the game was closed")
         if now >= self._try_at and still >= (BACK_S if where == FRONT else AWAY_S):
             self.signal.clear()
+            if self._held():  # just now, and its pause was cleared with this one
+                self.signal.ask()
+
+    def _held(self):
+        """Whether the player has asked for the pause meanwhile. Then it is theirs, and only they end it."""
+        if self.hold and self.hold.wait(0):
+            self.away = None
+            return True
+        return False
 
     def _end(self, why):
         """For good: who puts things right on the way out, the camera say, is not to begin another pause."""
@@ -311,6 +323,8 @@ class Pause:
                 return
 
     def over(self):
+        if self.hold:
+            self.hold.clear()
         with self._lock:
             self.sitting, self.lost, self._late, self._behind, self.away = False, None, None, False, None
             self.clock.go_on()

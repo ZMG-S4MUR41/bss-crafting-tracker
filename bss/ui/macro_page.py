@@ -16,13 +16,14 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from dataclasses import asdict, replace
 from tkinter import filedialog, messagebox
 
 from bss.core.clicker import AutoClicker, not_over_the_game
 from bss.core.hotkey import VK_KEYS, HotKey, cue
 from bss.macro import settings as macro_settings
-from bss.macro import chart, stopping, webhook
+from bss.macro import bot, chart, stopping, webhook
 from bss.macro.ahk import SIZES
 from bss.macro.engine import load_fields
 from bss.macro.quests import whose
@@ -62,6 +63,9 @@ QUEST_MINUTES = 10  # what a fixed time starts at
 LIMIT_MINUTES = 60  # and a time limit
 TICK_MS = 5000      # how often the uptime is looked at while the macro runs, and the run's file for the honey chart
 CHART_HEIGHT, CHART_SIZE = 360, 0.68  # of the honey chart, and of what is on it beside the one for Discord
+BOT_MS = 1000       # from a change of the Discord bot's settings until it is started with them
+BOT_LOOK_MS = 2000  # how often the Discord tab looks how the bot is doing
+BOT_BEGINS_S = 5    # after a change it may not be there yet
 KEYS = (("start", "Start the macro"), ("stop", "Stop the macro"), ("pause", "Pause the macro"),
         ("clicker", "Autoclicker"))
 KEY_DOES = {"start": "starts the macro", "stop": "stops the macro", "pause": "pauses the macro",
@@ -97,6 +101,8 @@ def tidy(s, fields):
     s["auto_quests"] = [g for g in GIVERS if g in s["auto_quests"]]
     if s["webhook"]["on"] and hook_problem(s["webhook"]["url"]):
         s["webhook"]["on"] = False  # the address stays, so that the Discord tab can say what is wrong with it
+    if s["bot"]["on"] and token_problem(s["bot"]["token"]):
+        s["bot"]["on"] = False
     return s
 
 
@@ -104,6 +110,15 @@ def hook_problem(address):
     """What is wrong with a webhook address, or ""."""
     try:
         webhook.check_address(address)
+    except ValueError as e:
+        return str(e)
+    return ""
+
+
+def token_problem(token):
+    """What is wrong with a bot's token, or ""."""
+    try:
+        bot.check_token(token)
     except ValueError as e:
         return str(e)
     return ""
@@ -205,6 +220,8 @@ class MacroPage:
                    "Quest givers": "Quests", "Ants": "Quests", "Import patterns": "Gather patterns",
                    "Autoclicker": "Keys", "Beesmas": "Collect on the way", "Vicious Bee": "Collect on the way"}
 
+    macro_asked = macro_asking = None  # the event with which the Discord bot asks for a start, and who listens to it
+
     def macro_init(self):
         self.macro = tidy(macro_settings.load(), load_fields())
         keys = macro_settings.own_keys(self.macro["keys"], self.hotkey_var.get())
@@ -236,11 +253,16 @@ class MacroPage:
         self.macro_busy = False
         self.macro_hook_said = ("", MUTED)  # what came of the test message
         self.macro_hook_busy = False
+        self.macro_bot_said, self.macro_bot_state = ("", MUTED), ("", MUTED)  # what came of its test, how it is doing
+        self.macro_bot_busy, self.macro_bot_buttons, self.macro_bot_job = False, (), None
+        self.macro_bot_changed = -BOT_BEGINS_S
+        self.macro_bot_start = self.root.after(BOT_MS, self.macro_bot_begin)
         self.macro_setup_field = self.macro["field"]
         self.macro_minute_vars = {}  # field -> the number its boxes on the page share
         self.macro_tab = "What to do"
         self.macro_frames = {}  # tab -> its frame, once it was opened
         self.macro_followers = []
+        self.macro_closing = threading.Event()
         self.macro_button = self.macro_pause_button = self.macro_log_label = self.macro_hook_button = None
         self.macro_uptime_row = None
         self.macro_chart = self.macro_chart_data = None  # where the honey chart is drawn, and what it shows
@@ -426,6 +448,8 @@ class MacroPage:
             self.macro_read_uptime()
         self.macro_show_uptime()
         self.macro_chart_look()
+        if self.macro_tab == "Discord" and self.macro_bot_job is None:
+            self.macro_bot_look()
 
     def macro_head(self, page):
         """The part that stays while a tab scrolls, with its edges where page_area has them."""
@@ -1063,6 +1087,7 @@ class MacroPage:
         self.section(side, "Where to get your user ID")
         self.macro_text(side, "In Discord, turn on Developer Mode under Advanced in your settings. Then right-click "
                               "your name and choose Copy User ID.", 0)
+        self.macro_bot_block(wrap)
 
     def macro_hook_test(self):
         """Send a test message; its answer comes back as an event."""
@@ -1085,6 +1110,183 @@ class MacroPage:
         if self.macro_hook_button is not None and self.macro_hook_button.winfo_exists():
             self.macro_hook_button.enable(not self.macro_hook_busy)
         self.macro_refresh()
+
+    # ---- tab: Discord, the commands
+
+    def macro_bot_set(self, **changes):
+        """The bot reads its settings when it starts: it ends, and begins again with the new ones."""
+        self.macro_set("bot", {**self.macro["bot"], **changes})  # first: whichever bot begins now reads the new ones
+        bot.stop()
+        self.macro_bot_changed = time.monotonic()
+        self.root.after_cancel(self.macro_bot_start)
+        self.macro_bot_start = self.root.after(BOT_MS, self.macro_bot_begin)
+
+    def macro_bot_begin(self):
+        """Start the bot if it is on. Then it can ask this tracker to start the macro too."""
+        try:
+            if bot.ensure(self.macro) and self.macro_asked is None:
+                self.macro_asked = stopping.Signal(stopping.tracker_name())
+                self.macro_asking = threading.Thread(target=self.macro_be_asked, name="asked to start", daemon=True)
+                self.macro_asking.start()
+        except OSError:
+            self.set_status("The Discord bot couldn't be started.")
+
+    def macro_be_asked(self):
+        """On a thread of its own, until macro_close: what the bot asks for is the start key's press."""
+        signal = self.macro_asked
+        while not self.macro_closing.is_set():
+            if signal.wait(0.3):
+                signal.clear()
+                self.events.put(("macro_key", time.monotonic()))
+        signal.close()
+
+    def macro_bot_block(self, wrap):
+        """Commands from Discord. As with the address above it, only what can be a token is saved."""
+        self.section(wrap, "Commands from Discord")
+        main, side = self.macro_columns(wrap)
+        mine = self.macro["bot"]
+        wanted = [mine["on"]]
+
+        def turn(on):
+            why = token_problem(box.text()) if on else ""
+            problem.configure(text=why)
+            if why:
+                switch.var.set(False)
+            else:
+                wanted[0] = on
+                self.macro_bot_set(on=on)
+                self.macro_bot_look()
+        switch = self.macro_switch(main, "Answer commands in Discord", mine["on"], turn, S(11))
+        switch.pack(anchor="w")
+        state = self.macro_text(main, "", 0, padx=(54, 0))
+        self.macro_follow(state, lambda: dict(zip(("text", "fg"), self.macro_bot_state)))
+        row = self.macro_row(main)
+        self.macro_label(row, "Bot token")
+        box = Entry(row, 30, show="\u2022")
+        box.insert(0, mine["token"])
+        box.macro_key = ("entry", "token")
+        box.pack(side="left", padx=(0, 8))
+
+        def show():
+            hidden = bool(str(box.cget("show")))
+            box.configure(show="" if hidden else "\u2022")
+            shown.configure(text="Hide" if hidden else "Show")
+        shown = Btn(row, "Show", show, "ghost")
+        shown.pack(side="left")
+        problem = self.macro_text(main, "", 0, BERRY)
+
+        def look():
+            text = box.text()
+            why = token_problem(text)
+            box.bad(bool(text and why))
+            problem.configure(text=why if text else "")
+            return "" if why else bot.check_token(text)
+
+        def typed(_=None):
+            token = look()
+            if token != self.macro["bot"]["token"]:
+                self.macro_bot_said = ("", MUTED)  # that was about another token
+                self.macro_bot_set(token=token, on=bool(token) and wanted[0])
+                switch.var.set(self.macro["bot"]["on"])
+        for event in ("<KeyRelease>", "<FocusOut>", "<Return>"):
+            box.bind(event, typed, add="+")
+        look()
+
+        row = self.macro_row(main)
+        self.macro_label(row, "Your user ID")
+        user = Entry(row, 22)
+        user.insert(0, mine["user_id"])
+        user.macro_key = ("entry", "commander")
+        user.pack(side="left", padx=(0, 12))
+        self.macro_text(row, "Optional. Empty means the owner of the bot.", 0, side="left", expand=True)
+        wrong = self.macro_text(main, "", 0, BERRY)
+
+        def look_user():
+            try:
+                number, why = webhook.check_ping(user.text()), ""
+            except ValueError as e:
+                number, why = "", f"{e} Only the bot's owner can use the commands."
+            user.bad(bool(why))
+            wrong.configure(text=why)
+            return number
+
+        def named(_=None):
+            number = look_user()
+            if number != self.macro["bot"]["user_id"]:
+                self.macro_bot_set(user_id=number)
+        for event in ("<KeyRelease>", "<FocusOut>", "<Return>"):
+            user.bind(event, named, add="+")
+        look_user()
+
+        def ask(then_add):
+            why = token_problem(box.text())
+            problem.configure(text=why)
+            if not why:
+                self.macro_bot_test(then_add)
+        row = self.macro_row(main)
+        self.macro_bot_buttons = (Btn(row, "Test the bot", lambda: ask(False)),
+                                  Btn(row, "Add to your server", lambda: ask(True)))
+        for button in self.macro_bot_buttons:
+            button.pack(side="left", padx=(0, 12))
+            button.enable(not self.macro_bot_busy)
+        said = self.macro_text(main, "", 0)
+        self.macro_follow(said, lambda: dict(zip(("text", "fg"), self.macro_bot_said)))
+        self.macro_text(main, "Type / in Discord and choose one: " + ", ".join(
+            f"/{name}" for name, _text in bot.COMMANDS) + ". Only you can use them, and only you see the answers. The "
+            "bot goes on when you close the tracker, until you switch it off here. It can't answer while the computer "
+            "is off or asleep.", 8)
+
+        for i, step in enumerate(("Open discord.com/developers/applications and sign in.",
+                                  "Press New Application, give it a name and press Create.",
+                                  "Open Bot on the left. Press Reset Token, then Copy.",
+                                  "Paste the token here and press Test the bot.",
+                                  "Press Add to your server, choose your server and press Authorize.",
+                                  "Switch on Answer commands in Discord. Then type / in any channel there, or write to "
+                                  "the bot directly."), 1):
+            self.macro_text(side, f"{i}. {step}", 0 if i == 1 else 4)
+        self.macro_text(side, "Keep the token private. Whoever has it controls the bot. If it gets out, press Reset "
+                              "Token again. It is saved only on this computer.", 12, CREAM)
+
+    def macro_bot_test(self, then_add=False):
+        """Ask Discord about the token; the answer comes back as an event. then_add: the page that adds it to a server
+        opens after that."""
+        if self.macro_bot_busy:
+            return
+        token = self.macro["bot"]["token"]
+        self.macro_bot_busy = True
+        self.macro_bot_show("Asking Discord\u2026", MUTED)
+
+        def work():
+            try:
+                said, link = bot.check(token)
+            except Exception:  # not its text: that could hold the token
+                said, link = "The bot couldn't be tested.", None
+            self.events.put(("macro_bot", (said, link if then_add else None)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def macro_bot_show(self, text, fg):
+        self.macro_bot_said = (text, fg)
+        for button in self.macro_bot_buttons:
+            if button.winfo_exists():
+                button.enable(not self.macro_bot_busy)
+        self.macro_refresh()
+
+    def macro_bot_look(self):
+        """How the bot is doing, again and again as long as its tab is the open one."""
+        if self.macro_bot_job is not None:
+            self.root.after_cancel(self.macro_bot_job)
+            self.macro_bot_job = None
+        if self.macro_tab != "Discord":
+            return
+        if self.current == "Macro":
+            text, good = bot.in_words() if self.macro["bot"]["on"] else ("", None)
+            if good is False and time.monotonic() - self.macro_bot_changed < BOT_BEGINS_S:
+                text, good = "Connecting\u2026", None  # what it says is about the one before
+            state = (text, MUTED if good is None else LEAF if good else BERRY)
+            if state != self.macro_bot_state:
+                self.macro_bot_state = state
+                self.macro_refresh()
+        self.macro_bot_job = self.root.after(BOT_LOOK_MS, self.macro_bot_look)
 
     # ---- uptime, over the log and the honey chart
 
@@ -1520,12 +1722,17 @@ class MacroPage:
     def macro_close(self):
         """The tracker closes, and its run ends first: without somebody who reads what it says it breaks off at its next
         line, up to a minute later."""
+        self.macro_closing.set()  # nobody is to ask this tracker for a run any more. The Discord bot goes on without it
         self.clicker.off()
         if self.macro_running():
             self.root.withdraw()
             self.macro_stop()
             stopping.see_it_end(self.macro_process)
             self.macro_reader.join(1)
+        if self.macro_asked is not None:
+            self.macro_asking.join(1)
+        for job in filter(None, (self.macro_bot_start, self.macro_bot_job)):
+            self.root.after_cancel(job)
         if self.macro_tick_job is not None:
             self.root.after_cancel(self.macro_tick_job)
             self.macro_tick_job = None
@@ -1601,6 +1808,13 @@ class MacroPage:
         if kind == "macro_webhook":
             self.macro_hook_busy = False
             self.macro_hook_show(value, LEAF if value.startswith("Sent") else BERRY)
+            return
+        if kind == "macro_bot":
+            said, link = value
+            self.macro_bot_busy = False
+            self.macro_bot_show(said, LEAF if said.startswith("It works") else BERRY)
+            if link:
+                webbrowser.open(link)
             return
         if kind == "macro_quests":
             self.macro_quests, self.macro_busy = value, False

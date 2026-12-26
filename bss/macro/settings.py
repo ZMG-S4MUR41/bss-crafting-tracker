@@ -67,6 +67,8 @@ DEFAULTS = {
         "chart": True,        # a picture of the honey hour by hour with each honey report
         "groups": {"run": True, "honey": True, "quests": True, "fields": False, "collected": False,
                    "problems": True}},
+    "bot": {"on": False, "token": "", "user_id": ""},  # commands from Discord, see bot.py. token is a secret as the
+                              # webhook's url is; user_id: who may use them, "" the bot's owner
 }
 
 
@@ -136,6 +138,8 @@ def load(path=None):
                 if isinstance(fields, dict):
                     s[k]["fields"].update({f: on for f, on in fields.items()
                                            if f in s[k]["fields"] and isinstance(on, bool)})
+            elif k == "bot":
+                s[k].update({name: x for name, x in v.items() if name in s[k] and _fits(x, s[k][name], name)})
             elif k == "webhook":
                 groups = v.pop("groups", None)
                 s[k].update({name: x for name, x in v.items() if name in s[k] and _fits(x, s[k][name], name)})
@@ -204,7 +208,7 @@ def _put(path, text):
             os.fsync(f.fileno())  # else a power cut can leave the new name on an empty file
         tmp.replace(path)
     except OSError:
-        tmp.unlink(missing_ok=True)  # it holds the webhook address
+        tmp.unlink(missing_ok=True)  # it holds the webhook address and the bot's token
         raise
 
 

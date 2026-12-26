@@ -1915,6 +1915,7 @@ class TheApp(Case):
         for p in (mock.patch.object(module, "SAVE_FILE", cls.file), mock.patch.object(macro_settings, "save"),
                   mock.patch("bss.tracker.handed_in.FILE", Path(tempfile.gettempdir()) / uuid.uuid4().hex),
                   mock.patch("bss.macro.stopping.NAME", "Local\\bss_test_" + uuid.uuid4().hex),
+                  mock.patch("bss.macro.bot.ensure", lambda _settings: False),
                   mock.patch("bss.ui.macro_page.cue"),
                   mock.patch("bss.ui.macro_page.past_runs", lambda: (0.0, None)),
                   mock.patch.object(module.App, "apply_hotkey"),

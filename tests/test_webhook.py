@@ -468,8 +468,8 @@ class Said(unittest.TestCase):
 
 class Server(BaseHTTPRequestHandler):
     def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"]))
-        self.server.got.append((self.path, dict(self.headers), body))
+        body = self.rfile.read(int(self.headers["Content-Length"] or 0))
+        self.server.got.append((self.path, {**self.headers, ":method": self.command}, body))
         status, headers, answer = self.server.answers.pop(0) if self.server.answers else (204, {}, b"")
         if status == "hang":
             self.server.go_on.wait(10)
@@ -480,7 +480,7 @@ class Server(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(answer)
 
-    do_GET = do_POST
+    do_GET = do_PUT = do_PATCH = do_POST
 
     def log_message(self, *_):
         pass
@@ -534,6 +534,15 @@ class Sending(unittest.TestCase):
         self.assertEqual(path, ADDRESS.removeprefix("https://discord.com") + "?wait=true")
         self.assertEqual((headers["User-Agent"], headers["Content-Type"]), (webhook.USER_AGENT, "application/json"))
         self.assertEqual(self.log, [])
+
+    def test_other_methods(self):
+        """The Discord bot's requests go the same way."""
+        for method, body in (("GET", None), ("PUT", b"[]"), ("PATCH", b"{}")):
+            self.server.answers = [(200, {}, b'{"id": 1}')]
+            status, _headers, answer = webhook.post(self.base + "/x", body, {"Content-Type": "application/json"}, 5,
+                                                    method)
+            self.assertEqual((status, answer), (200, b'{"id": 1}'))
+            self.assertEqual((self.server.got[-1][1][":method"], self.server.got[-1][2]), (method, body or b""))
 
     def test_a_crash_still_says_how_it_ended(self):
         with self.assertRaisesRegex(RuntimeError, "OCR"):

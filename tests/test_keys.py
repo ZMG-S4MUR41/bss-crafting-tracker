@@ -395,6 +395,33 @@ class Stopping(unittest.TestCase):
             stopping.stop_run()
             thread.join(5)
 
+    def test_a_pause_from_outside(self):
+        """It is the player's own, until they end it."""
+        def hold():
+            return stopping.is_set(stopping.hold_name())
+        self.assertIsNone(stopping.set_pause(True))
+        go = threading.Event()
+        thread, _out = self.start(lambda stop: go.wait(5))
+        until(lambda: stopping.run_is_on(stopping.hold_name()))
+        self.assertEqual((stopping.set_pause(False), hold()), ("already", False))
+        self.assertEqual((stopping.set_pause(True), stopping.is_paused(), hold()), ("pause", True, True))
+        self.assertEqual((stopping.set_pause(True), hold()), ("already", True))
+        self.assertEqual((stopping.set_pause(False), stopping.is_paused(), hold()), ("go on", False, False))
+        stopping.set_pause(True)
+        self.assertEqual((stopping.toggle_pause(), stopping.is_paused(), hold()), ("go on", False, False))
+        stopping.stop_run()
+        self.assertIsNone(stopping.set_pause(True))
+        self.assertFalse(stopping.is_paused() or hold())
+        go.set()
+        thread.join(5)
+        self.assertFalse(stopping.run_is_on(stopping.hold_name()))
+
+    def test_every_event_has_its_own_name(self):
+        names = {stopping.NAME, *(name() for name in (stopping.pause_name, stopping.hold_name, stopping.bot_name,
+                                                      stopping.tracker_name))}
+        self.assertEqual(len(names), 5)
+        self.assertTrue(all(name.startswith(self.name) for name in names))
+
     def test_nothing_to_pause(self):
         self.assertEqual((stopping.toggle_pause(), stopping.is_paused()), (None, False))
         self.assertIsNone(stopping.press_pause())
