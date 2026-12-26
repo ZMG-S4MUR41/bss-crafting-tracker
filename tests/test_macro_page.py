@@ -14,7 +14,7 @@ from unittest import mock
 
 from bss.core.contracts import FakeClock
 from bss.macro import settings as macro_settings
-from bss.macro import stopping
+from bss.macro import bot, stopping
 from bss.macro.engine import load_fields
 from bss.macro.quests import Quest, rank
 from bss.macro.session import uptime
@@ -24,6 +24,7 @@ from bss.ui.widgets import B, BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Ent
 
 REAL_LOAD = macro_settings.load
 ADDRESS = "https://discord.com/api/webhooks/123456789012345678/" + "t0ken" * 12
+TOKEN = "MTIz.t0ken.of_the-bot"
 
 
 def defaults(**changes):
@@ -65,6 +66,11 @@ class Tidy(unittest.TestCase):
     def test_no_messages_without_a_good_address(self):
         self.assertIs(self.tidy(webhook=hook(on=True, url="https://x"))["webhook"]["on"], False)
         self.assertIs(self.tidy(webhook=hook(on=True, url=ADDRESS))["webhook"]["on"], True)
+
+    def test_no_bot_without_a_token(self):
+        for token, on in (("", False), ("half.of it", False), (TOKEN, True)):
+            s = self.tidy(bot={"on": True, "token": token, "user_id": ""})
+            self.assertEqual(s["bot"], {"on": on, "token": token, "user_id": ""})
 
 
 class Summary(unittest.TestCase):
@@ -135,6 +141,7 @@ class Page(unittest.TestCase):
         for target, kw in (("bss.ui.app.App.save", {}), ("bss.macro.settings.save", {}),
                            ("bss.ui.app.App.apply_hotkey", {}), ("bss.ui.macro_page.cue", {}),
                            ("bss.macro.stopping.NAME", {"new": "Local\\bss_test_" + uuid.uuid4().hex}),
+                           ("bss.macro.bot.ensure", {"return_value": False}), ("bss.macro.bot.stop", {}),
                            ("bss.macro.stopping.let_go", {}), ("bss.ui.macro_page.past_runs", {}),
                            ("bss.tracker.handed_in.FILE", {"new": Path(tempfile.gettempdir()) / uuid.uuid4().hex}),
                            ("bss.macro.settings.load", {"side_effect": defaults})):
@@ -144,6 +151,7 @@ class Page(unittest.TestCase):
         cls.saved = started["bss.macro.settings.save"]
         cls.let_go = started["bss.macro.stopping.let_go"]
         cls.past = started["bss.ui.macro_page.past_runs"]
+        cls.ensure, cls.bot_stop = started["bss.macro.bot.ensure"], started["bss.macro.bot.stop"]
         cls.past.return_value = (0.0, None)
         from bss.ui.app import App
         cls.app = App(cls.root)
@@ -161,11 +169,14 @@ class Page(unittest.TestCase):
         self.app.navigate("Goals")
         self.app.touch("Macro")  # it was built with the settings of the test before
         self.app.macro_show_state()
-        self.saved.reset_mock()
+        for m in (self.saved, self.ensure, self.bot_stop):
+            m.reset_mock()
 
     def stop_ticking(self):
         if self.app.macro_tick_job is not None:
             self.root.after_cancel(self.app.macro_tick_job)
+        for job in filter(None, (self.app.macro_bot_start, self.app.macro_bot_job)):
+            self.root.after_cancel(job)
 
     def tick(self):
         """As when its time has come: only one is ever waiting."""
@@ -560,6 +571,149 @@ class Page(unittest.TestCase):
         self.app.macro_event("macro_webhook", "Sent. Check your channel.")
         self.app.navigate("Macro", "Discord")
         self.assertIn("Sent. Check your channel.", self.texts())
+
+    # ---- the Discord bot
+
+    def bot_box(self):
+        return self.after("Bot token", Entry)
+
+    def bot_switch(self):
+        return self.named("Answer commands in Discord", tk.Checkbutton)[0]
+
+    def test_the_bot_is_off_and_looking_changes_nothing(self):
+        self.open()
+        self.app.navigate("Macro", "Discord")
+        self.assertFalse(self.bot_switch().var.get())
+        self.leave(self.bot_box())
+        self.leave(self.after("Your user ID", Entry, 1))
+        self.app.macro_bot_begin()
+        self.saved.assert_not_called()
+        self.bot_stop.assert_not_called()
+        self.assertIsNone(self.app.macro_asked)
+        self.assertEqual(self.app.macro["bot"], defaults()["bot"])
+
+    def test_the_bot_needs_a_token(self):
+        self.open()
+        switch, box = self.bot_switch(), self.bot_box()
+        switch.invoke()
+        self.assertFalse(switch.var.get())
+        self.assertIn("Paste the bot's token first.", self.texts())
+        self.type(box, "abc")
+        self.assertTrue(box.instate(["invalid"]))
+        self.saved.assert_not_called()
+        self.type(box, f" Bot {TOKEN} ")
+        self.assertEqual(self.app.macro["bot"], {"on": False, "token": TOKEN, "user_id": ""})
+        switch.invoke()
+        self.assertEqual(self.app.macro["bot"], {"on": True, "token": TOKEN, "user_id": ""})
+        self.type(box, TOKEN[:8])  # half of it: none is saved, and the bot is off
+        self.assertEqual(self.app.macro["bot"], defaults()["bot"])
+        self.assertFalse(switch.var.get())
+        self.type(box, TOKEN)  # right again: on again
+        self.assertEqual(self.saved.call_args.args[0]["bot"], {"on": True, "token": TOKEN, "user_id": ""})
+        self.assertEqual(self.app.macro["webhook"], hook())  # the other secret is another one
+
+    def test_every_change_begins_the_bot_anew(self):
+        with mock.patch("bss.ui.macro_page.BOT_MS", 10), mock.patch.object(self.app, "macro_bot_begin") as begin:
+            self.open(bot={"on": True, "token": TOKEN, "user_id": ""})
+            self.type(self.after("Your user ID", Entry, 1), "123456789012345678")
+            self.assertEqual(self.app.macro["bot"]["user_id"], "123456789012345678")
+            self.bot_stop.assert_called_once_with()
+            self.bot_switch().invoke()
+            self.redrawn()
+        self.assertEqual(self.bot_stop.call_count, 2)
+        begin.assert_called_once_with()  # once for both
+        self.type(self.after("Your user ID", Entry, 1), "bee")
+        self.assertTrue(any("Only the bot's owner can use" in t for t in self.texts()))
+        self.assertEqual(self.app.macro["bot"], {"on": False, "token": TOKEN, "user_id": ""})
+
+    def test_the_token_is_hidden(self):
+        self.open(bot={"on": True, "token": TOKEN, "user_id": ""})
+        box = self.bot_box()
+        self.assertTrue(str(box.cget("show")))
+        self.assertFalse([t for t in self.texts() if "t0ken" in t])
+        self.press("Show", 1)
+        self.assertEqual((str(box.cget("show")), bool(str(self.hook_box().cget("show")))), ("", True))
+        self.press("Hide")
+        self.assertTrue(str(box.cget("show")))
+        self.saved.assert_not_called()
+
+    def test_the_test_of_the_bot(self):
+        link = "https://discord.com/oauth2/authorize?client_id=1"
+        self.open()
+        with mock.patch("bss.macro.bot.check") as check, mock.patch("webbrowser.open") as browser:
+            self.press("Test the bot")
+            check.assert_not_called()
+            self.type(self.bot_box(), TOKEN)
+            for button, said, there, colour in (("Test the bot", "It works. Now add it to your server.", link, LEAF),
+                                                ("Add to your server", "It works, and it is in your server.", link,
+                                                 LEAF),
+                                                ("Add to your server", "Couldn't reach Discord.", None, BERRY)):
+                answer = threading.Event()
+                check.side_effect = lambda _token: (answer.wait(5), (said, there))[1]
+                self.press(button)
+                self.assertIn("Asking Discord\u2026", self.texts())
+                self.assertFalse(any(b.enabled for b in self.app.macro_bot_buttons))
+                answer.set()
+                for _ in range(100):
+                    if self.app.macro_bot_busy:
+                        self.redrawn()
+                check.assert_called_with(TOKEN)
+                self.assertEqual(self.named(said)[0].cget("fg"), colour)
+            browser.assert_called_once_with(link)
+            check.side_effect = RuntimeError(TOKEN)
+            self.press("Test the bot")
+            for _ in range(100):
+                if self.app.macro_bot_busy:
+                    self.redrawn()
+            self.assertIn("The bot couldn't be tested.", self.texts())
+            self.assertFalse([t for t in self.texts() if TOKEN in t])
+
+    def test_how_the_bot_is_doing(self):
+        with mock.patch("bss.macro.bot.in_words") as words, mock.patch("bss.ui.macro_page.BOT_LOOK_MS", 5):
+            words.return_value = ("Online as Bee.", True)
+            self.open()
+            self.app.navigate("Macro", "Discord")
+            self.redrawn()
+            words.assert_not_called()  # it is off
+            self.app.macro["bot"]["on"] = True
+            self.redrawn()
+            self.assertEqual(self.named("Online as Bee.")[0].cget("fg"), LEAF)
+            words.return_value = ("Discord doesn't accept the token.", False)
+            self.redrawn()
+            self.assertEqual(self.named("Discord doesn't accept the token.")[0].cget("fg"), BERRY)
+            self.app.navigate("Macro", "Log")
+            self.redrawn()
+            self.assertIsNone(self.app.macro_bot_job)
+
+    def test_the_bot_asks_for_a_start(self):
+        """That is the start key's press, with all that belongs to it. Closing the tracker ends the asking, not
+        the bot."""
+        app = self.app
+        self.ensure.return_value = True
+        self.addCleanup(setattr, self.ensure, "return_value", False)
+        app.macro_bot_begin()
+        listener = app.macro_asking
+        app.macro_bot_begin()
+        self.assertIs(app.macro_asking, listener)  # one is enough
+        self.assertTrue(stopping.stop_run(stopping.tracker_name()))
+        kind, when = app.events.get(timeout=5)
+        self.assertEqual((kind, type(when)), ("macro_key", float))
+        self.assertFalse(stopping.is_set(stopping.tracker_name()))
+        with mock.patch("subprocess.Popen", return_value=mock.Mock(stdout=iter(()), returncode=0)) as started, \
+                mock.patch.object(app, "busy", False):
+            app.macro_event(kind, when)
+            started.assert_called_once()
+            self.happen("macro_end")
+        app.macro_closing.set()
+        listener.join(5)
+        self.assertFalse(stopping.run_is_on(stopping.tracker_name()))
+        app.macro_asked = app.macro_asking = None
+        self.bot_stop.assert_not_called()
+
+    def test_every_command_is_named(self):
+        self.open()
+        for name, _text in bot.COMMANDS:
+            self.assertTrue(any(f"/{name}" in t for t in self.texts()), name)
 
     # ---- fields and times
 

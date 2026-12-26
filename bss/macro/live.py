@@ -46,7 +46,8 @@ from bss.macro.routes import RouteFailed, RouteRunner
 from bss.macro.fieldcheck import blessing_in, current_field, feed_lines, fields_here, sprinkler_refusal
 from bss.macro.rejoin import claim_hive, face_hives, natro_claim, prompt_box_text, prompt_text, rejoin
 from bss.macro.guard import ShopGuard, shop_open
-from bss.macro import pausing
+from bss.macro import bot, pausing
+from bss.macro.now import LiveState
 from bss.macro.pausing import MOVED, Hands, same_prompt
 from bss.macro.sprinkler import SprinklerSight, spin
 from bss.macro.stopping import stoppable
@@ -676,6 +677,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         quests = read_quests(only)
         if only is None:
             errands.menu_seen(ctx, None if quests is None else [q.title for q in quests])
+            if quests is not None and getattr(ctx, "live", None):
+                ctx.live.quests(quests)
         return quests
 
     if settings["mode"] == "quests":
@@ -807,9 +810,12 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.events.add(t, event, info)
         put_out(print_fn, f"{t:9.1f}s  {event:<9} " + ", ".join(f"{k}={v}" for k, v in info.items()))
 
+    def sum_up():
+        return run_summary(ctx, meter, what, ctx.controller.clock.now() - start, began)
+
     def save(result=None):
         """What the run did so far, into its file. Returns where that is."""
-        summed = run_summary(ctx, meter, what, ctx.controller.clock.now() - start, began)
+        summed = sum_up()
         if result:
             return save_run({**summed, "result": result}, name=saved_as)
         ctx.summary = notifier.summary = summed
@@ -819,11 +825,18 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     ctx.uptime = Uptime(ctx.controller.clock.now, write, lambda: save("running"), before)
     # A thread of its own takes the picture, with a driver of its own: that's how ScreenDriver wants it
     notifier = Notifier(settings, log=write, frame=lambda: ScreenDriver().game_frame(), ran=ctx.uptime)
-    settings.pop("webhook")  # its address is a secret: from here on nothing can print it
+    ctx.live = LiveState(sum_up, ctx.uptime.session, ctx.uptime.total)
+    try:
+        bot.ensure(settings)
+    except Exception:  # the run is worth more than commands from Discord
+        write("warn", message="no commands from Discord: the bot couldn't be started")
+    for secret in ("webhook", "bot"):  # its address and token: from here on nothing can print them
+        settings.pop(secret)
 
     def log(event, **info):
         write(event, **info)
         notifier.event(event, info)
+        ctx.live.event(event, info)
         if event in ("converted", "balloon", "gathering", "gathered"):  # gathering: staying out, bag near empty
             take_honey(ctx, meter, start, event)
     ctx.log = log
@@ -847,7 +860,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         return prompt_text(ocr, frame) if frame is not None else ""
 
     # notifier first: whatever goes wrong in or around the rest, it says how the run ended
-    with notifier, OcrService() as ocr, contextlib.closing(SpareOcr()) as spare_ocr, \
+    with notifier, ctx.live, OcrService() as ocr, contextlib.closing(SpareOcr()) as spare_ocr, \
             contextlib.closing(SpareOcr()) as field_ocr, high_resolution_timer(), stay_awake(), ctx.uptime, \
             ShopGuard(read_prompt, stop, log=log, paused=paused) as guard, \
             DeathWatch(lambda: death_look(field_ocr, ctx.controller.clock), log=log, pause=pause) as deaths, \

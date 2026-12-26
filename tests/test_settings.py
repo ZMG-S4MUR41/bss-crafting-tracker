@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from bss.macro import bot
 from bss.macro import settings as st
 from bss.macro.ahk import AhkPattern
 from bss.macro.dryrun import route_names
@@ -165,7 +166,8 @@ class Saved(Folder):
 
     def test_git_leaves_both_alone(self):
         ignored = [line.strip() for line in (st.HERE / ".gitignore").read_text(encoding="utf-8").splitlines()]
-        for path in (st.FILE, st.FILE.with_suffix(".tmp"), st.backup_of(st.FILE), st.backup_of(st.FILE).with_suffix(".tmp")):
+        for path in (st.FILE, st.FILE.with_suffix(".tmp"), st.backup_of(st.FILE),
+                     st.backup_of(st.FILE).with_suffix(".tmp"), bot.STATE_FILE, bot.STATE_FILE.with_suffix(".new")):
             self.assertTrue(any(fnmatch.fnmatch(path.name, line) for line in ignored), path.name)
 
     def test_the_balloon_is_on_in_an_older_file(self):
@@ -213,6 +215,23 @@ class Saved(Folder):
             f.write_text(f'{{"webhook": {bad}}}')
             self.assertEqual(st.load(f)["webhook"], plain, bad)
         self.assertEqual(st.DEFAULTS["webhook"]["url"], "")
+
+    def test_bot(self):
+        f = self.root / "s.json"
+        s = st.load(f)
+        plain = {"on": False, "token": "", "user_id": ""}
+        self.assertEqual(s["bot"], plain)
+        s["bot"].update(on=True, token="a.b.c", user_id="123456789012345678")
+        st.save(s, f)
+        self.assertEqual(st.load(f), s)
+        f.write_text("")  # damaged: the second copy has the token too
+        self.assertEqual(st.load(f)["bot"], s["bot"])
+        for bad in ('[]', 'null', '"x"', '{"on": 1, "token": 5, "user_id": 12, "x": 1}'):
+            f.write_text(f'{{"bot": {bad}}}')
+            self.assertEqual(st.load(f)["bot"], plain, bad)
+        f.write_text('{"mode": "quests"}')  # from before there was a bot
+        self.assertEqual(st.load(f)["bot"], plain)
+        self.assertEqual(st.DEFAULTS["bot"], plain)
 
     def test_a_failed_save_leaves_no_copy_behind(self):
         f = self.root / "s.json"

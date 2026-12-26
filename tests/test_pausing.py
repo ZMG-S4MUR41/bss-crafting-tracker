@@ -263,6 +263,36 @@ class Focus(Case):
         self.assertGreater(self.player.looks, 5)
         self.assertEqual((self.signal.is_set(), self.pause.away, self.cues), (False, None, []))
 
+    def test_a_pause_from_outside_lasts(self):
+        """/pause while another window has the game paused: then it is the player's pause, and doesn't end by itself."""
+        self.pause.hold = Signal()
+        self.left_alone(*[lambda: None] * 5, self.pause.hold.set, *[lambda: None] * 40,
+                        lambda: (self.assertTrue(self.signal.is_set()), self.assertIsNone(self.pause.away)),
+                        self.signal.clear, untouched=0.0)
+        real, looks = self.player.look, []
+
+        def look():
+            real()
+            looks.append(1)
+            if self.pause.hold.is_set():
+                self.still = pausing.AWAY_S  # nobody is there: any other pause would end now
+        self.player.look = look
+        self.c.hold("w", 1)
+        self.assertGreater(len(looks), 45)
+        self.assertEqual(self.said(), ["paused", "continued"])
+        self.assertFalse(self.pause.hold.is_set())  # it is over with the pause
+
+    def test_a_pause_in_the_moment_when_the_other_one_ends(self):
+        self.pause.hold = hold = Signal()
+        self.left_alone(untouched=pausing.AWAY_S)
+        self.pause.away, self.pause._try_at, self.pause._look_at = pausing.COVERED, 0, 0
+        self.signal.set()
+        real = self.signal.clear
+        self.signal.clear = lambda: (hold.set(), real())
+        self.pause._by_itself()
+        self.assertTrue(self.signal.is_set())
+        self.assertIsNone(self.pause.away)
+
     def test_not_while_somebody_uses_the_computer(self):
         self.left_alone(untouched=pausing.AWAY_S - 1)
         with mock.patch.object(pausing, "LOOK_S", 0.0001):
@@ -1045,7 +1075,8 @@ class TheWholeRun(Case):
             make_controller=lambda stop, armed: Controller(self.keys, self.clock, stop), make_tasks=make_tasks,
             bring_back=bring_back, take_honey=lambda *_a: None, bag_first=lambda _c: None, load_profile=lambda: None, at_hive=lambda _d: False,
             prompt_text=lambda *_a: "", save_run=lambda _s, name: "nowhere", aim=lambda _drv: pointer.append(1))
-        with mock.patch.multiple(live, **everything), mock.patch.multiple(live.questlog, **menus):
+        with mock.patch.multiple(live, **everything), mock.patch.multiple(live.questlog, **menus), \
+                mock.patch("bss.macro.now.save_run"):
             settings = {**live.macro_settings.DEFAULTS, "minutes": 10}
             ctx = live.run.__wrapped__(settings, stop=self.stop, print_fn=lambda *_a, **_kw: None)
         self.assertEqual((ctx.result, len(tries)), ("stopped", 2))

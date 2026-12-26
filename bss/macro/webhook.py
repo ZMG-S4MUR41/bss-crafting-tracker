@@ -160,9 +160,9 @@ def opener():
     return urllib.request.build_opener(_NoRedirect)
 
 
-def post(url, body, headers, timeout):
-    """(status, headers, answer) of a POST. Raises when there was no answer."""
-    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+def post(url, body, headers, timeout, method="POST"):
+    """(status, headers, answer) of a request. Raises when there was no answer."""
+    request = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
         with opener().open(request, timeout=timeout) as r:
             return r.status, r.headers, r.read(65536)

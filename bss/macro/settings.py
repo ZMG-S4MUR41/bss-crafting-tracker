@@ -62,6 +62,8 @@ DEFAULTS = {
     "webhook": {              # messages to a Discord channel, see webhook.py. url is a secret: never print it
         "on": False, "url": "", "every_minutes": 30, "ping_id": "", "pictures": False,
         "groups": {"run": True, "honey": True, "quests": True, "fields": False, "problems": True}},
+    "bot": {"on": False, "token": "", "user_id": ""},  # commands from Discord, see bot.py. token is a secret as the
+                              # webhook's url is; user_id: who may use them, "" the bot's owner
 }
 
 
@@ -125,6 +127,8 @@ def load(path=None):
                 s[k].update({c: f for c, f in v.items() if f is None or isinstance(f, str)})
             elif k in ("dispensers", "beesmas"):
                 s[k].update({d: on for d, on in v.items() if d in s[k] and isinstance(on, bool)})
+            elif k == "bot":
+                s[k].update({name: x for name, x in v.items() if name in s[k] and _fits(x, s[k][name], name)})
             elif k == "webhook":
                 groups = v.pop("groups", None)
                 s[k].update({name: x for name, x in v.items() if name in s[k] and _fits(x, s[k][name], name)})
@@ -193,7 +197,7 @@ def _put(path, text):
             os.fsync(f.fileno())  # else a power cut can leave the new name on an empty file
         tmp.replace(path)
     except OSError:
-        tmp.unlink(missing_ok=True)  # it holds the webhook address
+        tmp.unlink(missing_ok=True)  # it holds the webhook address and the bot's token
         raise
 
 

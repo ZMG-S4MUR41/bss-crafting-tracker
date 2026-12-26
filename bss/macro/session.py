@@ -149,14 +149,14 @@ def run_name():
     return f"run_{time.strftime('%Y%m%d_%H%M%S')}.json"
 
 
-def save_run(summary, folder=None, name=None):
+def save_run(summary, folder=None, name=None, indent=1):
     """Write the run's summary to bss_macro_runs/<name>; returns the path. Beside it first and then in its place: with
     the power gone in the middle, the one from before is still whole."""
     folder = Path(folder or RUNS_DIR)
     folder.mkdir(exist_ok=True)
     path = folder / (name or run_name())
     new = path.with_suffix(".new")
-    new.write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    new.write_text(json.dumps(summary, indent=indent), encoding="utf-8")
     for tries_left in (3, 2, 1, 0):
         try:
             os.replace(new, path)

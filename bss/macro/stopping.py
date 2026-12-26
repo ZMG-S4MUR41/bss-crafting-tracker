@@ -6,7 +6,9 @@ run waits for it, and the Controller then lets go of every key within about 10 m
 program that has it open, so a stop is never left over for the next run. The tracker opens it before it starts its run
 and keeps it until that has ended: a stop that comes while the run is still loading waits for it there.
 
-A second event beside it stands for the pause: set, the run is to be paused; not set, it goes on (pausing.py).
+A second event beside it stands for the pause: set, the run is to be paused; not set, it goes on (pausing.py). A third
+one, for as long as the run is on, says that the player wants this pause: it doesn't end by itself then. The Discord bot
+(bot.py) and the tracker have one each as well, to be asked from outside in the same way.
 """
 
 import ctypes
@@ -82,6 +84,21 @@ def pause_name():
     return NAME + "_pause"
 
 
+def hold_name():
+    """Set: the pause is the player's own, even if another window in front of the game began it."""
+    return NAME + "_hold"
+
+
+def bot_name():
+    """There as long as the Discord bot runs; set, it ends."""
+    return NAME + "_bot"
+
+
+def tracker_name():
+    """There while a tracker is open that listens for it; set, it starts the macro as its start key does."""
+    return NAME + "_tracker"
+
+
 def pause_signal():
     """The pause's event, open. Whoever starts a run opens it beside the Signal, and as long."""
     return Signal(pause_name())
@@ -107,7 +124,12 @@ def stop_run(name=None):
 
 def is_paused():
     """Whether the run that is on is paused, or is going to be as soon as it has loaded."""
-    handle = _open(pause_name())
+    return is_set(pause_name())
+
+
+def is_set(name=None):
+    """Whether somebody has the event and it is set."""
+    handle = _open(name)
     if not handle:
         return False
     try:
@@ -116,22 +138,29 @@ def is_paused():
         _kernel32().CloseHandle(handle)
 
 
-def toggle_pause():
-    """Pause the run that is on, or let it go on. Returns "pause", "go on", or None: there is no run, or it is
-    stopping."""
-    ending, pause = _open(), _open(pause_name())
+def set_pause(on):
+    """Pause the run that is on, for as long as the player likes, or let it go on. Returns "pause", "go on", "already",
+    or None: there is no run, or it is stopping."""
+    ending, pause, hold = handles = _open(), _open(pause_name()), _open(hold_name())
     k = _kernel32() if os.name == "nt" else None
     try:
         if not ending or not pause or k.WaitForSingleObject(ending, 0) == 0:
             return None
-        if k.WaitForSingleObject(pause, 0) == 0:
-            k.ResetEvent(pause)
-            return "go on"
-        k.SetEvent(pause)
-        return "pause"
+        if hold:  # first: see Pause._by_itself
+            (k.SetEvent if on else k.ResetEvent)(hold)
+        if (k.WaitForSingleObject(pause, 0) == 0) == on:
+            return "already"
+        (k.SetEvent if on else k.ResetEvent)(pause)
+        return "pause" if on else "go on"
     finally:
-        for handle in filter(None, (ending, pause)):
+        for handle in filter(None, handles):
             k.CloseHandle(handle)
+
+
+def toggle_pause():
+    """Pause the run that is on, or let it go on. Returns as set_pause."""
+    now = set_pause(not is_paused())
+    return None if now == "already" else now  # it changed in this very moment
 
 
 def let_go(user32=None):
@@ -204,6 +233,7 @@ class Ear:
             raise RuntimeError("the macro is running already: stop that run first")
         self.pausing = pause_signal()
         self.stop.pause = Pause(self.pausing, self.stop)
+        self.stop.pause.hold = self.holding = Signal(hold_name())
         if self.signal.wait(0):  # it came while this program was loading
             self.stop.set()
         self.thread = threading.Thread(target=self._listen, name="stop-signal", daemon=True)
@@ -215,6 +245,7 @@ class Ear:
         self.thread.join(2)
         for hotkey, _key in self.hotkeys:
             hotkey.stop()
+        self.holding.close()
         self.pausing.close()  # first: a new run can begin as soon as the other one is gone, and mustn't begin paused
         self.signal.close()
         return False

@@ -186,6 +186,12 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
 - **Discord**: messages about a run in a channel of yours: start and end, honey so far, quests, fields, problems (with
   a ping, if you like). Set it up on the Macro page's Discord tab. The webhook's address is a secret; it is kept in
   `bss_macro_settings.json` on this computer only.
+- **Discord bot**: commands for the macro from anywhere: `/status`, `/screenshot`, `/honey`, `/quests`, `/pause`,
+  `/resume`, `/stop` and `/start`. You make the bot yourself; the steps are on the Discord tab. Only you can use it and
+  only you see its answers. It never brings Roblox to the front while somebody is using the computer, unless you say so.
+  It runs as a small program of its own and goes on when you close the tracker; switch it off on that tab. It can't
+  answer while the computer is off or asleep. After a restart of Windows, open the tracker once. Its token is a secret
+  like the webhook's address.
 
 See what it reads and would do next, without moving:
 
@@ -223,6 +229,7 @@ Screen positions were measured on a 1920x1009 window.
 | `bss/core/input.py` | Real keyboard input (SendInput scancodes); only sends once armed, stops if Roblox loses focus |
 | `bss/core/vision.py`, `bss/core/png.py` | Screen checks driven by `bss/data/ui_profile.json`; PNG reader |
 | `bss/macro/stopping.py` | The stop signal every run listens to, and the key-ups for a run that hangs |
+| `bss/macro/bot.py`, `bss/macro/now.py`, `bss/core/websocket.py` | The Discord bot, what it knows of the run, and its connection |
 | `bss/macro/` | Engine, tasks, movement, patterns, routes, simulator, dry run |
 | `bss/data/` | Fields, routes, UI profile |
 
