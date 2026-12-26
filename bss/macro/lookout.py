@@ -22,8 +22,9 @@ EVERY, HURRY = 0.8, 0.25  # seconds from one picture to the next; HURRY: when on
 LATE = 0.13
 ASLEEP = 3.0
 # How often each thing is read, in seconds. hive: only while the sprinkler isn't seen (doubtful). night: nothing is read
-# unless Vicious Bees are hunted (vicious.py); after "disconnected", whose picture may do for it
-READ = {"bag": 2.0, "disconnected": 4.0, "night": 8.0, "fields": 6.0, "hive": 4.0}
+# unless Vicious Bees are hunted (vicious.py); after "disconnected", whose picture may do for it. honey: for the first
+# time after that long, as it is also counted when a stay begins
+READ = {"bag": 2.0, "disconnected": 4.0, "night": 8.0, "fields": 6.0, "hive": 4.0, "honey": 300.0}
 
 
 class Lookout:
@@ -101,7 +102,7 @@ class Lookout:
             self._stop.wait(0.05)
 
     def _read(self):
-        read, due = None, dict.fromkeys(READ, 0.0)
+        read, due = None, {**dict.fromkeys(READ, 0.0), "honey": self.now() + READ["honey"]}
         while not self._stop.wait(0.2):
             for name, every in READ.items():
                 began = self.now()

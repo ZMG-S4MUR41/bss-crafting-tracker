@@ -669,6 +669,18 @@ class Page(unittest.TestCase):
         self.assertTrue(str(box.cget("show")))
         self.saved.assert_not_called()
 
+    def test_a_change_just_before_the_tracker_closes(self):
+        """The bot had ended for it, and nothing began it again."""
+        self.app.navigate("Macro", "Discord")
+        self.addCleanup(self.app.macro_closing.clear)
+        with mock.patch.object(self.app, "clicker"):
+            self.app.macro_close()
+            self.ensure.assert_not_called()
+            self.app.macro_bot_set(user_id="123456789012345678")
+            self.app.macro_close()
+            self.ensure.assert_called_once_with(self.app.macro)
+        self.app.macro_bot_ended = False
+
     def test_the_test_of_the_bot(self):
         link = "https://discord.com/oauth2/authorize?client_id=1"
         self.open()
@@ -1249,6 +1261,22 @@ class Page(unittest.TestCase):
         self.app.navigate("Macro", "Honey")
         self.happen("macro_uptime")
         self.assertEqual(self.uptimes(), ["Total uptime", "1d 2h 30m", "Last session", "30m"])
+
+    def test_the_uptime_of_a_run_that_was_started_elsewhere(self):
+        """The chart said this session, and the line over it the last one, with a time that stood still."""
+        self.past.return_value = (95400.0, 1800.0)
+        self.newest.return_value = self.ran(time.time() - 7200, "running", minutes=30)
+        with mock.patch("bss.ui.macro_page.stopping.run_is_on", return_value=True):
+            self.app.navigate("Macro", "Honey")
+            self.happen("macro_chart")
+            self.happen("macro_uptime")
+            self.assertEqual(self.uptimes()[2:], ["This session", "30m"])
+            self.past.return_value = (95700.0, 2100.0)
+            self.newest.return_value[0]["minutes"] += 5
+            self.app.macro_chart_look()
+            self.happen("macro_chart")
+            self.happen("macro_uptime")
+            self.assertEqual(self.uptimes()[2:], ["This session", "35m"])
 
     def test_all_tabs_fit_in_the_smallest_window(self):
         self.open(mode="quests")

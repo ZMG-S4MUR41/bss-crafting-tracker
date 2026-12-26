@@ -87,8 +87,8 @@ def data(run, now=None, most=MOST_HOURS):
     first = hour_of(began_of(run))
     if now is not None:
         hour = hour_of(max(now, as_of or now))
-    else:  # the one that ends when the last count comes on the stroke of an hour
-        hour = max(first, hour_of(math.ceil(as_of) - 1)) if as_of is not None else first
+    else:  # the one that ends when the last count comes on the stroke of an hour; or that of a quest turned in later
+        hour = max(first, hour_of(math.ceil(as_of) - 1) if as_of is not None else first, *names)
     bars = []
     while not bars or hour >= first and len(bars) < most:
         bars.append({"at": hour, "honey": honey[hour] if hour in honey else None, "measured": measured.get(hour, 0),
@@ -97,7 +97,7 @@ def data(run, now=None, most=MOST_HOURS):
         hour = hour_of(hour - 1)  # not 3600 less: that is the same when the clocks are changed
     bars.reverse()
     return {"bars": bars, "older": max(0, round((bars[0]["at"] - first) / 3600)), "as_of": as_of,
-            "running": now is not None,
+            "running": now is not None, "minutes": run.get("minutes"),
             "per_hour": run["honey_per_hour"] if run.get("measured_seconds", 0) >= RATE_S else None,
             "this_hour": bars[-1]["honey"], "session": run["honey_gained"] if len(readings) > 1 else None,
             "quests": run.get("events", {}).get("handed_in", 0)}
@@ -115,8 +115,9 @@ def _count(d, n):
 
 def _hour(d):
     """The hour that this_hour is about: "since 12:00", and once the run is over "12:00 to 12:32"."""
-    at = clock(d["bars"][-1]["at"])
-    return f"since {at}" if d["running"] or d["as_of"] is None else f"{at} to {clock(d['as_of'])}"
+    began = d["bars"][-1]["at"]
+    at = clock(began)
+    return f"since {at}" if d["running"] or d["as_of"] is None or d["as_of"] <= began else f"{at} to {clock(d['as_of'])}"
 
 
 def fields(d):

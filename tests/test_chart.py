@@ -110,6 +110,16 @@ class Numbers(unittest.TestCase):
                          "03:00 to 04:00: 6.00B. Turned in: Polar Bear: Ladybug Poppers")
         self.assertIn(" in 40 minutes. Turned in: ", chart.about(d["bars"][1]))
 
+    def test_a_quest_turned_in_after_the_last_count(self):
+        """Its hour stayed on the chart only as long as the run was on."""
+        r = run(at(8), (0, 1000), (50, 1005), turned_in=[[at(9, 15), "Polar Bear", "Petals"]])
+        for now in (at(9, 20), None):
+            d = chart.data(r, now)
+            self.assertEqual([(b["honey"] is None, b["quests"]) for b in d["bars"]], [(False, 0), (True, 1)])
+        words = dict(chart.fields(d))
+        self.assertEqual((words["Honey in the last hour"], words["Quests turned in"]), ("no count", "1"))
+        self.assertIn("Since 09:00", " ".join(str(part) for piece in chart.layout(d, 960, 540) for part in piece))
+
     def test_a_file_from_before(self):
         r = run(at(3), (0, 1000), (120, 1010), turned_in=[[at(3), "x", "y"]])
         for key in ("began", "marks", "handed_in"):

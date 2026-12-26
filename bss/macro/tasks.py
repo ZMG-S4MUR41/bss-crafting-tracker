@@ -84,7 +84,7 @@ class GatherTask(Task):
         self.field = field
         self.watch, self.menu_open = watch, False
         self.lookout = None
-        self.feed_at = self.bag_at = self.other_since = None  # what the lookout read last, see told
+        self.feed_at = self.bag_at = self.honey_at = self.other_since = None  # what the lookout read last, see told
         self.full, self.zoomed_at = 0, 0.0
         self.said, self.say_next = None, 0.0  # the progress last logged, and when the next may be
         # An imported pattern (ahk) runs the way Natro runs it: turn the camera to how Natro arrives (view,
@@ -321,7 +321,7 @@ class GatherTask(Task):
 
     # -- looks while it walks
     def look_out(self, ctx):
-        self.feed_at = self.bag_at = self.other_since = None
+        self.feed_at = self.bag_at = self.honey_at = self.other_since = None
         self.full, self.zoomed_at = 0, ctx.controller.clock.now()
         make = getattr(ctx, "lookout", None)
         self.lookout = make() if make and self.leash else None
@@ -360,6 +360,10 @@ class GatherTask(Task):
         bag = out.fact("bag", newer_than=self.bag_at)
         if bag:  # one reading alone may be wrong
             self.bag_at, self.full = bag[0], self.full + 1 if bag[1] >= self.until_pct else 0
+        honey = out.fact("honey", newer_than=self.honey_at)
+        if honey and getattr(ctx, "count_honey", None):  # else a stay of most of an hour would have no count
+            self.honey_at = honey[0]
+            ctx.count_honey(*honey)
         return "bag full" if self.full >= 2 else NIGHT if self.dark(ctx) else None
 
     def dark(self, ctx):

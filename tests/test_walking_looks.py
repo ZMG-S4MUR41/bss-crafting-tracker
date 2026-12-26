@@ -501,6 +501,28 @@ class Threads(unittest.TestCase):
         self.until(lambda: out.fact("hive"))
         self.assertEqual(out.fact("fields")[1], "Rose")
 
+    def test_the_honey_only_after_a_while(self):
+        """It is counted when a stay begins too."""
+        out = self.lookout(read=lambda name: name)
+        with mock.patch.dict(lo.READ, honey=1.0):
+            out.start()
+            self.until(lambda: out.fact("bag"))
+            self.assertIsNone(out.fact("honey"))
+            self.until(lambda: out.fact("honey"))
+
+    def test_what_was_counted_in_the_field(self):
+        """Each count once, with the time it was read at."""
+        from bss.macro.tasks import GatherTask
+        out, counted = Lookout(None, None, lambda: 100.0), []
+        gather = GatherTask.__new__(GatherTask)
+        gather.lookout, gather.track, gather.full, gather.until_pct = out, mock.Mock(**{"unseen.return_value": 0}), 0, 95
+        gather.feed_at = gather.bag_at = gather.honey_at = None
+        ctx = mock.Mock(count_honey=lambda *said: counted.append(said), hunt=None)
+        for when, honey in ((40.0, 5), (40.0, 5), (90.0, 7)):
+            out.facts["honey"] = when, honey
+            self.assertIsNone(gather.told(ctx))
+        self.assertEqual(counted, [(40.0, 5), (90.0, 7)])
+
     def test_how_old_a_fact_may_be(self):
         t = [100.0]
         out = Lookout(None, None, lambda: t[0])
@@ -684,7 +706,7 @@ class NoInput(unittest.TestCase):
         with mock.patch.object(live, "ScreenDriver", Driver):
             self.assertIsNone(live.field_eyes(None, None)())
             read = live.field_reader(None, FakeClock())
-            self.assertEqual([read(n) for n in ("bag", "disconnected", "fields")], [None] * 3)
+            self.assertEqual([read(n) for n in ("bag", "disconnected", "fields", "honey")], [None] * 4)
             self.assertFalse(read("hive"))
         self.assertGreaterEqual(len(calls), 3)
 

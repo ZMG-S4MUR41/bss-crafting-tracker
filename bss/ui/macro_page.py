@@ -268,6 +268,7 @@ class MacroPage:
         self.macro_uptime_row = None
         self.macro_chart = self.macro_chart_data = None  # where the honey chart is drawn, and what it shows
         self.macro_chart_job, self.macro_chart_busy = None, False
+        self.macro_bot_ended = False  # by macro_bot_set, and not begun again yet
 
     def macro_save(self):
         """True if the settings are on the disk, where a run reads them."""
@@ -1118,12 +1119,13 @@ class MacroPage:
         """The bot reads its settings when it starts: it ends, and begins again with the new ones."""
         self.macro_set("bot", {**self.macro["bot"], **changes})  # first: whichever bot begins now reads the new ones
         bot.stop()
-        self.macro_bot_changed = time.monotonic()
+        self.macro_bot_changed, self.macro_bot_ended = time.monotonic(), True
         self.root.after_cancel(self.macro_bot_start)
         self.macro_bot_start = self.root.after(BOT_MS, self.macro_bot_begin)
 
     def macro_bot_begin(self):
         """Start the bot if it is on. Then it can ask this tracker to start the macro too."""
+        self.macro_bot_ended = False
         try:
             if bot.ensure(self.macro) and self.macro_asked is None:
                 self.macro_asked = stopping.Signal(stopping.tracker_name())
@@ -1308,7 +1310,8 @@ class MacroPage:
         if total is not None:
             words[:2] = "Total uptime", uptime(total)
         if session is not None:
-            words[2:] = "This session" if self.macro_uptime.running else "Last session", uptime(session)
+            on = self.macro_uptime.running or self.macro_tab == "Honey" and (self.macro_chart_data or {}).get("running")
+            words[2:] = "This session" if on else "Last session", uptime(session)
         for label, text in zip(self.macro_uptime_words, words):
             if label.cget("text") != text:
                 label.configure(text=text)
@@ -1375,6 +1378,8 @@ class MacroPage:
         if d != self.macro_chart_data:
             self.macro_chart_data = d
             self.macro_chart_draw()
+            if not self.macro_running():  # a run that wasn't started here goes on in its file
+                self.macro_read_uptime()
         if self.macro_chart_job is None and self.macro_tab == "Honey" and self.current == "Macro":
             self.macro_chart_job = self.root.after(TICK_MS, self.macro_chart_look)
 
@@ -1734,6 +1739,11 @@ class MacroPage:
             self.macro_asking.join(1)
         for job in filter(None, (self.macro_bot_start, self.macro_bot_job)):
             self.root.after_cancel(job)
+        if self.macro_bot_ended:  # for a change a moment ago: it goes on without the tracker
+            try:
+                bot.ensure(self.macro)
+            except OSError:
+                pass
         if self.macro_tick_job is not None:
             self.root.after_cancel(self.macro_tick_job)
             self.macro_tick_job = None

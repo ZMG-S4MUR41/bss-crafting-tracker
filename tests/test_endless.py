@@ -147,6 +147,14 @@ class Run(unittest.TestCase):
         live.take_honey(ctx, meter, self.clock.now() - 3600, "start")
         self.assertAlmostEqual(meter.readings[0][0], 3600, delta=2)
 
+    def test_honey_read_in_the_field_before_the_last_count(self):
+        ctx = types.SimpleNamespace(controller=Controller(RecordingBackend(self.clock), self.clock), log=mock.Mock())
+        meter = session.HoneyMeter()
+        for when, honey in ((600, 5_000_000), (550, 4_900_000), (600, 5_000_000), (900, 5_300_000)):
+            live.count_honey(ctx, meter, 0, "in the field", when, honey)
+        self.assertEqual(meter.readings, [(600, 5_000_000), (900, 5_300_000)])
+        self.assertEqual(ctx.log.call_count, 2)
+
     def test_two_threads_never_write_into_one_line(self):
         text = []
 

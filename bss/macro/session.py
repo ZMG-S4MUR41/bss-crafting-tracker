@@ -24,7 +24,7 @@ from bss.paths import HERE
 RUNS_DIR = HERE / "bss_macro_runs"
 MAX_JUMP = 0.5  # a new reading more than 50% above the last good one is a misread
 AGREE = 3       # so many ignored readings in a row that fit each other: the last good one was wrong, or honey was spent
-MOST_READINGS = 800  # a day and a half at least, and the newer half of them all
+MOST_READINGS = 1200  # a day and a half at least, and the newer half of them all
 
 
 def believable(last, value):

@@ -597,7 +597,8 @@ def field_reader(ocr, clock, night=False):
         frame = detect.frame() if night else None
         return None if frame is None else night_in(frame)
     reads = {"bag": lambda: detect.value("backpack_pct"), "disconnected": lambda: detect.value("disconnected"),
-             "hive": lambda: at_hive(detect), "fields": feed, "night": dark}
+             "hive": lambda: at_hive(detect), "fields": feed, "night": dark,
+             "honey": lambda: read_honey(lambda: detect.value("honey"), time.sleep)}
     return lambda name: reads[name]()
 
 
@@ -818,7 +819,14 @@ def take_honey(ctx, meter, start, why):
     except Exception as e:  # a reading is only for the log
         ctx.log("warn", message=f"honey not read ({type(e).__name__}: {e})")
         return
-    kept = meter.add(ctx.controller.clock.now() - start, v)
+    count_honey(ctx, meter, start, why, ctx.controller.clock.now(), v)
+
+
+def count_honey(ctx, meter, start, why, when, v):
+    """The honey counter said v then."""
+    if meter.readings and when - start <= meter.readings[-1][0]:  # read before the last one that counted
+        return
+    kept = meter.add(when - start, v)
     if kept and hasattr(ctx, "uptime"):
         ctx.uptime.due()  # the tracker's chart goes by the file
     info = {"why": why, "honey": short(v) if v else "unread", "kept": kept}
@@ -902,6 +910,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         if event in ("converted", "balloon", "gathering", "gathered"):  # gathering: staying out, bag near empty
             take_honey(ctx, meter, start, event)
     ctx.log = log
+    ctx.count_honey = lambda when, v: count_honey(ctx, meter, start, "in the field", when, v)
 
     def aim_mouse():
         """Pointer over open ground, above where dialogs and below where the HUD sit, so a held click
