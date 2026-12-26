@@ -766,6 +766,28 @@ class Beesmas(unittest.TestCase):
             costs = any("give to" in t or t.startswith("Give ") and "Mutation" not in t for t, _kind, _where in objectives)
             self.assertFalse(costs and name in q.FREE, name)
 
+    def test_nobody_is_talked_to_who_might_take_a_sticker(self):
+        """Honey Bee is switched on, and what is read of his Honey Wreath isn't its name."""
+        boxes = ("Make 999,999,999 Honey. Complete! Talk to Honey Bee.",
+                 "Give Honey Bee a Honey Bee Bear sticker. Complete! Talk to Honey Bee.")
+        hunt = ("Honey Bee's Honey Hunt", "Collect 3,000 Honey Tokens. Complete! Talk to Honey Bee.")
+        for heading in ("Honey Bee's Honey Wreath?", "Honcy Bcc's Honcy Wrcath?", "Homcv Bee's Honcy Wrcath?", "Honey Bee: Wrcaht?"):
+            for own in (boxes, boxes[:1]):
+                for menu in ((heading, *own), hunt, self.BUCKO), (self.BUCKO, hunt, (heading, *own)), ((heading, *own), self.BUCKO):
+                    self.assertEqual(self.go(*menu, auto_quests=["Honey Bee", "Bucko Bee"]), (self.BUCKO[0], "Pine Tree"),
+                                     (heading, menu))
+        for own in (boxes, boxes[:1]):  # the heading showed and wasn't read; one of its boxes is like one of the Hunt's
+            page = [("quest", "", q.NAME_LOST), *(("objective", t) for t in own), ("objective", hunt[1]),
+                    ("quest", "Honey Bee", q.HONEY_HUNT), ("objective", hunt[1])]
+            self.assertIn("Honey Bee", q.held_back(q.merge([page])))
+        self.assertEqual(q.held_back(shown(hunt, self.TOUR_DONE, self.SNOW_DONE)), {})
+        self.assertEqual(self.go(hunt, self.BUCKO, auto_quests=["Honey Bee", "Bucko Bee"]), (hunt[0], "Honey Bee"))
+
+    def test_a_free_one_is_handed_in_though_a_box_wasn_t_read(self):
+        found = shown(self.SNOW_DONE[:2], self.TOUR_DONE)
+        found[0].boxes = 2
+        self.assertEqual((found[0].unread, found[0].takes, q.held_back(found)), (1, False, {}))
+
     def test_what_comes_along_anywhere_needs_no_turn(self):
         """1,000 snowflakes take days, and come while it gathers for Bucko Bee as well."""
         found = shown((self.SNOW[0], "Collect 1,000 Snowflakes."), self.BUCKO)
@@ -802,7 +824,14 @@ class Beesmas(unittest.TestCase):
         lost = q.Quest("Bee Bear", q.NAME_LOST, [q.parse_objective(begins[0])])
         self.assertIsNone(q.handed_in([lost] + polar, "Bee Bear", "Beesmas Begins"))
         self.assertIsNot(q.handed_in(shown(("Bucko Bee's Snwo Mcahnie", *self.SNOW_DONE[1:])) + polar, his, name), True)
+        for heading in ("Bucko Bee: Snwo Mcahnle", "Bucko Bee Snwo Mcahnle"):
+            self.assertIsNot(q.handed_in(shown((heading, *self.SNOW_DONE[1:])) + polar, his, name), True, heading)
         self.assertTrue(q.handed_in(shown(self.TOUR_DONE) + polar, his, name))  # that one is another
+        page = [("quest", "", q.NAME_LOST), *(("objective", t) for t in self.SNOW_DONE[1:]), ("quest", "Polar Bear", "Pie"),
+                ("objective", self.SNOW[1])]
+        self.assertIsNot(q.handed_in(q.merge([page]), his, name), True)
+        basics = shown(("The Basics of Beesmas", "Collect 5,000 Pollen. 7/5,000"), self.SNOW)
+        self.assertTrue(q.handed_in(basics, "Bee Bear", "Beesmas Begins"))  # no other quest in the menu
         # and the other one doesn't count for his quest that keeps coming
         self.assertTrue(q.handed_in(tour + snow_done, his, "Medley"))
         self.assertTrue(q.handed_in(polar + snow, his, "Medley"))

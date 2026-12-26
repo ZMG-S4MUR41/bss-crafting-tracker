@@ -17,7 +17,7 @@ from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Pac
 from bss.macro.middle import beside, walk_to_middle
 from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
-from bss.macro.quests import UNSURE, handed_in, in_words, load_data, of_beesmas
+from bss.macro.quests import UNSURE, Quest, handed_in, held_back, in_words, load_data, of_beesmas
 from bss.macro.routes import RouteError, RouteFailed
 from bss.macro.sprinkler import LOST_S, Track, spin
 
@@ -1271,10 +1271,13 @@ class QuestTask(Task):
         self.quests = quests
         for giver, talk in talks.items():
             self.settle_talk(ctx, giver, *talk)
+        held = held_back(quests)
         for q in quests:
             if q.done and q.title not in self.told:
                 self.told.add(q.title)
-                note(ctx, "quest", done=q.title, message="finished" if self.hands_in(q) else
+                first = held.get(q.turn_in_to) if self.hands_in(q) else None
+                note(ctx, "quest", done=q.title, message=f"finished: not handed in, as {first} may cost you something: "
+                     "turn that one in yourself first" if first else "finished" if self.hands_in(q) else
                      "finished: turn it in yourself")
         for title, text in self.stuck(quests) if self.stuck else []:
             if (title, text) not in self.told:
@@ -1303,7 +1306,9 @@ class QuestTask(Task):
             return
         # No quest of his at all: he had no new one, or the menu was cut short and the old one is further down, to be
         # handed in and counted later. The next look has to say so too
-        if gone and self.none_seen.get(giver) != when and not any(q.turn_in_to == giver for q in self.quests):
+        # (And always for one of Beesmas: his other quest is there all the same)
+        if gone and self.none_seen.get(giver) != when and \
+                (of_beesmas(Quest("", quest)) or not any(q.turn_in_to == giver for q in self.quests)):
             self.none_seen[giver] = when
             return
         settled = ctx.errands.talk_settled(giver)  # first: whatever happens next, it isn't counted a second time

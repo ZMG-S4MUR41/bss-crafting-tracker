@@ -15,6 +15,7 @@ import threading
 import time
 from collections import Counter
 from dataclasses import dataclass, field as dc_field
+from difflib import SequenceMatcher
 from functools import lru_cache
 from itertools import groupby
 from pathlib import Path
@@ -85,6 +86,7 @@ BEESMAS = {
 FREE = {"Beesmas Begins", "The Basics of Beesmas", "Our First Delivery", "Mother Bear's Gingerbread House",
         "Bucko Bee's Snow Machine", "Brown Bear's Stockings", "Polar Bear's Beesmas Feast",
         "Riley Bee's Honeyday Candles", "Black Bear's Honey Wreath", "Gummy Bear's Goo Years Beacon"}
+COSTLY = {giver for name, giver in BEESMAS.items() if name not in FREE}
 
 # Tokens that turn up while bees gather, whatever the field (wiki Ability Tokens page; snowflakes fall on every field),
 # and the food that does in some: (colour, field), the berries as Natro goes, the rest by the wiki's page of each.
@@ -225,8 +227,12 @@ class Quest:
     def takes(self):
         """Whether handing it in costs something of yours, "Obtain 1 ... Sticker to give to Onett.", or may do so, as
         not every box could be read, or it is a Beesmas quest that isn't known to be free."""
+        return self.asks_a_gift or beesmas_name(self.title) not in FREE and (self.unread > 0 or of_beesmas(self))
+
+    @property
+    def asks_a_gift(self):
         shapes = [_shape(_task(o.text)) for o in self.objectives]
-        return self.unread > 0 or of_beesmas(self) and beesmas_name(self.title) not in FREE or any(_has("to give to", s, 1) or s.startswith(_shape("give")) for s in shapes)
+        return any(_has("to give to", s, 1) or s.startswith(_shape("give")) for s in shapes)
 
 
 def load_data(path=DATA):
@@ -505,7 +511,11 @@ def merge(pages):
                 elif o.done or (twin.have or 0) < (o.have or 0) or len(o.text) > len(twin.text) and not twin.done:
                     current.objectives[current.objectives.index(twin)] = o
     for q in lost:
-        if q.objectives and not any(_owner(quests, o) for o in q.objectives):
+        # A finished one is left out only if all of it is in another: it may be one that costs something, or one that
+        # would count as handed in
+        same = any if not any(_talk_to(o.text) is not None for o in q.objectives) else \
+            lambda _owned: any(all(_owner([x], o) for o in q.objectives) for x in quests)
+        if q.objectives and not same(_owner(quests, o) for o in q.objectives):
             quests.append(q)
     return quests
 
@@ -1330,8 +1340,27 @@ def _asks_for(q):
     return next(filter(None, (_talk_to(o.text) for o in q.objectives)), None) or giver_name(q.giver) or _seasonal_giver(q)
 
 
+def _ordinary(q, giver):
+    """Whether it is surely one of the quests this giver has beside those of Beesmas."""
+    return not of_beesmas(q) and (_listed(q.name) or ("", ""))[1] == giver
+
+
+def held_back(quests):
+    """{giver: title}: who isn't to be talked to, as he would take a finished quest of his that may cost you something,
+    and which that is. Where one of his Beesmas quests does, any finished one of his that isn't surely another counts:
+    its heading may have been misread, or that box."""
+    out = {}
+    for q in quests:
+        if q.done:
+            giver = _asks_for(q)
+            for g in [giver] if giver else COSTLY:
+                if q.asks_a_gift or q.takes and of_beesmas(q) or g in COSTLY and not _ordinary(q, g):
+                    out.setdefault(g, q.title)
+    return out
+
+
 def _well_read(quests):
-    return any(q.turn_in_to and (q.objectives or q.aside) and not q.unread for q in quests)
+    return any((q.turn_in_to or beesmas_name(q.title)) and (q.objectives or q.aside) and not q.unread for q in quests)
 
 
 def handed_in(quests, giver, name):
@@ -1343,8 +1372,9 @@ def handed_in(quests, giver, name):
     if of_beesmas(Quest(giver_of(name), name)):
         if any(of_beesmas(q) and _same_quest(q, Quest("", name)) for q in quests):
             return False
-        if any(q.done and _asks_for(q) == giver and not beesmas_name(q.title) and
-               (not q.giver or q.name == NAME_LOST or of_beesmas(q)) for q in quests):
+        alike = lambda q: SequenceMatcher(None, _shape(q.name), _shape(name.partition("'s ")[2] or name)).ratio() >= 0.5
+        if any(q.done and _asks_for(q) in (giver, None) and not beesmas_name(q.title) and
+               (not q.giver or q.name == NAME_LOST or of_beesmas(q) or alike(q)) for q in quests):
             return None  # a finished one of his whose heading wasn't made out: it may be this one
         return True if _well_read(quests) else None
     theirs = [q for q in quests if q.turn_in_to == giver and not of_beesmas(q)]
@@ -1376,14 +1406,14 @@ TOO_LATE = "too close to the end of the run"
 
 def _to_giver(quests, settings, errands, wall):
     """Plans to turn quests in, and to get one from a giver that has none running; or Waits."""
-    auto = _switched_on(settings)
-    for q in quests:  # any talk with him might hand this one in as well
-        giver = _seasonal_giver(q)
-        if giver in auto and q.done and q.takes:
+    auto, held = _switched_on(settings), held_back(quests)
+    for giver, title in held.items():
+        if giver in auto:
             auto.remove(giver)
-            yield Wait(giver, f"not going: {q.title} may cost you something, turn it in yourself first")
+            yield Wait(giver, f"not going: {title} may cost you something, turn it in yourself first")
     for q in rank(quests, settings["quests"], auto=auto):
-        if q.done and (q.turn_in_to in auto or q.turn_in_to and of_beesmas(q) and takes_it_in(q, settings)):
+        if q.done and q.turn_in_to not in held and \
+                (q.turn_in_to in auto or q.turn_in_to and of_beesmas(q) and takes_it_in(q, settings)):
             due = errands.due(f"giver:{q.turn_in_to}", wall)
             yield Plan(None, f"{q.title} - finished", q, action="turn_in", giver=q.turn_in_to) if due else \
                 Wait(q.title, f"finished, back to {q.turn_in_to}", f"giver:{q.turn_in_to}")
