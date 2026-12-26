@@ -218,7 +218,8 @@ class MacroPage:
                   "Discord": "macro_discord_tab", "Honey": "macro_honey_tab", "Log": "macro_log_tab"}
     MACRO_PARTS = {"Hive balloon": "What to do", "Time limit": "What to do", "Which quests first": "Quests",
                    "Quest givers": "Quests", "Ants": "Quests", "Import patterns": "Gather patterns",
-                   "Autoclicker": "Keys", "Beesmas": "Collect on the way", "Vicious Bee": "Collect on the way"}
+                   "Autoclicker": "Keys", "Beesmas": "Collect on the way", "Vicious Bee": "Collect on the way",
+                   "Commands from Discord": "Discord"}
 
     macro_asked = macro_asking = None  # the event with which the Discord bot asks for a start, and who listens to it
 
@@ -1142,7 +1143,7 @@ class MacroPage:
 
     def macro_bot_block(self, wrap):
         """Commands from Discord. As with the address above it, only what can be a token is saved."""
-        self.section(wrap, "Commands from Discord")
+        self.anchor("Macro", "Commands from Discord", self.section(wrap, "Commands from Discord"))
         main, side = self.macro_columns(wrap)
         mine = self.macro["bot"]
         wanted = [mine["on"]]

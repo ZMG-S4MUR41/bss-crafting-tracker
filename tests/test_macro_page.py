@@ -353,7 +353,7 @@ class Page(unittest.TestCase):
             self.assertIs(self.saved.call_args.args[0]["balloon"], False)
             box.invoke()
             self.assertIs(self.app.macro["balloon"], True)
-        self.assertIn("Hive balloon", self.app.SECTIONS["Macro"])  # so the search finds it
+        self.assertLessEqual({*self.app.MACRO_TABS, *self.app.MACRO_PARTS}, set(self.app.SECTIONS["Macro"]))  # so the search finds them
 
     def test_givers_add_up(self):
         self.open(mode="quests")
