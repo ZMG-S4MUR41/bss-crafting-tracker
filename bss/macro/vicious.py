@@ -37,13 +37,13 @@ FIELDS = {"Clover": (0, (2, 22, 5.7)), "Spider": (5, (2, 21, 5.7)), "Cactus": (1
 
 # -- the night
 
-# The picture without the quest menu, the bars and the hotbar. At night little of it is lit, but it isn't all black, as it
-# is by day too with a wall or a tree before the camera, and a tenth of it or more is dark green: ground or trees.
+# The picture without the quest menu, the bars and the hotbar. At night little of it is lit, and some of it is dark green:
+# ground or trees. Nearly all black says nothing: it is that by day too with a wall or a tree right before the camera.
 # The ground's own two greens, which Natro looks for, don't do: bubbles, planters and the bees' lights leave too little
 # of them (2026-12-26: a tenth in 1 of 5 pictures at night; the macro missed the whole night).
 VIEW = (0.175, 0.13, 0.94, 0.83)
 LIT, SEEN = 128, 60               # the brightest of a pixel's three colours is above that, or at least that
-MOST_LIT, LEAST_SEEN, GREEN = 0.25, 0.25, 0.1
+MOST_LIT, LEAST_SEEN, GREEN = 0.25, 0.25, 0.07
 # One look can be wrong: by night 4 of 5 say so, by day 1 of 4 at most. In 7,378 pictures of 100 stays in fields (11
 # hours) every night was noticed by 4 of the last 5 looks, half of them within 14 seconds, and nothing else was.
 LOOKS, DARK = 5, 4
@@ -52,7 +52,7 @@ NIGHT_S = 300     # after the first of them it is still the same night
 
 
 def night_in(frame):
-    """Whether it looks dark in a field. Takes 3 thousandths of a second."""
+    """Whether it looks dark in a field; None: can't tell. Takes 3 thousandths of a second."""
     step = max(1, frame.width // 160)
     x0, y0, x1, y1 = (int(of * share) for of, share in zip((frame.width, frame.height) * 2, VIEW))
     lit = seen = green = every = 0
@@ -66,7 +66,9 @@ def night_in(frame):
                 seen += 1
             if 45 <= g <= 85 and r < 45 and b < 60 and g > r + 20:
                 green += 1
-    return every > 0 and lit <= MOST_LIT * every and lit + seen >= LEAST_SEEN * every and green >= GREEN * every
+    if lit + seen < LEAST_SEEN * every or not every:
+        return None
+    return lit <= MOST_LIT * every and green >= GREEN * every
 
 
 # -- what the feed says
@@ -248,8 +250,8 @@ class HuntTask(Task):
 
     # -- when
     def saw(self, ctx, when, dark):
-        """A look at that time said whether it is dark. It takes DARK of the last LOOKS."""
-        if self.looks and when == self.looks[-1][0]:
+        """A look at that time said whether it is dark. It takes DARK of the last LOOKS that could tell."""
+        if dark is None or self.looks and when == self.looks[-1][0]:
             return
         self.looks.append((when, dark))
         since = [t for t, was in self.looks if was and when - t <= LOOKS_S]

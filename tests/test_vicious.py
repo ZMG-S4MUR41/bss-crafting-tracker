@@ -56,13 +56,13 @@ class Night(unittest.TestCase):
                 self.assertTrue(night_in(sky.with_rect(0, h // 2, w, h // 4, green)))
 
     def test_what_is_only_dark(self):
-        self.assertFalse(night_in(Frame.solid(960, 504, (16, 12, 25))), "the hive's wall")
+        self.assertIsNone(night_in(Frame.solid(960, 504, (16, 12, 25))), "the hive's wall")
         self.assertFalse(night_in(Frame.solid(960, 504, (20, 70, 30)).with_rect(0, 0, 960, 252, (90, 170, 230))),
                          "a tree by day")
-        self.assertFalse(night_in(Frame.solid(960, 504, (5, 5, 5)).with_rect(0, 252, 960, 80, (20, 70, 30))), "and nearly all black")
+        self.assertIsNone(night_in(Frame.solid(960, 504, (5, 5, 5)).with_rect(0, 252, 960, 80, (20, 70, 30))), "nearly all black")
 
     def test_no_picture_to_speak_of(self):
-        self.assertFalse(night_in(Frame(0, 0, b"")))
+        self.assertIsNone(night_in(Frame(0, 0, b"")))
 
 
 class Feed(unittest.TestCase):
@@ -515,6 +515,13 @@ class When(unittest.TestCase):
         self.assertIsNone(self.hunt.night)
         self.look(True, True, True)
         self.assertEqual(self.hunt.night, self.clock.now() - 12)
+
+    def test_looks_that_cannot_tell(self):
+        """A tree right before the camera, again and again: 2026-12-26 that hid a second night."""
+        self.look(True, None, True, None, None, None, True, None)
+        self.assertIsNone(self.hunt.night)
+        self.look(True)
+        self.assertEqual(self.hunt.night, self.clock.now() - 32)
 
     def test_another_server(self):
         self.look(True, True, True)
