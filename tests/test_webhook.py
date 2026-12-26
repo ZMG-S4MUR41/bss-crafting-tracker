@@ -15,8 +15,8 @@ from unittest import mock
 
 from bss.core.contracts import FakeClock, Frame, StopRequested
 from bss.core.png import decode_png
+from bss.macro import chart, webhook
 from bss.macro import settings as macro_settings
-from bss.macro import webhook
 from bss.macro.webhook import GREEN, HONEY, RED, Notifier, check_address, check_ping, cut, embed, plain, png
 
 TOKEN = "s3cret-T0ken_" + "x" * 50
@@ -196,6 +196,25 @@ class Said(unittest.TestCase):
         n.event("honey", {"gained": "1B", "per_hour": "60B"})
         fields = [(f["name"], f["value"]) for f in n._waiting[0][0]["fields"]]
         self.assertEqual(fields[2:4], [("Total uptime", "1d 2h 36m"), ("This session", "24m")])
+
+    def test_the_chart_in_a_report(self):
+        began = 1_800_000_000 // 3600 * 3600
+        run = {"began": began, "marks": [[0.0, began]], "readings": [[0, 10 ** 12], [1800, 10 ** 12 + 10 ** 9]],
+               "honey_gained": 10 ** 9, "honey_per_hour": 2 * 10 ** 9, "measured_seconds": 1800,
+               "events": {"handed_in": 2}}
+        d = chart.data(run, began + 1900)
+        for on, make, more, picture in ((True, lambda: d, ["1.00B", "2"], True), (False, lambda: d, ["1.00B", "2"], False),
+                                        (True, lambda: chart.data({"began": began}, began + 60), ["not yet", "0"], False),
+                                        (True, mock.Mock(side_effect=ValueError), [], False), (True, None, [], False)):
+            n = self.notifier(every_minutes=30, groups=only("honey"), chart=on)
+            n.chart = make
+            self.clock.sleep(1800)
+            n.event("honey", {"gained": "1B", "per_hour": "2B"})
+            (message, _ping, brings, _at), = n._waiting
+            self.assertEqual(callable(brings), picture)
+            self.assertEqual([f["value"].split(" (")[0] for f in message["fields"][5:]], more)
+            self.assertEqual(message["fields"][0], {"name": "Honey gained", "value": "1B", "inline": True})
+        self.assertEqual(self.notifier().charts, True)  # it is on until it is switched off
 
     def test_what_it_remembers_does_not_grow(self):
         n = self.notifier(groups=only("problems"))
@@ -638,6 +657,30 @@ class Sending(unittest.TestCase):
                 n.event("shop", {})
             self.assertEqual(self.sent()[0]["embeds"][0]["title"], "A shop opened")
             self.assertEqual(grab.call_count, looks)
+
+    def test_a_picture_of_its_own_goes_alone(self):
+        """The chart belongs to its report, whatever else is waiting, and needs neither the game nor the switch."""
+        threads = []
+
+        def draw():
+            threads.append(threading.current_thread().name)
+            return Frame(2, 2, bytes(range(16)))
+        n = self.notifier(frame=mock.Mock(side_effect=AssertionError), pictures=False)
+        for title, picture in (("a", False), ("b", False), ("c", draw), ("d", draw), ("e", False),
+                               ("f", mock.Mock(side_effect=OSError)), ("g", False)):
+            n._put(embed(title), picture=picture)
+        self.clock = n.now
+        n.now = lambda: self.clock() + 1000  # they have waited long: the chart is as of then
+        with n:
+            self.until(lambda: len(self.server.got) == 6)
+        sent = []
+        for _path, headers, body in self.server.got:
+            form = self.form(body, headers) if "boundary" in headers["Content-Type"] else None
+            message = json.loads(form[0][1] if form else body)
+            sent.append(("".join(e["title"] for e in message["embeds"]), form and decode_png(form[1][1]).pixel(1, 1)))
+        there = (14, 13, 12)
+        self.assertEqual(sent, [("ab", None), ("c", there), ("d", there), ("e", None), ("f", None), ("g", None)])
+        self.assertEqual(threads, ["discord"] * 2)
 
     def test_a_refused_picture_goes_without(self):
         self.server.answers = [(413, {}, b"")]

@@ -206,9 +206,12 @@ class Saved(Folder):
         st.save(s, f)
         self.assertEqual(st.load(f), s)
         plain = st.DEFAULTS["webhook"]
-        f.write_text('{"webhook": {"on": 1, "url": 5, "every_minutes": true, "ping_id": 12, "pictures": "yes", "x": 1, '
+        f.write_text('{"webhook": {"on": 1, "url": 5, "every_minutes": true, "ping_id": 12, "pictures": "yes", "x": 1, "chart": 0, '
                      '"groups": {"honey": false, "run": "no", "y": true}}}')
         self.assertEqual(st.load(f)["webhook"], {**plain, "groups": {**plain["groups"], "honey": False}})
+        self.assertIs(plain["chart"], True)  # in files from before it, too
+        f.write_text('{"webhook": {"chart": false}}')
+        self.assertEqual(st.load(f)["webhook"], {**plain, "chart": False})
         for bad in ('[]', 'null', '"x"', '{"groups": []}', '{"every_minutes": 0}', '{"every_minutes": NaN}'):
             f.write_text(f'{{"webhook": {bad}}}')
             self.assertEqual(st.load(f)["webhook"], plain, bad)

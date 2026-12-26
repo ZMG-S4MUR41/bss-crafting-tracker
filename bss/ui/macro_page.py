@@ -22,12 +22,13 @@ from tkinter import filedialog, messagebox
 from bss.core.clicker import AutoClicker, not_over_the_game
 from bss.core.hotkey import VK_KEYS, HotKey, cue
 from bss.macro import settings as macro_settings
-from bss.macro import stopping, webhook
+from bss.macro import chart, stopping, webhook
 from bss.macro.ahk import SIZES
 from bss.macro.engine import load_fields
 from bss.macro.quests import whose
-from bss.macro.session import UptimeShown, past_runs, uptime
+from bss.macro.session import UptimeShown, newest_run, past_runs, uptime
 from bss.paths import HERE
+from bss.ui import theme
 from bss.ui.widgets import (
     B, BERRY, BG, CREAM, EDGE, FAINT, FIELD, G, GLYPH, H, HONEY, LEAF, MUTED, PAGE_PAD, PAGE_WIDTH, S, WAX, Btn, Card,
     Choice, Entry, Radio, Segments, Switch, Words, clickable, counted, walk,
@@ -56,7 +57,8 @@ BEESMAS = (("stockings", "Stockings", "Brown Bear", "Every hour", "A Beequip and
 OWN_TIME, FIXED_TIME = "The field's own time", "A fixed time"
 QUEST_MINUTES = 10  # what a fixed time starts at
 LIMIT_MINUTES = 60  # and a time limit
-TICK_MS = 5000      # how often the uptime is looked at while the macro runs
+TICK_MS = 5000      # how often the uptime is looked at while the macro runs, and the run's file for the honey chart
+CHART_HEIGHT, CHART_SIZE = 360, 0.68  # of the honey chart, and of what is on it beside the one for Discord
 KEYS = (("start", "Start the macro"), ("stop", "Stop the macro"), ("pause", "Pause the macro"),
         ("clicker", "Autoclicker"))
 KEY_DOES = {"start": "starts the macro", "stop": "stops the macro", "pause": "pauses the macro",
@@ -174,13 +176,26 @@ def summary(s):
             + (["Sends messages to your Discord channel."] if s["webhook"]["on"] else []))
 
 
+def newest_chart(began=None):
+    """chart.data of the run that is on, or of the last one. None: nothing to go by. began: when the tracker's own run
+    did, if one is on. It has no file in its first seconds."""
+    now, found = time.time(), newest_run()
+    if not found:
+        return None
+    run = found[0]
+    if began and chart.began_of(run) < began - 5:
+        return chart.data({"began": began}, now)
+    on = run.get("result") == "running" and bool(began or stopping.run_is_on())  # else it was broken off
+    return chart.data(run, now if on else None)
+
+
 class MacroPage:
     """Mixed into App. Uses its label, section, page_area, anchor, events, set_status and touch."""
 
     # The tabs and what builds each. The names are also what navigate("Macro", ...) opens; PARTS are further down one
     MACRO_TABS = {"What to do": "macro_do_tab", "Quests": "macro_quests_tab", "Collect on the way": "macro_collect_tab",
                   "Gather patterns": "macro_pattern_tab", "Getting around": "macro_travel_tab", "Keys": "macro_keys_tab",
-                  "Discord": "macro_discord_tab", "Log": "macro_log_tab"}
+                  "Discord": "macro_discord_tab", "Honey": "macro_honey_tab", "Log": "macro_log_tab"}
     MACRO_PARTS = {"Hive balloon": "What to do", "Time limit": "What to do", "Which quests first": "Quests",
                    "Quest givers": "Quests", "Ants": "Quests", "Import patterns": "Gather patterns",
                    "Autoclicker": "Keys", "Beesmas": "Collect on the way"}
@@ -223,6 +238,8 @@ class MacroPage:
         self.macro_followers = []
         self.macro_button = self.macro_pause_button = self.macro_log_label = self.macro_hook_button = None
         self.macro_uptime_row = None
+        self.macro_chart = self.macro_chart_data = None  # where the honey chart is drawn, and what it shows
+        self.macro_chart_job, self.macro_chart_busy = None, False
 
     def macro_save(self):
         """True if the settings are on the disk, where a run reads them."""
@@ -351,6 +368,7 @@ class MacroPage:
     def arrive_macro(self, item):
         if self.macro_tab == "Log":
             self.macro_scroll.jump(END)
+        self.macro_chart_look()
         if self.MACRO_PARTS.get(item, item) in set(self.MACRO_TABS) - set(self.macro_tabs()):
             self.notify("Those settings show once the macro works on quests. Choose that here first.")
 
@@ -367,8 +385,8 @@ class MacroPage:
                 self.macro_segments.destroy()
             self.macro_segments = Segments(self.macro_tab_row, [(t, t) for t in tabs], self.macro_tab,
                                            self.macro_pick_tab)
-            for button in self.macro_segments.buttons.values():  # closer together: all eight fit in the smallest window
-                button.pads = 10, button.pads[1]
+            for button in self.macro_segments.buttons.values():  # closer together: all nine fit in the smallest window
+                button.pads = 6, button.pads[1]
                 button._render()
             self.macro_segments.pack(side="left")
         self.macro_show_tab()
@@ -399,9 +417,10 @@ class MacroPage:
             if frame is not new:
                 frame.pack_forget()
         new.pack(fill="x", pady=(16, 0))
-        if self.macro_tab == "Log" and not self.macro_running():  # a run in a terminal may have ended since
+        if self.macro_tab in ("Honey", "Log") and not self.macro_running():  # a run in a terminal may have ended since
             self.macro_read_uptime()
         self.macro_show_uptime()
+        self.macro_chart_look()
 
     def macro_head(self, page):
         """The part that stays while a tab scrolls, with its edges where page_area has them."""
@@ -960,6 +979,8 @@ class MacroPage:
                 self.macro_number(row, "", hook["every_minutes"], lambda v: self.macro_hook_set(every_minutes=v),
                                   "minutes apart", low=5, high=1440, end=12).macro_key = ("number", "report")
             self.macro_text(row, text, 0, side="left", expand=True)
+        self.macro_switch(main, "Add the chart to honey reports", hook["chart"],
+                          lambda on: self.macro_hook_set(chart=on)).pack(anchor="w", pady=(8, 0))
 
         self.section(main, "When something goes wrong")
         row = self.macro_row(main)
@@ -1026,7 +1047,7 @@ class MacroPage:
             self.macro_hook_button.enable(not self.macro_hook_busy)
         self.macro_refresh()
 
-    # ---- uptime, over the log
+    # ---- uptime, over the log and the honey chart
 
     def macro_uptime_block(self, head):
         """Total uptime and this session's, in the part that doesn't scroll: the log stays at its end."""
@@ -1036,7 +1057,7 @@ class MacroPage:
             label.pack(side="left", padx=(0, 8 if i % 2 == 0 else 28))
 
     def macro_show_uptime(self):
-        """Over the Log tab only, and only once there is something to say."""
+        """Over the Honey and the Log tab only, and only once there is something to say."""
         row = self.macro_uptime_row
         if row is None or not row.winfo_exists():
             return
@@ -1049,7 +1070,7 @@ class MacroPage:
         for label, text in zip(self.macro_uptime_words, words):
             if label.cget("text") != text:
                 label.configure(text=text)
-        there = self.macro_tab == "Log" and bool(total or session is not None)
+        there = self.macro_tab in ("Honey", "Log") and bool(total or session is not None)
         if there != bool(row.winfo_manager()):
             row.pack(fill="x", pady=(12, 10)) if there else row.pack_forget()
 
@@ -1071,6 +1092,69 @@ class MacroPage:
             except OSError:  # the folder can't be read
                 pass
         threading.Thread(target=work, name="past runs", daemon=True).start()
+
+    # ---- tab: honey
+
+    def macro_honey_tab(self, wrap):
+        """The honey hour by hour, of the run that is on or of the last one."""
+        card = Card(wrap, padx=8, pady=8)
+        card.pack(fill="x")
+        c = self.macro_chart = tk.Canvas(card.body, width=1, height=CHART_HEIGHT, bg=WAX, highlightthickness=0, bd=0)
+        c.pack(fill="x")
+        c.bind("<Configure>", lambda e: self.macro_chart_draw())
+        c.bind("<Motion>", lambda e: self.macro_chart_point(e.x))
+        c.bind("<Leave>", lambda e: self.macro_chart_point())
+        self.macro_chart_words = self.macro_text(wrap, "", 8)
+        self.macro_chart_point()
+
+    def macro_chart_look(self):
+        """Read the run's file again, and again every TICK_MS as long as the tab is on the screen. It comes back as an
+        event."""
+        if self.macro_chart_job is not None:
+            self.root.after_cancel(self.macro_chart_job)
+            self.macro_chart_job = None
+        if self.macro_chart_busy or self.macro_tab != "Honey" or self.current != "Macro":
+            return
+        self.macro_chart_busy = True
+        began = self.macro_began if self.macro_running() else None
+
+        def work():
+            try:
+                d = newest_chart(began)
+            except Exception:  # a file with something else in it
+                d = None
+            self.events.put(("macro_chart", d))
+        threading.Thread(target=work, name="newest run", daemon=True).start()
+
+    def macro_chart_show(self, d):
+        """What macro_chart_look found. Nothing found: what is there stays."""
+        self.macro_chart_busy = False
+        d = d or self.macro_chart_data or chart.data({"began": time.time()})
+        if d != self.macro_chart_data:
+            self.macro_chart_data = d
+            self.macro_chart_draw()
+        if self.macro_chart_job is None and self.macro_tab == "Honey" and self.current == "Macro":
+            self.macro_chart_job = self.root.after(TICK_MS, self.macro_chart_look)
+
+    def macro_chart_draw(self):
+        c, d = self.macro_chart, self.macro_chart_data
+        if c is None or not c.winfo_exists() or d is None or c.winfo_width() < 200:
+            return
+        c.delete("all")
+        for kind, *rest in chart.layout(d, c.winfo_width(), CHART_HEIGHT, CHART_SIZE):
+            if kind == "rect":
+                c.create_rectangle(*rest[:4], fill=rest[4], width=0)
+            else:
+                x, y, text, px, colour, family, align = rest
+                c.create_text(x, y, text=text, fill=colour, anchor={"left": "nw", "center": "n", "right": "ne"}[align],
+                              font=(theme.HEAD_FAMILY if family == chart.HEAD else family, -px))
+        self.macro_chart_point()
+
+    def macro_chart_point(self, x=None):
+        """The line under the chart: the hour of the bar at x."""
+        d = self.macro_chart_data
+        bar = chart.bar_at(d, self.macro_chart.winfo_width(), x, CHART_SIZE) if d and x is not None else None
+        self.macro_chart_words.configure(text=chart.about(bar) if bar else "Point at a bar to read about that hour.")
 
     # ---- tab: log
 
@@ -1406,6 +1490,9 @@ class MacroPage:
         if self.macro_tick_job is not None:
             self.root.after_cancel(self.macro_tick_job)
             self.macro_tick_job = None
+        if self.macro_chart_job is not None:
+            self.root.after_cancel(self.macro_chart_job)
+            self.macro_chart_job = None
 
     def macro_why_no_clicks(self):
         if (self.macro_running() or stopping.run_is_on()) and not stopping.is_paused():
@@ -1455,6 +1542,9 @@ class MacroPage:
             self.macro_uptime.found(*value)
             self.macro_show_uptime()
             return
+        if kind == "macro_chart":
+            self.macro_chart_show(value)
+            return
         if kind == "macro_key":
             self.macro_start_key(value)
             return
@@ -1493,6 +1583,7 @@ class MacroPage:
             self.macro_uptime.end()
             self.macro_show_uptime()
             self.macro_read_uptime()  # its file says it to the tenth of a minute
+            self.macro_chart_look()
             if not asked:
                 cue("stop")
             self.macro_show_state()

@@ -61,6 +61,7 @@ DEFAULTS = {
     "hive_bees": 25,          # Natro has a shorter way to some places with more than 25 bees
     "webhook": {              # messages to a Discord channel, see webhook.py. url is a secret: never print it
         "on": False, "url": "", "every_minutes": 30, "ping_id": "", "pictures": False,
+        "chart": True,        # a picture of the honey hour by hour with each honey report
         "groups": {"run": True, "honey": True, "quests": True, "fields": False, "problems": True}},
 }
 

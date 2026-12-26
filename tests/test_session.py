@@ -10,8 +10,8 @@ from unittest import mock
 from bss.core.contracts import FakeClock
 from bss.core.vision import _NUMBER, _int
 from bss.macro.live import run_summary, summary_text
-from bss.macro.session import (MOST_READINGS, HoneyMeter, Tally, Uptime, UptimeShown, believable, past_runs, read_honey,
-                               save_run, short, uptime)
+from bss.macro.session import (MOST_READINGS, DayTimes, HoneyMeter, Tally, Uptime, UptimeShown, believable, newest_run,
+                               past_runs, read_honey, save_run, short, uptime)
 
 
 class Believable(unittest.TestCase):
@@ -52,6 +52,7 @@ class Meter(unittest.TestCase):
         self.assertEqual((m.gained, m.seconds), (4999 * 10 ** 9, 4999 * 600))
         self.assertEqual((m.readings[0], m.readings[-1][1]), ((0, 10 ** 12), 10 ** 12 + 4999 * 10 ** 9))
         self.assertEqual(m.readings, sorted(m.readings))
+        self.assertEqual([t for t, _v in m.readings[-400:]], [i * 600 for i in range(4600, 5000)])  # for the chart
 
     def feed(self, *values):
         m = HoneyMeter()
@@ -133,6 +134,27 @@ class Summary(unittest.TestCase):
         self.assertEqual(short(950), "950")
 
 
+class TimesOfDay(unittest.TestCase):
+    def test_a_pause(self):
+        times = DayTimes(5000.0)
+        for t, unix in ((0.2, 5000.3), (100, 5100.4), (100, 5150), (100, 5200), (101, 5201), (90, 5300), (200, 5300.5)):
+            times.look(t, unix)  # two things are logged while it stands still, and one comes late from another thread
+        self.assertEqual(times.marks, [[0.0, 5000.0], [100, 5200]])
+        times.look(201, 5000)  # the computer's clock was put back
+        self.assertEqual(times.marks[2:], [[201, 5000]])
+
+    def test_the_last_runs_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(newest_run(d))
+            self.assertIsNone(newest_run(Path(d) / "none"))
+            save_run({"minutes": 5}, d, "run_20260101_000000.json")
+            path = save_run({"minutes": 6}, d, "run_20260102_000000.json")
+            self.assertEqual(newest_run(d), ({"minutes": 6}, path.stat().st_mtime))
+            for text in ("{oops", "[]", ""):
+                path.write_text(text, encoding="utf-8")
+                self.assertIsNone(newest_run(d))
+
+
 class Uptimes(unittest.TestCase):
     def test_in_words(self):
         self.assertEqual([uptime(60 * m) for m in (0, 12, 60, 252, 1440, 3 * 1440 + 252)],
@@ -162,6 +184,25 @@ class Uptimes(unittest.TestCase):
         for _ in range(50):
             up.look()  # the run's clock stands still: it is paused
         self.assertEqual((len(said), len(saved)), (3, 4))
+
+    def test_saved_when_there_is_something_new(self):
+        clock, save = FakeClock(500), mock.Mock()
+        up = Uptime(clock.now, lambda e, **i: None, save)
+        up.look()
+        save.assert_not_called()
+        up.due()
+        up.look()  # at once, in a pause too
+        up.look()
+        save.assert_called_once()
+        clock.sleep(299)
+        up.look()
+        save.assert_called_once()
+        clock.sleep(1)
+        up.look()
+        self.assertEqual(save.call_count, 2)
+        with mock.patch("threading.Thread"), Uptime(clock.now, lambda e, **i: None, save) as up:
+            up.look()  # the run has a file from the start
+        self.assertEqual(save.call_count, 3)
 
     def test_a_save_that_fails_is_not_the_end_of_it(self):
         clock, said = FakeClock(), []

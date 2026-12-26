@@ -24,7 +24,7 @@ from bss.paths import HERE
 RUNS_DIR = HERE / "bss_macro_runs"
 MAX_JUMP = 0.5  # a new reading more than 50% above the last good one is a misread
 AGREE = 3       # so many ignored readings in a row that fit each other: the last good one was wrong, or honey was spent
-MOST_READINGS = 400
+MOST_READINGS = 800  # a day and a half at least, and the newer half of them all
 
 
 def believable(last, value):
@@ -76,7 +76,8 @@ class HoneyMeter:
         self.readings.append((round(t, 1), int(value)))
         self.base = self.base or self.readings[-1]
         if len(self.readings) > MOST_READINGS:
-            self.readings = self.readings[:1] + self.readings[1:-2:2] + self.readings[-2:]
+            r, old = self.readings, len(self.readings) // 2
+            self.readings = r[:1] + r[1:old:2] + r[old:]  # the chart shows the last hours, so those stay whole
         return True
 
     def _agree(self, value):
@@ -117,6 +118,26 @@ class HoneyMeter:
         return {"honey_start": first, "honey_end": last, "honey_gained": self.gained,
                 "measured_seconds": self.seconds, "honey_per_hour": round(self.rate),
                 "readings": self.readings, "ignored_reads": self.ignored}
+
+
+class DayTimes:
+    """What time of day it was at each second of a run, whose clock stands still in a pause: marks are [run seconds,
+    unix time], and from one to the next both go on alike."""
+
+    def __init__(self, began):
+        self.marks = [[0.0, began]]
+        self._lock = threading.Lock()  # the watches log from threads of their own
+
+    def look(self, t, unix):
+        """The run is at t and it is unix now. A new mark when the two have come apart since the last."""
+        with self._lock:
+            t0, unix0 = self.marks[-1]
+            if t < t0 or abs((unix - unix0) - (t - t0)) <= 1:
+                return
+            if t - t0 < 0.05:  # it still stands still
+                self.marks[-1] = [t, unix]
+            else:
+                self.marks.append([t, unix])
 
 
 def read_honey(read, wait, tries=3, gap=0.3):
@@ -167,6 +188,16 @@ def save_run(summary, folder=None, name=None):
             time.sleep(0.1)
 
 
+def newest_run(folder=None):
+    """(what is in the file of the last run, when it was written), or None: there is none, or it can't be read."""
+    try:
+        path = max(Path(folder or RUNS_DIR).glob("run_*.json"), key=lambda p: p.name)
+        run = json.loads(path.read_text(encoding="utf-8"))
+        return (run, path.stat().st_mtime) if isinstance(run, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
 # -- uptime
 
 def uptime(seconds):
@@ -212,6 +243,10 @@ class Uptime:
         self.said = self.now()
         self.log("uptime", total=uptime(self.total()), session=uptime(self.session()))
 
+    def due(self):
+        """There is something new to save: at the next look, on the thread that does it."""
+        self.saved = -math.inf
+
     def look(self):
         """Do what is due. The line first: it doesn't depend on the disk."""
         now = self.now()
@@ -230,6 +265,7 @@ class Uptime:
 
     def __enter__(self):
         self.say()
+        self.due()  # so that the run has a file from the start
         self._thread = threading.Thread(target=self._loop, name="uptime", daemon=True)
         self._thread.start()
         return self

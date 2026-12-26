@@ -5,6 +5,7 @@ import json
 import re
 import tempfile
 import threading
+import time
 import tkinter as tk
 import unittest
 import uuid
@@ -19,7 +20,7 @@ from bss.macro.engine import load_fields
 from bss.macro.quests import Quest, rank
 from bss.macro.session import uptime
 from bss.ui.macro_page import (BEESMAS, DISPENSERS, FIXED_TIME, GIVERS, LOG_LINES, NEWS, OWN_TIME, is_set_up, move_quest,
-                               summary, tidy)
+                               newest_chart, summary, tidy)
 from bss.ui.widgets import B, BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry, walk
 
 REAL_LOAD = macro_settings.load
@@ -136,6 +137,7 @@ class Page(unittest.TestCase):
                            ("bss.ui.app.App.apply_hotkey", {}), ("bss.ui.macro_page.cue", {}),
                            ("bss.macro.stopping.NAME", {"new": "Local\\bss_test_" + uuid.uuid4().hex}),
                            ("bss.macro.stopping.let_go", {}), ("bss.ui.macro_page.past_runs", {}),
+                           ("bss.ui.macro_page.newest_run", {}),
                            ("bss.tracker.handed_in.FILE", {"new": Path(tempfile.gettempdir()) / uuid.uuid4().hex}),
                            ("bss.macro.settings.load", {"side_effect": defaults})):
             p = mock.patch(target, **kw)
@@ -145,6 +147,7 @@ class Page(unittest.TestCase):
         cls.let_go = started["bss.macro.stopping.let_go"]
         cls.past = started["bss.ui.macro_page.past_runs"]
         cls.past.return_value = (0.0, None)
+        cls.newest = started["bss.ui.macro_page.newest_run"]
         from bss.ui.app import App
         cls.app = App(cls.root)
         cls.addClassCleanup(cls.app.hotkey.stop)
@@ -152,11 +155,12 @@ class Page(unittest.TestCase):
     def setUp(self):
         self.addCleanup(self.stop_ticking)
         for thread in threading.enumerate():
-            if thread.name == "past runs":
+            if thread.name in ("past runs", "newest run"):
                 thread.join(5)
         while not self.app.events.empty():
             self.app.events.get()
         self.past.return_value = (0.0, None)
+        self.newest.return_value = None
         self.app.macro_init()
         self.app.navigate("Goals")
         self.app.touch("Macro")  # it was built with the settings of the test before
@@ -166,6 +170,9 @@ class Page(unittest.TestCase):
     def stop_ticking(self):
         if self.app.macro_tick_job is not None:
             self.root.after_cancel(self.app.macro_tick_job)
+        if self.app.macro_chart_job is not None:
+            self.root.after_cancel(self.app.macro_chart_job)
+            self.app.macro_chart_job = None
 
     def tick(self):
         """As when its time has come: only one is ever waiting."""
@@ -275,7 +282,7 @@ class Page(unittest.TestCase):
                 if isinstance(w, tk.Checkbutton):
                     if w.cget("text") not in [name for _key, name, _text in NEWS]:  # they do nothing while it is off
                         on = w.cget("text") in ("Sprinkler in the middle of the field",  # they use nothing up
-                                                "Convert the hive balloon too")
+                                                "Convert the hive balloon too", "Add the chart to honey reports")
                         self.assertEqual(w.var.get(), on, w.cget("text"))
                 elif isinstance(w, Entry):
                     self.leave(w)  # tabbed through, not changed
@@ -517,6 +524,10 @@ class Page(unittest.TestCase):
             box.invoke()
         self.named("Add a picture of the game", tk.Checkbutton)[0].invoke()
         self.assertTrue(any("show your name and the chat" in t for t in self.texts()))
+        box = self.named("Add the chart to honey reports", tk.Checkbutton)[0]
+        box.invoke()
+        self.assertEqual(self.app.macro["webhook"], hook(pictures=True, chart=False))
+        box.invoke()
         minutes = next(w for w in self.widgets() if getattr(w, "macro_key", None) == ("number", "report"))
         self.type(minutes, "3")  # fewer than 5: the last good one stays
         self.assertEqual(minutes.get(), "30")
@@ -988,6 +999,87 @@ class Page(unittest.TestCase):
         self.app.navigate("Macro", "Log")
         self.happen("macro_uptime")
         self.assertIsNone(self.uptimes())
+
+    # ---- the honey chart
+
+    def ran(self, began, result="stopped", honey=6 * 10 ** 9, **more):
+        """A run's file, of two hours."""
+        return {"began": began, "marks": [[0.0, began]], "result": result, "events": {"handed_in": 1},
+                "handed_in": [[began + 60, "Bucko Bee", "Petals"]], "honey_gained": honey, "honey_per_hour": honey // 2,
+                "measured_seconds": 7200.0, "readings": [[0.0, 10 ** 12], [7200.0, 10 ** 12 + honey]], **more}, 0
+
+    def drawn(self):
+        """What is written on the chart, laid out as wide as in the smallest window."""
+        c = self.app.macro_chart
+        with mock.patch.object(c, "winfo_width", return_value=664):
+            self.app.macro_chart_draw()
+        return [c.itemcget(i, "text") for i in c.find_all() if c.type(i) == "text"]
+
+    def test_the_honey_of_the_last_session(self):
+        hour = 1_800_000_000 // 3600 * 3600
+        self.newest.return_value = self.ran(hour, "running")  # it was broken off: no run is on
+        self.app.navigate("Macro", "Honey")
+        self.happen("macro_chart")
+        words = self.drawn()
+        for text in ("Last session", "6.00B", "3.00B", "Quests turned in", "Honey in each hour"):
+            self.assertIn(text, words)
+        self.assertNotIn("This session", words)
+        with mock.patch.object(self.app.macro_chart, "winfo_width", return_value=664):
+            self.app.macro_chart_point(90)
+            said = self.app.macro_chart_words.cget("text")
+            self.assertRegex(said, r"^\d\d:00 to \d\d:00: 3\.00B\. Turned in: Bucko Bee: Petals$")
+            self.app.macro_chart_point(3)
+        self.assertIn("Point at a bar", self.app.macro_chart_words.cget("text"))
+
+    def test_the_honey_chart_reads_only_while_it_is_on_the_screen(self):
+        app = self.app
+        self.newest.reset_mock()
+        app.navigate("Macro", "Keys")
+        app.macro_tab_frame("Honey")
+        self.newest.assert_not_called()
+        app.macro_pick_tab("Honey")
+        app.macro_chart_look()  # one at a time
+        self.happen("macro_chart")
+        self.newest.assert_called_once()
+        self.assertIn("Nothing was counted.", self.drawn())
+        self.assertIsNotNone(app.macro_chart_job)
+        app.navigate("Goals")
+        app.macro_chart_look()  # as when its time has come
+        self.assertIsNone(app.macro_chart_job)
+        self.newest.assert_called_once()
+        app.navigate("Macro")  # back on the tab it was on
+        self.happen("macro_chart")
+        self.assertEqual(self.newest.call_count, 2)
+        app.macro_event("macro_chart", None)  # its file couldn't be read just then
+        self.assertIn("Nothing was counted.", self.drawn())
+
+    def test_which_run_the_chart_shows(self):
+        now = time.time()
+        with mock.patch("bss.ui.macro_page.stopping.run_is_on", return_value=False) as on:
+            self.newest.return_value = self.ran(now - 7200, "running")
+            self.assertFalse(newest_chart()["running"])
+            on.return_value = True  # in a terminal
+            self.assertTrue(newest_chart()["running"])
+            d = newest_chart(now)  # the tracker's own has no file yet: that one is of the run before
+            self.assertEqual((d["running"], d["session"], d["quests"]), (True, None, 0))
+            self.newest.return_value = self.ran(now + 1, "running")
+            self.assertEqual(newest_chart(now)["session"], 6 * 10 ** 9)
+            self.newest.return_value = self.ran(now - 7200)
+            self.assertFalse(newest_chart()["running"])
+            self.newest.return_value = None
+            self.assertIsNone(newest_chart(now))
+
+    def test_the_uptime_shows_over_the_chart_too(self):
+        self.past.return_value = (95400.0, 1800.0)
+        self.app.navigate("Macro", "Honey")
+        self.happen("macro_uptime")
+        self.assertEqual(self.uptimes(), ["Total uptime", "1d 2h 30m", "Last session", "30m"])
+
+    def test_all_tabs_fit_in_the_smallest_window(self):
+        self.open(mode="quests")
+        self.assertEqual(len(self.app.macro_segments.buttons), 9)
+        self.root.update_idletasks()
+        self.assertLessEqual(self.app.macro_segments.winfo_reqwidth(), 1020 - 308)
 
     def test_days_of_log(self):
         self.app.navigate("Macro", "Goals")

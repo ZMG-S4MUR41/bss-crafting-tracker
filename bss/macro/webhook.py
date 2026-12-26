@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from bss.core.contracts import StopRequested
+from bss.macro import chart as honey_chart
 from bss.macro.session import lasted, short, uptime
 
 GROUPS = ("run", "honey", "quests", "fields", "problems")
@@ -240,17 +241,18 @@ def about(settings):
 class Notifier:
     """Tells Discord about one run. Use it around the run (with ...): it says when the run starts, and on the way
     out how it ended, whatever ended it. summary: live.run_summary's, set just before that. ran: the run's
-    session.Uptime.
+    session.Uptime. chart: gives chart.data of the run so far.
 
     log(event, **info) writes to the macro's log only. It must not lead back to event()."""
 
     MOST_TOLD = 200  # problems remembered: some have a text of their own each time, and a run can last for days
 
-    def __init__(self, settings, log=None, frame=None, send=post, now=time.monotonic, ran=None):
+    def __init__(self, settings, log=None, frame=None, send=post, now=time.monotonic, ran=None, chart=None):
         hook = settings["webhook"]
         self.log, self.frame, self.send, self.now = log or (lambda event, **info: None), frame, send, now
         self.groups = {g for g, on in hook["groups"].items() if on}
         self.every_s, self.pictures = hook["every_minutes"] * 60, hook["pictures"]
+        self.chart, self.charts = chart, hook["chart"]
         self.intro, self.minutes, self.summary = about(settings), settings["minutes"], None  # minutes None: no end
         self._url, self.ping_id = None, ""
         if hook["on"]:
@@ -363,7 +365,17 @@ class Notifier:
             text = f"Counted {lasted(old)} ago." if old >= 60 else ""
             fields = [("Honey gained", self.honey["gained"]), ("Per hour", self.honey["per_hour"])]
         fields += [*self._uptimes(), ("Field", plain(self.here or "between fields"))]
-        self._put(embed("Honey so far", text, HONEY, fields))
+        picture = False
+        try:
+            d = self.chart() if self.chart else None
+            if d:
+                _per_hour, this_hour, _session, quests = honey_chart.fields(d)  # the other two are in it already
+                fields += [this_hour, quests]
+                if self.charts and d["session"] is not None:  # else there is nothing to see on it yet
+                    picture = lambda: honey_chart.picture(d)  # noqa: E731  drawn on the thread that sends
+        except Exception:  # the report goes without
+            pass
+        self._put(embed("Honey so far", text, HONEY, fields), picture=picture)
 
     def _uptimes(self):
         session = self.ran.session() if self.ran else self.now() - self.began
@@ -534,6 +546,7 @@ class Notifier:
     # the thread that sends
 
     def _put(self, message, ping=False, picture=False):
+        """picture: True for one of the game, or what makes a Frame."""
         with self._lock:
             if self._url is None:
                 return
@@ -558,7 +571,9 @@ class Notifier:
                 if not self._waiting or self._url is None:
                     return
                 batch = [self._waiting.popleft()]
+                # One with a picture of its own goes alone: a request has room for one, under its last message
                 while self._waiting and len(batch) < 10 and \
+                        not callable(batch[0][2]) and not callable(self._waiting[0][2]) and \
                         sum(size(m[0]) for m in batch) + size(self._waiting[0][0]) <= ALL_TEXT:
                     batch.append(self._waiting.popleft())  # what piled up goes in one request
             try:
@@ -614,7 +629,12 @@ class Notifier:
         return True
 
     def _picture(self, batch):
-        """The game window now, taken on this thread, for a message that is about now."""
+        """What a message brings itself, or the game window now, taken on this thread, for one that is about now."""
+        if callable(batch[0][2]):
+            try:
+                return png(batch[0][2]())
+            except Exception:
+                return None
         if not (self.pictures and self.frame and any(m[2] and self.now() - m[3] < FRESH_S for m in batch)):
             return None
         try:

@@ -1,0 +1,211 @@
+"""The honey chart: which hour the honey counts for, and that both pictures of it come out right."""
+
+import ctypes
+import math
+import time
+import unittest
+
+from bss.core.png import decode_png
+from bss.macro import chart
+from bss.macro.session import HoneyMeter
+from bss.macro.webhook import png
+from bss.ui import theme
+
+B = 10 ** 9
+MIDNIGHT = time.mktime((2026, 1, 15, 0, 0, 0, 0, 0, -1))  # no clocks are changed around then
+
+
+def at(hours, minutes=0):
+    return MIDNIGHT + 3600 * hours + 60 * minutes
+
+
+def run(began, *counts, marks=None, turned_in=(), **more):
+    """A run's file: counts are (minutes since the start, billions)."""
+    meter = HoneyMeter()
+    for minutes, honey in counts:
+        meter.readings.append((minutes * 60.0, round(honey * B)))
+    meter.base = meter.readings[0] if meter.readings else None
+    return {"began": began, "started": time.strftime("%Y-%m-%d %H:%M", time.localtime(began)),
+            "marks": marks or [[0.0, began]], "handed_in": list(turned_in),
+            "events": {"handed_in": len(turned_in)}, **meter.summary(), **more}
+
+
+def days(hours, began=at(0), rate=2):
+    """A run of so many hours with a count every ten minutes."""
+    return run(began, *((10 * i, 1000 + rate * i / 6) for i in range(6 * hours + 1)))
+
+
+class Numbers(unittest.TestCase):
+    def honey(self, d):
+        return [(chart.clock(b["at"]), None if b["honey"] is None else round(b["honey"] / B, 3)) for b in d["bars"]]
+
+    def test_spread_evenly_over_the_full_hour(self):
+        d = chart.data(run(at(3, 30), (0, 1000), (60, 1006), (75, 1009)), at(4, 50))
+        self.assertEqual(self.honey(d), [("03:00", 3), ("04:00", 6)])
+        self.assertEqual([b["whole"] for b in d["bars"]], [False, False])
+        self.assertEqual((d["session"], round(d["this_hour"]), d["as_of"], d["running"], d["older"]),
+                         (9 * B, 6 * B, at(4, 45), True, 0))
+        self.assertEqual(d["per_hour"], round(9 * B / 1.25))
+
+    def test_a_pause_gets_none(self):
+        """Half an hour of work before it and after it, and 3 hours of standing still between two counts."""
+        marks = [[0.0, at(8, 30)], [1800.0, at(12)]]
+        d = chart.data(run(at(8, 30), (0, 1000), (60, 1010), marks=marks), at(12, 31))
+        self.assertEqual(self.honey(d), [("08:00", 5), ("09:00", None), ("10:00", None), ("11:00", None), ("12:00", 5)])
+        self.assertEqual(d["as_of"], at(12, 30))
+        d = chart.data(run(at(8, 30), (0, 1000), (30, 1010), marks=marks))  # counted just when it began
+        self.assertEqual((self.honey(d), d["as_of"]), ([("08:00", 10)], at(9)))
+
+    def test_over_midnight(self):
+        d = chart.data(run(at(23), (0, 1000), (120, 1008)), at(25))
+        self.assertEqual(self.honey(d), [("23:00", 4), ("00:00", 4), ("01:00", None)])
+
+    def test_the_bars_add_up_to_the_session(self):
+        readings = [(0, 1000)]
+        for i in range(1, 200):
+            readings.append((readings[-1][0] + 1 + i * 7 % 13, readings[-1][1] + i % 5))
+        for marks in (None, [[0.0, at(3)], [5000.0, at(9)], [5000.1, at(12, 7)], [20000.0, at(20)]]):
+            r = run(at(3), *readings, marks=marks)
+            d = chart.data(r, None, most=1000)
+            self.assertAlmostEqual(sum(b["honey"] or 0 for b in d["bars"]), r["honey_gained"], delta=1)
+            self.assertAlmostEqual(sum(b["measured"] for b in d["bars"]), r["measured_seconds"], delta=0.01)
+
+    def test_honey_that_was_spent_does_not_count(self):
+        d = chart.data(run(at(3), (0, 1000), (10, 1002), (20, 500), (30, 503)), at(3, 31))
+        self.assertEqual(self.honey(d), [("03:00", 5)])
+
+    def test_nothing_and_one_count(self):
+        for r in ({"began": at(3)}, run(at(3, 10)), run(at(3, 10), (1, 1000))):
+            for now in (at(3, 20), None):
+                d = chart.data(r, now)
+                self.assertEqual([(b["honey"], b["whole"]) for b in d["bars"]], [(None, False)])
+                self.assertEqual((d["session"], d["per_hour"], d["this_hour"]), (None, None, None))
+                self.assertIn("not yet" if now else "no count", [value for _name, value in chart.fields(d)])
+        self.assertEqual(d["as_of"], at(3, 11))
+        d = chart.data(run(at(3), (0, 1000), (0.1, 1000)))  # six seconds: no rate
+        self.assertEqual((d["session"], d["per_hour"]), (0, None))
+
+    def test_a_new_hour_has_no_honey_yet(self):
+        r = run(at(3), (0, 1000), (55, 1010))
+        self.assertEqual(self.honey(chart.data(r, at(4, 1)))[-1], ("04:00", None))
+        d = chart.data(r)  # it ended before
+        self.assertEqual((self.honey(d), d["bars"][-1]["whole"]), ([("03:00", 10)], True))
+
+    def test_only_the_last_24_hours_are_drawn(self):
+        d = chart.data(days(30))
+        self.assertEqual((len(d["bars"]), d["older"], d["session"]), (24, 6, 60 * B))
+        self.assertEqual((d["bars"][0]["at"], d["bars"][-1]["at"]), (at(6), at(29)))
+        self.assertTrue(all(b["whole"] for b in d["bars"]))
+        # the computer's clock was years behind when it began
+        self.assertEqual(len(chart.data({**days(2), "began": 1000.0, "marks": [[0.0, 1000.0], [60.0, at(3)]]})["bars"]), 24)
+
+    def test_quests_in_their_hour(self):
+        quests = [[at(3, 59), "Polar Bear", "Ladybug Poppers"], [at(4), "Bucko Bee", "Petals"],
+                  [at(4, 30), "Bucko Bee", "Bombard"]]
+        d = chart.data(run(at(3), (0, 1000), (100, 1010), turned_in=quests), at(4, 45))
+        self.assertEqual([(b["quests"], b["names"]) for b in d["bars"]],
+                         [(1, ["Polar Bear: Ladybug Poppers"]), (2, ["Bucko Bee: Petals", "Bucko Bee: Bombard"])])
+        self.assertEqual(d["quests"], 3)
+        self.assertEqual(chart.about(d["bars"][0]),
+                         "03:00 to 04:00: 6.00B. Turned in: Polar Bear: Ladybug Poppers")
+        self.assertIn(" in 40 minutes. Turned in: ", chart.about(d["bars"][1]))
+
+    def test_a_file_from_before(self):
+        r = run(at(3), (0, 1000), (120, 1010), turned_in=[[at(3), "x", "y"]])
+        for key in ("began", "marks", "handed_in"):
+            del r[key]
+        d = chart.data(r)
+        self.assertEqual(self.honey(d), [("03:00", 5), ("04:00", 5)])
+        self.assertEqual((d["quests"], [b["quests"] for b in d["bars"]]), (1, [0, 0]))
+
+    def test_in_words(self):
+        d = chart.data(run(at(11), (0, 1000), (92, 1009.2)), at(12, 40))
+        self.assertEqual(chart.fields(d), [
+            ("Honey per hour", "6.00B"), ("Honey this hour", "3.20B (since 12:00)"), ("Honey this session", "9.20B"),
+            ("Quests turned in", "0")])
+        d = chart.data(run(at(11), (0, 1000), (92, 1009.2)))
+        self.assertEqual(chart.fields(d)[1:3], [("Honey in the last hour", "3.20B (12:00 to 12:32)"),
+                                                ("Honey last session", "9.20B")])
+
+    def test_short_numbers(self):
+        self.assertEqual([chart.compact(n) for n in (0, 7, 999.6e9, 999.4e9, 40e9, 31.88e9, 2.409e9, 100e6, 5000)],
+                         ["0", "7", "1T", "999B", "40B", "31.9B", "2.41B", "100M", "5K"])
+
+    def test_steps_of_the_axis(self):
+        for top in (1, 7, 30 * B, 31.9 * B, 999 * B, 1.2e15):
+            step = chart._step(top)
+            self.assertIn(f"{step:.0e}"[0], "125")
+            self.assertIn(math.ceil(top / step - 1e-9), (2, 3), top)
+
+
+class Drawn(unittest.TestCase):
+    def test_the_trackers_colours_and_fonts(self):
+        for name in ("WAX", "EDGE", "CREAM", "MUTED", "HONEY", "LEAF", "INK"):
+            self.assertEqual(getattr(chart, name), getattr(theme, name), name)
+        self.assertEqual(chart.PALE, theme.mix(theme.WAX, theme.HONEY, 0.5))
+        self.assertEqual((chart.HEAD, chart.BODY), ("Bahnschrift SemiBold", theme.BODY_FAMILY))
+
+    def test_everything_is_inside(self):
+        for hours in (0, 1, 10, 24, 40):
+            for now in (at(hours), None):
+                d = chart.data(days(hours), now)
+                for b in d["bars"]:
+                    b["quests"] = 12
+                for w, h, k in ((960, 540, 1), (664, 360, 0.68), (1130, 360, 0.68)):
+                    bars = 0
+                    for op in chart.layout(d, w, h, k):
+                        if op[0] == "rect":
+                            _, x0, y0, x1, y1, colour = op
+                            self.assertTrue(0 <= x0 < x1 <= w and 0 <= y0 < y1 <= h, op)
+                            bars += colour in (chart.HONEY, chart.PALE)
+                        else:
+                            _, x, y, text, px, _colour, _family, align = op
+                            wide = 0.55 * px * len(text)  # more than either font takes
+                            x -= {"left": 0, "center": wide / 2, "right": wide}[align]
+                            self.assertTrue(-8 <= x and x + wide <= w + 8 and 0 <= y and y + 1.35 * px <= h, op)
+                    counted = sum(bool(b["honey"]) for b in d["bars"])
+                    self.assertEqual(bars, counted + 2)  # and two in the legend
+
+    def test_the_bar_under_the_pointer(self):
+        d = chart.data(days(24))
+        for w, h, k in ((960, 540, 1), (664, 360, 0.68)):
+            drawn = [op for op in chart.layout(d, w, h, k) if op[0] == "rect" and op[5] == chart.HONEY][:-1]
+            self.assertEqual(len(drawn), 24)
+            for bar, (_, x0, _y0, x1, _y1, _colour) in zip(d["bars"], drawn):
+                self.assertEqual([chart.bar_at(d, w, x, k) for x in (x0 + 1, x1 - 1)], [bar, bar])
+            self.assertIsNone(chart.bar_at(d, w, 5, k))
+            self.assertIsNone(chart.bar_at(d, w, w - 2, k))
+
+    def test_the_picture(self):
+        d = chart.data(run(at(3), (0, 1000), (60, 1006), (90, 1008)), at(4, 31))
+        d["bars"][0]["quests"] = 1
+        frame = decode_png(png(chart.picture(d)))
+        self.assertEqual((frame.width, frame.height), (960, 540))
+        self.assertEqual(frame.pixel(2, 2), theme.rgb(chart.WAX))
+        whole, part = (op for op in chart.layout(d) if op[0] == "rect" and op[5] in (chart.HONEY, chart.PALE)
+                       and op[4] == 432)
+        for _, x0, y0, x1, y1, colour in (whole, part):
+            self.assertEqual(frame.pixel((x0 + x1) // 2, (y0 + y1) // 2), theme.rgb(colour))
+        self.assertNotEqual(whole[5], part[5])
+        number = frame.crop(28, 50, 200, 60)
+        colours = {number.pixel(x, y) for x in range(200) for y in range(60)}
+        self.assertIn(theme.rgb(chart.CREAM), colours)
+        self.assertGreater(len(colours), 5)  # smooth edges
+
+    def test_it_gives_back_what_it_takes_from_windows(self):
+        user, kernel = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        user.GetGuiResources.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+
+        def held():
+            return user.GetGuiResources(kernel.GetCurrentProcess(), 0)
+        d = chart.data(days(5), at(5))
+        chart.picture(d)
+        before = held()
+        for _ in range(200):
+            chart.picture(d, 320, 180)
+        self.assertLessEqual(held(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
