@@ -26,16 +26,19 @@ import math
 import threading
 import time
 import types
+from collections import deque
 
 from bss.core.capture import ScreenDriver
 from bss.core.input import FocusLost, high_resolution_timer, make_controller, roblox_window_ok, stay_awake
 from bss.core.ocr_service import OcrService
 from bss.core.vision import load_profile
+from bss.macro import chart
 from bss.macro.crab import FIELD as CRABS_FIELD, Crab, CrabWatch, left_alone, stand_in
 from bss.macro.detect import Detect
 from bss.macro.died import DeathWatch, Died, expected, shows_death
 from bss.macro.drops import FeedWatch
-from bss.macro.session import HoneyMeter, Tally, Uptime, hunted, past_runs, read_honey, run_name, save_run, short
+from bss.macro.session import (DayTimes, HoneyMeter, Tally, Uptime, hunted, past_runs, read_honey, run_name, save_run,
+                               short)
 from bss.macro.dryrun import route_names
 from bss.macro.engine import PAUSES, Engine, TaskFailed, in_short, let_go, load_fields, rest, why
 from bss.macro.facing import HiveSight
@@ -811,6 +814,8 @@ def take_honey(ctx, meter, start, why):
         ctx.log("warn", message=f"honey not read ({type(e).__name__}: {e})")
         return
     kept = meter.add(ctx.controller.clock.now() - start, v)
+    if kept and hasattr(ctx, "uptime"):
+        ctx.uptime.due()  # the tracker's chart goes by the file
     info = {"why": why, "honey": short(v) if v else "unread", "kept": kept}
     if meter.seconds:
         info.update(gained=short(meter.gained), per_hour=short(meter.rate))
@@ -851,15 +856,22 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     ctx.controller = make_controller(stop=stop, armed=True)
     start = ctx.controller.clock.now()
     meter = HoneyMeter()
+    times, turned_in = DayTimes(began), deque(maxlen=500)  # for the chart
 
     def write(event, **info):
         t = round(ctx.controller.clock.now() - start, 1)
         ctx.events.add(t, event, info)
+        times.look(t, time.time())
+        if event == "handed_in":
+            turned_in.append([round(time.time(), 1), str(info.get("giver")), str(info.get("quest"))])
         put_out(print_fn, f"{t:9.1f}s  {event:<9} " + ", ".join(f"{k}={v}" for k, v in info.items()))
+
+    def so_far():
+        return run_summary(ctx, meter, what, ctx.controller.clock.now() - start, began, times.marks, turned_in)
 
     def save(result=None):
         """What the run did so far, into its file. Returns where that is."""
-        summed = run_summary(ctx, meter, what, ctx.controller.clock.now() - start, began)
+        summed = so_far()
         if result:
             return save_run({**summed, "result": result}, name=saved_as)
         ctx.summary = notifier.summary = summed
@@ -868,7 +880,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     # Not log: the honey report says it too
     ctx.uptime = Uptime(ctx.controller.clock.now, write, lambda: save("running"), before)
     # A thread of its own takes the picture, with a driver of its own: that's how ScreenDriver wants it
-    notifier = Notifier(settings, log=write, frame=lambda: ScreenDriver().game_frame(), ran=ctx.uptime)
+    notifier = Notifier(settings, log=write, frame=lambda: ScreenDriver().game_frame(), ran=ctx.uptime,
+                        chart=lambda: chart.data(so_far(), time.time()))
     settings.pop("webhook")  # its address is a secret: from here on nothing can print it
 
     def log(event, **info):
@@ -990,11 +1003,13 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     return ctx
 
 
-def run_summary(ctx, meter, field, seconds, began=None):
+def run_summary(ctx, meter, field, seconds, began=None, marks=None, turned_in=()):
     """What a run did, for bss_macro_runs/: honey per hour and how often each thing happened. seconds: how long it ran,
-    pauses not counted; began: when it did, by the computer's clock."""
+    pauses not counted; began: when it did, by the computer's clock; marks: DayTimes', by which chart.py knows the time
+    of day of each count; turned_in: [when, giver, quest] of each."""
     began = time.time() - seconds if began is None else began
     return {"field": field, "started": time.strftime("%Y-%m-%d %H:%M", time.localtime(began)),
+            "began": began, "marks": list(marks or [[0.0, began]]), "handed_in": list(turned_in),
             "minutes": round(seconds / 60, 1), "result": getattr(ctx, "result", "error"),
             "events": dict(ctx.events.counts), **meter.summary()}
 

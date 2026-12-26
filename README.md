@@ -80,7 +80,9 @@ Windows doesn't go to sleep or turn the screen off by itself.
 
 The log says the total uptime of all your runs and then that of this session, at the start, every 10 minutes and at the
 end. The **Log** tab shows both above the log, and so do the Discord honey report and end message. Pauses don't count,
-neither here nor for the time limit. Each run has one file in `bss_macro_runs/`, saved every 5 minutes and at the end.
+neither here nor for the time limit. Each run has one file in `bss_macro_runs/`, saved after every honey count, every 5
+minutes and at the end. The **Honey** tab draws it: honey per hour, since the last full hour, in this session, and the
+quests turned in, with a bar for each hour of the last 24. A paler bar is an hour it didn't measure in full.
 
 Keys that work while the game is in front, with the tracker open (change them on the Macro page's **Keys** tab):
 
@@ -190,8 +192,9 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   empties the bag, looks through up to six fields one after the other until the bee comes out, and fights it. Once an
   hour, or every night while a quest asks for it. The character can die in the fight; that costs only time and
   the pollen in the bag (`bss/macro/vicious.py`). Not yet tried in the game.
-- **Discord**: messages about a run in a channel of yours: start and end, honey so far, quests, fields, what was collected, problems (with
-  a ping, if you like). Set it up on the Macro page's Discord tab. The webhook's address is a secret; it is kept in
+- **Discord**: messages about a run in a channel of yours: start and end, honey so far, quests, fields, what was
+  collected, problems (with a ping, if you like). With **Add the chart to honey reports**, on unless you switch it off,
+  the honey chart comes with them as a picture. Set it up on the Macro page's Discord tab. The webhook's address is a secret; it is kept in
   `bss_macro_settings.json` on this computer only.
 
 See what it reads and would do next, without moving:

@@ -64,6 +64,7 @@ DEFAULTS = {
         "fields": {"Clover": True, "Spider": True, "Cactus": True, "Rose": True, "Mountain Top": True, "Pepper": True}},
     "webhook": {              # messages to a Discord channel, see webhook.py. url is a secret: never print it
         "on": False, "url": "", "every_minutes": 30, "ping_id": "", "pictures": False,
+        "chart": True,        # a picture of the honey hour by hour with each honey report
         "groups": {"run": True, "honey": True, "quests": True, "fields": False, "collected": False,
                    "problems": True}},
 }

@@ -115,6 +115,23 @@ class Run(unittest.TestCase):
         last = json.loads((self.folder / seen[-2][-1]).read_text(encoding="utf-8"))
         self.assertEqual((last["minutes"], last["result"]), (30, "stopped"))
 
+    def test_what_the_chart_needs(self):
+        """In the file, and for Discord from the run itself."""
+        made = []
+
+        def work(_task, ctx):
+            ctx.log("handed_in", giver="Bucko Bee", quest="Petals")
+            made.append(self.notifier.call_args.kwargs["chart"]())
+        with mock.patch.object(live, "Notifier") as self.notifier:
+            ctx = self.go(Work(1000 + 600, work))
+        self.assertEqual((made[0]["quests"], made[0]["bars"][-1]["names"], made[0]["running"]),
+                         (1, ["Bucko Bee: Petals"], True))
+        saved = json.loads((self.folder / "run_20260102_000000.json").read_text(encoding="utf-8"))
+        self.assertAlmostEqual(saved["began"], time.time(), delta=60)
+        self.assertEqual(saved["marks"][0], [0.0, saved["began"]])
+        self.assertEqual([q[1:] for q in saved["handed_in"]], [["Bucko Bee", "Petals"]])
+        self.assertEqual(saved["events"], ctx.summary["events"])
+
     def test_time_that_stands_still_does_not_count(self):
         """A pause: the run's clock stops, whatever the computer's does."""
         ctx = self.go(Work(1000 + 1200), minutes=60)
