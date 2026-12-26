@@ -98,6 +98,27 @@ class Counting(unittest.TestCase):
             slip = [look[0], "+1 Ojl (from Stockings)", look[2]]
             self.assertEqual(after_e(["+1 Trea (from Stockings)"] if first == "Treat" else [], look, slip, look).count(), 3)
 
+    def test_the_real_stockings(self):
+        """What the reader made of the feed on 26 December 2026, a second between two looks."""
+        mitten, converter, ticket = ("+1 Single Mitten (from Stocking) (Sent To Beequip Inbox)",
+                                     "+1 Micro-Converter (from Stocking)", "+1 Ticket (from Stocking)")
+        looks = [[], [(258, mitten), (258, "+1 -Slnqle Mitten :frorr: Stock;ng) :sent To Beeql.:lp Inbox:")],
+                 [(262, mitten), (262, "+E Sgngle Mitten (from Stocking} (Sent To Beequip inbox)")],
+                 [(232, mitten), (258, converter), (232, "+1 S\u00e5nqle Mitten ifrom Stockinq.t (Sent To Bee quip (nbox)")],
+                 [(232, mitten), (258, "+1 Micro-Converter (from Stockin )"), (258, converter)],
+                 [(204, mitten), (230, converter), (258, ticket), (204, "+: b:nq19 Mitten %tocklnq: 1139nt Tc"),
+                  (204, "+1 Sing(e Mitten (from Stocking) (Sent To Beequip Inbox)")],
+                 [(200, "+1 Single Mitten (from SteekinqjiSent To Beequip Inbox)"), (228, "+1 Micro-Converter (from Stock\\nq)"),
+                  (258, ticket), (202, "o Beequip Inbox)"), (228, "+1 Micro\u2022Converter (from Stockin )")],
+                 [(229, converter), (258, ticket), (260, "+1 Ticket (from Stockin")]]
+        for seen, count in ((looks, 3), (looks[:5], 2)):  # the Ticket came last
+            drops = Drops(("stockings",))
+            drops.press(1)
+            for i, look in enumerate(seen):
+                drops.add(2 + i, look)
+            self.assertEqual((drops.count(), drops.new_rows), (count, [mitten, converter, ticket][:count]))
+            self.assertEqual(drops.items(), [("Single Mitten", 1), ("Micro-Converter", 1), ("Ticket", 1)][:count])
+
     def test_the_same_line_many_times(self):
         looks = [["+1 Treat (from Stockings)"]] * 5 + [["+1 Trea (from Stockings)"], [], ["+1 Treat (from Stockings)"]] * 3
         drops = after_e(*looks)
