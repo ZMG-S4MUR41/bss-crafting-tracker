@@ -275,7 +275,7 @@ class Page(unittest.TestCase):
                 if isinstance(w, tk.Checkbutton):
                     if w.cget("text") not in [name for _key, name, _text in NEWS]:  # they do nothing while it is off
                         on = w.cget("text") in ("Sprinkler in the middle of the field",  # they use nothing up
-                                                "Convert the hive balloon too")
+                                                "Convert the hive balloon too") or ", level " in w.cget("text")
                         self.assertEqual(w.var.get(), on, w.cget("text"))
                 elif isinstance(w, Entry):
                     self.leave(w)  # tabbed through, not changed
@@ -301,6 +301,25 @@ class Page(unittest.TestCase):
             self.assertEqual(self.saved.call_args.args[0], self.app.macro)
             box.invoke()
             self.assertEqual(self.app.macro, defaults(mode="quests"), text)
+
+    def test_the_hunt_for_the_vicious_bee(self):
+        off = macro_settings.DEFAULTS["vicious"]
+        self.open(hive_bees=25)
+        self.assertTrue(any("can die in the fight" in t and "only time and the pollen in the bag" in t
+                            for t in self.texts()))
+        self.assertIn("With 25 bees in your hive (Getting around tab) it leaves out Mountain Top and Pepper.", self.texts())
+        for text, change in (("Hunt at night", {"on": True}),
+                             ("Break off work on other quests for it", {"during_quests": True}),
+                             ("Rose, level 5-7", {"fields": {**off["fields"], "Rose": False}})):
+            box = self.named(text, tk.Checkbutton)[0]
+            box.invoke()
+            self.assertEqual(self.app.macro["vicious"], {**off, **change}, text)
+            self.assertEqual(self.saved.call_args.args[0]["vicious"], {**off, **change}, text)
+            box.invoke()
+            self.assertEqual(self.app.macro["vicious"], off, text)
+        self.assertEqual(macro_settings.DEFAULTS["vicious"], off)
+        self.app.navigate("Macro", "Vicious Bee")
+        self.assertIn("Hunt at night", self.texts())
 
     def test_the_hive_balloon(self):
         for changes, comes_home in (({"mode": "field"}, True), ({"rotation": ["Sunflower", "Rose"]}, False),

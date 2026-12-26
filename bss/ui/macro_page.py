@@ -27,6 +27,7 @@ from bss.macro.ahk import SIZES
 from bss.macro.engine import load_fields
 from bss.macro.quests import whose
 from bss.macro.session import UptimeShown, past_runs, uptime
+from bss.macro.vicious import FIELDS as VICIOUS_FIELDS
 from bss.paths import HERE
 from bss.ui.widgets import (
     B, BERRY, BG, CREAM, EDGE, FAINT, FIELD, G, GLYPH, H, HONEY, LEAF, MUTED, PAGE_PAD, PAGE_WIDTH, S, WAX, Btn, Card,
@@ -53,6 +54,8 @@ BEESMAS = (("stockings", "Stockings", "Brown Bear", "Every hour", "A Beequip and
            ("samovar", "Samovar", "Honeysuckle", "Every 6 hours", "Nectar, Honeysuckle and other items."),
            ("lid_art", "Lid Art", "Onett", "Every 8 hours", "Three bees, seeds and other items."),
            ("gummy_beacon", "Gummy Beacon", "Gummy Mask", "Every 8 hours", "Gumdrops on five fields. The server is told your name."))
+VICIOUS_LEVELS = {"Clover": "1-3", "Spider": "2-4", "Cactus": "4-7", "Rose": "5-7", "Mountain Top": "6-8",
+                  "Pepper": "9-12"}
 OWN_TIME, FIXED_TIME = "The field's own time", "A fixed time"
 QUEST_MINUTES = 10  # what a fixed time starts at
 LIMIT_MINUTES = 60  # and a time limit
@@ -171,6 +174,7 @@ def summary(s):
         collects.append(words(machines) if len(machines) == 1 else f"from {len(machines)} Beesmas machines")
     return (out + (["Works on the quests of Beesmas too."] if s["mode"] == "quests" and beesmas["quests"] else [])
             + ([f"Collects {words(collects)} on the way."] if collects else [])
+            + (["Hunts the Vicious Bee at night."] if s["vicious"]["on"] else [])
             + (["Sends messages to your Discord channel."] if s["webhook"]["on"] else []))
 
 
@@ -183,7 +187,7 @@ class MacroPage:
                   "Discord": "macro_discord_tab", "Log": "macro_log_tab"}
     MACRO_PARTS = {"Hive balloon": "What to do", "Time limit": "What to do", "Which quests first": "Quests",
                    "Quest givers": "Quests", "Ants": "Quests", "Import patterns": "Gather patterns",
-                   "Autoclicker": "Keys", "Beesmas": "Collect on the way"}
+                   "Autoclicker": "Keys", "Beesmas": "Collect on the way", "Vicious Bee": "Collect on the way"}
 
     def macro_init(self):
         self.macro = tidy(macro_settings.load(), load_fields())
@@ -747,6 +751,40 @@ class MacroPage:
         for key, text, picture, every, gives in BEESMAS:
             self.macro_collect_row(wrap, "beesmas", key, text, picture, every, gives, True, MUTED)
         self.macro_text(wrap, "The macro gets to the Gummy Beacon only by cannon and parachute.", 4)
+        self.macro_vicious_block(wrap)
+
+    def macro_vicious_block(self, wrap):
+        """The hunt for the Vicious Bee (vicious.py)."""
+        def change(**changes):
+            self.macro_set("vicious", {**self.macro["vicious"], **changes})
+        self.anchor("Macro", "Vicious Bee", self.section(wrap, "Vicious Bee"))
+        self.macro_text(wrap, "When it gets dark, the macro empties the bag and looks through the fields below, one "
+                              "after the other, until it finds the bee and fights it. It uses none of your items.", 0)
+        self.macro_text(wrap, "Your character can die in the fight. That costs only time and the pollen in the bag.", 4,
+                        CREAM, pady=(0, 8))
+        self.macro_collect_row(wrap, "vicious", "on", "Hunt at night", "Stinger", "", "Gives Stingers.", False, MUTED)
+        row = self.macro_row(wrap)
+        self.macro_number(row, "At most every", self.macro["vicious"]["every_minutes"],
+                          lambda v: change(every_minutes=v), "minutes", low=5, high=1440, whole=True)
+        self.macro_text(row, "Every night while a quest you work on asks for Vicious Bees.", 0, side="left",
+                        expand=True)
+        self.macro_switch(self.macro_row(wrap), "Break off work on other quests for it",
+                          self.macro["vicious"]["during_quests"], lambda on: change(during_quests=on)).pack(side="left")
+        grid = tk.Frame(wrap, bg=BG)
+        grid.pack(anchor="w", pady=(8, 0))
+        for i, (field, level) in enumerate(VICIOUS_LEVELS.items()):
+            cell = tk.Frame(grid, bg=BG)
+            cell.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 10), pady=2)
+            self.macro_switch(
+                cell, f"{field}, level {level}", self.macro["vicious"]["fields"][field],
+                lambda on, f=field: change(fields={**self.macro["vicious"]["fields"], f: on})).pack(side="left")
+        self.macro_follow(self.macro_text(wrap, "", 4), self.macro_vicious_bees)
+
+    def macro_vicious_bees(self):
+        """Which of the fields need a bigger hive."""
+        bees = self.macro["hive_bees"]
+        few = [f for f, (more_than, _way) in VICIOUS_FIELDS.items() if bees <= more_than]
+        return {"text": f"With {bees} bees in your hive (Getting around tab) it leaves out {words(few)}." if few else ""}
 
     def macro_collect_row(self, wrap, group, key, text, picture, every, note, line, fg=CREAM):
         """One thing to collect, or the like: its switch, how often it is ready and a few words about it."""

@@ -59,6 +59,9 @@ DEFAULTS = {
                               # quests: work on the event's quests too; the machines: collect when ready
     "ant_quests": False,      # quests that need ants: use an Ant Pass for the Ant Challenge
     "hive_bees": 25,          # Natro has a shorter way to some places with more than 25 bees
+    "vicious": {              # hunt the Vicious Bee at night, see vicious.py
+        "on": False, "every_minutes": 60, "during_quests": False,  # both don't count while a quest asks for it
+        "fields": {"Clover": True, "Spider": True, "Cactus": True, "Rose": True, "Mountain Top": True, "Pepper": True}},
     "webhook": {              # messages to a Discord channel, see webhook.py. url is a secret: never print it
         "on": False, "url": "", "every_minutes": 30, "ping_id": "", "pictures": False,
         "groups": {"run": True, "honey": True, "quests": True, "fields": False, "problems": True}},
@@ -125,6 +128,12 @@ def load(path=None):
                 s[k].update({c: f for c, f in v.items() if f is None or isinstance(f, str)})
             elif k in ("dispensers", "beesmas"):
                 s[k].update({d: on for d, on in v.items() if d in s[k] and isinstance(on, bool)})
+            elif k == "vicious":
+                fields = v.pop("fields", None)
+                s[k].update({name: x for name, x in v.items() if name in s[k] and _fits(x, s[k][name], name)})
+                if isinstance(fields, dict):
+                    s[k]["fields"].update({f: on for f, on in fields.items()
+                                           if f in s[k]["fields"] and isinstance(on, bool)})
             elif k == "webhook":
                 groups = v.pop("groups", None)
                 s[k].update({name: x for name, x in v.items() if name in s[k] and _fits(x, s[k][name], name)})

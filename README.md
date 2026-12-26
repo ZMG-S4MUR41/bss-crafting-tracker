@@ -183,6 +183,10 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   that this isn't in a field, it looks round once more, knowing that, before it tries other places near by.
 - **Coconut Crab**: when it comes, the macro runs out of the Coconut field by the way home at once, and for the next 2
   hours it gathers in other fields: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).
+- **Vicious Bee** (off until you switch it on, on the Macro page, Collect on the way): when it gets dark, the macro
+  empties the bag, looks through up to six fields one after the other until the bee comes out, and fights it. Once an
+  hour, or every night while a quest asks for it. The character can die in the fight; that costs only time and
+  the pollen in the bag (`bss/macro/vicious.py`). Not yet tried in the game.
 - **Discord**: messages about a run in a channel of yours: start and end, honey so far, quests, fields, problems (with
   a ping, if you like). Set it up on the Macro page's Discord tab. The webhook's address is a secret; it is kept in
   `bss_macro_settings.json` on this computer only.

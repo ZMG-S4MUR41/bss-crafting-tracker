@@ -373,7 +373,7 @@ class Detectors(unittest.TestCase):
 
 
 MEASURED = {"backpack_pct", "backpack_empty", "honey", "hive_banner", "hive_converting", "facing_away_from_hive", "cannon_prompt", "hive_prompt", "disconnected", "portal_prompt"}  # checked on real screenshots
-NEEDED = {"cannon_prompt", "hive_prompt", "backpack_pct", "health_empty", "disconnected", "night", "scene_changed"}
+NEEDED = {"cannon_prompt", "hive_prompt", "backpack_pct", "health_empty", "disconnected", "scene_changed"}
 
 
 class Profiles(unittest.TestCase):

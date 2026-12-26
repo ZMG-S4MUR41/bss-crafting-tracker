@@ -48,7 +48,7 @@ class Tally:
         self._lock = threading.Lock()  # the watches log from threads of their own
 
     def add(self, t, event, info):
-        key = event if event != "home" else f"home_{info.get('how')}"
+        key = {"home": f"home_{info.get('how')}", "vicious": f"vicious_{info.get('result')}"}.get(event, event)
         with self._lock:
             self.counts[key] = self.counts.get(key, 0) + 1
             self.last.append((t, event, info))
@@ -136,6 +136,12 @@ def short(n):
         if abs(n) >= size:
             return f"{n / size:.2f}{suffix}"
     return f"{n:,.0f}"
+
+
+def hunted(events):
+    """What the hunts for the Vicious Bee came to, by a Tally's counts: "1 defeated in 3 hunts", or "" without any."""
+    hunts = sum(n for what, n in events.items() if what.startswith("vicious_"))
+    return f"{events.get('vicious_defeated', 0)} defeated in {hunts} hunt{'' if hunts == 1 else 's'}" if hunts else ""
 
 
 def lasted(seconds):

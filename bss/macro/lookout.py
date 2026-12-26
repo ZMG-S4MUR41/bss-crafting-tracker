@@ -21,8 +21,9 @@ EVERY, HURRY = 0.8, 0.25  # seconds from one picture to the next; HURRY: when on
 # pretend stays with pictures known to be 100 ms late it says 95 to 117.)
 LATE = 0.13
 ASLEEP = 3.0
-# How often each thing is read, in seconds. hive: only while the sprinkler isn't seen (doubtful)
-READ = {"bag": 2.0, "disconnected": 4.0, "fields": 6.0, "hive": 4.0}
+# How often each thing is read, in seconds. hive: only while the sprinkler isn't seen (doubtful). night: nothing is read
+# unless Vicious Bees are hunted (vicious.py); after "disconnected", whose picture may do for it
+READ = {"bag": 2.0, "disconnected": 4.0, "night": 8.0, "fields": 6.0, "hive": 4.0}
 
 
 class Lookout:
