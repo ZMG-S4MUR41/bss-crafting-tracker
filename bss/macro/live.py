@@ -452,6 +452,7 @@ def wire_pause(ctx, pause, drv, ocr, engine):
     """What the run's Pause needs of the real game. From here on the run can be paused; until here it has only loaded."""
     pause.hands, pause.log = Hands(), ctx.log
     pause.window = lambda: window_of(drv, pause.hands)
+    pause.let_go = getattr(ctx.controller.backend, "release_left", pause.let_go)
 
     def careful():
         pause.settle(0)

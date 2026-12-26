@@ -473,15 +473,15 @@ NAME_LOST = "(name not read)"
 def merge(pages):
     """Quests from the menu's screens, top to bottom; screens overlap, so a box can show twice."""
     quests, current, before, here = [], None, [], []  # before, here: the quests on the screen before, and on this one
-    # Quests whose heading showed but wasn't read, mostly because it is on another screen; and the one it would be if the
-    # menu's upper edge cut its heading off, which is the last one on the screen before
+    # Quests whose heading showed but wasn't read, mostly because it is on another screen; and the quests of the screen
+    # before, if it was the first heading: then the menu's upper edge may have cut it off, and it is one of those
     lost = []
     for page in pages:
         above = True  # above the screen's first heading: boxes of a quest that was on the screen before, too
         before, here = here or before, []
         for item in page:
             if item[0] == "quest":
-                cut_off = before[-1] if above and not here and before else None
+                cut_off = list(before) if above and not here else []
                 above, new = False, Quest(item[1], item[2])
                 current = None if item[2] == NAME_LOST else next((q for q in quests if _same_quest(q, new)), None)
                 if current is None:
@@ -517,10 +517,12 @@ def merge(pages):
                 elif o.done or (twin.have or 0) < (o.have or 0) or len(o.text) > len(twin.text) and not twin.done:
                     current.objectives[current.objectives.index(twin)] = o
     for q, whose in lost:
+        # 2026-12-26: three of "Science Bear's Beesmas Lights" were only on the screen that cut off its heading
+        whose = max(reversed(whose), key=lambda x: len(_shared(q, x)), default=None)
         if whose and q.boxes and whose.boxes in (None, q.boxes):
-            # 2026-12-26: three of "Science Bear's Beesmas Lights" were only on the screen that cut off its heading
-            more = [o for o in q.objectives if not _owner([whose], o)]
-            if len(more) < len(q.objectives) and len(whose.objectives) + len(more) <= q.boxes:
+            both = _shared(q, whose)
+            more = [o for o in q.objectives if not any(o is x for x in both)]
+            if both and len(whose.objectives) + len(more) <= q.boxes:
                 whose.objectives += more
                 whose.boxes = q.boxes
                 continue
@@ -545,6 +547,12 @@ def _owner(quests, o):
     """The quest that has this box already; with two of them the one that asks for the same amount."""
     have = [(q, x) for q in reversed(quests) for x in q.objectives if _same(x.text, o.text)]
     return next((q for q, x in have if _amount(_task(x.text)) == _amount(_task(o.text))), have[0][0] if have else None)
+
+
+def _shared(a, b):
+    """a's objectives that b has too, for the same amounts."""
+    return [o for o in a.objectives if any(_same(x.text, o.text) and _amount(_task(x.text)) == _amount(_task(o.text))
+                                           for x in b.objectives)]
 
 
 def _same(a, b):

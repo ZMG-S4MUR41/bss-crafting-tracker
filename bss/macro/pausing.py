@@ -32,6 +32,7 @@ BUTTON_S = 1.0      # from the click that takes the game's focus until the track
 LONG_S = 0.6        # so long nobody holds a key while writing in the chat
 AWAY_S = 120        # nobody has touched the computer for so long: the game may be brought to the front again
 BACK_S = 5          # the same when it is there already, as somebody may be playing
+EVERY_S = 0.5       # between two looks at where its window is
 AGAIN_S = 60        # until the next try, when it couldn't go on
 
 # Where the game's window is
@@ -137,7 +138,8 @@ class Pause:
     paused or None, why the macro has lost its place or None). It waits with settle().
     passed(seconds): so long it took. off_course(why): the macro lost its place.
     window(): where the game's window is, FRONT... As long as nobody says, it counts as minimised.
-    untouched(): for how many seconds nobody has used the computer."""
+    untouched(): for how many seconds nobody has used the computer.
+    let_go(): keys that Windows didn't take the key-up for, on a lock screen, once more. Whether there were any."""
 
     def __init__(self, signal, stop, say=cue):
         self.signal, self.stop, self.cue = signal, stop, say
@@ -146,9 +148,10 @@ class Pause:
         self.prompt = lambda: ""
         self.look = lambda *_a: (None, None)
         self.passed, self.off_course = lambda seconds: None, lambda why: None
-        self.window, self.untouched = lambda: MINIMISED, untouched
+        self.window, self.untouched, self.let_go = lambda: MINIMISED, untouched, lambda: False
         self.away = None        # since when the game isn't in front, if that is why it is paused
         self._try_at, self._told = 0.0, None  # when it may go on by itself at the earliest; why it couldn't, as logged
+        self._look_at, self._closed = 0.0, None  # when the window is looked for again; since when there is none
         self.clicked = 0        # after how many pauses something in the game had been clicked
         self.sitting = False    # the run has noticed, and does nothing
         self.lost = None        # why the macro has lost its place, as somebody saw it meanwhile
@@ -184,6 +187,7 @@ class Pause:
         works when the mouse button comes up, and the click has taken the focus before that. If not, it is paused
         until the game can be in front again (_by_itself). False: that is the end of the run."""
         self.clock.stand_still()
+        self.away = None  # of a pause just before this one
         end = time.monotonic() + BUTTON_S
         while not self.signal.wait(0):
             late = time.monotonic() > end
@@ -192,28 +196,47 @@ class Pause:
                 return False
             if late:
                 self.away, self._try_at, self._told = time.monotonic(), 0.0, None
+                self._look_at, self._closed = 0.0, None
                 self.signal.ask()
         return True
 
     def _by_itself(self):
         """Paused because the game went out of the front: whether that is over."""
         now = time.monotonic()
-        if now < self._try_at:
+        if now < self._look_at:
             return
-        self._try_at = now + 0.5
+        self._look_at = now + EVERY_S
         where, still = self.window(), self.untouched()
+        self._closed = (self._closed or now) if where == CLOSED else None
         if where == MINIMISED:
-            raise StopRequested("the game was minimised")
-        if where == CLOSED and still < now - self.away:  # else it closed by itself, and live.py opens it again
-            raise StopRequested("the game was closed")
-        if still >= (BACK_S if where == FRONT else AWAY_S):
+            self._end("the game was minimised")
+        if where == CLOSED and still < now - self._closed:  # else it closed by itself, and live.py opens it again
+            self._end("the game was closed")
+        if now >= self._try_at and still >= (BACK_S if where == FRONT else AWAY_S):
             self.signal.clear()
+
+    def _end(self, why):
+        """For good: who puts things right on the way out, the camera say, is not to begin another pause."""
+        self.stop.set()
+        self.signal.clear()
+        raise StopRequested(why)
+
+    def _let_go_late(self):
+        if time.monotonic() < self._late_at:
+            return
+        self._late_at = time.monotonic() + EVERY_S
+        try:
+            if self.let_go() and self.hands:
+                self.stop.wait(SETTLE_S)
+                self.hands.begin()  # those were the macro's
+        except OSError:  # the lock screen is still there
+            pass
 
     def sit_out(self, key=None, resting=False, flying=False):
         """Returns when the run goes on. See Controller.check_pause, which has let go of the keys."""
         with self._lock:
             self.sitting, watched = True, self._behind  # overdue() has watched the hands since then
-        began = time.perf_counter()
+        began, self._late_at = time.perf_counter(), 0.0
         self.log("paused", message="every key is up; the pause key or Continue goes on" if self.away is None else
                  f"the game isn't in front any more ({self.window()}); every key is up, and it goes on by itself when "
                  f"nobody has used the mouse or the keyboard for {in_words(AWAY_S)}")
@@ -230,6 +253,7 @@ class Pause:
             try:
                 while self.signal.wait(0):
                     self._nap()
+                    self._let_go_late()
                     if self.away is not None:
                         self._by_itself()
                 stay, lost = self.look(before, key, resting, flying)

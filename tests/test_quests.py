@@ -1155,6 +1155,20 @@ class NewMenu(unittest.TestCase):
         other = [("quest", "", q.NAME_LOST), *boxes([lights[1], "Chase 77 Fireflies. 18/77"]), ("boxes", 2)]
         self.assertEqual(len(q.merge([above, other])[1].objectives), 2)
 
+    def test_a_short_quest_cut_off_is_not_the_one_below_it(self):
+        """With both on the screen before, and a box of the lower one never read, that one would count as finished."""
+        def boxes(*texts):
+            return [("objective", t) if t.endswith("Complete!") else ("objective", t, "red") for t in texts]
+        bluff = boxes("Collect 160.000.000 Blue Pollen. Complete!", "Collect 140.000.000 Pollen from the Mountain Top "
+                      "Field. Complete!", "Collect 81.000.000 Pollen from the Blue Flower Field. Complete!")
+        treck = [("quest", "Black Bear", "Triple Treck"), *boxes(
+            "Collect 150.000.000 Pollen from the Mountain Top Field. Complete!",
+            "Collect 150.000.000 Pollen from the Coconut Field. Complete!")]
+        quests = q.merge([[("quest", "Brown Bear", "Blue-Mount-Bluf"), *bluff, ("boxes", 3), *treck],
+                          [("quest", "", q.NAME_LOST), *bluff[1:], ("boxes", 3), *treck, ("boxes", 3)]])
+        self.assertEqual([(x.name, len(x.objectives), x.unread, x.done) for x in quests],
+                         [("Blue-Mount-Bluf", 3, 0, True), ("Triple Treck", 2, 1, False)])
+
     def test_white_letters_on_green_are_dark_on_white_for_the_reader(self):
         self.menu("menu_beesmas").lines()
         crop = self.crops[0]

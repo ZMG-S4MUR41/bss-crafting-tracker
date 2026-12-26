@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from bss.core.contracts import BrokenOff, Controller, FakeClock, Frame, RealClock, RecordingBackend, StopRequested
-from bss.core.input import FocusGuard, FocusLost
+from bss.core.input import FocusGuard, FocusLost, SendInputBackend
 from bss.macro import crab, engine, errands, live, pausing, quests
 from bss.macro.buffs import LiveSpeed
 from bss.macro.detect import Detect
@@ -225,7 +225,7 @@ class Focus(Case):
     def left_alone(self, *does, windows=(), untouched=0.0):
         """The pause that begins by itself. does: what happens at each look; windows: where the game's window is, the
         last one for good."""
-        for name, value in (("BUTTON_S", 0.01), ("AGAIN_S", 0.02)):
+        for name, value in (("BUTTON_S", 0.01), ("AGAIN_S", 0.02), ("EVERY_S", 0.002)):
             p = mock.patch.object(pausing, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -297,6 +297,82 @@ class Focus(Case):
         self.left_alone(windows=[pausing.COVERED, pausing.COVERED, pausing.MINIMISED], untouched=pausing.AWAY_S)
         self.assertRaisesRegex(StopRequested, "minimised", self.c.hold, "w", 1)
         self.assertFalse(isinstance(self.pause.away, float))
+
+    def test_no_other_pause_on_the_way_out(self):
+        """The camera is turned back then (AhkPattern.run): that began another pause, which nothing ended."""
+        for where, does in ((pausing.MINIMISED, 0.0), (pausing.CLOSED, 0.0)):
+            with self.subTest(where):
+                self.setUp()
+                self.left_alone(windows=[pausing.COVERED, pausing.COVERED, where], untouched=does)
+                with self.assertRaises(StopRequested):
+                    try:
+                        self.c.hold("w", 1)
+                    finally:
+                        self.assertRaises(StopRequested, self.c.tap, "comma")
+                self.assertEqual((self.signal.is_set(), self.stop.is_set(), self.said()), (False, True, ["paused"]))
+        self.doCleanups()
+
+    def test_crashed_long_after_somebody_used_the_computer(self):
+        """That was before it crashed, or it was the macro's own Alt that should bring the game to the front."""
+        self.left_alone(windows=[pausing.COVERED] * 6 + [pausing.CLOSED])
+        began = time.monotonic()
+        touched = [began + 0.02]  # after it was covered
+        self.pause.untouched = lambda: time.monotonic() - touched[0]
+        self.pause.look = lambda *_a: (None, live.CLOSED)
+        with mock.patch.object(pausing, "AWAY_S", 0.15):
+            self.assertRaisesRegex(BrokenOff, "closed", self.c.hold, "w", 1)
+
+    def test_keys_that_windows_did_not_let_go_of(self):
+        """On a lock screen. They stayed down until the run ended."""
+        self.left_alone(*[lambda: None] * 30, lambda: setattr(self, "still", pausing.AWAY_S))
+        locked, sent = [False], []
+
+        class User32:
+            def SendInput(_self, _n, events, _size):
+                if locked[0]:
+                    return 0
+                sent.append(events[0].ki.dwFlags & 2)
+                return 1
+        sender = SendInputBackend(user32=User32())
+        self.addCleanup(sender.close)
+        sender.arm()
+        self.c.backend = FocusGuard(sender, lambda: self.front)
+        self.pause.let_go = self.c.backend.release_left
+        self.clock.at = [(0.5, lambda: (self.away(), locked.__setitem__(0, True)))]
+        begun, begin = [], self.player.begin
+        self.player.begin = lambda: (begun.append(self.player.looks), begin())
+        real = self.player.look
+
+        def look():
+            real()
+            if self.player.looks == 10:
+                self.assertEqual((sender.held, sent), ({"w"}, [0]))
+                locked[0] = False
+            if self.player.looks == 25:
+                self.assertEqual((sender.held, sent), (set(), [0, 2]))
+        self.player.look = look
+        self.c.hold("w", 1)
+        self.assertEqual((sent, len(begun)), ([0, 2, 0, 2], 2))
+
+    def test_the_players_own_pause_just_as_it_goes_on(self):
+        self.left_alone(untouched=pausing.AWAY_S)
+        real, times, aways = self.keys.key_down, [], []
+
+        def key_down(key):
+            times.append(key)
+            if len(times) == 2:  # a click on the tracker's Pause button: first the focus, then the signal
+                self.signal.set()
+                raise FocusLost("again")
+            real(key)
+
+        def back(*_a):
+            aways.append(self.pause.away is None)
+            return None, None
+        self.keys.key_down, self.pause.look = key_down, lambda *a: (setattr(self, "front", True), back())[1]
+        with mock.patch.object(self.pause, "sit_out", side_effect=self.pause.sit_out) as sat:
+            threading.Timer(0.3, lambda: self.signal.clear()).start()
+            self.c.hold("w", 1)
+        self.assertEqual((sat.call_count, aways), (2, [False, True]))
 
     def test_closed_by_the_player(self):
         """Who goes on using the computer has closed it; if nobody does, it crashed, and it is opened again."""

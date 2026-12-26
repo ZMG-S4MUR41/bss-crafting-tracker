@@ -218,6 +218,12 @@ class FocusGuard(KeyBackend):
         if first is not None:
             raise first
 
+    def release_left(self):
+        """Once more for the keys that Windows took no key-up for. Whether there were any; OSError: it still doesn't."""
+        left = bool(self.inner.held)
+        self.inner.release_all()
+        return left
+
 
 def roblox_window_ok(hwnd_provider=None, user32=None):
     """A window_ok callable: True when the Roblox window is the foreground window."""
