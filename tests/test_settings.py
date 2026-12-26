@@ -1,5 +1,6 @@
 """The macro's settings, importing patterns, and taking over a Natro folder."""
 
+import fnmatch
 import math
 import tempfile
 import unittest
@@ -144,7 +145,28 @@ class Saved(Folder):
         st.save(s, f)
         self.assertEqual(st.load(f)["quests"], ["Brown Bear"])
         f.write_text("{broken")
+        st.backup_of(f).write_text("[1]")
         self.assertEqual(st.load(f)["mode"], "field")
+
+    def test_the_second_copy(self):
+        """The Discord address isn't lost with the file."""
+        f = self.root / "s.json"
+        s = st.load(f)
+        s["webhook"].update(url="https://x", on=True)
+        st.save(s, f)
+        for text in ("", "{broken", "[]", None):
+            f.unlink() if text is None else f.write_text(text)
+            self.assertEqual(st.load(f), s, text)
+        s["webhook"]["url"] = ""  # taken away: from both
+        st.save(s, f)
+        f.write_text("")
+        self.assertEqual(st.load(f)["webhook"]["url"], "")
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["s.backup.json", "s.json"])
+
+    def test_git_leaves_both_alone(self):
+        ignored = [line.strip() for line in (st.HERE / ".gitignore").read_text(encoding="utf-8").splitlines()]
+        for path in (st.FILE, st.FILE.with_suffix(".tmp"), st.backup_of(st.FILE), st.backup_of(st.FILE).with_suffix(".tmp")):
+            self.assertTrue(any(fnmatch.fnmatch(path.name, line) for line in ignored), path.name)
 
     def test_the_balloon_is_on_in_an_older_file(self):
         path = self.root / "s.json"

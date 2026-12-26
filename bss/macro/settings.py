@@ -7,6 +7,7 @@ Patterns are .ahk files in bss_patterns/; importing one reads and rehearses it f
 
 import json
 import math
+import os
 import re
 import shutil
 from dataclasses import asdict, dataclass, fields as dataclass_fields
@@ -95,14 +96,28 @@ class FieldSetup:
         return out
 
 
-def load(path=None):
-    """The saved settings over the defaults; a damaged file gives the defaults."""
-    s = json.loads(json.dumps(DEFAULTS))
+def backup_of(path):
+    """The second copy that save() keeps beside the file."""
+    return Path(path).with_suffix(".backup.json")
+
+
+def _read(path):
     try:
-        saved = json.loads(Path(path or FILE).read_text(encoding="utf-8"))
+        saved = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return s
-    if isinstance(saved, dict):
+        return None
+    return saved if isinstance(saved, dict) else None
+
+
+def load(path=None):
+    """The saved settings over the defaults. When the file is damaged or gone, its second copy counts: the Discord
+    address and all the choices would have to be made again. Without either, the defaults."""
+    s = json.loads(json.dumps(DEFAULTS))
+    path = Path(path or FILE)
+    saved = _read(path)
+    if saved is None:
+        saved = _read(backup_of(path))
+    if saved is not None:
         for k, v in saved.items():
             if k not in s or not _fits(v, DEFAULTS[k], k):
                 continue
@@ -161,12 +176,24 @@ def safe_sprinkler_key(key):
 
 def save(settings, path=None):
     path = Path(path or FILE)
+    text = json.dumps(settings, indent=2)
+    _put(path, text)
+    try:
+        _put(backup_of(path), text)
+    except OSError:  # the settings themselves are saved
+        pass
+
+
+def _put(path, text):
     tmp = path.with_suffix(".tmp")
     try:
-        tmp.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())  # else a power cut can leave the new name on an empty file
         tmp.replace(path)
     except OSError:
-        tmp.unlink(missing_ok=True)  # it holds the webhook address, and git doesn't ignore this name
+        tmp.unlink(missing_ok=True)  # it holds the webhook address
         raise
 
 

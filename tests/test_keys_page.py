@@ -360,7 +360,7 @@ class Runs(Window):
         app.macro_start()
         button = app.macro_pause_button
         self.assertEqual((button.cget("text"), button.enabled), ("Pause", True))
-        self.assertIn("Pause pauses it.", app.macro_how_label.cget("text"))
+        self.assertIn("Pause pauses it, and so does any other window", app.macro_how_label.cget("text"))
         with mock.patch.object(app.root, "tk", None):  # as with the stop key: the window may be busy
             self.press("pause")
         self.cues.assert_called_with("pause")

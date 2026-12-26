@@ -193,7 +193,8 @@ See what it reads and would do next, without moving:
 python -m bss.macro quests
 ```
 
-Settings are kept in `bss_macro_settings.json`, patterns in `bss_patterns/`, runs in `bss_macro_runs/`, and the quests
+Settings are kept in `bss_macro_settings.json` (with a second copy, `bss_macro_settings.backup.json`, that counts when
+the first one is damaged or gone; updates touch neither), patterns in `bss_patterns/`, runs in `bss_macro_runs/`, and the quests
 it handed in, for the tracker to count, in `bss_quests_done.jsonl`; none of them go into git. `check-routes` validates the route files and `dry-run` runs the loop in simulated time.
 Screen positions were measured on a 1920x1009 window.
 

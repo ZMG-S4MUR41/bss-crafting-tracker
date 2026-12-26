@@ -4,8 +4,8 @@ live.run gives every log event to a Notifier. It turns the few that matter into 
 player switches on the Macro page's Discord tab, and hands them to a thread of its own: event() only puts them
 in a line, so a slow or missing internet connection never holds up a key press.
 
-The address is a secret, because whoever has it can post in the channel. It is in bss_macro_settings.json and
-in the request to Discord, and nowhere else: errors from the network are never passed on as text, since they
+The address is a secret, because whoever has it can post in the channel. It is in bss_macro_settings.json, in that
+file's second copy and in the request to Discord, and nowhere else: errors from the network are never passed on as text, since they
 can hold it.
 """
 
