@@ -4,12 +4,12 @@
 
 Same engine, tasks and route files as the dry run, but with real keys (SendInput behind the focus
 guard), real screenshots (PrintWindow) and the OCR service. The stop key (F7, see stopping.py) stops
-it, and so does clicking away from Roblox: the focus guard refuses keys when Roblox isn't in front, and
-the run ends. The pause key pauses it and lets it go on again (pausing.py); meanwhile the player may click away.
+it, and so does minimising Roblox. The pause key pauses it and lets it go on again (pausing.py). The focus guard refuses
+keys when Roblox isn't in front; that is a pause too, until nobody has touched the computer for a while.
 
 It goes on until the player stops it, for days if need be, or until the time limit if one is set. What ends it by itself
-is only what nobody should go on with: an open shop, a question only the player can answer (needs_you), another window
-in front of Roblox, or Roblox put away. Anything else that goes wrong is tried again, later each time.
+is only what nobody should go on with: an open shop, a question only the player can answer (needs_you), or Roblox put
+away. Anything else that goes wrong is tried again, later each time.
 
 It never resets by choice (a reset empties the bag): on the hive pad it only turns the camera the way
 the routes expect; elsewhere it walks home (tasks.walk_home), and resets only when lost. Without
@@ -46,6 +46,7 @@ from bss.macro.routes import RouteFailed, RouteRunner
 from bss.macro.fieldcheck import blessing_in, current_field, feed_lines, fields_here, sprinkler_refusal
 from bss.macro.rejoin import claim_hive, face_hives, natro_claim, prompt_box_text, prompt_text, rejoin
 from bss.macro.guard import ShopGuard, shop_open
+from bss.macro import pausing
 from bss.macro.pausing import MOVED, Hands, same_prompt
 from bss.macro.sprinkler import SprinklerSight, spin
 from bss.macro.stopping import stoppable
@@ -308,7 +309,7 @@ def bring_back(ctx, ocr, drv):
 
 
 def stand_by(ctx, drv, seconds):
-    """The pause between two tries. In the game, a click into another window ends the run as it does anywhere else."""
+    """The pause between two tries. In the game, a click into another window pauses the run as it does anywhere else."""
     end = ctx.controller.clock.now() + seconds
     while (left := end - ctx.controller.clock.now()) > 0:
         rest(ctx, min(1.0, left))
@@ -438,9 +439,19 @@ def quest_reader(ctx, menu):
     return read
 
 
+def window_of(drv, hands):
+    """Where the game's window is, for Pause.window."""
+    if drv.minimized():
+        return pausing.MINIMISED
+    if drv.game_window() is None:
+        return pausing.CLOSED
+    return pausing.FRONT if hands.in_front() else pausing.COVERED
+
+
 def wire_pause(ctx, pause, drv, ocr, engine):
     """What the run's Pause needs of the real game. From here on the run can be paused; until here it has only loaded."""
     pause.hands, pause.log = Hands(), ctx.log
+    pause.window = lambda: window_of(drv, pause.hands)
 
     def careful():
         pause.settle(0)

@@ -22,7 +22,7 @@ BUGS = (TypeError, ValueError, AttributeError, NameError, LookupError, Arithmeti
 
 
 def why(stop):
-    """What a StopRequested says about itself: that another window came in front, or nothing for the stop key."""
+    """What a StopRequested says about itself: that the game was closed, or nothing for the stop key."""
     return {"why": str(stop)} if str(stop) else {}
 
 

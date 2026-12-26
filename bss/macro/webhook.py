@@ -516,7 +516,7 @@ class Notifier:
         elif s and self.minutes is not None and s["minutes"] >= self.minutes - 0.1:
             title, text = "The macro is done", f"Its time is up: {lasted(self.minutes * 60)}."
         else:
-            title, text = "The macro stopped", "You stopped it, or another window came in front of Roblox."
+            title, text = "The macro stopped", "You stopped it, or Roblox was minimised or closed."
         with self._lock:
             if self._lost_some:
                 text += f"\n{self._lost_some} message{'' if self._lost_some == 1 else 's'} couldn't be sent."

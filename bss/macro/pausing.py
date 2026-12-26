@@ -8,6 +8,10 @@ shorter for it; what goes by real time (cooldowns, mobs that come back) is moved
 The player may do anything meanwhile. So the keys that walk or turn the camera are watched (Hands), and when one was
 pressed in the game the macro doesn't go on from a place it only believes in: BrokenOff, and back to the hive. live.py
 says what is looked at before it goes on (Pause.look).
+
+Another window in front of the game, or a game that closed by itself, is a pause too, one that ends by itself: when the
+game is in front again, or when nobody has used the mouse or the keyboard for a while. A popup in the night was the end
+of the run before (2026-12-26). Minimising the game still ends it, and so does closing it and using the computer.
 """
 
 import ctypes
@@ -26,6 +30,12 @@ SETTLE_S = 0.1      # after that the macro's own key-ups have arrived, and a key
 NOTICE_S = 0.3      # the run is reading a picture, say: then somebody else lets go of its keys
 BUTTON_S = 1.0      # from the click that takes the game's focus until the tracker's button says "pause"
 LONG_S = 0.6        # so long nobody holds a key while writing in the chat
+AWAY_S = 120        # nobody has touched the computer for so long: the game may be brought to the front again
+BACK_S = 5          # the same when it is there already, as somebody may be playing
+AGAIN_S = 60        # until the next try, when it couldn't go on
+
+# Where the game's window is
+FRONT, COVERED, MINIMISED, CLOSED = "in front", "covered", "minimised", "closed"
 
 # Windows' numbers for what the player may press. The first ones move the character or the camera (e fires a cannon, r
 # and Esc reset, Shift locks the camera to the mouse); the others can open or close something on the screen. Not i and
@@ -47,6 +57,18 @@ def key_state(number):
     """(is down, has gone down since it was last asked for)"""
     state = _user32().GetAsyncKeyState(number)
     return bool(state & 0x8000), bool(state & 1)
+
+
+class _LastInput(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint), ("at", ctypes.c_uint)]
+
+
+def untouched():
+    """For how many seconds nobody has used the mouse or the keyboard, the macro included."""
+    last = _LastInput(ctypes.sizeof(_LastInput), 0)
+    if not _user32().GetLastInputInfo(ctypes.byref(last)):
+        return 0.0
+    return ((ctypes.windll.kernel32.GetTickCount() - last.at) & 0xFFFFFFFF) / 1000
 
 
 class Hands:
@@ -113,7 +135,9 @@ class Pause:
     prompt(): what the E prompt says.
     look(key_was, key, resting, flying): the game to the front, and whether the run can go on: (why it has to stay
     paused or None, why the macro has lost its place or None). It waits with settle().
-    passed(seconds): so long it took. off_course(why): the macro lost its place."""
+    passed(seconds): so long it took. off_course(why): the macro lost its place.
+    window(): where the game's window is, FRONT... As long as nobody says, it counts as minimised.
+    untouched(): for how many seconds nobody has used the computer."""
 
     def __init__(self, signal, stop, say=cue):
         self.signal, self.stop, self.cue = signal, stop, say
@@ -122,6 +146,9 @@ class Pause:
         self.prompt = lambda: ""
         self.look = lambda *_a: (None, None)
         self.passed, self.off_course = lambda seconds: None, lambda why: None
+        self.window, self.untouched = lambda: MINIMISED, untouched
+        self.away = None        # since when the game isn't in front, if that is why it is paused
+        self._try_at, self._told = 0.0, None  # when it may go on by itself at the earliest; why it couldn't, as logged
         self.clicked = 0        # after how many pauses something in the game had been clicked
         self.sitting = False    # the run has noticed, and does nothing
         self.lost = None        # why the macro has lost its place, as somebody saw it meanwhile
@@ -154,21 +181,42 @@ class Pause:
 
     def comes(self):
         """The game isn't in front any more: is that because the player pressed the tracker's Pause button? The button
-        works when the mouse button comes up, and the click has taken the focus before that."""
+        works when the mouse button comes up, and the click has taken the focus before that. If not, it is paused
+        until the game can be in front again (_by_itself). False: that is the end of the run."""
         self.clock.stand_still()
         end = time.monotonic() + BUTTON_S
         while not self.signal.wait(0):
-            if time.monotonic() > end or self.stop.wait(LOOK_S):
+            late = time.monotonic() > end
+            if self.stop.wait(LOOK_S) or late and self.window() == MINIMISED:
                 self.over()
                 return False
+            if late:
+                self.away, self._try_at, self._told = time.monotonic(), 0.0, None
+                self.signal.ask()
         return True
+
+    def _by_itself(self):
+        """Paused because the game went out of the front: whether that is over."""
+        now = time.monotonic()
+        if now < self._try_at:
+            return
+        self._try_at = now + 0.5
+        where, still = self.window(), self.untouched()
+        if where == MINIMISED:
+            raise StopRequested("the game was minimised")
+        if where == CLOSED and still < now - self.away:  # else it closed by itself, and live.py opens it again
+            raise StopRequested("the game was closed")
+        if still >= (BACK_S if where == FRONT else AWAY_S):
+            self.signal.clear()
 
     def sit_out(self, key=None, resting=False, flying=False):
         """Returns when the run goes on. See Controller.check_pause, which has let go of the keys."""
         with self._lock:
             self.sitting, watched = True, self._behind  # overdue() has watched the hands since then
         began = time.perf_counter()
-        self.log("paused", message="every key is up; the pause key or Continue goes on")
+        self.log("paused", message="every key is up; the pause key or Continue goes on" if self.away is None else
+                 f"the game isn't in front any more ({self.window()}); every key is up, and it goes on by itself when "
+                 f"nobody has used the mouse or the keyboard for {in_words(AWAY_S)}")
         before = None
         if key == "e" and not resting:
             try:
@@ -182,9 +230,12 @@ class Pause:
             try:
                 while self.signal.wait(0):
                     self._nap()
+                    if self.away is not None:
+                        self._by_itself()
                 stay, lost = self.look(before, key, resting, flying)
                 self.settle(0)
-            except _Again:
+            except _Again:  # the player's own pause now
+                self.away = None
                 continue
             except StopRequested:
                 raise
@@ -193,8 +244,10 @@ class Pause:
             if not stay:
                 break
             self.signal.ask()
-            self.cue("no")
-            self.log("paused", message=f"still paused: {stay}")
+            if self.away is None or stay != self._told:  # it tries again every minute, all night perhaps
+                self.cue("no")
+                self.log("paused", message=f"still paused: {stay}")
+            self._try_at, self._told = time.monotonic() + AGAIN_S, stay
         seconds = time.perf_counter() - began
         self.passed(seconds)
         lost = lost or self.lost or (self.hands and self.hands.moved and MOVED) or None
@@ -235,7 +288,7 @@ class Pause:
 
     def over(self):
         with self._lock:
-            self.sitting, self.lost, self._late, self._behind = False, None, None, False
+            self.sitting, self.lost, self._late, self._behind, self.away = False, None, None, False, None
             self.clock.go_on()
 
     # -- other threads

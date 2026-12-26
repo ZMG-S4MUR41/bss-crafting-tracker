@@ -5,9 +5,9 @@ alters some words or colours updates those (macro_follow); one that adds or move
 it was (macro_redraw).
 
 The macro itself runs as its own program (python -m bss.macro run) with the settings saved here, so a busy
-window never upsets its timing. The stop key and the button end a run (see stopping.py), and so does bringing any
-window in front of Roblox, this one included. Not while it is paused: the pause key and its button do that, and let it
-go on again.
+window never upsets its timing. The stop key and the button end a run (see stopping.py), and so does minimising
+Roblox. The pause key and its button pause it, and let it go on again. Any window in front of Roblox, this one
+included, pauses it too, until nobody has touched the computer for a while.
 """
 
 import os
@@ -447,16 +447,19 @@ class MacroPage:
         """What to know before the start, and how to pause and stop it."""
         start, stop, pause = ((self.macro["keys"][k] if self.macro_key_works(k) else "")
                               for k in ("start", "stop", "pause"))
-        how = f"press {stop} or click any other window" if stop else "click any other window"
+        how = f"press {stop} or minimise Roblox" if stop else "minimise Roblox"
         if self.macro_stopping():
             return "It is stopping: it lets go of every key at once, and ends in a few seconds."
         if self.macro_paused():
             goes_on = f"{pause} or Continue" if pause else "Continue"
-            return (f"It is paused, and every key is up: do what you like. {goes_on} lets it go on. If you walked or "
+            return (f"It is paused, and every key is up: do what you like. {goes_on} lets it go on. If a window in "
+                    "front of Roblox paused it, it also goes on by itself once you haven't touched the mouse or the "
+                    "keyboard for 2 minutes. If you walked or "
                     f"turned the camera, it goes on from the hive. {stop or 'Stop the macro'} ends it.")
         if self.macro_running():
             return (f"{self.macro_ran} To stop it{' sooner' if self.macro_until else ''}, {how}: it lets go of every "
-                    "key and ends. " + (f"{pause} pauses it." if pause else "Pause lets it wait for you."))
+                    "key and ends. " + (f"{pause} pauses it" if pause else "Pause lets it wait for you")
+                    + ", and so does any other window you click.")
         limit = self.macro["minutes"]
         return ("Close Natro or pause it first, or the two will fight over your character. "
                 + (f"{start} starts the macro, in the game too. " if start else "")
@@ -1412,8 +1415,8 @@ class MacroPage:
         return "a scan is on" if self.scanning else not_over_the_game()
 
     def macro_no_scan(self):
-        """Whether the macro runs, and says so. A scan would scroll in its game, and then end the run by bringing this
-        window in front of it."""
+        """Whether the macro runs, and says so. A scan would scroll in its game, and then pause the run by bringing
+        this window in front of it."""
         if not self.macro_running() and not stopping.run_is_on():
             return False
         cue("no")

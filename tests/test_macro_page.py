@@ -874,7 +874,7 @@ class Page(unittest.TestCase):
             self.assertEqual(self.app.nav["Macro"].note, "On" if running else "")
             self.assertEqual(self.app.macro_button.cget("text"), "Stop the macro" if running else "Start the macro")
             how = self.app.macro_how_label.cget("text")
-            self.assertIn("click any other window", how)
+            self.assertIn("minimise Roblox", how)
             self.assertEqual("Close Natro or pause it first" in how, not running)
         for code, end in ((0, "The macro stopped at"), (1, "The macro ended with an error at")):
             with self.subTest(code):

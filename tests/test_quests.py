@@ -1135,6 +1135,26 @@ class NewMenu(unittest.TestCase):
         menu = self.menu("menu_beesmas")  # read on the next screen: then it is there once
         self.assertEqual(len(q.merge([page, q.parse_page(menu.lines(), menu.red, menu.heads)])), 3)
 
+    def test_a_heading_cut_off_by_the_edge_of_the_menu(self):
+        """The last three of Science Bear's seven were only on that screen, and were lost (2026-12-26)."""
+        lights = ["Collect 400.000 Pollen with the Pulsar. 0/400.000", "Level up the Sunflower Beams 10 times. 0/10",
+                  "Chase 77 Fireflies. 18/77", "Obtain 1 Traffic Light Sticker to give to Science Bear. 0/1"]
+
+        def boxes(texts):
+            return [("objective", t, "red") for t in texts]
+        machine = [("quest", "", "Bucko Bee's Snow Machine"), *boxes(["Grow 50 Bamboo Shoots. 0/50"]), ("boxes", 1)]
+        above = [*machine, ("quest", "", "Science Bear's Beesmas Lights"), *boxes(lights[:2])]
+        below = [("quest", "", q.NAME_LOST), *boxes(["0/400.000", *lights[1:]]), ("boxes", 4),
+                 ("quest", "", "Dapper Bear's Samovar"), *boxes(["Collect 500 Tokens from Planters. 0/500"])]
+        quests = q.merge([above, below])
+        self.assertEqual([(x.name, len(x.objectives), x.boxes) for x in quests],
+                         [("Bucko Bee's Snow Machine", 1, 1), ("Science Bear's Beesmas Lights", 4, 4),
+                          ("Dapper Bear's Samovar", 1, None)])
+        self.assertTrue(quests[1].asks_a_gift)
+        # Another quest that shares a box with the one above it, and has more than would fit
+        other = [("quest", "", q.NAME_LOST), *boxes([lights[1], "Chase 77 Fireflies. 18/77"]), ("boxes", 2)]
+        self.assertEqual(len(q.merge([above, other])[1].objectives), 2)
+
     def test_white_letters_on_green_are_dark_on_white_for_the_reader(self):
         self.menu("menu_beesmas").lines()
         crop = self.crops[0]

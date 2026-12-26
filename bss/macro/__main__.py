@@ -35,7 +35,7 @@ def main(argv=None):
     d.add_argument("--pattern", default="snake", choices=sorted(PATTERNS))
     d.add_argument("--size", default="M", choices=list(SIZES))
     d.add_argument("--reps", type=int, default=3)
-    r = sub.add_parser("run", help="run the macro on the real game (F7 stops it, or click away from Roblox)")
+    r = sub.add_parser("run", help="run the macro on the real game (F7 stops it, or minimise Roblox)")
     r.add_argument("--mode", choices=("field", "quests"), help="gather in one field, or work through quests")
     r.add_argument("--field", help="the field to gather in (with --mode quests: in between quests)")
     r.add_argument("--fields", help='gather in these in turn, each with its own minutes, e.g. '

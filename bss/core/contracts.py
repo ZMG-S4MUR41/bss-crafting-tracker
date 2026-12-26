@@ -138,14 +138,15 @@ class Controller:
             if k not in self.held:
                 self.check_pause(k)
                 held = set(self.held)
-                try:
-                    self.backend.key_down(k)
-                except StopRequested:  # e.g. the game lost focus: the backend already let go of its keys
-                    self.held.clear()
-                    if not self._pause_comes():
-                        raise
-                    self._sit_out(held, k)
-                    self.backend.key_down(k)
+                while True:
+                    try:
+                        self.backend.key_down(k)
+                        break
+                    except StopRequested:  # e.g. the game lost focus: the backend already let go of its keys
+                        self.held.clear()
+                        if not self._pause_comes():
+                            raise
+                        self._sit_out(held, k)
                 self.held.add(k)
                 self._pressed = self.clock.now()
                 if k == "space":
@@ -178,21 +179,28 @@ class Controller:
             and self.clock.now() - self._pressed < TAP_S
 
     def _pause_comes(self):
-        """The game isn't in front any more. That ends the run, unless it was a click on the tracker's Pause button."""
+        """The game isn't in front any more. Whether that is a pause; if not, it ends the run."""
         return bool(self.pausing) and self.pausing.comes()
 
     def _sit_out(self, held, key=None, resting=False):
         jumping = self.clock.now() - self._jumped < JUMP_S and not held.isdisjoint(MOVE_KEYS)
         try:
-            self.clock.stand_still()
-            try:
-                self.release_all()
-            except OSError:  # see FocusGuard.check
-                self.held.clear()
-            self.pausing.sit_out(key, resting, jumping or self.flying > 0)
-            for k in sorted(held.intersection(HELD_KEYS)):
-                self.backend.key_down(k)
-                self.held.add(k)
+            while True:
+                self.clock.stand_still()
+                try:
+                    self.release_all()
+                except OSError:  # see FocusGuard.check
+                    self.held.clear()
+                self.pausing.sit_out(key, resting, jumping or self.flying > 0)
+                try:
+                    for k in sorted(held.intersection(HELD_KEYS)):
+                        self.backend.key_down(k)
+                        self.held.add(k)
+                    return
+                except StopRequested:  # and away from the front again
+                    self.held.clear()
+                    if not self._pause_comes():
+                        raise
         finally:
             self.pausing.over()
 

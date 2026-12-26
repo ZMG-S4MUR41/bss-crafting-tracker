@@ -58,6 +58,11 @@ class Signal:
             if self.handle:
                 _kernel32().SetEvent(self.handle)
 
+    def clear(self):
+        with self._lock:
+            if self.handle:
+                _kernel32().ResetEvent(self.handle)
+
     def wait(self, seconds):
         return _kernel32().WaitForSingleObject(self.handle, int(seconds * 1000)) == 0
 

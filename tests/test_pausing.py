@@ -222,7 +222,162 @@ class Focus(Case):
     def away(self):
         self.front = False
 
-    def test_clicking_away_still_ends_the_run(self):
+    def left_alone(self, *does, windows=(), untouched=0.0):
+        """The pause that begins by itself. does: what happens at each look; windows: where the game's window is, the
+        last one for good."""
+        for name, value in (("BUTTON_S", 0.01), ("AGAIN_S", 0.02)):
+            p = mock.patch.object(pausing, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.where, self.still, windows = pausing.COVERED, untouched, list(windows)
+
+        def window():
+            if windows:
+                self.where = windows.pop(0)
+            return self.where
+        steps = list(does)
+
+        def look():
+            self.player.looks += 1
+            self.assertLess(self.player.looks, 3000, "it never went on")
+            if steps:
+                steps.pop(0)()
+
+        def back(*_a):
+            self.front = True
+            return None, None
+        self.player.look, self.pause.window, self.pause.untouched = look, window, lambda: self.still
+        self.pause.look = back
+        self.clock.at = [(0.5, self.away)]
+
+    def pressed(self):
+        return [(t, what) for t, _k, what in self.events()]
+
+    def test_a_popup_in_the_night(self):
+        """It ended the run (2026-12-26)."""
+        self.left_alone(*[lambda: None] * 5, lambda: setattr(self, "still", pausing.AWAY_S))
+        self.c.hold("w", 1)
+        self.assertEqual(self.pressed(), [(0, "down"), (0.5, "up"), (0.5, "down"), (1, "up")])
+        self.assertEqual(self.said(), ["paused", "continued"])
+        self.assertIn("by itself", self.log[0][1]["message"])
+        self.assertGreater(self.player.looks, 5)
+        self.assertEqual((self.signal.is_set(), self.pause.away, self.cues), (False, None, []))
+
+    def test_not_while_somebody_uses_the_computer(self):
+        self.left_alone(untouched=pausing.AWAY_S - 1)
+        with mock.patch.object(pausing, "LOOK_S", 0.0001):
+            threading.Timer(0.8, self.stop.set).start()
+            with mock.patch.object(self.player, "look", lambda: None):
+                self.assertRaises(StopRequested, self.c.hold, "w", 1)
+        self.assertEqual(self.said(), ["paused"])
+
+    def test_the_game_is_in_front_again(self):
+        """Then only a moment without mouse and keyboard: the player may have come back to play."""
+        self.left_alone(untouched=pausing.BACK_S)
+        self.where = pausing.FRONT
+        self.c.hold("w", 1)
+        self.assertEqual(self.said(), ["paused", "continued"])
+
+    def test_the_player_played_meanwhile(self):
+        self.left_alone(self.player.walks, windows=[pausing.COVERED], untouched=pausing.AWAY_S)
+        self.pause._try_at = 0
+        lost = []
+        self.pause.off_course = lost.append
+        self.still = 0.0
+        real, self.player.look = self.player.look, lambda: (real(), setattr(self, "still", pausing.AWAY_S))
+        self.assertRaises(BrokenOff, self.c.hold, "w", 1)
+        self.assertEqual(lost, [MOVED])
+
+    def test_minimised_is_the_end_as_ever(self):
+        self.left_alone(windows=[pausing.MINIMISED], untouched=pausing.AWAY_S)
+        self.assertRaises(FocusLost, self.c.hold, "w", 1)
+        self.assertEqual((self.log, self.signal.is_set(), self.clock.still), ([], False, False))
+
+    def test_minimised_while_it_waits(self):
+        self.left_alone(windows=[pausing.COVERED, pausing.COVERED, pausing.MINIMISED], untouched=pausing.AWAY_S)
+        self.assertRaisesRegex(StopRequested, "minimised", self.c.hold, "w", 1)
+        self.assertFalse(isinstance(self.pause.away, float))
+
+    def test_closed_by_the_player(self):
+        """Who goes on using the computer has closed it; if nobody does, it crashed, and it is opened again."""
+        self.left_alone(windows=[pausing.CLOSED], untouched=0.0)
+        self.assertRaisesRegex(StopRequested, "closed", self.c.hold, "w", 1)
+
+    def test_crashed(self):
+        self.left_alone(windows=[pausing.CLOSED], untouched=pausing.AWAY_S)
+        self.pause.look = lambda *_a: (None, live.CLOSED)
+        self.assertRaisesRegex(BrokenOff, "closed", self.c.hold, "w", 1)
+        self.assertEqual(self.said(), ["paused", "continued"])
+
+    def test_it_cannot_go_on_yet(self):
+        """On a lock screen, say: tried again every minute, without a word more."""
+        self.left_alone(untouched=pausing.AWAY_S)
+        stays = ["Windows didn't put it in front"] * 4 + ["a shop is open"] + [None]
+
+        def look(*_a):
+            stay = stays.pop(0)
+            self.front = not stay
+            return stay, None
+        self.pause.look = look
+        with mock.patch.object(pausing, "AGAIN_S", 0.02):
+            self.c.hold("w", 1)
+        self.assertEqual((self.said(), self.cues), (["paused"] * 3 + ["continued"], ["no", "no"]))
+
+    def test_the_players_own_pause_meanwhile(self):
+        """Once lets it go on; once more, and it stays paused whoever is away."""
+        self.left_alone(untouched=pausing.AWAY_S)
+        looks = []
+
+        def back(*_a):
+            looks.append(self.pause.away)
+            if len(looks) == 1:
+                self.signal.set()
+                self.player.looks, self.player.does = 0, [lambda: None] * 40
+                self.player.look = lambda: Player.look(self.player)
+            else:
+                self.front = True
+            self.pause.settle(0)
+            return None, None
+        self.pause.look = back
+        self.c.hold("w", 1)
+        self.assertEqual([away is None for away in looks], [False, True])
+        self.assertGreater(self.player.looks, 40)
+
+    def test_covered_again_just_as_it_goes_on(self):
+        self.left_alone(untouched=pausing.AWAY_S)
+        real, times = self.keys.key_down, []
+
+        def key_down(key):
+            times.append(key)
+            if len(times) in (2, 3):
+                raise FocusLost("again")
+            real(key)
+        self.keys.key_down = key_down
+        self.c.hold("w", 1)
+        self.assertEqual(self.pressed(), [(0, "down"), (0.5, "up"), (0.5, "down"), (1, "up")])
+        self.assertEqual(self.said(), ["paused", "continued"] * 3)
+
+    def test_covered_as_a_key_goes_down_twice(self):
+        self.left_alone(untouched=pausing.AWAY_S)
+        self.clock.at, self.front, fronts = [], False, [False, True]
+
+        def back(*_a):
+            self.front = fronts.pop(0)
+            return None, None
+        self.pause.look = back
+        self.c.down("w")
+        self.assertEqual((self.c.held, len(self.keys.events), fronts), ({"w"}, 1, []))
+
+    def test_where_the_window_is(self):
+        for small, there, front, want in ((True, True, True, pausing.MINIMISED), (False, False, False, pausing.CLOSED),
+                                          (False, True, True, pausing.FRONT), (False, True, False, pausing.COVERED)):
+            drv = types.SimpleNamespace(minimized=lambda: small, game_window=lambda: (1, 0, 0, 9, 9) if there else None)
+            self.assertEqual(live.window_of(drv, types.SimpleNamespace(in_front=lambda: front)), want)
+
+    def test_how_long_nobody_touched_anything(self):
+        self.assertGreaterEqual(pausing.untouched(), 0.0)
+
+    def test_nobody_can_say_where_the_game_is(self):
         self.clock.at = [(0.5, self.away)]
         with mock.patch.object(pausing, "BUTTON_S", 0.02):
             self.assertRaises(FocusLost, self.c.hold, "w", 1)

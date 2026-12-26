@@ -473,17 +473,23 @@ NAME_LOST = "(name not read)"
 def merge(pages):
     """Quests from the menu's screens, top to bottom; screens overlap, so a box can show twice."""
     quests, current, before, here = [], None, [], []  # before, here: the quests on the screen before, and on this one
-    lost = []  # quests whose heading showed but wasn't read; mostly it is on another screen
+    # Quests whose heading showed but wasn't read, mostly because it is on another screen; and the one it would be if the
+    # menu's upper edge cut its heading off, which is the last one on the screen before
+    lost = []
     for page in pages:
         above = True  # above the screen's first heading: boxes of a quest that was on the screen before, too
         before, here = here or before, []
         for item in page:
             if item[0] == "quest":
+                cut_off = before[-1] if above and not here and before else None
                 above, new = False, Quest(item[1], item[2])
                 current = None if item[2] == NAME_LOST else next((q for q in quests if _same_quest(q, new)), None)
                 if current is None:
                     current = new
-                    (lost if item[2] == NAME_LOST else quests).append(current)
+                    if item[2] == NAME_LOST:
+                        lost.append((current, cut_off))
+                    else:
+                        quests.append(current)
                 here.append(current)
             elif current is None:
                 continue
@@ -510,7 +516,14 @@ def merge(pages):
                         current.objectives.append(o)
                 elif o.done or (twin.have or 0) < (o.have or 0) or len(o.text) > len(twin.text) and not twin.done:
                     current.objectives[current.objectives.index(twin)] = o
-    for q in lost:
+    for q, whose in lost:
+        if whose and q.boxes and whose.boxes in (None, q.boxes):
+            # 2026-12-26: three of "Science Bear's Beesmas Lights" were only on the screen that cut off its heading
+            more = [o for o in q.objectives if not _owner([whose], o)]
+            if len(more) < len(q.objectives) and len(whose.objectives) + len(more) <= q.boxes:
+                whose.objectives += more
+                whose.boxes = q.boxes
+                continue
         # A finished one is left out only if all of it is in another: it may be one that costs something, or one that
         # would count as handed in
         same = any if not any(_talk_to(o.text) is not None for o in q.objectives) else \

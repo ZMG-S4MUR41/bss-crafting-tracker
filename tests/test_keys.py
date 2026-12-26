@@ -329,6 +329,14 @@ class Stopping(unittest.TestCase):
         self.assertIs(out["result"], False)
         self.let_go.assert_not_called()
 
+    def test_a_pause_that_ends_by_itself(self):
+        pause = stopping.pause_signal()
+        self.addCleanup(pause.close)
+        pause.ask()
+        self.assertTrue(stopping.is_paused())
+        pause.clear()
+        self.assertFalse(stopping.is_paused())
+
     def test_a_stop_before_the_run_has_loaded(self):
         tracker = stopping.Signal()  # as the tracker does before it starts the program
         self.addCleanup(tracker.close)

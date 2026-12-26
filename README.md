@@ -75,7 +75,7 @@ python -m bss.macro run --mode quests
 
 It runs until you stop it. To have it stop by itself, switch on "Stop by itself after a time" at the bottom of the
 **What to do** tab, or add `--minutes 60`. It still ends by itself when a shop is open, when only you can answer a
-question (an amulet to choose), and when another window comes in front of Roblox or Roblox is minimised. While it runs,
+question (an amulet to choose), and when you minimise Roblox, or close it and go on using the computer. While it runs,
 Windows doesn't go to sleep or turn the screen off by itself.
 
 The log says the total uptime of all your runs and then that of this session, at the start, every 10 minutes and at the
@@ -99,15 +99,19 @@ use other windows, chat or walk. If you touched nothing in the game, the macro g
 jumped or turned the camera, or it was in the middle of a flight, it goes on from the hive. If a shop, the chat or a
 talk is still open when you continue, it stays paused and says why in the log. The stop key still ends it at once.
 
+**Another window in front of Roblox** (one you click, or a popup) pauses the macro as well. It goes on by itself 5
+seconds after Roblox is in front again, or when nobody has touched the mouse or the keyboard for 2 minutes: then it
+brings Roblox to the front. To keep it paused for longer, a film say, press the pause key twice: the first press lets it
+go on, the second one pauses it until you continue. If Roblox crashes, it is started again the same way.
+
 **The autoclicker** clicks the left button wherever your pointer is, shop buttons included, ten times a second unless
 you choose another pace. It never moves the pointer. It switches itself off when Roblox is no longer in front or the
 pointer isn't over the game, and it stays off while the macro runs, but for pauses.
 
-Roblox must be in front: unless the macro is paused, bringing any other window forward lets go of every key and ends
-the run. Close or pause Natro first. It never spends honey or tickets. It uses up items only if you switch that on (a
-Gumdrop for the Glue Dispenser, an Ant Pass for ant quests), and turns in and accepts quests only for the givers you
-switch on. It never presses an item's hotbar slot (only slot 1, the sprinkler), and presses E only on a prompt it has
-just read.
+The macro only presses keys while Roblox is in front. Close or pause Natro first. It never spends honey or tickets. It
+uses up items only if you switch that on (a Gumdrop for the Glue Dispenser, an Ant Pass for ant quests), and turns in and
+accepts quests only for the givers you switch on. It never presses an item's hotbar slot (only slot 1, the sprinkler),
+and presses E only on a prompt it has just read.
 
 - **Travel** is Natro Macro's: its walking paths, and its cannon and parachute flights where it has them
   (`--move walk` to walk). After a disconnect it rejoins and claims a hive Natro's way;
