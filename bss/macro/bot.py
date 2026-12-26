@@ -433,6 +433,8 @@ def numbers(run):
 
 
 NOT_ON = "The macro isn't running"
+STAYS = "It stays paused until you use /resume or continue it at the computer."
+DRAWING_S = 15  # so long a command waits for the picture that another one makes
 
 
 class Commands:
@@ -441,8 +443,13 @@ class Commands:
 
     def __init__(self, app_id, owner, call=api):
         self.app_id, self.owner, self.call = app_id, owner, call
-        self.room = {True: threading.Semaphore(AT_ONCE), False: threading.Semaphore(2)}  # for the owner, for others
+        # For the owner; for what must always get through, whatever else hangs; for others
+        self.room, self.first, self.others = (threading.Semaphore(n) for n in (AT_ONCE, 4, 2))
         self.drawing, self.starting = threading.Lock(), threading.Lock()  # one at a time
+        # A run that was started takes a few seconds to load, and can't be told anything yet
+        self.loading, self.wishing = False, threading.Lock()
+        self.wanted, self.granted = None, False  # "stop" or "pause", asked for by then; and whether it was told
+        self.at_work = set()  # threads
         self.seen = deque(maxlen=100)
 
     def take(self, asked):
@@ -451,18 +458,29 @@ class Commands:
             return
         self.seen.append(asked["id"])
         who = (asked.get("member") or asked).get("user") or {}
-        room = self.room[self.owner is not None and who.get("id") == self.owner]
+        owners = self.owner is not None and who.get("id") == self.owner
+        room = self.others if not owners else \
+            self.first if (asked.get("data") or {}).get("name") in ("stop", "pause") else self.room
         if not room.acquire(blocking=False):
             return
 
         def work():
             try:
-                self._answer(asked, room is self.room[True])
+                self._answer(asked, owners)
             except Exception:  # nobody is there to read it, and it could hold a secret
                 pass
             finally:
                 room.release()
-        threading.Thread(target=work, name="command", daemon=True).start()
+                self.at_work.discard(threading.current_thread())
+        thread = threading.Thread(target=work, name="command", daemon=True)
+        self.at_work.add(thread)
+        thread.start()
+
+    def finish(self, seconds=10):
+        """The bot ends: give the commands that came time for their answers."""
+        end = time.monotonic() + seconds
+        for thread in list(self.at_work):
+            thread.join(max(0.0, end - time.monotonic()))
 
     def _answer(self, asked, owners):
         name = asked["data"]["name"]
@@ -511,11 +529,23 @@ class Commands:
     # what each does
 
     def _screenshot(self):
-        with self.drawing:
-            frame = ScreenDriver().game_frame()  # made on the thread that uses it
+        # No picture of a window that doesn't answer: Windows would wait for it for as long as it takes
+        if not self.drawing.acquire(timeout=DRAWING_S):
+            return self._frozen()
+        try:
+            drv = ScreenDriver()  # made on the thread that uses it
+            if drv.game_hangs():
+                return self._frozen()
+            frame = drv.game_frame()
             if frame is None:
                 return embed("No picture", "Roblox is minimised or not open.")
             return embed("The game right now"), webhook.png(frame)
+        finally:
+            self.drawing.release()
+
+    @staticmethod
+    def _frozen():
+        return embed("No picture", "Roblox isn't responding.", RED)
 
     def _status(self):
         run, on = now.read(), stopping.run_is_on()
@@ -529,6 +559,8 @@ class Commands:
         if not run or live.get("over"):
             return embed(title, "It is just starting or ending.")
         text = [live["paused_why"]] if paused and live.get("paused_why") else []
+        if paused and stopping.is_set(stopping.hold_name()):  # whatever it was that paused it first
+            text = [STAYS]
         old = time.time() - live["at"]
         if old > 60:
             text.append(f"This is from {session.lasted(old)} ago: it hasn't said anything since.")
@@ -562,8 +594,11 @@ class Commands:
                 from bss.macro import chart
                 drawn = chart.data(run, time.time() if on else None)
                 fields = [f for f in fields if f[0] == "This session"] + chart.fields(drawn)  # it has the others too
-                with self.drawing:
-                    picture = webhook.png(chart.picture(drawn))
+                if self.drawing.acquire(timeout=DRAWING_S):
+                    try:
+                        picture = webhook.png(chart.picture(drawn))
+                    finally:
+                        self.drawing.release()
             except Exception:
                 pass
         return embed("Honey so far" if on else "Honey in the last run", fields=fields), picture
@@ -581,16 +616,39 @@ class Commands:
         done = run.get("events", {}).get("handed_in", 0)
         return embed("Quests", "\n".join(text), fields=[("Turned in", done)])
 
+    def _wish(self, what, act):
+        """act()'s answer; or "later" when a run that is still loading will be told so as soon as it can hear."""
+        got = act()
+        if not got:
+            with self.wishing:
+                got = act()  # it can have begun just now
+                if not got and self.loading and not stopping.is_set():
+                    self.wanted, self.granted, got = "stop" if self.wanted == "stop" else what, False, "later"
+        return got
+
+    def _grant(self):
+        """While a run loads: tell it what was asked for since."""
+        with self.wishing:
+            if self.wanted == "stop" and not self.granted:
+                self.granted = stopping.stop_run()
+            elif self.wanted and not self.granted:  # its events come one after the other
+                self.granted = stopping.set_pause(True) is not None and stopping.is_set(stopping.hold_name())
+
     def _pause(self):
-        got = stopping.set_pause(True)
+        got = self._wish("pause", lambda: stopping.set_pause(True))
         if got is None:
             return embed("The macro is stopping" if stopping.run_is_on() else NOT_ON)
-        return embed("Paused" if got == "pause" else "It was paused already",
-                     "Every key is up. It stays paused until you use /resume or continue it at the computer.")
+        if got == "later":
+            return embed("It pauses as soon as it has loaded", STAYS)
+        return embed("Paused" if got == "pause" else "It was paused already", "Every key is up. " + STAYS)
 
     def _resume(self, now_too):
+        with self.wishing:
+            waiting = self.loading and self.wanted == "pause" and not self.granted
+            if waiting:
+                self.wanted = None
         if not stopping.run_is_on():
-            return embed(NOT_ON)
+            return embed("It is still loading, and won't pause then" if waiting else NOT_ON)
         if not stopping.is_paused():
             return embed("It isn't paused")
         if in_use() and not now_too:
@@ -616,8 +674,11 @@ class Commands:
                                                        "front anyway.", RED)
 
     def _stop(self):
-        if not stopping.stop_run():
+        got = self._wish("stop", stopping.stop_run)
+        if not got:
             return embed(NOT_ON)
+        if got == "later":
+            return embed("It stops as soon as it has loaded", "The macro was only just starting.")
         if not until(lambda: not stopping.run_is_on(), stopping.LAST_S):
             return embed("The macro is stopping", "It has let go of every key, but hasn't ended yet.")
         run = now.read()
@@ -633,29 +694,49 @@ class Commands:
                 return embed("Roblox isn't open", "Open Bee Swarm Simulator first.", RED)
             if in_use() and not now_too:
                 return self._somebody()
-            before, program = (now.read() or {"now": {}})["now"].get("pid"), None
-            # An open tracker does it as with its start key: with all its checks, and its window shows the run
-            by_tracker = stopping.stop_run(stopping.tracker_name())
-            if not by_tracker:
-                session.RUNS_DIR.mkdir(exist_ok=True)
-                with open(session.RUNS_DIR / RUN_LOG, "wb") as out:
-                    program = spawn(["bss.macro", "run"], out)
+            with self.wishing:
+                self.loading, self.wanted, self.granted = True, None, False
+            try:
+                return self._begin()
+            finally:
+                with self.wishing:
+                    self.loading = False
+                self._grant()
 
-            def begun():
-                run = now.read()
-                return run and run["now"].get("pid") != before and run
-            until(lambda: begun() or program and program.poll() is not None, 30)
-            run = begun()
-            if run and not run["now"].get("over"):
-                return embed("The macro is running", "/status says how it goes.", GREEN)
-            if by_tracker:
-                why = ("It ended at once. The tracker's Log tab says why." if run else
-                       "The tracker didn't start it. Perhaps it is reading the game, or asks something in its window.")
-            elif program.poll() is None:
-                return embed("The macro is taking long to start", "/status shows when it is on.")
-            else:
-                why = self._last_words() or "It said nothing about why."
-            return embed("The macro didn't start", why, RED)
+    def _begin(self):
+        """Start the macro and see how that goes."""
+        before, program = (now.read() or {"now": {}})["now"].get("pid"), None
+        # An open tracker does it as with its start key: with all its checks, and its window shows the run
+        by_tracker = stopping.stop_run(stopping.tracker_name())
+        if not by_tracker:
+            session.RUNS_DIR.mkdir(exist_ok=True)
+            with open(session.RUNS_DIR / RUN_LOG, "wb") as out:
+                program = spawn(["bss.macro", "run"], out)
+
+        def begun():
+            run = now.read()
+            return run and run["now"].get("pid") != before and run
+
+        def told():
+            self._grant()
+            return begun() or program and program.poll() is not None
+        if not until(told, 30) and self.wanted and not self.granted:
+            until(told, 90)  # that is not to be forgotten
+        run = begun()
+        if self.wanted == "stop" and self.granted:
+            return embed("The macro was told to stop", "You used /stop while it was loading.")
+        if self.wanted == "pause" and self.granted and stopping.is_paused():
+            return embed("The macro is paused", STAYS, HONEY)
+        if run and not run["now"].get("over"):
+            return embed("The macro is running", "/status says how it goes.", GREEN)
+        if by_tracker:
+            why = ("It ended at once. The tracker's Log tab says why." if run else
+                   "The tracker didn't start it. Perhaps it is reading the game, or asks something in its window.")
+        elif program.poll() is None:
+            return embed("The macro is taking long to start", "/status shows when it is on.")
+        else:
+            why = self._last_words() or "It said nothing about why."
+        return embed("The macro didn't start", why, RED)
 
     @staticmethod
     def _last_words():
@@ -715,7 +796,11 @@ def serve(bot, over, state, call=api, **parts):
     if got[0] == 401:
         return REFUSED
     state.say("connecting", app_id=str(app["id"]), commands=200 <= got[0] < 300)
-    return Gateway(token, Commands(str(app["id"]), owner, call).take, over, state.say, mine, **parts).run()
+    commands = Commands(str(app["id"]), owner, call)
+    try:
+        return Gateway(token, commands.take, over, state.say, mine, **parts).run()
+    finally:
+        commands.finish()
 
 
 def main():

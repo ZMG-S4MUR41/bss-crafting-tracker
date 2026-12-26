@@ -132,6 +132,11 @@ class ScreenDriver:
             self.u.ShowWindow(ctypes.c_void_p(hwnd), 9)  # SW_RESTORE: as large as it was
             time.sleep(1.0)  # the game draws nothing for a moment
 
+    def game_hangs(self):
+        """Whether the game is open and hasn't answered Windows for 5 seconds. A picture of it would take until it does."""
+        gw = self.game_window()
+        return bool(gw and self.u.IsHungAppWindow(ctypes.c_void_p(gw[0])))
+
     def grab_window(self, hwnd, width, height):
         """Raw BGRA pixels of a window's inside via PrintWindow: works while other windows cover it."""
         u, g = self.u, self.g

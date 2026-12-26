@@ -308,13 +308,14 @@ class Folder(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         self.frame, self.window, self.minimised = Frame.solid(4, 4, (200, 100, 50)), (1, 0, 0, 900, 900), None
-        self.front, self.idle = False, 10_000
+        self.front, self.idle, self.hangs = False, 10_000, False
         self.popen = mock.Mock(return_value=mock.Mock(poll=lambda: None))
         for target, new in (
                 ("bss.macro.session.RUNS_DIR", self.folder), ("bss.macro.bot.STATE_FILE", self.folder / "state.json"),
                 ("bss.macro.stopping.NAME", "Local\\bss_test_" + uuid.uuid4().hex),
                 ("bss.macro.bot.ScreenDriver", lambda: types.SimpleNamespace(
-                    game_frame=lambda: self.frame, game_window=lambda: self.window, minimized=lambda: self.minimised)),
+                    game_frame=lambda: self.frame, game_window=lambda: self.window, minimized=lambda: self.minimised,
+                    game_hangs=lambda: self.hangs)),
                 ("bss.macro.bot.roblox_window_ok", lambda: lambda: self.front),
                 ("bss.macro.pausing.untouched", lambda: self.idle), ("subprocess.Popen", self.popen)):
             p = mock.patch(target, new)
@@ -368,6 +369,19 @@ class Answers(Folder):
         self.frame = None
         self.assertIn("minimised or not open", self.do("screenshot"))
         self.assertIsNone(self.picture)
+
+    def test_no_picture_of_a_frozen_game(self):
+        """Windows gives none until the game answers again. Every later picture waited for that one."""
+        self.hangs = True
+        self.frame = property()  # it isn't asked for
+        self.assertIn("isn't responding", self.do("screenshot"))
+        self.hangs = False
+        self.say()
+        with mock.patch.object(bot, "DRAWING_S", 0.05), self.commands.drawing:  # one hangs all the same
+            self.assertIn("isn't responding", self.do("screenshot"))
+            self.assertIn("Honey per hour=5.00B", self.do("honey"))
+            self.assertIsNone(self.picture)
+        self.assertFalse(self.commands.drawing.locked())
 
     def test_status(self):
         self.run_on()
@@ -519,6 +533,61 @@ class Answers(Folder):
         ends.join(5)
         self.assertIn("The macro has stopped\n\nThis session=2h 0m", said)
 
+    def loading(self, *asked, on_after=0.1):
+        """/start, with these commands while the run still loads. (what /start said, what they said)"""
+        self.quick(3)
+        said, commands = [], self.commands
+
+        def loads():
+            until = time.monotonic() + on_after
+            for name in asked:
+                said.append("\n".join(filter(None, (lambda m: (m["title"], m.get("description")))(commands.do(name)[0]))))
+            time.sleep(max(0, until - time.monotonic()))
+            self.run_on()
+            time.sleep(0.05)
+            self.say(pid=6, over=self.stop.wait(0))
+        self.popen.side_effect = lambda *_a, **_kw: (
+            threading.Thread(target=loads, daemon=True).start(), mock.Mock(poll=lambda: None))[1]
+        return self.do("start"), said
+
+    def test_a_stop_while_it_loads(self):
+        """"The macro isn't running", it said, and seconds later the macro played."""
+        started, said = self.loading("stop", "pause")  # a stop stays one
+        self.assertIn("It stops as soon as it has loaded", said[0])
+        self.assertIn("told to stop", started)
+        self.assertTrue(self.stop.wait(0))
+
+    def test_a_pause_while_it_loads(self):
+        started, said = self.loading("pause")
+        self.assertIn("It pauses as soon as it has loaded", said[0])
+        self.assertIn("The macro is paused", started)
+        self.assertTrue(self.pause.wait(0) and self.hold.wait(0))
+        self.assertFalse(self.stop.wait(0) or self.commands.loading)
+        self.assertIn("It stays paused until you use /resume", self.do("status"))
+
+    def test_a_pause_taken_back_while_it_loads(self):
+        started, said = self.loading("pause", "resume")
+        self.assertIn("won't pause", said[1])
+        self.assertIn("The macro is running", started)
+        self.assertFalse(self.pause.wait(0) or self.hold.wait(0))
+
+    def test_an_old_wish_is_forgotten(self):
+        self.loading("pause")
+        for event in (self.stop, self.pause, self.hold):
+            event.close()
+        self.assertEqual(self.do("stop"), "The macro isn't running\n")
+        self.say(over=True)
+        self.assertIn("The macro is running", self.loading()[0])
+
+    def test_the_players_pause_after_one_of_its_own(self):
+        """It said still that it goes on by itself."""
+        self.run_on()
+        self.pause.ask()
+        self.say(paused_why="covered; it goes on by itself")
+        self.assertIn("goes on by itself", self.do("status"))
+        self.do("pause")
+        self.assertNotIn("goes on by itself", self.do("status"))
+
     def test_a_stop_that_takes_long(self):
         self.quick()
         self.run_on()
@@ -662,6 +731,43 @@ class Asked(Folder):
         self.assertLessEqual(len([t for t in threading.enumerate() if t.name == "command"]), 2)
         commands.take(asks(number="99"))
         self.assertTrue(bot.until(lambda: done, 5, 0.005))
+
+    def test_stop_gets_through_whatever_hangs(self):
+        self.run_on()
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        commands = bot.Commands(APP, ME, Discord())
+        with mock.patch.object(commands, "_screenshot", lambda: gate.wait(5)):
+            for i in range(bot.AT_ONCE + 3):
+                commands.take(asks("screenshot", number=str(i)))
+            commands.take(asks("stop", number="99"))
+            self.assertTrue(self.stop.wait(3))
+            began = time.monotonic()
+            commands.finish(0.1)  # nor does the bot's end wait for long
+            self.assertLess(time.monotonic() - began, 2)
+            self.stop.close()
+            gate.set()
+            commands.finish()
+        self.assertEqual(commands.at_work, set())
+
+    def test_the_bot_ends_after_its_answers(self):
+        """A new version of the macro, just started by it, ended it before it had said so."""
+        discord, answered = Discord(GET=[(200, {"id": APP, "owner": {"id": ME}}, 0)]), []
+
+        class Gateway:
+            def __init__(self, _token, take, *_a, **_k):
+                self.take = take
+
+            def run(self):
+                self.take(asks())
+                return bot.OVER
+
+        def slow(commands, *_a):
+            time.sleep(0.2)
+            answered.append(1)
+        with mock.patch.object(bot, "Gateway", Gateway), mock.patch.object(bot.Commands, "_answer", slow):
+            self.assertEqual(bot.serve({"token": TOKEN, "user_id": ""}, lambda s=0: False, mock.Mock(), call=discord), bot.OVER)
+        self.assertEqual(answered, [1])
 
     def test_an_old_one_that_comes_again(self):
         self.run_on()
