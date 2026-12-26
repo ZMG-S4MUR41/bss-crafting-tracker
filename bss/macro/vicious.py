@@ -17,9 +17,9 @@ import math
 import re
 import threading
 import time
-from collections import namedtuple
+from collections import deque, namedtuple
 
-from bss.macro.crab import Steps, _marks, _table
+from bss.macro.crab import Steps
 from bss.macro.died import Died
 from bss.macro.engine import Task, TaskFailed
 from bss.macro.errands import TRIP_S, ready_to_leave, time_left
@@ -37,23 +37,36 @@ FIELDS = {"Clover": (0, (2, 22, 5.7)), "Spider": (5, (2, 21, 5.7)), "Cactus": (1
 
 # -- the night
 
-# The ground's two greens at night, Natro's too: (17, 71, 29) and (23, 72, 31), each 4 more or less.
-# In December 2026 a tenth of the picture's lower half had them in 456 of 630 pictures taken in fields at night, and in
-# none of 4,690 by day. The hive's wall doesn't tell: it is as dark by day.
-GROUND = [[_table(v - 4, v + 4) for v in colour] for colour in ((29, 71, 17), (31, 72, 23))]
-STEP, SHARE = 6, 0.1
-TWICE_S = 20      # so soon there has to be a second look that says so
+# The picture without the quest menu, the bars and the hotbar. At night little of it is lit, but it isn't all black, as it
+# is by day too with a wall or a tree before the camera, and a tenth of it or more is dark green: ground or trees.
+# The ground's own two greens, which Natro looks for, don't do: bubbles, planters and the bees' lights leave too little
+# of them (2026-12-26: a tenth in 1 of 5 pictures at night; the macro missed the whole night).
+VIEW = (0.175, 0.13, 0.94, 0.83)
+LIT, SEEN = 128, 60               # the brightest of a pixel's three colours is above that, or at least that
+MOST_LIT, LEAST_SEEN, GREEN = 0.25, 0.25, 0.1
+# One look can be wrong: by night 4 of 5 say so, by day 1 of 4 at most. In 7,378 pictures of 100 stays in fields (11
+# hours) every night was noticed by 4 of the last 5 looks, half of them within 14 seconds, and nothing else was.
+LOOKS, DARK = 5, 4
+LOOKS_S = 60      # older ones don't count
 NIGHT_S = 300     # after the first of them it is still the same night
 
 
 def night_in(frame):
-    """Whether it is dark, by the ground of a field. Takes 2 thousandths of a second."""
-    seen = every = 0
-    for y in range(frame.height // 2, frame.height, STEP):
-        greens = [_marks(frame, y, 0, frame.width, green, STEP) for green in GROUND]
-        every += len(greens[0])
-        seen += (int.from_bytes(greens[0], "big") | int.from_bytes(greens[1], "big")).bit_count()
-    return seen >= SHARE * every > 0
+    """Whether it looks dark in a field. Takes 3 thousandths of a second."""
+    step = max(1, frame.width // 160)
+    x0, y0, x1, y1 = (int(of * share) for of, share in zip((frame.width, frame.height) * 2, VIEW))
+    lit = seen = green = every = 0
+    for y in range(y0, y1, step):
+        row = frame.bgra[4 * (y * frame.width + x0):4 * (y * frame.width + x1)]
+        for b, g, r in zip(row[::4 * step], row[1::4 * step], row[2::4 * step]):
+            every += 1
+            if b > LIT or g > LIT or r > LIT:
+                lit += 1
+            elif b >= SEEN or g >= SEEN or r >= SEEN:
+                seen += 1
+            if 45 <= g <= 85 and r < 45 and b < 60 and g > r + 20:
+                green += 1
+    return every > 0 and lit <= MOST_LIT * every and lit + seen >= LEAST_SEEN * every and green >= GREEN * every
 
 
 # -- what the feed says
@@ -212,7 +225,8 @@ class HuntTask(Task):
     def __init__(self, ways, every_minutes=60, during_quests=False):
         self.ways, self.every_s, self.during_quests = ways, every_minutes * 60, during_quests
         self.quest = False
-        self.night = self.dark = self.looked = None  # since when it is dark; the last look that said so; the last look
+        self.night = None      # since when it is dark
+        self.looks = deque(maxlen=LOOKS)  # (when, whether it looked dark)
         self.hunted = False    # in this night
         self.called = None     # since when it was dark when a stay ended for a hunt that hasn't begun
         self.until = None      # the end of the fight at the latest
@@ -220,27 +234,27 @@ class HuntTask(Task):
         self.last = None       # the field searched last
 
     def time_passed(self, seconds):
-        for name in ("night", "dark", "looked", "done_at", "until"):
+        for name in ("night", "done_at", "until"):
             if getattr(self, name) is not None:
                 setattr(self, name, getattr(self, name) - seconds)
+        self.looks = deque(((when - seconds, dark) for when, dark in self.looks), LOOKS)
         self.called = None  # a hunt that now comes too late does so because of the player
 
     def other_server(self):
         """After a disconnect: there it need not be night."""
-        self.night = self.dark = self.looked = self.called = None
+        self.night = self.called = None
+        self.looks.clear()
         self.hunted = False
 
     # -- when
     def saw(self, ctx, when, dark):
-        """A look at that time said whether it is dark. Two are needed."""
-        if when == self.looked:
+        """A look at that time said whether it is dark. It takes DARK of the last LOOKS."""
+        if self.looks and when == self.looks[-1][0]:
             return
-        before, self.looked = self.dark, when
-        if not dark:
-            return
-        self.dark = when
-        if before is not None and when - before <= TWICE_S and (self.night is None or when - self.night >= NIGHT_S):
-            self.night, self.hunted = before, False
+        self.looks.append((when, dark))
+        since = [t for t, was in self.looks if was and when - t <= LOOKS_S]
+        if len(since) >= DARK and (self.night is None or when - self.night >= NIGHT_S):
+            self.night, self.hunted = since[0], False
             note(ctx, "night", message="it got dark")
 
     def look(self, ctx):

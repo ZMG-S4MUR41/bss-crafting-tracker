@@ -24,7 +24,7 @@ ASLEEP = 3.0
 # How often each thing is read, in seconds. hive: only while the sprinkler isn't seen (doubtful). night: nothing is read
 # unless Vicious Bees are hunted (vicious.py); after "disconnected", whose picture may do for it. honey: for the first
 # time after that long, as it is also counted when a stay begins
-READ = {"bag": 2.0, "disconnected": 4.0, "night": 8.0, "fields": 6.0, "hive": 4.0, "honey": 300.0}
+READ = {"bag": 2.0, "disconnected": 4.0, "night": 4.0, "fields": 6.0, "hive": 4.0, "honey": 300.0}
 
 
 class Lookout:

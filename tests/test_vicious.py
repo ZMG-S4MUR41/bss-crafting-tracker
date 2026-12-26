@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend, StopRequested
+from bss.core.png import load_png
 from bss.macro import live, lookout, quests, vicious
 from bss.macro.crab import CrabWatch, Steps
 from bss.macro.died import DeathWatch
@@ -23,6 +24,7 @@ from bss.macro.session import Tally, hunted
 from bss.macro.settings import DEFAULTS, field_half, field_middle, natro_field
 from bss.macro.tasks import NIGHT, ConvertTask, GatherTask, QuestTask
 from bss.macro.vicious import FIELDS, HuntTask, ViciousWatch, edges, heard, night_in, search_way
+from tests.test_died import PICTURES
 from tests.test_leash import World
 
 NAMES = {"Clover": "Clover Field", "Spider": "Spider Field", "Cactus": "Cactus Field", "Rose": "Rose Field",
@@ -35,16 +37,29 @@ def attack(field, gifted=""):
 
 
 class Night(unittest.TestCase):
-    def test_a_tenth_of_the_ground(self):
-        day = Frame.solid(960, 504, (40, 140, 40))
-        self.assertFalse(night_in(day))
-        for green in ((17, 71, 29), (23, 72, 31), (20, 74, 33)):
-            self.assertTrue(night_in(day.with_rect(0, 252, 960, 40, green)))
-            self.assertFalse(night_in(day.with_rect(0, 252, 960, 15, green)))
-            self.assertFalse(night_in(day.with_rect(0, 0, 960, 250, green)), "the sky's half doesn't count")
+    def test_real_pictures(self):
+        """Of fields in December 2026, as few pixels of them as it looks at: with the sky and the ground to be seen, amid
+        bubbles and numbers, in the night the macro missed, and by day behind a dark tree."""
+        for name in ("night_open", "night_effects", "night_missed", "day_effects"):
+            part = load_png(PICTURES / f"{name}.png")
+            data = bytearray(Frame.solid(160, 84, (255, 255, 255)).bgra)  # what is outside doesn't count
+            for r in range(part.height):
+                at = ((11 + r) * 160 + 28) * 4
+                data[at:at + part.width * 4] = part.bgra[r * part.width * 4:(r + 1) * part.width * 4]
+            self.assertIs(night_in(Frame(160, 84, bytes(data))), name != "day_effects", name)
 
-    def test_the_hives_wall_is_not_the_night(self):
-        self.assertFalse(night_in(Frame.solid(960, 504, (16, 12, 25))))
+    def test_the_same_in_any_window(self):
+        for w, h in ((960, 504), (1920, 1009), (2560, 1400)):
+            sky = Frame.solid(w, h, (90, 92, 110)).with_rect(0, 0, w, h // 2, (5, 5, 12))
+            self.assertFalse(night_in(sky), "no green in it")
+            for green in ((17, 71, 29), (23, 72, 31)):
+                self.assertTrue(night_in(sky.with_rect(0, h // 2, w, h // 4, green)))
+
+    def test_what_is_only_dark(self):
+        self.assertFalse(night_in(Frame.solid(960, 504, (16, 12, 25))), "the hive's wall")
+        self.assertFalse(night_in(Frame.solid(960, 504, (20, 70, 30)).with_rect(0, 0, 960, 252, (90, 170, 230))),
+                         "a tree by day")
+        self.assertFalse(night_in(Frame.solid(960, 504, (5, 5, 5)).with_rect(0, 252, 960, 80, (20, 70, 30))), "and nearly all black")
 
     def test_no_picture_to_speak_of(self):
         self.assertFalse(night_in(Frame(0, 0, b"")))
@@ -461,21 +476,25 @@ class When(unittest.TestCase):
 
     def dark(self):
         """It gets dark now."""
-        for _ in range(2):
+        for _ in range(4):
             self.hunt.saw(self.ctx, self.clock.now(), True)
-            self.clock.sleep(8)
+            self.clock.sleep(4)
 
-    def test_two_looks_make_a_night_and_a_night_is_one(self):
+    def look(self, *said, every=4):
+        for dark in said:
+            self.clock.sleep(every)
+            self.hunt.saw(self.ctx, self.clock.now(), dark)
+
+    def test_four_looks_of_five_make_a_night_and_a_night_is_one(self):
         saw, now = self.hunt.saw, self.clock.now
-        saw(self.ctx, now(), True)
-        saw(self.ctx, now(), True)  # the same look
+        for _ in range(6):
+            saw(self.ctx, now(), True)  # the same look
+        self.look(*[False, True, True, False, True, False] * 10)
         self.assertIsNone(self.hunt.night)
-        self.clock.sleep(60)
-        saw(self.ctx, now(), True)  # that was no night
+        self.look(True, True, False, True)
         self.assertIsNone(self.hunt.night)
-        self.clock.sleep(8)
-        saw(self.ctx, now(), True)
-        self.assertEqual(self.hunt.night, now() - 8)
+        self.look(True)
+        self.assertEqual(self.hunt.night, now() - 16)
         self.hunt.hunted = True
         for _ in range(20):
             self.clock.sleep(8)
@@ -484,6 +503,24 @@ class When(unittest.TestCase):
         self.clock.sleep(600)
         self.dark()
         self.assertEqual((self.events, self.hunt.hunted), (["night"] * 2, False))
+
+    def test_looks_long_ago(self):
+        self.look(True, True, True)
+        self.clock.sleep(300)  # another stay
+        self.look(True)
+        self.assertIsNone(self.hunt.night)
+        self.look(True, True)
+        self.hunt.time_passed(300)  # in a pause, while the run's clock stood still
+        self.look(True)
+        self.assertIsNone(self.hunt.night)
+        self.look(True, True, True)
+        self.assertEqual(self.hunt.night, self.clock.now() - 12)
+
+    def test_another_server(self):
+        self.look(True, True, True)
+        self.hunt.other_server()
+        self.look(True)
+        self.assertIsNone(self.hunt.night)
 
     def test_every_hour_or_every_night_for_a_quest(self):
         self.assertFalse(self.hunt.ready(self.ctx))
@@ -577,8 +614,9 @@ class Stay(unittest.TestCase):
         dark = Frame.solid(96, 50, (17, 71, 29))
         for how in ({"facts": lambda now: (now, True)}, {"frame": dark}):
             gather, ctx, clock = self.gather(**how)
-            self.assertFalse(gather.dark(ctx))
-            clock.sleep(8)
+            for _ in range(3):
+                self.assertFalse(gather.dark(ctx))
+                clock.sleep(4)
             self.assertTrue(gather.dark(ctx))
             gather.for_quest = True
             self.assertFalse(gather.dark(ctx))
