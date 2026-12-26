@@ -398,12 +398,21 @@ class Answers(Folder):
             mock.patch("bss.macro.chart", types.SimpleNamespace(**parts), create=True)
 
     def test_honey(self):
-        """The chart's module may not be there: then the numbers alone."""
-        with mock.patch.dict(sys.modules, {"bss.macro.chart": None}):
+        """The chart may fail: then the numbers alone."""
+        with mock.patch("bss.macro.chart.data", side_effect=OSError):
             self.run_on()
             self.say()
             self.assertIn("Honey so far\n\nThis session=2h 0m", self.do("honey"))
             self.assertIsNone(self.picture)
+
+    def test_honey_with_the_real_chart(self):
+        self.run_on()
+        self.say(measured_seconds=3600.0, readings=[[0.0, 10 ** 9], [3600.0, 6 * 10 ** 9]], began=time.time() - 3700)
+        said = self.do("honey")
+        for name in ("This session", "Honey per hour", "Honey this hour", "Honey this session", "Quests turned in"):
+            self.assertEqual(said.count(name + "="), 1, said)
+        self.assertNotIn("Honey gained", said)
+        self.assertTrue(self.picture.startswith(b"\x89PNG"))
 
     def test_honey_with_the_chart(self):
         asked = []
@@ -416,7 +425,7 @@ class Answers(Folder):
         self.say()
         first, second = self.chart(**good)
         with first, second:
-            self.assertIn("Per hour=5.00B\nThis hour=drawn", self.do("honey"))
+            self.assertIn("This session=2h 0m\nThis hour=drawn", self.do("honey"))
             self.assertTrue(self.picture.startswith(b"\x89PNG"))
             self.say(over=True)
             self.assertIn("in the last run", self.do("honey"))

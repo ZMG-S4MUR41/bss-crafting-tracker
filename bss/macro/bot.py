@@ -561,7 +561,7 @@ class Commands:
             try:  # the numbers do without it
                 from bss.macro import chart
                 drawn = chart.data(run, time.time() if on else None)
-                fields += chart.fields(drawn)
+                fields = [f for f in fields if f[0] == "This session"] + chart.fields(drawn)  # it has the others too
                 with self.drawing:
                     picture = webhook.png(chart.picture(drawn))
             except Exception:
