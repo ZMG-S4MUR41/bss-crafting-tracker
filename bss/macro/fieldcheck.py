@@ -43,8 +43,9 @@ def lines_field(lines):
     return None
 
 
-def feed_lines(frame, ocr):
-    """The text lines of the message feed, top to bottom (a line can show more than once: two colour masks)."""
+def feed_rows(frame, ocr):
+    """[(y, text)] of the message feed, top to bottom; None when it couldn't be read. y: pixels from the feed's top. A
+    line can show more than once: two colour masks."""
     x, y, w, h = FEED
     left, top = int(frame.width * x), int(frame.height * y)
     crop = frame.crop(left, top, min(int(frame.width * w), frame.width - left), min(int(frame.height * h), frame.height - top))
@@ -52,7 +53,14 @@ def feed_lines(frame, ocr):
         result = ocr(crop, masks=[0.22, 0.5])
     except TypeError:
         result = ocr(crop)
-    return [line["text"] for line in (result or {}).get("lines", [])]
+    if result is None:
+        return None
+    return [((line.get("words") or [{}])[0].get("y", 0), line["text"]) for line in result.get("lines", [])]
+
+
+def feed_lines(frame, ocr):
+    """The texts of feed_rows; none when it couldn't be read."""
+    return [text for _y, text in feed_rows(frame, ocr) or ()]
 
 
 def current_field(frame, ocr):

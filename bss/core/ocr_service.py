@@ -38,9 +38,12 @@ class OcrService:
         if not self.script.exists():
             raise RuntimeError(f"The OCR script is missing: {self.script.name} should be next to bss_tracker.py.")
         flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+        # Its masks lie in the temp folder under fixed names: with one folder for all, two workers that read at the same
+        # time could each get the other's text
+        env = {**os.environ, "TMP": str(self._dir), "TEMP": str(self._dir)}
         self._proc = self._popen(
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(self.script), "-Serve"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags, env=env)
         self._lines = queue.Queue()
         threading.Thread(target=self._pump, args=(self._proc, self._lines), daemon=True).start()
         ready = self._read(self.start_timeout)

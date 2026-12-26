@@ -23,10 +23,11 @@ import re
 import tempfile
 import time
 import zlib
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from bss.core.contracts import StopRequested
+from bss.macro.drops import Drops
 from bss.macro.engine import Task, TaskFailed
 from bss.macro.fieldcheck import feed_lines
 from bss.macro.quests import beesmas_name, giver_name
@@ -645,12 +646,14 @@ def give_up(ctx, name):
 
 # ------------------------------------------------------------------ dispensers and boosters
 
-def settle(ctx, name, state, wait):
+def settle(ctx, name, state, wait, watch=None):
     """Collect if it's ready, and remember when it is next. "collected", "cooldown", "full", or None when
     this isn't the place. What a machine of Beesmas drops is picked up; one that still says the same after E isn't
-    unlocked ("locked")."""
+    unlocked ("locked"). watch: see pick_up."""
     place = places()[name]
     if state == "ready":
+        if watch:
+            watch.press()  # takes no time: E has to follow the reading at once
         for _ in range(3):  # a press can get lost; it is only repeated on the same prompt, read again
             press_e(ctx, name)
             ctx.errands.mark(name, ctx.now())
@@ -669,10 +672,7 @@ def settle(ctx, name, state, wait):
         ctx.state.get("errand_misses", {}).pop(f"{name}'s time", None)
         note(ctx, "collected", what=name)
         if place.get("after"):
-            try:
-                ctx.runner.run(place["after"])
-            except (RouteFailed, RouteError) as e:
-                note(ctx, "warn", message=f"{name}: collected, but not all of it picked up ({e})")
+            pick_up(ctx, name, place, watch)
         return "collected"
     if state == "locked":
         return not_unlocked(ctx, name)
@@ -691,6 +691,53 @@ def settle(ctx, name, state, wait):
         ctx.errands.mark(name, ctx.now())
         return "full"
     return None
+
+
+LOOKS = 4  # at the feed; with fewer nobody can say what was picked up
+
+
+def pick_up(ctx, name, place, watch):
+    """Walk over what it dropped. watch: a drops.FeedWatch that counts it, or None. Where the number is known
+    (errands.json, drops) and fewer were seen, the same way once more, but never a third time, and no E for it."""
+    def walk(**kw):
+        try:
+            ctx.runner.run(place["after"], **kw)
+            return True
+        except (RouteFailed, RouteError) as e:
+            note(ctx, "warn", message=f"{name}: collected, but not all of it picked up ({e})")
+            return False
+    walked, walks = walk(), 1
+    if watch is None:
+        return
+    drops, of = watch.drops, place["drops"].get("count")
+    watch.settled(of or math.inf, ctx.controller.wait)
+    if of and walked and drops.count() < of:
+        for tiles, key in place["drops"].get("again", ()):  # back to where that way began
+            ctx.walker.walk(tiles, key)
+        walk(first=1)  # without its wait for the things to fall
+        walks = 2
+        watch.settled(of, ctx.controller.wait)
+    count, items = drops.count(), ", ".join(f"{item} x{n}" if n > 1 else item for item, n in drops.items())
+    info = {"what": name, "count": count, "of": of, "items": items, "walks": walks}
+    feed = {"feed": list(drops.new_rows)}
+    if drops.looks < LOOKS and (count < of if of else not items):
+        note(ctx, "picked_short" if of else "picked_up", what=name, of=of, looks=drops.looks, walks=walks,
+             message=f"{spoken(name)}: couldn't read the messages, so not counted")
+    elif of and count < of:
+        note(ctx, "picked_short", **info, **feed, message=f"warning: {spoken(name)}: {count} of {of} seen after "
+             f"{walks} walk{'s' if walks > 1 else ''}" + (f": {items}" if items else ""))
+    else:
+        said = f"{of} of {of}: {items}" if of else f"picked up {items}" if items else "saw nothing being picked up"
+        # Until its messages were seen in the game: how they are worded
+        note(ctx, "picked_up", **info, **({} if place["seen"] else feed), message=f"{spoken(name)}: {said}")
+
+
+def watching(ctx, name):
+    """The watch that counts what this machine drops, for a with; None where there is nothing to count."""
+    drops, make = places()[name].get("drops"), getattr(ctx, "feed_watch", None)
+    if not drops or not make:
+        return nullcontext()
+    return make(Drops(drops["from"], drops.get("by", "pieces"), drops.get("only", "")))
 
 
 def collect(ctx, name):
@@ -712,8 +759,9 @@ def _machine(ctx, name):
     works = ctx.state.setdefault("machines_work", set())
 
     def act():
-        state, wait = find(ctx, name)
-        result = settle(ctx, name, state, wait)
+        with watching(ctx, name) as watch:  # from before E: what the feed says by then isn't from this machine
+            state, wait = find(ctx, name)
+            result = settle(ctx, name, state, wait, watch)
         if result in ("collected", "cooldown"):
             works.add(name)
         elif state == "refused" or result is None and name not in works:

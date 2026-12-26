@@ -28,7 +28,7 @@ from urllib.parse import parse_qs
 from bss.core.contracts import StopRequested
 from bss.macro.session import lasted, short, uptime
 
-GROUPS = ("run", "honey", "quests", "fields", "problems")
+GROUPS = ("run", "honey", "quests", "fields", "collected", "problems")
 HONEY, GREEN, RED, BLUE = 0xF5B82E, 0x57B368, 0xD9534F, 0x5B9BD5  # the stripe beside a message
 FOLD_S = 600        # the same problem again within this long is counted, not sent
 FOLD_MOST_S = 3600  # for one that goes on, it doubles with every message up to this
@@ -399,6 +399,25 @@ class Notifier:
     def _on_handed_in(self, info):
         if "quests" in self.groups:
             self._put(embed(f"Turned in to {plain(info.get('giver'))}", plain(info.get("quest")), GREEN))
+
+    @staticmethod
+    def _picked(info):
+        name = plain(str(info.get("what")).replace("_", " ").capitalize())
+        return name, f"{min(info.get('count', 0), info['of'])} of {info['of']}" if info.get("of") else ""
+
+    def _on_picked_up(self, info):
+        name, share = self._picked(info)
+        if share and "collected" in self.groups:
+            self._put(embed(f"{name}: {share}", plain(info.get("items") or ""), GREEN))
+
+    def _on_picked_short(self, info):
+        """Never what info["feed"] says: other players' names can be in it."""
+        name, share = self._picked(info)
+        if "count" in info:
+            title, text = f"{name}: {share} picked up", plain(info.get("items") or "")
+        else:
+            title, text = f"{name}: not counted", "The game's messages about what was picked up couldn't be read."
+        self._problem(("picked", info.get("what")), title, text, HONEY)
 
     @staticmethod
     def _reason(info):

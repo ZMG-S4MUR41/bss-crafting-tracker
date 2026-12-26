@@ -115,6 +115,17 @@ class Service(unittest.TestCase):
         self.assertEqual(svc("x.png")["lines"][0]["text"], "x.png")
         self.assertEqual(len(self.procs), 1)  # one worker for every read
 
+    def test_each_worker_has_a_temp_folder_of_its_own(self):
+        """bss_ocr.ps1 writes its masks there under fixed names, and up to three workers read at the same time."""
+        seen, fake = [], self.popen(lambda req: {"lines": []})
+        for _ in range(2):
+            svc = OcrService(popen=lambda *a, **kw: seen.append(kw["env"]) or fake(*a, **kw))
+            self.addCleanup(svc.stop)
+            svc("x.png")
+        self.assertNotEqual(seen[0]["TMP"], seen[1]["TMP"])
+        self.assertTrue(all(env["TMP"] == env["TEMP"] and Path(env["TMP"]).is_dir() and "PATH" in {k.upper() for k in env}
+                            for env in seen))
+
     def test_masks_go_in_a_json_request(self):
         svc = OcrService(masks=[0.22], popen=self.popen(lambda req: {"lines": [{"text": req}]}))
         self.addCleanup(svc.stop)

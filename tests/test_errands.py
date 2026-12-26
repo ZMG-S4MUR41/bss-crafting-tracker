@@ -139,7 +139,7 @@ class Rig:
         self.steps += "".join(keys)
         self.clock.sleep(tiles / 6.75)
 
-    def run(self, name):
+    def run(self, name, first=0):
         self.steps = ""
         if name == "pad_square_up":
             self.squared.append(len(self.trips))
@@ -353,6 +353,17 @@ class Prompts(unittest.TestCase):
                                        place.get("inside"), place.get("after"))):
                 self.assertTrue(route_path(route, ROUTES_DIR).exists(), route)
                 runner.check(route)
+
+    def test_what_is_counted(self):
+        """What errands.json says about the things a machine drops, for drops.Drops."""
+        counted = {name: place["drops"] for name, place in errands.places().items() if "drops" in place}
+        self.assertEqual({name for name, d in counted.items() if "count" in d}, {"stockings", "candles"})
+        for name, d in counted.items():
+            self.assertTrue(errands.places()[name].get("after") and errands.places()[name].get("quest"), name)
+            self.assertLessEqual(set(d), {"count", "from", "by", "only", "again"})
+            self.assertTrue(d["from"] and all(w == re.sub("[^a-z]", "", w) for w in (*d["from"], d.get("only", ""))), name)
+            self.assertIn(d.get("by", "pieces"), ("pieces", "amount"))
+            self.assertTrue(all(tiles > 0 and key in ("w", "a", "s", "d") for tiles, key in d.get("again", ())), name)
 
 
 class State(unittest.TestCase):

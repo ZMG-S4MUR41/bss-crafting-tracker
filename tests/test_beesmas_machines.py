@@ -5,8 +5,11 @@ prompt it has just read)."""
 import types
 import unittest
 
+from bss.core.contracts import StopRequested
 from bss.macro import errands, live
 from bss.macro import settings as st
+from bss.macro.died import Died
+from bss.macro.drops import FeedWatch
 from bss.macro.engine import Engine
 from bss.macro.errands import LOCKED_S, MACHINES, PATIENCE_S, DispenserTask, WreathTask, collect, judge
 from bss.macro.rejoin import PromptText
@@ -186,6 +189,126 @@ class Trips(Case):
                        fail=("gtc_candles_after",))
         self.assertEqual(collect(rig.ctx, "candles"), "collected")
         self.assertEqual(rig.ctx.state["where"], "hive")
+
+
+class PickedUp(Case):
+    """Counting what a machine drops. The feed is read whenever the character walks over it, by the watch the run has but
+    without its thread."""
+
+    TREAT, OIL, CAP = (f"+1 {item} (from Stockings)" for item in ("Treat", "Oil", "Elf Cap"))
+
+    def visit(self, name, *walks, looks=3, fail=(), on_walk=lambda n: None):
+        """Collect from it, with these lines in the feed on the first walk over what it dropped, the second..."""
+        place, wait = errands.places()[name], errands.places()[name]["wait"]
+        rig = self.rig({place["route"]: [READY[name], f"{READY[name]} {left(wait - 2)}"]}, settings=on(name), fail=fail)
+        rig.over, rig.watches, rig.first = [], [], []
+
+        class Watch(FeedWatch):
+            def __enter__(self):
+                rig.watches.append(self)
+                self.see("+1 Oil (from Clover Field)")
+                return self
+
+            def __exit__(self, *_exc):
+                rig.watches.append("ended")
+
+            def see(self, *texts):
+                self.drops.add(self.now(), [(31 * i, t) for i, t in enumerate(texts)])
+        rig.ctx.feed_watch = lambda drops: Watch(None, drops, rig.clock.now)
+        run = rig.ctx.runner.run
+
+        def go(route, **kw):
+            if route == place["after"]:
+                rig.first.append(kw.get("first", 0))
+                rig.over.append(rig.steps)
+                on_walk(len(rig.first))
+                for _ in range(looks):
+                    rig.watches[-1].see(*walks[len(rig.first) - 1])
+            run(route, **kw)
+        rig.ctx.runner.run = go
+        try:
+            self.assertEqual(collect(rig.ctx, name), "collected")
+        finally:
+            self.assertEqual(rig.watches[1:], ["ended"])
+        self.assertEqual(rig.presses, [READY[name]])  # one E, whatever was seen
+        self.assertAlmostEqual(self.left(rig, name), wait - 2, delta=25)
+        self.assertEqual(len(rig.said("collected")), 1)
+        self.assertEqual(rig.ctx.state["where"], "hive")
+        return rig
+
+    def test_all_three_at_once(self):
+        rig = self.visit("stockings", [self.TREAT, self.OIL, self.CAP], looks=1)
+        said, = rig.said("picked_up")
+        self.assertEqual(said, {"what": "stockings", "count": 3, "of": 3, "items": "Treat, Oil, Elf Cap", "walks": 1,
+                                "feed": [self.TREAT, self.OIL, self.CAP], "message": "stockings: 3 of 3: Treat, Oil, Elf Cap"})
+        self.assertEqual((rig.first, rig.said("picked_short")), ([0], []))
+
+    def test_the_third_on_the_second_walk(self):
+        rig = self.visit("stockings", [self.TREAT, self.OIL], [self.CAP])
+        self.assertEqual(rig.first, [0, 1])  # not the wait for the things to fall again
+        said, = rig.said("picked_up")
+        self.assertEqual((said["message"], said["walks"]), ("stockings: 3 of 3: Treat, Oil, Elf Cap", 2))
+
+    def test_never_a_third_walk(self):
+        rig = self.visit("stockings", [self.TREAT, self.OIL, "Somebody123 is here"], [self.TREAT])
+        self.assertEqual((rig.first, rig.said("picked_up")), ([0, 1], []))
+        said, = rig.said("picked_short")
+        self.assertEqual(said["message"], "warning: stockings: 2 of 3 seen after 2 walks: Treat, Oil")
+        self.assertEqual((said["count"], said["of"], said["feed"][-1]), (2, 3, "Somebody123 is here"))
+        rig = self.visit("stockings", [], [])
+        self.assertEqual(rig.said("picked_short")[0]["message"], "warning: stockings: 0 of 3 seen after 2 walks")
+
+    def test_when_the_feed_could_not_be_read(self):
+        rig = self.visit("stockings", [], [], looks=1)
+        said, = rig.said("picked_short")
+        self.assertEqual((said["message"], said["looks"]), ("stockings: couldn't read the messages, so not counted", 2))
+        self.assertNotIn("count", said)
+
+    def test_no_second_walk_from_who_knows_where(self):
+        rig = self.visit("stockings", [self.TREAT] * 2, looks=4, fail=("gtc_stockings_after",))
+        self.assertEqual((rig.first, len(rig.said("warn"))), ([0], 1))
+        self.assertEqual(rig.said("picked_short")[0]["message"], "warning: stockings: 2 of 3 seen after 1 walk: Treat x2")
+
+    def test_candles(self):
+        wax = "+{} Soft Wax (from Honeyday Candles)"
+        rig = self.visit("candles", [wax.format(2), "+9 Treat (from Honeyday Candles)"], [wax.format(3)])
+        self.assertEqual((rig.first, rig.over[1]), ([0, 1], "w"))  # back to where that way began
+        self.assertEqual(rig.said("picked_up")[0]["message"], "candles: 3 of 3: Soft Wax x3")
+
+    def test_where_nobody_knows_how_many(self):
+        rig = self.visit("feast", ["+26 Treat (from Beesmas Feast)", "+3 Bitterberry (from Beesmas Feast)"])
+        said, = rig.said("picked_up")
+        self.assertEqual((rig.first, said["of"], said["message"]),
+                         ([0], None, "feast: picked up Treat x26, Bitterberry x3"))
+        rig = self.visit("lid_art", [], looks=5)
+        self.assertEqual(rig.said("picked_up")[0]["message"], "lid art: saw nothing being picked up")
+        rig = self.visit("samovar", [], looks=1)
+        self.assertIn("not counted", rig.said("picked_up")[0]["message"])
+        self.assertEqual((rig.first, rig.said("picked_short")), ([0], []))
+
+    def test_stop_and_death_end_the_watch(self):
+        for error in (StopRequested("stop"), Died("died")):
+            for at in (1, 2):
+                def on_walk(n):
+                    if n == at:
+                        raise error
+                rigs = []
+                make = self.rig
+                self.rig = lambda *a, **kw: rigs.append(make(*a, **kw)) or rigs[-1]
+                with self.assertRaises(type(error)):
+                    self.visit("stockings", [self.TREAT], [self.OIL], on_walk=on_walk)
+                self.rig = make
+                self.assertEqual(len(rigs[0].first), at)
+                self.assertEqual([e for e, _i in rigs[0].events if e.startswith("picked")], [])
+
+    def test_a_watch_only_where_something_is_dropped(self):
+        made = []
+        for name in st.BEESMAS:
+            rig = self.rig({errands.places()[name]["route"]: f"{READY[name]} (20:00)"}, settings=on(name))
+            rig.ctx.feed_watch = lambda drops: made.append(name) or FeedWatch(lambda: lambda: None, drops)
+            self.assertEqual(collect(rig.ctx, name), "cooldown")
+            self.assertEqual([e for e, _i in rig.events if e.startswith("picked")], [])
+        self.assertEqual(made, ["stockings", "feast", "candles", "samovar", "lid_art"])
 
 
 class Wreath(Case):
@@ -373,8 +496,37 @@ class AfterE(unittest.TestCase):
         for name in st.BEESMAS:
             after = errands.places()[name].get("after")
             self.assertEqual(after is None, name in ("gingerbread", "gummy_beacon"), name)
+            self.assertTrue(after or "drops" not in errands.places()[name], name)
             if after:
                 self.assertFalse([s for s in load_route(after)["steps"] if set(s) - {"walk", "wait", "keys"}], after)
+
+    def test_the_walks_that_are_gone_twice(self):
+        """The second begins where the first ended: it must be the same way then. Over the Stockings and the Candles the
+        steps forward end at them, so only the steps to the sides have to add up."""
+        def ends(name):
+            at = {"x": 0, "y": 0}
+
+            def go(tiles, keys):
+                for key in keys:
+                    at["x" if key in "ad" else "y"] += tiles if key in "dw" else -tiles
+            for step in load_route(errands.places()[name]["after"])["steps"]:
+                if "walk" in step:
+                    go(step["walk"]["tiles"], step["walk"]["keys"])
+                held = []
+                for op, *args in step.get("keys", {}).get("ops", ()):
+                    if op == "down":
+                        held += [k for k in args if k != "space"]
+                    elif op == "up":
+                        held = [k for k in held if k not in args]
+                    elif op == "tiles":
+                        go(args[0], held)
+            for tiles, key in errands.places()[name]["drops"].get("again", ()):
+                go(tiles, key)
+            return at
+        self.assertEqual(ends("stockings")["x"], 0)  # forward is s there
+        self.assertEqual(ends("candles")["y"], 0)    # and a here
+        for name in ("stockings", "candles"):
+            self.assertIn("wait", load_route(errands.places()[name]["after"])["steps"][0])  # what first=1 leaves out
 
 
 if __name__ == "__main__":

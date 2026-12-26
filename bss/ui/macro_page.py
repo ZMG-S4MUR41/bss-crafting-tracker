@@ -44,7 +44,7 @@ USES_UP = {"glue": "Uses up one Gumdrop from your inventory each time."}
 PICTURES = {"blueberry": "Blueberry", "strawberry": "Strawberry", "glue": "Glue", "ant_pass": "Ant Pass",
             "wealth_clock": "Ticket"}
 # The machines of Beesmas: what each is called here, its picture, how often it is ready and what it gives
-BEESMAS = (("stockings", "Stockings", "Brown Bear", "Every hour", "A Beequip and two other items."),
+BEESMAS = (("stockings", "Stockings", "Brown Bear", "Every hour", "A Beequip and two other items. It counts all 3."),
            ("wreath", "Honey Wreath", "Black Bear", "Every 30 minutes", "Makes honey of a bag that is at least half full."),
            ("feast", "Beesmas Feast", "Polar Bear", "Every 90 minutes", "Bond, treats, berries and seeds."),
            ("gingerbread", "Gingerbread House", "Mother Bear", "Every 2 hours", "A Gingerbread Bear. They pile up."),
@@ -65,6 +65,7 @@ NEWS = (("run", "Start and end", "What it is going to do, and how much honey it 
         ("honey", "Honey reports", "Honey so far and per hour."),
         ("quests", "Quests", "Finished, turned in, new, and the ones that need you."),
         ("fields", "Fields", "Each time it gets to a field or leaves it."),
+        ("collected", "Collected", "What it picked up from the Stockings and the Candles."),
         ("problems", "Problems", "Lost connection, failed tasks, an open shop, and anything that needs you."))
 
 

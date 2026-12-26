@@ -160,7 +160,10 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   then the macro leaves it alone for 2 hours at a time. It never presses E on one that asks for anything. The machines wait for
   the next time home, and end a stay in a field only when they have been ready for 30 minutes. The Honey Wreath is visited
   just before the honey is made, with a bag that is at least half full. The Snow Machine and the Gummy Beacon tell the
-  whole server who used them.
+  whole server who used them. After the Stockings (3 items) and the Honeyday Candles (3 waxes) the macro reads the game's
+  messages while it picks up, and walks round once more when it saw fewer than 3. The log says `3 of 3` with the names, or
+  `2 of 3` as a warning, which also goes to Discord. For the Feast, the Samovar and the Lid Art it only logs what it saw. This
+  counting is not yet tried in the game.
 - **Mobs and blooms**: a mob quest goes to a field that mob guards, then to its other fields or another quest
   until it respawns. Petals of one colour go to the field where blooms have that colour most often (wiki). There
   are no published spawn rates per field, so "any petals" goes to `--bloom-field`. Within a quest, mobs that are back come
@@ -183,7 +186,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   that this isn't in a field, it looks round once more, knowing that, before it tries other places near by.
 - **Coconut Crab**: when it comes, the macro runs out of the Coconut field by the way home at once, and for the next 2
   hours it gathers in other fields: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).
-- **Discord**: messages about a run in a channel of yours: start and end, honey so far, quests, fields, problems (with
+- **Discord**: messages about a run in a channel of yours: start and end, honey so far, quests, fields, what was collected, problems (with
   a ping, if you like). Set it up on the Macro page's Discord tab. The webhook's address is a secret; it is kept in
   `bss_macro_settings.json` on this computer only.
 

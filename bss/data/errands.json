@@ -1,5 +1,5 @@
 {
- "note": "What the E prompt says at each place errands.py walks to. \"seen\" is what it said in the game on 2026-12-22 (false: not read yet). A dispenser on cooldown says 'Use the Blueberry Dispenser (3:59:56)' in a red box without the E key; a booster's hasn't been read yet. words: every group needs one of its words in the prompt (compared by letters, with room for an OCR slip); a word another place is known by means it isn't this one; full / none / busy: groups that mean there is nothing to collect / no Ant Pass to use / another player is in there; also: words another place is known by that this prompt may hold too, as whose machine it is. The machines of Beesmas have a quest: until it is handed in they can't be used, and say so (locked: the words of those texts, from the wiki); never_beesmas: words that no prompt of theirs holds, those of a price before all. after: the walk over what they drop. wait: the usual seconds until the next time. sources: what the expected text rests on.",
+ "note": "What the E prompt says at each place errands.py walks to. \"seen\" is what it said in the game on 2026-12-22 (false: not read yet). A dispenser on cooldown says 'Use the Blueberry Dispenser (3:59:56)' in a red box without the E key; a booster's hasn't been read yet. words: every group needs one of its words in the prompt (compared by letters, with room for an OCR slip); a word another place is known by means it isn't this one; full / none / busy: groups that mean there is nothing to collect / no Ant Pass to use / another player is in there; also: words another place is known by that this prompt may hold too, as whose machine it is. The machines of Beesmas have a quest: until it is handed in they can't be used, and say so (locked: the words of those texts, from the wiki); never_beesmas: words that no prompt of theirs holds, those of a price before all. after: the walk over what they drop. drops: what the message feed should say about it (drops.py): count: how many, where that is known; from: a word of the source it names; by amount: 3 of one thing count as 3, else as one piece; only: a word every item has; again: the steps back to where that walk began, before a second one. wait: the usual seconds until the next time. sources: what the expected text rests on.",
  "never": ["trade", "request", "send", "shop", "buy", "purchase", "robux", "ticket", "cost", "price", "pay", "donate", "hive", "make", "making", "cannon", "portal", "robo", "memory"],
  "never_beesmas": ["spend", "give", "exchange", "offer", "sacrifice", "sell", "craft", "discard", "need", "requires", "dispenser", "treat", "summon", "summoner", "shrine", "match", "play", "booster", "leaderboard", "printer", "blender", "presents", "snowflake", "snowflakes", "naughty", "list", "badge", "guild"],
  "locked": ["uninspired", "barren", "mantle", "without", "empty", "plate", "where", "complete", "missing", "parts", "integral", "trouble", "lighting", "rusty", "strange", "impactful", "satellite", "working", "vibes"],
@@ -64,12 +64,14 @@
   },
   "stockings": {
    "route": "gtc_stockings", "after": "gtc_stockings_after", "quest": "Brown Bear's Stockings",
+   "drops": {"count": 3, "from": ["stockings"]},
    "expect": "Check the Stockings; on cooldown with (45:10) behind it",
    "words": [["stockings"]], "also": ["brown"], "wait": 3600, "seen": false,
    "sources": "A guess from what quests call it: 'Check Inside Brown Bear's Stockings'. Natro only looks for the E button. The wiki names no cost; before the quest is done it says 'This mantle looks so barren without Stockings on the hooks...'. Wait: Natro and the wiki, 1 h"
   },
   "feast": {
    "route": "gtc_feast", "after": "gtc_feast_after", "quest": "Polar Bear's Beesmas Feast",
+   "drops": {"from": ["feast"]},
    "expect": "Dig Into the Beesmas Feast; on cooldown with (1:12:10) behind it",
    "words": [["feast"]], "also": ["polar"], "wait": 5400, "seen": false,
    "sources": "as stockings: 'Dig into Polar Bear's Beesmas Feast'. Before the quest: 'An empty plate... where's the Beesmas Feast, Polar Bear?'. Wait: Natro and the wiki, 90 min"
@@ -88,18 +90,21 @@
   },
   "candles": {
    "route": "gtc_candles", "after": "gtc_candles_after", "quest": "Riley Bee's Honeyday Candles",
+   "drops": {"count": 3, "by": "amount", "only": "wax", "from": ["candles"], "again": [[4, "w"]]},
    "expect": "Admire the Honeyday Candles; on cooldown with (3:12:10) behind it",
    "words": [["candles"]], "also": ["riley", "honey"], "wait": 14400, "seen": false,
    "sources": "as stockings: 'Admire Riley Bee's Honeyday Candles'. Before the quest: 'The red bees are having trouble lighting the candles...'. Wait: Natro and the wiki, 4 h"
   },
   "samovar": {
    "route": "gtc_samovar", "after": "gtc_samovar_after", "quest": "Dapper Bear's Samovar",
+   "drops": {"from": ["samovar"]},
    "expect": "Use the Samovar; on cooldown with (5:12:10) behind it",
    "words": [["samovar"]], "wait": 21600, "seen": false,
    "sources": "as stockings: 'Use Dapper Bear's Samovar'. Before the quest: 'This strange thing is looking a little rusty...'. Wait: Natro and the wiki, 6 h"
   },
   "lid_art": {
    "route": "gtc_lid_art", "after": "gtc_lid_art_after", "quest": "Onett's Yard Art on The Lid",
+   "drops": {"from": ["lidart", "yardart"]},
    "expect": "Gander at Onett's Lid Art; on cooldown with (7:12:10) behind it",
    "words": [["lidart", "lid"], ["lidart", "art"]], "wait": 28800, "seen": false,
    "sources": "as stockings: 'Gander at Onett's Lid Art'. Before the quest: 'This art is missing something... It's not very impactful.'. Wait: Natro and the wiki, 8 h"

@@ -209,6 +209,7 @@ class Saved(Folder):
         f.write_text('{"webhook": {"on": 1, "url": 5, "every_minutes": true, "ping_id": 12, "pictures": "yes", "x": 1, '
                      '"groups": {"honey": false, "run": "no", "y": true}}}')
         self.assertEqual(st.load(f)["webhook"], {**plain, "groups": {**plain["groups"], "honey": False}})
+        self.assertIs(st.load(f)["webhook"]["groups"]["collected"], False)  # a file from before there was this one
         for bad in ('[]', 'null', '"x"', '{"groups": []}', '{"every_minutes": 0}', '{"every_minutes": NaN}'):
             f.write_text(f'{{"webhook": {bad}}}')
             self.assertEqual(st.load(f)["webhook"], plain, bad)

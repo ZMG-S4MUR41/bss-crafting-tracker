@@ -34,6 +34,7 @@ from bss.core.vision import load_profile
 from bss.macro.crab import FIELD as CRABS_FIELD, Crab, CrabWatch, left_alone, stand_in
 from bss.macro.detect import Detect
 from bss.macro.died import DeathWatch, Died, expected, shows_death
+from bss.macro.drops import FeedWatch
 from bss.macro.session import HoneyMeter, Tally, Uptime, past_runs, read_honey, run_name, save_run, short
 from bss.macro.dryrun import route_names
 from bss.macro.engine import PAUSES, Engine, TaskFailed, in_short, let_go, load_fields, rest, why
@@ -43,7 +44,7 @@ from bss.macro.lookout import Lookout
 from bss.macro.middle import FieldSight
 from bss.macro.movement import SpeedModel, Walker
 from bss.macro.routes import RouteFailed, RouteRunner
-from bss.macro.fieldcheck import blessing_in, current_field, feed_lines, fields_here, sprinkler_refusal
+from bss.macro.fieldcheck import blessing_in, current_field, feed_lines, feed_rows, fields_here, sprinkler_refusal
 from bss.macro.rejoin import claim_hive, face_hives, natro_claim, prompt_box_text, prompt_text, rejoin
 from bss.macro.guard import ShopGuard, shop_open
 from bss.macro import pausing
@@ -600,6 +601,16 @@ def death_look(ocr, clock):
     return look
 
 
+def feed_look(ocr):
+    """drops.FeedWatch's look(), made on its thread."""
+    drv = ScreenDriver()
+
+    def look():
+        frame = drv.game_frame()
+        return None if frame is None else feed_rows(frame, ocr)
+    return look
+
+
 def crab_eyes():
     """crab.CrabWatch's grab(), made on its thread."""
     return ScreenDriver().game_frame
@@ -876,6 +887,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         menu = questlog.QuestMenu(CheckedMouse(drv, lambda: before_click(ctx)), ocr, ctx.controller.wait,
                                   log=lambda m: write("warn", message=m), always_close=True)
         wire_watches(ctx, deaths, crabs, menu.hide)
+        # spare_ocr is free then: the quest watch only reads during a stay in a field
+        ctx.feed_watch = lambda drops: FeedWatch(lambda: feed_look(spare_ocr), drops, ctx.controller.clock.now, paused)
 
         def make_watch(title, objective):
             # write, not log: that the menu doesn't stay open only makes a stay end later, which is no news for Discord

@@ -167,6 +167,27 @@ class Said(unittest.TestCase):
             "Quest finished: Bucko Bee: Bee Dance", "Quest finished: Brown Bear: X", "Quest needs you: Bucko Bee: Picnic",
             "Turned in to Bucko Bee", "New quest", "Couldn't turn in to Bucko Bee"])
 
+    def test_what_was_picked_up(self):
+        feed = ["somebody123 has planted a Sprout"]
+        three = {"what": "stockings", "count": 4, "of": 3, "items": "Elf Cap, Treat x2, Oil", "walks": 1, "feed": feed}
+        two = {**three, "count": 2, "items": "Treat, *Oil*", "message": "warning: stockings: ..."}
+        n = self.notifier()
+        for event, info in (("picked_up", three), ("picked_up", {**three, "what": "lid_art", "of": None}),
+                            ("picked_short", two), ("picked_short", two),
+                            ("picked_short", {"what": "candles", "of": 3, "looks": 2, "message": "x"})):
+            n.event(event, info)
+        self.assertNotIn("somebody123", str(n._waiting))
+        self.assertEqual([m[1] for m in n._waiting], [False] * 3)  # nobody is pinged
+        self.assertEqual(self.said(n), [
+            ("Stockings: 3 of 3", "Elf Cap, Treat x2, Oil"), ("Stockings: 2 of 3 picked up", "Treat, \\*Oil\\*"),
+            ("Candles: not counted", "The game's messages about what was picked up couldn't be read.")])
+        for groups, said in ((only("collected"), ["Stockings: 3 of 3"]), (only("problems"), ["Stockings: 2 of 3 picked up"]),
+                             (macro_settings.DEFAULTS["webhook"]["groups"], ["Stockings: 2 of 3 picked up"])):
+            n = self.notifier(groups=groups)
+            n.event("picked_up", three)
+            n.event("picked_short", two)
+            self.assertEqual([title for title, _text in self.said(n)], said)
+
     def test_groups_are_kept_apart(self):
         everything = (("start", {"task": "gather Rose"}), ("round", {}), ("shop", {"message": "x"}),
                       ("quest", {"new": "Riley Bee: X"}), ("honey", {"gained": "1B", "per_hour": "2B"}))
