@@ -555,8 +555,10 @@ class When(unittest.TestCase):
     def test_a_pause(self):
         """The game's night goes on while the run's clock stands still."""
         self.dark()
+        self.assertTrue(self.hunt.calls_home(self.ctx))
         self.hunt.time_passed(240)
         self.assertFalse(self.hunt.ready(self.ctx))
+        self.assertEqual((self.hunt.vain, self.hunt.done_at), (0, None))  # that it is too late now was the player's doing
 
 
 class Stay(unittest.TestCase):

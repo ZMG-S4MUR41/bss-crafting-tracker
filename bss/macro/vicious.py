@@ -220,9 +220,10 @@ class HuntTask(Task):
         self.last = None       # the field searched last
 
     def time_passed(self, seconds):
-        for name in ("night", "dark", "looked", "done_at", "called", "until"):
+        for name in ("night", "dark", "looked", "done_at", "until"):
             if getattr(self, name) is not None:
                 setattr(self, name, getattr(self, name) - seconds)
+        self.called = None  # a hunt that now comes too late does so because of the player
 
     def other_server(self):
         """After a disconnect: there it need not be night."""

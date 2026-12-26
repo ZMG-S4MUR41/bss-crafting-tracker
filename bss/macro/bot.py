@@ -449,6 +449,7 @@ class Commands:
         # A run that was started takes a few seconds to load, and can't be told anything yet
         self.loading, self.wishing = False, threading.Lock()
         self.wanted, self.granted = None, False  # "stop" or "pause", asked for by then; and whether it was told
+        self.stops = 0  # how often /stop was used
         self.at_work = set()  # threads
         self.seen = deque(maxlen=100)
 
@@ -619,11 +620,12 @@ class Commands:
     def _wish(self, what, act):
         """act()'s answer; or "later" when a run that is still loading will be told so as soon as it can hear."""
         got = act()
-        if not got:
-            with self.wishing:
-                got = act()  # it can have begun just now
-                if not got and self.loading and not stopping.is_set():
-                    self.wanted, self.granted, got = "stop" if self.wanted == "stop" else what, False, "later"
+        with self.wishing:
+            got = got or act()  # it can have begun just now
+            if self.loading and (got or not stopping.is_set()):
+                # An open tracker's run hears it at once, but says nothing before it is let go on: _begin is to know
+                self.wanted, self.granted = "stop" if self.wanted == "stop" else what, bool(got)
+                got = got or "later"
         return got
 
     def _grant(self):
@@ -674,6 +676,7 @@ class Commands:
                                                        "front anyway.", RED)
 
     def _stop(self):
+        self.stops += 1
         got = self._wish("stop", stopping.stop_run)
         if not got:
             return embed(NOT_ON)
@@ -685,6 +688,7 @@ class Commands:
         return embed("The macro has stopped", fields=numbers(run) if run else ())
 
     def _start(self, now_too):
+        stops = self.stops
         with self.starting:
             if stopping.run_is_on():
                 return embed("The macro is running already", "It is paused: /resume lets it go on."
@@ -695,6 +699,8 @@ class Commands:
             if in_use() and not now_too:
                 return self._somebody()
             with self.wishing:
+                if self.stops != stops:  # it waited for another /start, and /stop was the last word
+                    return embed("The macro was told to stop", "You used /stop after this.")
                 self.loading, self.wanted, self.granted = True, None, False
             try:
                 return self._begin()
@@ -719,9 +725,11 @@ class Commands:
 
         def told():
             self._grant()
-            return begun() or program and program.poll() is not None
-        if not until(told, 30) and self.wanted and not self.granted:
-            until(told, 90)  # that is not to be forgotten
+            return begun() or program and program.poll() is not None or \
+                by_tracker and self.granted and (self.wanted == "stop" or stopping.is_paused())
+        # That wish is not to be forgotten. But a tracker that hasn't begun by now doesn't: the next run is another one
+        if not until(told, 30) and program and self.wanted and not self.granted:
+            until(told, 90)
         run = begun()
         if self.wanted == "stop" and self.granted:
             return embed("The macro was told to stop", "You used /stop while it was loading.")

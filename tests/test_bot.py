@@ -647,6 +647,66 @@ class Answers(Folder):
         run.join(5)
         self.popen.assert_not_called()
 
+    def by_a_tracker(self, *asked, starts=True):
+        """/start with an open tracker and these commands after it: (what /start said, how long it took). The tracker
+        opens the run's events before its program begins, and a run that is paused or stopped by then says nothing."""
+        self.quick(1)
+        self.say(over=True)
+        tracker, self.starts = self.open(stopping.tracker_name()), 0
+        over = threading.Event()
+        self.addCleanup(over.set)
+
+        def loop():
+            while not over.is_set():
+                if tracker.wait(0.02):
+                    tracker.clear()
+                    if starts:
+                        self.starts += 1
+                        self.run_on()
+        threading.Thread(target=loop, daemon=True).start()
+        said, began = [], time.monotonic()
+        thread = threading.Thread(target=lambda: said.extend((self.do("start"), time.monotonic() - began)), daemon=True)
+        thread.start()
+        self.assertTrue(bot.until(lambda: self.starts if starts else self.commands.loading, 3))
+        for name in asked:
+            self.commands.do(name)
+        thread.join(10)
+        return said
+
+    def test_a_pause_while_the_trackers_run_loads(self):
+        """It said "The macro didn't start", half a minute later, of a run that was on and paused."""
+        said, took = self.by_a_tracker("pause")
+        self.assertIn("The macro is paused", said)
+        self.assertLess(took, 0.9)
+
+    def test_a_stop_while_the_trackers_run_loads(self):
+        with mock.patch.object(stopping, "LAST_S", 0):
+            said, took = self.by_a_tracker("stop")
+        self.assertIn("told to stop", said)
+        self.assertLess(took, 0.9)
+
+    def test_the_last_word_is_the_stop(self):
+        """A second /start waited for the first, and began the macro again after the /stop."""
+        with self.commands.starting:
+            said = []
+            thread = threading.Thread(target=lambda: said.append(self.do("start")), daemon=True)
+            thread.start()
+            time.sleep(0.1)
+            self.do("stop")
+        thread.join(5)
+        self.assertIn("You used /stop after this", said[0])
+        self.popen.assert_not_called()
+        self.quick()
+        self.assertNotIn("told to stop", self.do("start"))  # one after it counts
+
+    def test_a_wish_does_not_wait_for_the_players_own_run(self):
+        said, took = self.by_a_tracker("stop", starts=False)
+        self.assertIn("The tracker didn't start it", said)
+        self.assertLess(took, 1.9)  # not another wait after the first
+        self.run_on()
+        time.sleep(0.1)
+        self.assertFalse(self.stop.wait(0))
+
     def test_a_tracker_that_does_not(self):
         self.quick()
         self.open(stopping.tracker_name())

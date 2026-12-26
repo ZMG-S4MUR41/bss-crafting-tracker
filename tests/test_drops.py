@@ -92,8 +92,11 @@ class Counting(unittest.TestCase):
     def test_a_beequip_said_twice_over(self):
         look = ["+1 Treat (from Stockings)", "+1 Elf Cap (from Stockings)", "You found a Beequip!"]
         self.assertEqual(after_e(look, look).count(), 2)
-        look = ["+1 Glue (from Stockings)", "+1 Oil (from Stockings)", "You found a Beequip!"]
-        self.assertEqual(after_e(look, look).count(), 3)
+        for first, second in (("Glue", "Oil"), ("Treat", "Oil")):  # the Treat isn't in the list, but it is no Beequip
+            look = [f"+1 {first} (from Stockings)", f"+1 {second} (from Stockings)", "You found a Beequip!"]
+            self.assertEqual(after_e(look, look).count(), 3)
+            slip = [look[0], "+1 Ojl (from Stockings)", look[2]]
+            self.assertEqual(after_e(["+1 Trea (from Stockings)"] if first == "Treat" else [], look, slip, look).count(), 3)
 
     def test_the_same_line_many_times(self):
         looks = [["+1 Treat (from Stockings)"]] * 5 + [["+1 Trea (from Stockings)"], [], ["+1 Treat (from Stockings)"]] * 3

@@ -205,8 +205,9 @@ class Drops:
         may be the Beequip, which then doesn't count for a line of its own."""
         strange = {name for name in self._sure if name not in _KNOWN.values()}
         sure = {name: s for name, s in self._sure.items() if name not in strange or s.looks >= SURE_LOOKS}
+        named = any(_alike(_stem(name), "treat") < 0.8 for name in strange & sure.keys())
         return {**{name: s for name, s in self._maybe.items()
-                   if s.looks >= SURE_LOOKS and name not in self._elsewhere and not (name == "Beequip" and strange)},
+                   if s.looks >= SURE_LOOKS and name not in self._elsewhere and not (name == "Beequip" and named)},
                 **sure}
 
     def _of(self, item):
