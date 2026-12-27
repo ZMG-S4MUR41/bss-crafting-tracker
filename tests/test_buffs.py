@@ -50,6 +50,14 @@ class Haste(unittest.TestCase):
         self.assertEqual(self.reader.find(f), [5])
         self.assertEqual(self.reader.read(f), (1, False))
 
+    def test_far_to_the_right_with_a_full_bar(self):
+        """2026-12-27: at the 15th to 18th place it counted as none, and every walk went a tenth too far for a stack."""
+        for slot in (14, 17, 23):
+            buf = blank()
+            paste(buf, self.icon, slot)
+            draw_digit(buf, slot, "3")
+            self.assertEqual(self.reader.read(Frame(W, H, bytes(buf))), (3, False), slot)
+
     def test_count_read_from_digit(self):
         for digit, want in (("3", 3), ("6", 6), ("0", 10)):
             buf = blank()

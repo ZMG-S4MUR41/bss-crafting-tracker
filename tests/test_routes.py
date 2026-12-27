@@ -682,6 +682,12 @@ class ToPad(unittest.TestCase):
         self.assertNotIn("route hive_from_ramp", ground.runner.log)
         self.assertEqual(ground.reads, 0)  # the R key says it is the own one; everybody else's prompt is run past
 
+    def test_it_comes_up_with_the_last_step(self):
+        """Sunflower on 2026-12-27: it stood at the prompt and went back to the wall to look for it."""
+        ground = Row(13.6 - 1.95 - 8, 2, y=4)
+        found = ground.runner._along_to_pad(("d",), 8, lambda: not ground.held and ground.at == 2 and "sure")
+        self.assertTrue(found)
+
     def test_without_the_r_key_every_prompt_is_read(self):
         for slot in (1, 2, 6):
             ground = self.end("pine_tree", 0, slot, sign=False)

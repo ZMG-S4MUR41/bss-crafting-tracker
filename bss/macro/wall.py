@@ -10,7 +10,7 @@ A stop too early loses the way, so whatever it can't tell counts as walking on:
   what is on the screen itself, and the character with its bag, stands still while the ground moves: left out;
   two pictures that are the same to the last point are the game hanging, not a wall.
 
-Tried on pictures of 150 walks, 10 a second (2026-12-27: six recordings, by day and at night). It says so within 2
+First tried with half a second of standing still, on pictures of 150 walks, 10 a second (2026-12-27: six recordings, by day and at night). It says so within 2
 seconds of the character's stop in 13 of them, and was wrong in 2: along the bare slope beside Pine Tree, whose edge
 looks the same wherever one is on it, and backing into a hive, where the camera is in the dark a second before the
 character is at the wall. So a route may only listen to it from the point on where the wall
@@ -34,10 +34,10 @@ class Wall:
     """Asked again and again while the keys are down (walked: seconds of it so far): True once it stands still.
     look() gives a picture (a capture Frame) or None."""
 
-    EVERY = 0.08    # seconds from one picture to the next
-    STILL_S = 0.5  # so long the same parts of the view must not have moved, in at least LOOKS pictures
-    LOOKS = 4
-    LEAST_SHARE = 0.3  # of the parts with something to see in them
+    EVERY = 0.04    # seconds from one picture to the next
+    STILL_S = 0.2  # so long the same parts of the view must not have moved, in at least LOOKS pictures: 1.4 tiles
+    LOOKS = 3
+    LEAST_SHARE = 0.45  # of the parts with something to see in them
     LEAST_BLOCKS = 4
 
     def __init__(self, look, now):

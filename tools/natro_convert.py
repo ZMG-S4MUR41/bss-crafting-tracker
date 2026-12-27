@@ -566,10 +566,10 @@ def convert_after(name):
 
 # Where a way home comes up against the hives, in tiles from the ramp's side. PAD_3 is Natro's: with slot 3 it only steps
 # out there ("center on hive pad 3"); 23 in the pictures of Clover's and Pine Tree's (2026-12-27). The others are from how
-# long the walk to the ramp moved: Pepper and Strawberry in the films of 2026-12-23, Sunflower twice on 2026-12-27 (5 and
-# at most 11). Out by 5 tiles they still do, see RouteRunner.SLACK. The way through the Blue HQ comes out beside the ramp.
+# long the walk to the ramp moved: Pepper and Strawberry in the films of 2026-12-23, Sunflower on 2026-12-27 (5, at most 11,
+# and twice 2 or less by where its pad came up). Out by 5 tiles they still do, see RouteRunner.SLACK. The way through the Blue HQ comes out beside the ramp.
 PAD_3 = 23.2
-FROM_RAMP = {"bamboo": 1, "blueflower": 1, "pepper": 35, "strawberry": 31, "sunflower": 7}
+FROM_RAMP = {"bamboo": 1, "blueflower": 1, "pepper": 35, "strawberry": 31, "sunflower": 4}
 
 # Walks against a wall that go on for seconds after it is reached, by field and place in the way home: the tiles after
 # which it surely stands there, starting from the field's leaving spot. Measured (2026-12-27; Pepper in the films of

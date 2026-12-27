@@ -23,7 +23,7 @@ from bss.core.png import load_png
 
 ICON = 38
 BAR_Y = 58
-SLOTS = 14
+SLOTS = 24  # 14 until 2026-12-27: with a full bar Haste stood further right in one picture of eight, and counted as none
 BAND = 4
 COUNT_X, COUNT_Y = 14, 20  # the "xN" corner, left out of the shape match
 MATCH = 0.5                # mean band correlation; every icon above it in 2,870 saved frames was a running figure

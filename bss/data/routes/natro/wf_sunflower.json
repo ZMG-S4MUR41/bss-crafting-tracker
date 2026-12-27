@@ -63,7 +63,7 @@
   },
   {
    "to_pad": {
-    "from_ramp": 7,
+    "from_ramp": 4,
     "fallback_route": "hive_from_ramp"
    }
   }

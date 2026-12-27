@@ -561,15 +561,20 @@ class RouteRunner:
     # -- to_pad
     HIVE = "hive_prompt|hive_banner"
     SLACK = 5  # tiles a walk home can end beside where it should
+    AT_RAMP = 3  # tiles to the left, from where on a view that stands still is the ramp's side
 
     def _pad_legs(self, args):
-        """[(keys, tiles)] to walk along the hive row, one after the other, looking for the own pad."""
+        """[(keys, tiles)] to walk along the hive row, one after the other, looking for the own pad. Whoever has come to the
+        ramp's side without seeing it began between the two (Pepper, 2026-12-27): then from there to the right."""
+        pad = 9.6 * self.hive_slot - 5.6
+        from_the_ramp = (("d",), pad + self.SLACK)
         if "keys" in args:
-            return [(self._keys(args["keys"]), args["tiles"])]
-        here, pad = args["from_ramp"], 9.6 * self.hive_slot - 5.6
+            keys = self._keys(args["keys"])
+            return [(keys, args["tiles"])] + [from_the_ramp] * (keys == ("a",))
+        here = args["from_ramp"]
         to_ramp = here + 2  # as far as the ramp's side stops it
         if pad < here - self.SLACK:
-            return [(("a",), to_ramp)]
+            return [(("a",), to_ramp), from_the_ramp]
         right = max(0, pad - here) + self.SLACK
         return [(("d",), right)] + ([(("a",), right + to_ramp)] if pad <= here + self.SLACK else [])
 
@@ -590,14 +595,20 @@ class RouteRunner:
     def _along_to_pad(self, keys, tiles, up):
         """True once it stands where the own hive's prompt or banner can be read, at most tiles further that way."""
         settle = self.SETTLE_MS / 1000
+        at_ramp = self.wall() if self.wall and tuple(keys) == ("a",) else None
+
+        def stop(walked):
+            if up():
+                met.append(walked)
+                return True
+            return at_ramp is not None and at_ramp() and walked > self.AT_RAMP
         for _ in range(8):  # prompts it stops at; other players' hives have one too
             if not up():
                 met = []
-                self.walker.walk(tiles, *keys, stop=lambda walked: up() and not met.append(walked))
-                if not met:
+                self.walker.walk(tiles, *keys, stop=stop)
+                if not met and not up():  # it can come up with the last step (Sunflower, 2026-12-27)
                     return False
-                tiles -= met[0]
-                self.walker.walk(1, *keys)  # not on the very edge of where it shows (4 tiles wide)
+                tiles -= met[0] if met else tiles
             self.controller.wait(settle)
             if up() == "sure" or self._seen(self.HIVE) is True:
                 return True

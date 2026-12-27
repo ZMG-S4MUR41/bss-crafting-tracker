@@ -49,6 +49,10 @@ class Detect:
         frame = self.frame()
         if frame is None:
             return None
+        if name in ("hive_prompt", "hive_banner", "hive_converting"):
+            from bss.macro.rejoin import make_honey
+            if make_honey(frame):
+                return name == "hive_prompt"
         result = self.profile.run(name, frame, ocr=self.ocr, prev=self._prev)
         if not result.ok:
             return None
