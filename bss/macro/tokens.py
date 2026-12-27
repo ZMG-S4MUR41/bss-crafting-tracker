@@ -18,7 +18,10 @@ from typing import NamedTuple
 from bss.macro.camera import OVERHEAD, view
 from bss.macro.covered import pins_end
 
-KINDS = {"honey": "honey", "blue": "blue ability", "red": "red ability", "blueberry": "blueberry"}
+KINDS = {"honey": "honey", "frog": "Summon Frog", "blue_bomb": "Blue Bomb", "blue_boost": "Blue Boost",
+         "red_boost": "Red Boost", "link": "Token Link", "focus": "Focus", "blueberry": "blueberry"}
+# What a kind counts as for quests and for the colour of a hive; the others are a group of their own
+GROUP = {"frog": "blue", "blue_bomb": "blue", "blue_boost": "blue", "red_boost": "red", "focus": "white"}
 SURE = 0.5  # what find() is at least this sure of can be walked to
 
 # A token's middle hangs so many tiles above the flowers and is so many tiles across
@@ -30,6 +33,7 @@ MOST = 100            # closer looks at one picture, biggest first
 # Length and breadth of its oval, in tokens. From the edge it looks longer than it is; a doubled token hangs up high and
 # is bigger still, and where it shows isn't where it is
 LONG, BROAD = (0.8, 1.5), 1.15
+LINK_LONG, LEAST = (0.7, 1.4), 0.25  # Token Link's; seen more from the edge its rays run together
 FULL, ROUND = 0.5, 0.40  # share of its colours in the oval, and just outside it
 NEVER = 0.015         # share of what isn't in a token, nor right beside it
 APART = 0.15, 0.35    # how far the bright side's middle is from the face's, in halves of the oval: too little, enough
@@ -60,6 +64,7 @@ _BERRY = ((6, 26), (20, 58), (34, 80)), ((22, 42), (46, 84), (62, 104))
 _PALE, _DARK_PALE = ((125, 195), (190, 255), (110, 184)), ((62, 91), (104, 133), (70, 99))
 _BLACK = (0, 24), (0, 26), (0, 30)
 _BLUE_FLOWER, _RED_FLOWER = ((38, 73), (66, 111), (92, 145)), ((92, 151), (32, 67), (32, 63))
+_GREEN = (3, 48), (88, 255), (0, 24)
 LOOKS = (
     _Look("honey", (_GOLD, _DARK_GOLD), (_GOLD,), (_DARK_GOLD,), (), (0.06, 0.07, 0),
           (((0, 47), (0, 47), (0, 47)), _BADGE, ((225, 255), (225, 255), (0, 60)))),  # the last: sunflowers
@@ -68,17 +73,28 @@ LOOKS = (
           ((70, 101), (45, 81), (0, 20))), (0, 0.3, 0.12), (((160, 255), (161, 225), (0, 99)),)),
     _Look("blueberry", (((6, 41), (20, 83), (32, 103)),), (((100, 174), (225, 255), (215, 255)),
           ((55, 83), (128, 163), (126, 161))), _BERRY, (), (0.1, 0.22, 0)),
-    # Summon Frog
-    _Look("blue", (((34, 65), (96, 149), (76, 121)),), (((62, 151), (165, 255), (132, 217)),),
+    _Look("frog", (((34, 65), (96, 149), (76, 121)),), (((62, 151), (165, 255), (132, 217)),),
           (((34, 65), (96, 149), (76, 121)),), (((20, 42), (50, 95), (30, 75)),), (0.14, 0.18, 0.1)),
     # Blue Bomb: a black slab with a blue star on it, by day and at night. The last four keep out numbers, goo and bees
-    _Look("blue", (_BLACK,), (), (_BLACK,), (((40, 76), (72, 140), (148, 236)), ((22, 60), (48, 100), (95, 165))),
+    _Look("blue_bomb", (_BLACK,), (), (_BLACK,), (((40, 76), (72, 140), (148, 236)), ((22, 60), (48, 100), (95, 165))),
           (0, 0.42, 0.08), (((120, 255), (0, 90), (0, 60)), ((0, 90), (130, 255), (0, 110)), ((200, 255), (150, 200), (0, 70)),
                            ((225, 255), (225, 255), (225, 255)))),
-    # Blue Boost and Red Boost: the same slab with another flower
-    _Look("blue", (_BLUE_FLOWER,), (_PALE,), (_DARK_PALE,), (_BLUE_FLOWER,), (0.1, 0.07, 0.1)),
-    _Look("red", (_RED_FLOWER,), (_PALE,), (_DARK_PALE,), (_RED_FLOWER,), (0.1, 0.07, 0.1)),
+    # Focus: a black slab with a green eye and a green rim, by day and at night. Petals of that green have nothing black
+    _Look("focus", (_GREEN,), (), (((0, 17), (0, 19), (0, 17)),), (_GREEN,), (0, 0.1, 0.2), (((225, 255),) * 3,)),
+    # The same slab with another flower
+    _Look("blue_boost", (_BLUE_FLOWER,), (_PALE,), (_DARK_PALE,), (_BLUE_FLOWER,), (0.1, 0.07, 0.1)),
+    _Look("red_boost", (_RED_FLOWER,), (_PALE,), (_DARK_PALE,), (_RED_FLOWER,), (0.1, 0.07, 0.1)),
 )
+
+# Token Link is a slab of plain grey with six black rays on it, three to one side and three to the other. Plain means that
+# red, green and blue are the same, so all three lie in one of these; how light it is depends on the sun
+_GREYS = tuple((v, v + 19) for v in range(108, 204, 12))
+WIDER = 5            # every so many pixels when looking for them
+PLAIN, FLAT = 13, 5  # so far apart are its red, green and blue at most, and its face from one grey all over
+TURN = 72            # places looked at on each ring round its middle
+RINGS = 0.15, 0.3, 0.45, 0.55, 0.65, 0.75, 0.85  # in halves of the oval; the first two are inside the rays
+THIN = 7             # places in a row that a ray is broad at most; a note and numbers have broader pieces
+CLEAR, BLACK = 0.8, 0.5  # so much of the rings is grey or black, and so black are the rays, at the least
 
 
 def _tables(colours):
@@ -91,6 +107,9 @@ _SEEDS = {colour: [look for look in LOOKS if colour in look.seeds] for look in L
 _SEED_TABLES = _tables(list(_SEEDS))
 _BIT = [bytes(v >> i & 1 for v in range(256)) for i in range(8)]
 _ANY = bytes(0 < v < 4 for v in range(256))
+_GREY_TABLES, _GREY = _tables([(grey,) * 3 for grey in _GREYS]), bytes(v > 0 for v in range(256))
+_ROUND = [[(far * math.cos(2 * math.pi * i / TURN), far * math.sin(2 * math.pi * i / TURN)) for i in range(TURN)]
+          for far in RINGS]
 _RUN = re.compile(rb"\x01+")
 
 
@@ -106,9 +125,10 @@ _CLOSE = {look: _close_tables(look) for look in LOOKS}
 
 def covered(width, height, menu_open=False):
     """The places (left, top, right, bottom) where the game's own buttons, bars and messages show, not the field."""
-    out = [(0, 0, width, 66), (0, 66, 660, 100), (0, 100, 330, 170), (width - 100, 90, width - 50, 150),
+    out = [(0, 0, width, 66), (0, 66, 950, 100), (0, 100, 330, 170), (width - 100, 90, width - 50, 150),
            (width // 2 - 270, height - 147, width // 2 + 400, height), (width - 360, height - 370, width, height),
-           (0, height - 149, 690, height), (0, 170, 262, pins_end(440))]  # the last: quests that are pinned
+           (0, height - 149, 690, height), (width - 185, 388, width, 572),  # the last: a weekend's blessing
+           (0, 170, 262, pins_end(440))]  # quests that are pinned
     return out + [(0, 160, 330, height - 109)] if menu_open else out
 
 
@@ -205,29 +225,35 @@ def _size(y, height):
     return ACROSS * VIEW.scale * height * below / VIEW.drop if below > 0.05 else 0
 
 
-def _seeds(frame, areas):
-    """(looks, x, y, points) of the patches that have a colour and about the size of a token."""
+def _rows(frame, areas, tables, step=STEP):
+    """(number, colours) of every step-th row, without those areas."""
     W, H, data = frame.width, frame.height, frame.bgra
-    cols = (W + STEP - 1) // STEP
-    found = [[] for _ in _SEEDS]
-    for y in range(66, H, STEP):
-        flags = _bits(data[y * W * 4:(y + 1) * W * 4], _SEED_TABLES, STEP)
+    cols = (W + step - 1) // step
+    for y in range(66, H, step):
+        flags = _bits(data[y * W * 4:(y + 1) * W * 4], tables, step)
         if not flags:
             continue
         for left, top, right, bottom in areas:
             if top <= y < bottom and left < W:
-                a, b = max(0, left) // STEP, min(cols, (right + STEP - 1) // STEP)
+                a, b = max(0, left) // step, min(cols, (right + step - 1) // step)
                 flags = flags[:a] + bytes(b - a) + flags[b:]
+        yield y // step, flags
+
+
+def _seeds(frame, areas):
+    """(looks, x, y, points) of the patches that have a colour and about the size of a token."""
+    found = [[] for _ in _SEEDS]
+    for y, flags in _rows(frame, areas, _SEED_TABLES):
         for i, rows in enumerate(found):
             one = flags.translate(_BIT[i])
             if 1 in one:
-                rows.append((y // STEP, one))
+                rows.append((y, one))
     out = []
     for looks, rows in zip(_SEEDS.values(), found):
         for p in _patches(rows, 1):
             if p[0] >= SEED:
                 x, y = p[1] / p[0] * STEP, p[2] / p[0] * STEP
-                size = _size(y, H)
+                size = _size(y, frame.height)
                 if 0.3 * size <= STEP * max(p[7] - p[6], p[9] - p[8]) <= LONG[1] * 1.1 * size:
                     out.append((looks, x, y, p[0]))
     return sorted(out, key=lambda s: -s[3])
@@ -304,6 +330,139 @@ def _close(frame, look, x, y):
     return left + cx * FINE, top + cy * FINE, sure
 
 
+def _grey_seeds(frame, areas):
+    """(x, y) of the patches of plain grey that fill about the oval of a token, the biggest first."""
+    out = []
+    for p in _patches([(y, flags.translate(_GREY)) for y, flags in _rows(frame, areas, _GREY_TABLES, WIDER)]):
+        if p[0] < SEED:
+            continue
+        x, y = p[1] / p[0] * WIDER, p[2] / p[0] * WIDER
+        size = _size(y, frame.height)
+        if 0.5 * size <= WIDER * max(p[7] - p[6], p[9] - p[8]) <= 1.6 * size:
+            _x, _y, long, broad, _cos, _sin = _oval(p)
+            if 0.6 * size <= 2 * long * WIDER <= 1.7 * size and p[0] >= 0.5 * math.pi * long * broad:
+                out.append((p[0], x, y))
+    return [(x, y) for _n, x, y in sorted(out, reverse=True)]
+
+
+def _hull(points):
+    """The corners of the smallest shape without dents round these points, in order."""
+    def side(points):
+        out = []
+        for x, y in points:
+            while len(out) > 1 and ((out[-1][0] - out[-2][0]) * (y - out[-2][1])
+                                    <= (out[-1][1] - out[-2][1]) * (x - out[-2][0])):
+                out.pop()
+            out.append((x, y))
+        return out[:-1]
+    points = sorted(points)
+    return side(points) + side(points[::-1])
+
+
+def _slab(frame, x, y):
+    """The grey face of a slab round a pixel: (x, y, half length, half breadth, cosine, sine of its direction, how light
+    it is), or None. The rays leave holes in it and a bee may hide a part, so it is the oval of its outline."""
+    W, H, data = frame.width, frame.height, frame.bgra
+    size = _size(y, H)
+    reach = int(0.95 * size)
+    left, right = max(0, int(x) - reach), min(W, int(x) + reach)
+    top, bottom = max(66, int(y) - reach), min(H, int(y) + reach)
+
+    def read(at, step):
+        row = data[(at * W + left) * 4:(at * W + right) * 4]
+        return [g if -PLAIN < r - g < PLAIN and -PLAIN < g - b < PLAIN and -PLAIN < r - b < PLAIN else 255
+                for b, g, r in zip(row[::4 * step], row[1::4 * step], row[2::4 * step])]
+
+    # Which grey most of it has. Flowers and snow have many, and nothing black
+    near, often = 0.42 * size, [0] * 256
+    for at in range(max(top, int(y - near)), min(bottom, int(y + near) + 1), 2 * FINE):
+        for v in read(at, 2 * FINE)[max(0, int((x - near - left) / 2 / FINE)):int((x + near - left) / 2 / FINE) + 1]:
+            often[v] += 1
+    plain = sum(often[:255])
+    face = max(range(100, 212), key=lambda v: sum(often[v - FLAT:v + FLAT + 1]))
+    if sum(often[face - FLAT:face + FLAT + 1]) < 0.22 * plain or sum(often[:face * 2 // 3]) < 0.02 * plain:
+        return None
+    grid = [read(at, FINE) for at in range(top, bottom, FINE)]
+    wide = len(grid[0]) + 2
+    low, high = face - FLAT, face + FLAT
+    flat = bytearray(wide) + b"".join(bytes((0, *(low <= v <= high for v in row), 0)) for row in grid) + bytearray(wide)
+    best, near = [], near / FINE
+    row, col = (y - top) / FINE + 1, (x - left) / FINE + 1
+    for i in range(max(1, int(row - near)), min(len(grid), int(row + near)) + 1, 2):  # its biggest piece
+        for start in range(i * wide + max(1, int(col - near)), i * wide + min(wide - 2, int(col + near)) + 1, 2):
+            if flat[start] == 1:
+                flat[start], todo, piece = 2, [start], []
+                while todo:
+                    at = todo.pop()
+                    piece.append(at)
+                    for beside in (-1, 1, -wide, wide, -wide - 1, 1 - wide, wide - 1, wide + 1):
+                        if flat[at + beside] == 1:
+                            flat[at + beside] = 2
+                            todo.append(at + beside)
+                best = max(best, piece, key=len)
+    if len(best) < 30:
+        return None
+    ends = {}
+    for at in best:
+        i, k = divmod(at, wide)
+        a, b = ends.get(i, (k, k))
+        ends[i] = min(a, k), max(b, k)
+    corners = _hull([(k, i + e) for i, (a, b) in ends.items() for k in (a - 0.5, b + 0.5) for e in (-0.5, 0.5)])
+    n = mx = my = xx = yy = xy = 0.0
+    for (a, b), (c, d) in zip(corners, corners[1:] + corners[:1]):
+        two = a * d - b * c
+        n, mx, my = n + two / 2, mx + (a + c) * two / 6, my + (b + d) * two / 6
+        xx, yy = xx + (a * a + a * c + c * c) * two / 12, yy + (b * b + b * d + d * d) * two / 12
+        xy += (a * d + 2 * a * b + 2 * c * d + c * b) * two / 24
+    # _oval() counts points of 1 by 1 and adds their own breadth, which an outline already has
+    cx, cy, long, broad, cos, sin = _oval((n, mx, my, xx - n / 12, yy - n / 12, xy))
+    if (n < 0.96 * math.pi * long * broad or not LINK_LONG[0] <= 2 * long * FINE / size <= LINK_LONG[1]
+            or 2 * broad * FINE < LEAST * size):
+        return None  # not an oval, or seen from its edge
+    return left + (cx - 1) * FINE, top + (cy - 1) * FINE, long * FINE, broad * FINE, cos, sin, face
+
+
+def _link(frame, x, y):
+    """(x, y, how sure) of the Token Link round a pixel, or None: on rings round its middle the rays are short dark
+    pieces, the same ones on each. A note, a number or a flower on such a slab has few, or something in its middle."""
+    slab = _slab(frame, x, y)
+    if not slab:
+        return None
+    x, y, long, broad, cos, sin, face = slab
+    W, H, data = frame.width, frame.height, frame.bgra
+    rings = []
+    for ring in _ROUND:
+        dark = []
+        for a, b in ring:
+            a, b = a * long, b * broad
+            px, py = int(x + a * cos - b * sin + 0.5), int(y + a * sin + b * cos + 0.5)
+            if not (0 <= px < W and 0 <= py < H):
+                return None
+            at = (py * W + px) * 4
+            b, g, r = data[at], data[at + 1], data[at + 2]
+            plain = max(b, g, r) - min(b, g, r) <= PLAIN + 5 and g <= face + 20
+            dark.append(max(0.0, min(1.0, (face - 6 - g) / (0.75 * face))) if plain else -1.0)
+        rings.append(dark)
+    drawn = sorted(d for ring in rings[2:] for d in ring if d >= 0)
+    middle = [d for ring in rings[:2] for d in ring if d >= 0]
+    if len(drawn) < CLEAR * 5 * TURN or len(middle) < 0.6 * 2 * TURN:
+        return None  # letters or a coloured picture on it, or bees all over it
+    black = drawn[int(0.95 * len(drawn))]
+    if black < BLACK or sum(d > 0.3 * black for d in middle) > 0.25 * len(middle):
+        return None
+    counts = []
+    for ring in rings[2:]:
+        rays = [d > 0.4 * black for d in ring]
+        starts = [i for i in range(TURN) if rays[i] and not rays[i - 1]]
+        lengths = [next(n for n in range(1, TURN + 1) if not rays[(i + n) % TURN]) for i in starts]
+        counts.append(sum(1 if n <= THIN else -1 for n in lengths))
+    count = sorted(counts)[2]
+    if count < 3:
+        return None
+    return x, y, (min(1.0, 0.1 + 0.15 * count) * min(1.0, (black - 0.3) / 0.4)
+                  * min(1.0, (len(drawn) / 5 / TURN - 0.6) / 0.3))
+
+
 def place(x, y, width, height):
     """The tiles (to the right, ahead) from the character to the token whose middle shows at a pixel."""
     far = VIEW.drop / (y / height - VIEW.horizon)
@@ -325,11 +484,15 @@ def find(frame, menu_open=False):
                 continue
             near = 0.45 * _size(seen[1], H)  # half behind a button its middle is somewhere else
             if not any(l - near < seen[0] < r + near and t - near < seen[1] < b + near for l, t, r, b in areas):
-                found.append((look, *seen))
+                found.append((look.kind, *seen))
+    for x, y in _grey_seeds(frame, areas + [_feed(W)]):
+        seen = _link(frame, x, y)
+        if seen:
+            found.append(("link", *seen))
     found.sort(key=lambda t: -t[3])
     out, kept = [], []
-    for look, x, y, sure in found:
+    for kind, x, y, sure in found:
         if sure > 0 and not any(math.hypot(x - a, y - b) < 0.5 * _size(y, H) for a, b in kept):
             kept.append((x, y))
-            out.append(Token(look.kind, *place(x, y, W, H), sure))
+            out.append(Token(kind, *place(x, y, W, H), sure))
     return out
