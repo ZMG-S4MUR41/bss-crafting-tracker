@@ -10,7 +10,9 @@ from collections import namedtuple
 from unittest import mock
 
 from bss.macro import lookout as lo
-from bss.macro.course import AGAIN_S, ASIDE, FORGET_S, MISSED, PURSE, Course, rejoin, way, worth
+from bss.macro.buffbar import LASTS, Buff
+from bss.macro.course import (AGAIN_S, ASIDE, CHANGES, FORGET_S, LINK, MISSED, PURSE, SAY_S, WISH, Course, need, rejoin,
+                              way, worth)
 from bss.macro.leash import MARGIN, WalkingHands
 from bss.macro.movement import TILT_UP
 from bss.macro.sprinkler import spin
@@ -163,6 +165,121 @@ class Choice(unittest.TestCase):
         self.assertAlmostEqual(way((0, 0), (3, -4)), 3 * math.sqrt(2) + 1)
         self.assertEqual(rejoin((2, 5), NOWHERE, (8, 0)), (0.25, (2, 0)))
         self.assertEqual(rejoin((2, 5), (1, 1), NOWHERE), (0.0, (1, 1)))
+
+
+FRESH, ENDING, HALF = Buff(10, 14.0), Buff(10, 2.0), Buff(5, 14.0)
+
+
+class ByBuffs(unittest.TestCase):
+    """What the tokens are worth while buffs are on."""
+
+    def boost(self, buff, kind="blue_boost", **more):
+        return worth(kind, "blue", None, {"blue_boost": buff}, **more)
+
+    def test_nothing_known_nothing_changes(self):
+        for hive in ("blue", "red", "white", "mixed"):
+            for kind in (*CHANGES, "blue", "red", "link", "honey", "frog", "blue_bomb", "blueberry", "ticket", "what"):
+                for wish in (None, {"blue"}, {"honey"}):
+                    fixed = worth(kind, hive, wish)
+                    self.assertEqual(worth(kind, hive, wish, None, ["blue"] * 9, 99), fixed)
+                    self.assertEqual(worth(kind, hive, wish, {}, ["blue"] * 9, 99), fixed)
+        self.assertEqual(worth("blue_boost", "blue", None, {"focus": FRESH}), 7)  # that one isn't known
+        self.assertEqual(worth("blue_boost", "blue", None), worth("blue", "blue", None))
+        self.assertEqual(worth("focus", "blue", None), worth("white", "blue", None))
+
+    def test_a_boost_full_and_fresh_needs_none(self):
+        self.assertLess(self.boost(FRESH), 0.3 * worth("blue_boost", "blue", None))
+        self.assertGreater(self.boost(FRESH), 0)  # it still counts for the Pop Star
+        self.assertGreater(self.boost(HALF), 7)
+        self.assertGreater(self.boost(ENDING), 7)
+        self.assertGreater(self.boost(Buff(9, 2.0)), self.boost(Buff(2, 2.0)))  # more to lose
+        self.assertGreater(self.boost(Buff(0, 0.0)), 7)
+        by_time = [self.boost(Buff(10, left)) for left in range(16)]
+        self.assertEqual(by_time, sorted(by_time, reverse=True))
+
+    def test_need(self):
+        for name, (lasts, most) in LASTS.items():
+            for stacks in range(most + 1):
+                for left in (None,) if lasts is None else (0.1, lasts / 2, lasts):
+                    self.assertTrue(0 <= need(Buff(stacks, left), name) <= 1)
+        self.assertEqual((need(Buff(0, 0.0), "melody"), need(Buff(1, 30.0), "melody")), (1, 0))
+
+    def test_other_buffs(self):
+        for kind in ("focus", "melody", "haste", "baby_love"):
+            lasts, most = LASTS[kind]
+            low, high = (worth(kind, "blue", None, {kind: buff}) for buff in (Buff(most, lasts), Buff(0, 0.0)))
+            self.assertLess(low, 1.01 * worth(kind, "blue", None) / 3 + 0.01)
+            self.assertGreater(high, worth(kind, "blue", None))
+        combo = [worth("blue_bomb", "blue", None, {"bomb_combo": Buff(n, 4.0 if n else 0.0)}) for n in (0, 5, 10)]
+        self.assertEqual(combo, sorted(combo))
+        self.assertLess(self.boost(HALF, "red_boost"), self.boost(FRESH))  # nothing makes a red one worth much to it
+
+    def test_a_link_by_what_lies_about(self):
+        def link(*around, **more):
+            return worth("link", "blue", None, {"blue_boost": HALF}, around, **more)
+        self.assertEqual(link(), LINK[2][0])
+        self.assertLess(link("blue_boost"), link("blue_boost", "focus", "blue_bomb"))
+        self.assertEqual(link(*["blue_boost"] * 20), LINK[2][1])
+        self.assertLess(LINK[2][1], WISH)
+        self.assertEqual(link("honey", "blueberry", "link"), link())  # it doesn't take those
+        full = {"blue_boost": FRESH}
+        self.assertLess(worth("link", "blue", None, full, ["blue_boost"] * 4), link(*["blue_boost"] * 4))
+
+    def test_the_bag(self):
+        self.assertEqual(self.boost(HALF, "blue_bomb", bag=50), self.boost(HALF, "blue_bomb"))
+        self.assertLess(self.boost(HALF, "blue_bomb", bag=94), 0.7 * self.boost(HALF, "blue_bomb"))
+        self.assertGreater(self.boost(HALF, "honey", bag=94), self.boost(HALF, "blue_bomb", bag=94))
+        self.assertLess(self.boost(HALF, "honey", bag=50), self.boost(HALF, "blue_bomb", bag=50))
+
+    def test_a_quest_comes_before_all_of_it(self):
+        best = max(worth(kind, "blue", None, {kind: Buff(0, 0.0)}, ["blue"] * 30, 95)
+                   for kind in (*CHANGES, "link", "honey"))
+        for wish, kind in (({"blue"}, "blue_boost"), ({"blue_boost"}, "blue_boost"), ({"red"}, "red_boost"),
+                           ({"honey"}, "honey")):
+            self.assertEqual(worth(kind, "blue", wish, {kind: FRESH}, [], 95), worth(kind, "blue", wish))
+            self.assertGreater(worth(kind, "blue", wish, {kind: FRESH}, [], 95), best)
+
+    def course(self, buffs, *tokens):
+        course = Course("blue", buffs=True)
+        for t in (0.0, 0.35):
+            course.saw([(kind, place, 0.9) for kind, place in tokens], NOWHERE, t)
+            course.buffed(buffs, t)
+        return course
+
+    def next(self, course):
+        spot = course.next(0.7, NOWHERE, NOWHERE, NOWHERE, anywhere)
+        return spot and spot.kind
+
+    def test_what_it_walks_to(self):
+        lying = ("blue_boost", (4.0, 0.0)), ("honey", (0.0, 3.0))
+        self.assertEqual(self.next(self.course({}, *lying)), "blue_boost")
+        self.assertEqual(self.next(self.course({"blue_boost": FRESH}, *lying)), "honey")
+        self.assertEqual(self.next(self.course({"blue_boost": Buff(10, 3.0)}, *lying)), "blue_boost")
+        self.assertIsNone(self.next(self.course({"blue_boost": FRESH}, lying[0])))
+
+    def test_too_late_for_what_ends_before_it_is_there(self):
+        """Ten stacks that are gone by then: only a first one of a new row is left to win."""
+        far = ("blue_boost", (8.0, 0.0))
+        course = self.course({"blue_boost": Buff(10, 1.0)}, far)
+        self.assertEqual(course.buffs.at(0.7, 8 / 6.75)["blue_boost"].stacks, 0)
+        self.assertEqual(course.buffs.at(0.7)["blue_boost"].stacks, 10)
+
+    def test_said_seldom_and_counted(self):
+        course = self.course({"blue_boost": FRESH}, ("blue_boost", (4.0, 0.0)), ("honey", (0.0, 3.0)))
+        course.bag = 40.0
+        self.assertIsNone(course.told())
+        course.set_out(course.next(0.7, NOWHERE, NOWHERE, NOWHERE, anywhere))
+        said = course.told()
+        self.assertEqual((said["goes_to"], said["instead_of"], said["bag"]), ("honey", "blue_boost", 40))
+        self.assertRegex(said["buffs"], r"^blue_boost x10 1\d s$")
+        self.assertIsNone(course.told())
+        course.arrived(1.0)
+        for _ in range(3):  # looked at again and again, it is left lying once
+            self.assertIsNone(self.next(course))
+        self.assertIsNone(course.told())  # not again within SAY_S
+        self.assertGreater(SAY_S, 30)
+        self.assertEqual(course.report()["by_buffs"], "1 others gone to, 1 left")
+        self.assertNotIn("by_buffs", Course("blue").report())
 
 
 class Detour(looks.Walking):
@@ -364,14 +481,52 @@ class Meadow(looks.Filmed):
             self.tilts.append((self.clock.now(), self.tilt))
 
 
+class Buffed(Meadow):
+    """Tokens of the finer kinds, and the buffs they give, as the bar would show them."""
+    KINDS = ("blue_boost", "blue_boost", "blue_boost", "focus", "focus", "red_boost", "honey", "honey", "honey",
+             "blue_bomb", "blue_bomb", "link", "melody")
+    gap = 1.0
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        self.on, self.counted, self.stacks, self.looked = {}, 0, {}, 0
+
+    def advance(self):
+        super().advance()
+        now = self.clock.now()
+        self.on = {name: b for name, b in self.on.items() if b[1] > now}
+        while self.counted < len(self.got):
+            kind, x, y, _until = self.got[self.counted]
+            self.counted += 1
+            if kind == "link":  # all others but the honey of the flowers
+                linked = [t for t in self.lying if t[0] not in ("link", "honey")]
+                self.lying = [t for t in self.lying if t not in linked]
+                self.got += linked
+            name = {"blue_bomb": "bomb_combo"}.get(kind, kind)
+            if name in LASTS:
+                lasts, most = LASTS[name]
+                self.on[name] = min(most, self.on.get(name, (0, 0))[0] + 1), now + lasts
+        if self.sprinkler:
+            self.looked += 1
+            for name, (stacks, _until) in self.on.items():
+                self.stacks[name] = self.stacks.get(name, 0) + stacks
+
+    def buffs_seen(self, t):
+        return ({name: Buff(self.on[name][0], self.on[name][1] - t) if name in self.on and self.on[name][1] > t
+                else Buff(0, 0.0) for name in LASTS},)
+
+    def mean(self, name):
+        return self.stacks.get(name, 0) / self.looked
+
+
 class Stay(test_leash.Gathering):
     """Whole gathers. LAP comes back to where it begins; WIDE is as wide as the field."""
     LAP = "nm_Walk(4, RightKey)\nnm_Walk(6, FwdKey)\nnm_Walk(8, LeftKey)\nloop 2 {\nnm_Walk(3, BackKey)\n" \
           "nm_Walk(8, RightKey)\nnm_Walk(3, BackKey)\nnm_Walk(8, LeftKey)\n}\nnm_Walk(6, FwdKey)\nnm_Walk(4, RightKey)"
 
     def stay(self, text=None, minutes=6, field="Mushroom", above=True, tokens=None, prepare=None, world=None, facts=None,
-             setup=None, **kw):
-        kind = type("World", (Meadow,), world or {})
+             setup=None, meadow=Meadow, **kw):
+        kind = type("World", (meadow,), world or {})
 
         def ready(world, ctx):
             world.sight, world.ctx = ctx.sprinkler, ctx
@@ -423,6 +578,37 @@ class Stay(test_leash.Gathering):
                 got, came = got + sum(t[0] == "red" for t in w.got), came + sum(t[0] == "red" for t in w.came)
             shares.append(got / came)
         self.assertGreater(shares[1], 1.3 * shares[0])
+
+    def test_by_the_buffs_that_are_on(self):
+        """Finer kinds and a buff bar: it chooses otherwise now and then, says so seldom, and the pattern is as alive as
+        with fixed values. How many stacks that is worth differs too much from field to field for a test. Measured
+        2026-12-27 on 48 fields for each of LAP and WIDE that nothing had been tuned on, mean stacks with fixed values ->
+        by the buffs: tokens every second, Blue Boost 6.8 -> 6.5 and 6.1 -> 6.2 (no difference beyond chance), Focus
+        4.9 -> 5.5 and 4.2 -> 4.7; every 2.5 s, Blue Boost 2.0 -> 2.2 and 1.4 -> 1.7, Focus 1.3 -> 1.5 and 1.1 -> 1.3.
+        The way for tokens was as long or up to 2 in 100 of all steps longer."""
+        plain, by_buffs = ([self.stay(self.WIDE, seed=seed, tokens={"buffs": buffs}, meadow=Buffed, home=True)
+                            for seed in range(2)] for buffs in (False, True))
+        for was, w in zip(plain, by_buffs):
+            self.assertEqual((was.failed, w.failed), (None, None))
+            self.assertLess(w.out, 0.5)
+            self.assertGreater(len(w.cells), 0.85 * len(was.cells))
+            self.assertNotIn("by_buffs", self.said(was, "tokens")[0])
+            self.assertRegex(self.said(w, "tokens")[0]["by_buffs"], r"^[1-9]\d* others gone to, \d+ left$")
+            self.assertEqual(self.said(was, "tokens_by_buffs"), [])
+            self.assertTrue(1 <= len(self.said(w, "tokens_by_buffs")) <= 1 + w.clock.now() / SAY_S)
+
+    def test_no_way_for_a_boost_that_is_full_and_fresh(self):
+        """Nothing but Blue Boost, and the bar says all the time that it is full and has just come."""
+        class Full(Buffed):
+            KINDS, gap = ("blue_boost",), 4.0
+
+            def buffs_seen(self, t):
+                return ({"blue_boost": Buff(10, 15.0)},)
+        ways = []
+        for buffs in (False, True):
+            w = self.stay(tokens={"buffs": buffs}, meadow=Full, home=True)
+            ways.append(self.said(w, "tokens")[0]["tiles"])
+        self.assertLess(ways[1], 0.5 * ways[0])
 
     def test_flowers_that_look_like_tokens(self):
         w = self.stay(world={"flowers": ((-3, 5), (4, -4), (8, 0)), "gap": 1e6})

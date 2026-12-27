@@ -50,8 +50,10 @@ DEFAULTS = {
     "sprinkler_middle": True,  # in the middle of the field, with every pattern going round it; False: where each
                               # field's setup says
     "overhead": True,         # while it gathers the camera looks straight down on the field; False: it stays level
-    "tokens": {"on": True, "hive": "blue"},  # walk to tokens first, the best ones for a hive of that colour or for the
-                              # quest, then back to the pattern. They are only seen from above: overhead has to be on
+    "tokens": {"on": True, "hive": "blue", "buffs": True},  # walk to tokens first, the best ones for a hive of that
+                              # colour or for the quest, then back to the pattern. They are only seen from above:
+                              # overhead has to be on.
+                              # buffs: which are the best also depends on the buffs that are on (course.py, CHANGES)
     "balloon": True,          # at the hive also convert the hive's balloon to the end: that gives the Balloon Blessing
     "fields": {},
     "rotation": [],           # mode field: these fields in turn, each for its own setup's minutes; [] = only "field"

@@ -244,17 +244,18 @@ class Saved(Folder):
         f = self.root / "s.json"
         f.write_text("{}")  # a file from before there was either
         s = st.load(f)
-        self.assertEqual((s["overhead"], s["tokens"]), (True, {"on": True, "hive": "blue"}))
-        s["overhead"], s["tokens"] = False, {"on": False, "hive": "mixed"}
+        self.assertEqual((s["overhead"], s["tokens"]), (True, {"on": True, "hive": "blue", "buffs": True}))
+        s["overhead"], s["tokens"] = False, {"on": False, "hive": "mixed", "buffs": False}
         st.save(s, f)
         again = st.load(f)
         self.assertEqual((again["overhead"], again["tokens"]), (False, s["tokens"]))
-        for bad in ("true", "[]", '{"on": 1, "hive": "green"}', '{"on": null, "hive": ["red"]}', '{"hive": 5, "x": 1}'):
+        for bad in ("true", "[]", '{"on": 1, "hive": "green"}', '{"on": null, "hive": ["red"]}', '{"hive": 5, "x": 1}',
+                    '{"buffs": 0}'):
             f.write_text(f'{{"overhead": "yes", "tokens": {bad}}}')
             again = st.load(f)
             self.assertEqual((again["overhead"], again["tokens"]), (True, st.DEFAULTS["tokens"]), bad)
         f.write_text('{"tokens": {"on": "x", "hive": "red"}}')  # what is good of it counts
-        self.assertEqual(st.load(f)["tokens"], {"on": True, "hive": "red"})
+        self.assertEqual(st.load(f)["tokens"], {"on": True, "hive": "red", "buffs": True})
 
     def test_bot(self):
         f = self.root / "s.json"
@@ -340,9 +341,9 @@ class Travel(unittest.TestCase):
         def made(**kw):
             task = gather_task(s, "Rose", route_names(), load_fields(), **kw)
             return task.overhead, task.tokens
-        self.assertEqual(made(), (True, {"hive": "blue", "wish": None}))
+        self.assertEqual(made(), (True, {"hive": "blue", "wish": None, "buffs": True}))
         s["tokens"]["hive"] = "red"
-        self.assertEqual(made(wish=wish), (True, {"hive": "red", "wish": wish}))
+        self.assertEqual(made(wish=wish), (True, {"hive": "red", "wish": wish, "buffs": True}))
         s["tokens"]["on"] = False
         self.assertEqual(made(wish=wish), (True, None))
         s["tokens"]["on"], s["overhead"] = True, False  # with the camera level none are seen

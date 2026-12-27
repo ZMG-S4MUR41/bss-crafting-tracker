@@ -2,7 +2,7 @@
 
 Standing still for every look took a quarter to a third of a gather (2026-12-23). So two threads look instead. The
 first takes a picture every EVERY seconds and works out where the character may stand (sprinkler.SprinklerSight.places),
-its Haste and, from above, the tokens; as that takes a moment, every answer goes with the time of its picture
+its Haste and, from above, the tokens and the buffs that are on; as that takes a moment, every answer goes with the time of its picture
 (sprinkler.Track.take). The second reads what only has to be known every few seconds: the bag, whether the game is still
 connected, the fields in the message feed and, when asked to, whether this is the hive.
 
@@ -30,13 +30,13 @@ READ = {"bag": 2.0, "disconnected": 4.0, "night": 4.0, "fields": 6.0, "hive": 4.
 
 
 class Lookout:
-    """make_eyes() gives look() -> (places, Haste as HasteReader reads it, tokens.Tokens) or None; make_reader() gives
-    read(name), name as in READ. Both are called on the thread that uses what they give, as ScreenDriver wants it."""
+    """make_eyes() gives look() -> (places, Haste as HasteReader reads it, tokens.Tokens, and maybe the buffs as
+    buffbar.BuffBar reads them) or None; make_reader() gives read(name), name as in READ. Both are called on the thread that uses what they give, as ScreenDriver wants it."""
 
     def __init__(self, make_eyes, make_reader, now=time.perf_counter):
         self.make_eyes, self.make_reader, self.now = make_eyes, make_reader, now
         self.hurry = self.often = self.doubtful = False
-        self.pictures = deque(maxlen=20)  # (when it was taken, places, Haste, tokens), not taken in yet
+        self.pictures = deque(maxlen=20)  # (when it was taken, places, Haste, tokens, maybe buffs), not taken in yet
         self.last = None                  # when the last one was
         self.facts = {}                   # name -> (when it was read, what it said)
         self.taken = self.seen = 0

@@ -42,6 +42,7 @@ from bss.macro.session import (DayTimes, HoneyMeter, Tally, Uptime, hunted, past
 from bss.macro.dryrun import route_names
 from bss.macro.engine import PAUSES, Engine, TaskFailed, in_short, let_go, load_fields, rest, why
 from bss.macro.facing import HiveSight
+from bss.macro.buffbar import BuffBar
 from bss.macro.buffs import HasteReader, LiveSpeed
 from bss.macro.lookout import Lookout
 from bss.macro.middle import FieldSight
@@ -529,7 +530,7 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
         info = {**info, "length": round(2 * y, 1), "width": round(2 * x, 1), "estimated": True}
     chosen = settings["tokens"]
     if settings["overhead"] and chosen["on"]:  # with the camera level none are seen
-        extra["tokens"] = {"hive": chosen["hive"], "wish": wish}
+        extra["tokens"] = {"hive": chosen["hive"], "wish": wish, "buffs": chosen["buffs"]}
     return GatherTask(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
                       size=size or setup.size, reps=reps or setup.reps, until_pct=until_pct or setup.until_pct,
                       max_minutes=minutes or setup.minutes, sprinkler_key=settings["sprinkler_key"],
@@ -588,21 +589,24 @@ def aim(drv):
             drv.move(*to)
 
 
-def field_eyes(sight, haste):
+def field_eyes(sight, haste, bar=None):
     """lookout.Lookout's look() -> (places the character may stand in, its Haste, the tokens round it), or None without a
     picture. Made on its thread. sight: the run's SprinklerSight, which knows whether the quest menu is open and whether
-    the camera is straight above: only from there are tokens looked for."""
+    the camera is straight above: only from there are tokens looked for. bar: a buffbar.BuffBar; then the buffs that are
+    on come last, as long as tokens are looked for."""
     drv = ScreenDriver()
 
     def look():
         frame = drv.game_frame()
         if frame is None:
             return None
-        tokens = []
+        tokens, buffs = [], ()
         if sight.overhead:
             from bss.macro.tokens import find
             tokens = find(frame, sight.menu_open)
-        return sight.places(frame), haste.read(frame), tokens
+            with contextlib.suppress(Exception):  # where it stands and its Haste matter more
+                buffs = (bar.read(frame),) if bar else ()
+        return sight.places(frame), haste.read(frame), tokens, *buffs
     return look
 
 
@@ -1043,7 +1047,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
         ctx.field_sight = FieldSight(drv.game_frame)
         ctx.hive_sight = HiveSight(drv.game_frame)
-        ctx.lookout = lambda: Lookout(lambda: field_eyes(ctx.sprinkler, HasteReader()),
+        ctx.lookout = lambda: Lookout(lambda: field_eyes(ctx.sprinkler, HasteReader(),
+                                                         BuffBar() if settings["tokens"]["buffs"] else None),
                                       lambda: field_reader(field_ocr, ctx.controller.clock, bool(ctx.hunt)),
                                       ctx.controller.clock.now).start()
         ctx.field_here = lambda: current_field(drv.game_frame(), ocr)
