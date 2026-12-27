@@ -18,20 +18,29 @@ from bss.tracker.ocr_parse import _center, _key, _names_and_numbers, _row_height
 INVENTORY_BUTTON = (28, 128)
 
 
+# A plain spot of the egg and of three buttons beside it (quests, stickers, shop): x, y, width, height
+_EGG, _OTHERS = (18, 132, 20, 10), ((66, 118, 8, 24), (126, 112, 28, 5), (290, 141, 5, 7))
+
+
+def _whiteness(frame, box):
+    """The least of red, green and blue in a spot, on average."""
+    x, y, w, h = box
+    lows = [min(frame.bgra[i:i + 3]) for row in range(y, y + h)
+            for i in range((row * frame.width + x) * 4, (row * frame.width + x + w) * 4, 4)]
+    return sum(lows) / len(lows)
+
+
 def button_says(frame):
-    """Is the inventory open? By its button in a picture of the game's window: white while it is, light grey while it
-    isn't. None when neither is seen there."""
-    x, y = INVENTORY_BUTTON
-    if frame.width < x + 22 or frame.height < y + 22:
+    """Is the inventory open? By its button in a picture of the game's window: all white while it is; else, like the
+    others, white that lets a fifth of what is behind it through (204 and more: grey at night, bluish against the sky).
+    None when that can't be told: no button there, or something white behind them all."""
+    if frame.width < 300 or frame.height < 150:
         return None
-    white = grey = 0
-    for row in range(y - 22, y + 22, 2):
-        at = (row * frame.width + x - 22) * 4
-        for i in range(at, at + 44 * 4, 8):
-            low, high = min(frame.bgra[i:i + 3]), max(frame.bgra[i:i + 3])
-            white += low >= 250
-            grey += low >= 190 and high <= 225 and high - low <= 8
-    return True if white > 120 else False if grey > 120 and white < 25 else None
+    egg = _whiteness(frame, _EGG)
+    if egg < 250:
+        return False if egg > 195 else None
+    others = sorted(_whiteness(frame, box) for box in _OTHERS)
+    return True if others[1] < 248 else None  # one of them may be the open one
 
 
 def inventory_layout(ocr):

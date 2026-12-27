@@ -226,8 +226,8 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   blueberries, Inflate Balloons (first of all, unless a quest needs something), Token Link, Focus, Summon Frog, Blue
   Bomb, Red Bomb, Blue Boost and Red Boost; others it doesn't know yet and
   leaves alone.
-- **Falling coconuts**: seen from above, the green circle where one will land shows some 2 seconds before. The macro walks
-  there when it can be in time and stays until it has landed: that turns pollen from your bag into honey and gives Haste.
+- **Falling coconuts**: seen from above, the green circle where one will land shows some 3 seconds before. The macro walks
+  there when it can be in time and stays until the circle is gone, so until it has landed: that turns pollen from your bag into honey and gives Haste.
   Only a token that a quest needs comes first. The switch is "Catch falling coconuts" beside the tokens, in a terminal
   `--no-coconuts` (`bss/macro/coconuts.py`). In 1,271 recorded pictures it found 33 circles and, looking down, nothing that
   was none; in the game it stood under 6 and Coconut Haste came on 5 times.

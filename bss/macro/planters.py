@@ -243,11 +243,12 @@ def shot(ctx):
 
 
 def at_rest(ctx, tries=10):
-    """The menu once two looks in a row show every cell in the same place: it slides on after the wheel."""
+    """The menu once two looks in a row show the cells in the same place: it slides on after the wheel. A few may be missing
+    in either: bees and tokens go by behind the menu, which shows a little of them."""
     last = None
     for _ in range(tries):
         now = shot(ctx)
-        if now and last and now.cells and now.cells == last.cells:
+        if now and last and now.cells and 4 * len(set(now.cells) & set(last.cells)) > 3 * max(len(now.cells), len(last.cells)):
             return now
         last = now
         ctx.controller.wait(0.2)
@@ -336,6 +337,7 @@ def pages(ctx):
         ctx.controller.wait(0.4)
         page = at_rest(ctx)
         if page is None:
+            note(ctx, "planter", step="menu", message="the item menu doesn't stand still, or it isn't in Grid View")
             return
         if last and page.cells == last.cells and all(inventory_grid.alike(
                 inventory_grid.look_of(last.crop, b), inventory_grid.look_of(page.crop, b)) for b in page.cells[::5]):
@@ -440,6 +442,10 @@ def place(ctx, planter, before_drag=lambda: None):
             close_items(ctx)
             return "unsure"
         box, page, how = find_cell(ctx, planter)
+        if how == "unsure":  # once more, from a menu just opened
+            close_items(ctx)
+            if open_items(ctx):
+                box, page, how = find_cell(ctx, planter)
         frame = ctx.frame()
         if box is None or frame is None or see_question(ctx):  # another one would be taken for this planter's
             close_items(ctx)

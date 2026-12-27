@@ -116,14 +116,16 @@ class Button(unittest.TestCase):
     def window(self, i):
         eggs, buf = load_png(PICTURES / "menu_eggs.png"), bytearray(b"\x18\x0e\x10\xff" * (400 * 300))
         for y in range(56):
-            at = (y * eggs.width + 56 * i) * 4
-            buf[(100 + y) * 400 * 4:((100 + y) * 400 + 56) * 4] = eggs.bgra[at:at + 56 * 4]
+            at = (56 * i + y) * 320 * 4
+            buf[(100 + y) * 400 * 4:((100 + y) * 400 + 320) * 4] = eggs.bgra[at:at + 320 * 4]
         return Frame(400, 300, bytes(buf))
 
     def test_open_closed_and_not_there(self):
         self.assertIs(button_says(self.window(0)), True)
         self.assertIs(button_says(self.window(1)), False)
         self.assertIsNone(button_says(Frame.solid(400, 300, (16, 14, 24))))
+        self.assertIs(button_says(Frame.solid(400, 300, (224, 236, 243))), False)  # by day: the sky through the button
+        self.assertIsNone(button_says(Frame.solid(400, 300, (255, 255, 255))))     # snow behind them all
         self.assertIsNone(button_says(Frame.solid(400, 300, (255, 255, 255)).crop(0, 0, 40, 40)))
 
     def test_pinned_quests_are_not_the_menu(self):
