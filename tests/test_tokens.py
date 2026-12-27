@@ -17,7 +17,7 @@ AT = {"token_honey": (340, 338), "token_honey_edge": (857, 692), "token_honey_ni
       "token_blueberry": (1287, 200), "token_frog": (1068, 208), "token_blue_boost": (1143, 206),
       "token_red_boost": (351, 332), "token_number": (945, 283), "above_planter": (1091, 343),
       "above_across": (693, 487), "above_turned": (1579, 241),
-      "token_bomb": (1150, 265), "token_bomb_night": (907, 131)}  # these two 2026-12-27, Rose and Bamboo
+      "token_bomb": (1150, 265), "token_bomb_night": (907, 131)}  # these two 2026-12-27, Dandelion and Bamboo
 SHOWS = {"token_honey": "honey", "token_honey_edge": "honey", "token_honey_night": "honey",
          "token_blueberry": "blueberry", "token_frog": "blue", "token_blue_boost": "blue", "token_red_boost": "red",
          "token_bomb": "blue", "token_bomb_night": "blue"}
