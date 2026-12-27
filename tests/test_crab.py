@@ -887,7 +887,7 @@ class StandIn(unittest.TestCase):
             settings = {**st.DEFAULTS, "mode": mode, "field": "Coconut", "fields": {"Pumpkin": {"pattern": "Deleted"}}}
             gather = live.gather_task(settings, "Coconut", ways, fields)
             task = live.make_tasks(ctx, settings, gather, ways, fields, None)[-1]
-            instead = task.meanwhile if mode == "field" else task.make_gather(task.meanwhile, 10, None)
+            instead = task.meanwhile if mode == "field" else task.make_gather(task.meanwhile, 10, None, None)
             self.assertEqual((instead.field, instead.pattern), ("Pumpkin", st.FieldSetup().pattern))
         self.assertEqual(said, [("warn", "Pumpkin: no pattern called 'Deleted'; import it first. Until then it is the "
                                          "built-in snake there")] * 2)

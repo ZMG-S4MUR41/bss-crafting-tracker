@@ -378,7 +378,7 @@ class ForAQuest(unittest.TestCase):
     def go(self, plan, make_watch):
         ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=FakeClock()))
         gather = types.SimpleNamespace(run=lambda ctx: None, watch="none yet")
-        QuestTask(lambda ctx, only=None: [], lambda quests, ctx: plan, lambda f, m, c: gather, "Sunflower",
+        QuestTask(lambda ctx, only=None: [], lambda quests, ctx: plan, lambda *_args: gather, "Sunflower",
                   make_watch=make_watch).run(ctx)
         return gather.watch
 
@@ -395,7 +395,7 @@ class ForAQuest(unittest.TestCase):
         ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=FakeClock()))
         watches = []
 
-        def make_gather(_field, _minutes, _check):
+        def make_gather(_field, _minutes, _check, _wish):
             gather = types.SimpleNamespace(watch=None)
             gather.run = lambda ctx: watches.append(bool(gather.watch))
             return gather

@@ -27,6 +27,7 @@ SPOTS = ("Center", "Upper Left", "Upper", "Upper Right", "Right", "Lower Right",
 BEESMAS = ("stockings", "wreath", "feast", "gingerbread", "snow_machine", "candles", "samovar", "lid_art",
            "gummy_beacon")  # the machines of the event that ask for nothing
 GIVERS = ("Black Bear", "Brown Bear", "Bucko Bee", "Honey Bee", "Polar Bear", "Riley Bee")  # quests without end
+HIVES = ("blue", "red", "white", "mixed")  # the colour most of its bees have
 CLICK_MS = (20, 10000)
 SPARE_KEYS = ("F6", "F7", "F10", "F5", "Insert", "Home", "Pause")
 MS_TO_TILES = 18 / 4 / 1000  # Natro's sprinkler distances are walking times at movespeed 18
@@ -48,6 +49,9 @@ DEFAULTS = {
     "sprinkler_key": "1",
     "sprinkler_middle": True,  # in the middle of the field, with every pattern going round it; False: where each
                               # field's setup says
+    "overhead": True,         # while it gathers the camera looks straight down on the field; False: it stays level
+    "tokens": {"on": True, "hive": "blue"},  # walk to tokens first, the best ones for a hive of that colour or for the
+                              # quest, then back to the pattern. They are only seen from above: overhead has to be on
     "balloon": True,          # at the hive also convert the hive's balloon to the end: that gives the Balloon Blessing
     "fields": {},
     "rotation": [],           # mode field: these fields in turn, each for its own setup's minutes; [] = only "field"
@@ -148,7 +152,7 @@ def load(path=None):
                 for mine, slot in zip(s[k]["slots"], slots if isinstance(slots, list) else ()):
                     if isinstance(slot, dict):
                         mine.update({n: x for n, x in slot.items() if n in mine and _fits(x, mine[n], n)})
-            elif k == "bot":
+            elif k in ("bot", "tokens"):
                 s[k].update({name: x for name, x in v.items() if name in s[k] and _fits(x, s[k][name], name)})
             elif k == "webhook":
                 groups = v.pop("groups", None)
@@ -172,6 +176,8 @@ def _fits(value, default, key):
         return value is None or isinstance(value, (int, float)) and not isinstance(value, bool)
     if key in ("hive_slot", "sprinkler_key"):
         return value is None or isinstance(value, int if key == "hive_slot" else str)
+    if key == "hive":
+        return value in HIVES
     if key == "click_ms":
         return isinstance(value, (int, float)) and not isinstance(value, bool) and CLICK_MS[0] <= value <= CLICK_MS[1]
     if key == "gather_minutes":

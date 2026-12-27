@@ -493,8 +493,9 @@ def field_route(field, move, names):
 
 
 def gather_task(settings, field, names, fields, pattern=None, size=None, reps=None, minutes=None, until_pct=None,
-                click=True, check=None, stay=None):
-    """A GatherTask for a field from the settings: its own setup, or the built-in pattern."""
+                click=True, check=None, stay=None, wish=None):
+    """A GatherTask for a field from the settings: its own setup, or the built-in pattern. wish: the kinds of tokens a
+    quest needs (quests.stay_wish), which come before those that are good for the hive."""
     key = field.lower().replace(" ", "_")
     route_to = field_route(field, settings["move"], names)
     if route_to not in names:
@@ -524,10 +525,14 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
         x, y = macro_settings.field_half(field)
         x, y = (y, x) if view % 4 == 2 else (x, y)
         info = {**info, "length": round(2 * y, 1), "width": round(2 * x, 1), "estimated": True}
+    chosen = settings["tokens"]
+    if settings["overhead"] and chosen["on"]:  # with the camera level none are seen
+        extra["tokens"] = {"hive": chosen["hive"], "wish": wish}
     return GatherTask(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
                       size=size or setup.size, reps=reps or setup.reps, until_pct=until_pct or setup.until_pct,
                       max_minutes=minutes or setup.minutes, sprinkler_key=settings["sprinkler_key"],
-                      field_info=info, click=click, check=check, stay=stay, **extra)
+                      field_info=info, click=click, check=check, stay=stay, overhead=settings["overhead"],
+                      **extra)
 
 
 def trips_for(ctx):
@@ -775,7 +780,7 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         ctx.state["shut"] = None  # which machines of Beesmas aren't unlocked: the quest menu tells
         tasks.append(QuestTask(
             read=read_menu, plan=plan,
-            make_gather=lambda f, mins, check: gather_in(f, minutes=mins, check=check),
+            make_gather=lambda f, mins, check, wish: gather_in(f, minutes=mins, check=check, wish=wish),
             fallback=settings["field"], minutes=settings["quest_minutes"], trips=trips_for(ctx),
             auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings),
             make_watch=make_watch, errand=calls if waiting else None, meanwhile=stand_in(settings),

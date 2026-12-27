@@ -164,6 +164,55 @@ class Slips(unittest.TestCase):
             "Collect 100 Blueberries from Planters. 64/100": ("other", None, None, None),
             "Feed 25 Blueberries to your Bees.": ("other", None, None, None)})
 
+    def test_which_tokens_an_objective_needs(self):
+        abilities = {"blue", "red", "white", "link"}
+        for text, want in {
+                "Collect 1,355 Blue Ability Tokens. 12/1,355": {"blue"}, "Collect 500 Red Abiiity Tokens.": {"red"},
+                "Collect 1.150 Biue Boosl Tokens. 3/1.150": {"blue"}, "Collect 650 Red Boost Tokens.": {"red"},
+                "Collect 500 Ability Tokens.": abilities, "Collect 905 8omb Tokens.": {"blue", "red", "white"},
+                "Collect 3.000 Honey Tokens.": {"honey"}, "Collect 90 Blueberry Tokens.": {"blueberry"},
+                "Collect 100 Blueberries.": {"blueberry"}, "Collect 90 Strawberries Tokens.": {"strawberry"},
+                "Collect 500 Sunflower Seeds.": {"sunflower_seed"}, "Collect 25 Treats Tokens.": {"treat"},
+                "Collect 40 Pineapple Tokens. 3/40": {"pineapple"}, "Collect 40 Pineapples.": {"pineapple"},
+                "Collect 5 Token Link Tokens.": {"link"}, "Collect 5 Token Links.": {"link"},
+                "Collect 5 Haste Tokens.": {"white"}, "Collect 512 Melody Tokens.": {"white"},
+                "Collect 5 Honey Mark Tokens.": {"white"}, "Collect 250 Stacks of Inspire.": {"white"},
+                "Collect 5 Bear Morph Tokens.": {"morph"}, "Collect 100 Snowflake Tokens.": {"other"},
+                "Collect 5 Snowflakes.": {"other"}, "Collect 512 Rage Tokens.": {"red", "white"},
+                "Collect 25 Tokens in the Clover Field.": q.TOKEN_KINDS,
+                "Collect 25 Tokens ln the Strawberry Field.": q.TOKEN_KINDS,  # not just strawberries
+                "Collect 25 Tokens in the Pineapple Patch.": q.TOKEN_KINDS,
+                "Collect 250 Blue Pollen.": {"blue"}, "Collect 30 Red Pollen from the Clover Field.": {"red"},
+                "Collect 250 White Pollen.": {"white"}, "Collect 5,000 Pollen.": None,
+                "Collect 5,000 Pollen from the Pineapple Patch.": None, "Make 1,000 Honey.": None,
+                "Defeat 8 Scorpions.": None, "Catch 500 Blue Bloom Petals.": None,
+                "Collect 2.500.000 Goo from Blue Flowers.": None, "Collect 1 Glue Token.": None,
+                "Collect 30 Tokens from Blue Clay Planters.": None, "Collect 30 Pineapples from Planters.": None,
+                "Use the Blue Field Booster 1 Time.": None, "Feed 25 Blueberries to your Bees.": None}.items():
+            self.assertEqual(q.token_wish(q.parse_objective(text)), want, text)
+
+    def test_the_kinds_are_those_the_eyes_know(self):
+        for _name, kinds in q.NAMED_TOKENS:
+            self.assertLessEqual(kinds, q.TOKEN_KINDS)
+        try:
+            from bss.macro.tokens import KINDS
+        except ImportError:
+            self.skipTest("no tokens.py yet")
+        self.assertEqual(set(KINDS) - q.TOKEN_KINDS, set())  # else "Tokens in the Clover Field" leaves some out
+
+    def test_the_wish_for_a_stay(self):
+        """What the quest asks for in the same field counts together, and what is done or grows elsewhere doesn't."""
+        def wish(field, nth, *texts):
+            objectives = [q.parse_objective(t) for t in texts]
+            return q.stay_wish(q.Plan(field, "", q.Quest("Bucko Bee", "Scavenge", objectives), objectives[nth]))
+        some = ("Collect 5 Pollen from the Bamboo Field.", "Collect 1,155 Blue Ability Tokens. 3/1,155",
+                "Collect 155 Blueberry Tokens. 3/155", "Collect 55 Strawberry Tokens.", "Collect 5 Honey Tokens. Complete!")
+        self.assertEqual(wish("Bamboo", 0, *some), {"blue", "blueberry"})
+        self.assertEqual(wish("Strawberry", 3, *some), {"blue", "blueberry", "strawberry"})
+        self.assertIsNone(wish("Bamboo", 0, some[0], "Collect 5 Red Pollen.", "Defeat 8 Spiders."))
+        self.assertEqual(wish("Clover", 0, "Collect 5 Pollen from the Clover Field.",
+                              "Collect 5 Red Pollen from the Clover Field."), {"red"})
+
     def test_goo_and_boosters(self):
         self.kinds({
             "Collect 200.000.000 Goo from White Flowers.": ("goo", "white", None, None),
@@ -1189,7 +1238,7 @@ class Working(unittest.TestCase):
                                          controller=types.SimpleNamespace(clock=clock))
         self.events, self.went = [], []
 
-        def make(field, minutes, check):
+        def make(field, minutes, check, _wish):
             def run(ctx):
                 self.went.append((field, minutes, check(ctx)))
                 if fail:
