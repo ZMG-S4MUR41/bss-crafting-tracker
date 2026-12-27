@@ -142,8 +142,12 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   and the log says what it waits for.
 - **Gather times**: every field has its own minutes. `--fields "Pine Tree:45, Rose:10"` gathers in several fields in
   turn; quests use the field's own time unless `--quest-minutes` says otherwise.
-- **Leaving when it's done**: while it gathers for a quest the game's quest menu stays open, scrolled to that quest. It
-  is looked at every few seconds, without any click, and the macro leaves the field as soon as the goal says
+- **Pinned quests**: the macro pins the quests it works on, and those of the givers you switched on, to the left of the
+  screen and reads them there. It opens the quest menu only for a new quest, after one is handed in and every half hour.
+  A quest that is pinned already is left as it is, and nothing is ever unpinned. With no room left on the screen a quest
+  isn't pinned and is read in the menu. `--no-pins`, or the switch on the Macro page, turns it off.
+- **Leaving when it's done**: while it gathers for a quest that isn't pinned the game's quest menu stays open, scrolled
+  to that quest. Either way it is looked at every few seconds, without any click, and the macro leaves the field as soon as the goal says
   "Complete!", in the middle of a round if need be. The menu is closed before it walks home. Should the menu not stay
   put, it is opened and read every 3 minutes instead.
 - **Auto-quests** (done once in the game, with Bucko Bee: gathered, turned in, next quest taken): `--auto-quests "Bucko Bee, Riley Bee"` walks to those givers when

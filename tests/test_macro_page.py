@@ -318,7 +318,7 @@ class Page(unittest.TestCase):
                         on = w.cget("text") in ("Sprinkler in the middle of the field",  # they use nothing up
                                                 "Camera looks down on the field", "Go for tokens first",
                                                 "Convert the hive balloon too", "Add the chart to honey reports",
-                                                "Collect them when they are grown",
+                                                "Collect them when they are grown", "Pin quests to the screen",
                                                 ) or ", level " in w.cget("text")
                         self.assertEqual(w.var.get(), on, w.cget("text"))
                 elif isinstance(w, Entry):
@@ -338,6 +338,12 @@ class Page(unittest.TestCase):
         switches += [("Use an Ant Pass for quests that need ants", {"ant_quests": True}),
                      ("Leave every other quest alone", {"only_listed": True})]
         self.open(mode="quests")
+        pins = self.named("Pin quests to the screen", tk.Checkbutton)[0]
+        pins.invoke()
+        self.assertEqual(self.app.macro, defaults(mode="quests", pin_quests=False))
+        self.assertIn("It opens the quest menu each time to read your quests.", self.texts())
+        self.named("Pin quests to the screen", tk.Checkbutton)[0].invoke()
+        self.assertEqual(self.app.macro, defaults(mode="quests"))
         for text, change in switches:
             box = self.named(text, tk.Checkbutton)[0]
             box.invoke()
