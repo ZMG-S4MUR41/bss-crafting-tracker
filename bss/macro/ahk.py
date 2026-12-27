@@ -397,6 +397,7 @@ class Hands:
     steps, with nothing held: its reason breaks the round off (LeaveRound)."""
 
     REST = 1.0  # seconds of a long wait between two questions
+    places = True  # whether the pattern may press the sprinkler's key (1)
 
     def __init__(self, walker, track=None, leave=None):
         self.walker, self.c, self.track, self.leave = walker, walker.controller, track, leave
@@ -421,6 +422,8 @@ class Hands:
         self.c.wait(seconds)
 
     def down(self, key):
+        if key == "1" and not self.places:
+            return
         if key not in self.held:
             if not self.held:  # standing still: time to look at the screen
                 self.may_leave()
@@ -438,6 +441,8 @@ class Hands:
     def tap(self, key, times):
         if not self.held:
             self.may_leave()
+        if key == "1" and not self.places:
+            return
         self.zoomed = self.zoomed or key in ("i", "o")
         if key in ("pageup", "pagedown"):
             self.tilted = tilt_after(self.tilted, key, times)

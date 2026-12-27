@@ -504,7 +504,7 @@ class WalkingHands(LeashedHands):
             self.walker.turn_s = max(self.walker.turn_s, TAP_S)
             leash.say("turn_lost", presses=track.turn_lost)
             track.turn_lost = 0
-        self.lookout.hurry = track.unseen(self.c.clock.now()) > 6 and not track.tilt or \
+        self.lookout.hurry = bool(track.sight) and track.unseen(self.c.clock.now()) > 6 and not track.tilt or \
             bool(self.course and self.course.coconuts and self.course.coconuts.falling)
         self.may_leave()
         return changed

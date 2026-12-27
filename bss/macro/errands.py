@@ -35,6 +35,7 @@ from bss.macro.fieldcheck import feed_lines
 from bss.macro.quests import beesmas_name, giver_name
 from bss.macro.routes import ROUTES_DIR, RouteError, RouteFailed, all_route_names, load_route
 from bss.macro.session import lasted
+from bss.macro.settings import sprinkler_of
 from bss.macro.died import Died, expected
 from bss.macro.tasks import ConvertTask, after_death, at_hive, note, orient_at_hive, read_bag, reset_to_hive, walk_home
 from bss.paths import HERE
@@ -1411,8 +1412,9 @@ def fight(ctx, stand, hold_s=300, after_s=60):
     c = ctx.controller
     c.wait(0.5)
     ctx.walker.zoom_out()  # see the field (2026-12-23: a camera close up at the first press stayed so)
-    if ctx.settings.get("sprinkler_key") == "1":  # slot 1 or nothing: the other slots hold items
+    if sprinkler_of(ctx.settings)[0] == "1":  # slot 1 or nothing: the other slots hold items
         c.tap("1", 0.05)
+        ctx.state.pop("sprinklers", None)  # of several that stand in a field this may be one (GatherTask.place_group)
     try:
         ctx.runner.run(stand)
     except (RouteFailed, RouteError) as e:

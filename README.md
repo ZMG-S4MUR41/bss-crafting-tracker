@@ -207,6 +207,13 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   stands where map and picture agree best (`bss/macro/outline.py`, `bss/macro/middle.py`). It walks to the middle and
   looks again before the one press. Not sure, it goes to the likeliest place and warns in the log; if the game then says
   that this isn't in a field, it looks round once more, knowing that, before it tries other places near by.
+- **Your sprinkler**: choose it on the Gather patterns tab (in a terminal `--sprinkler-type golden`): none, Basic,
+  Silver Soakers, Golden Gushers, Diamond Drenchers or Supreme Saturator, which is what it takes it for if you choose
+  nothing. Basic and Supreme are one press. The others are placed as Natro places them (`bss/macro/sprinkler_types.py`): one
+  after the other in jumps, 4.5 tiles apart, with their middle at the spot. One that the game refuses three times is left
+  out. Only the Supreme Saturator can be found in the picture. With any other the macro goes by its steps, and every 3
+  minutes, and before the way home, it looks round for where in the field it stands, which takes a few seconds.
+  Only the Supreme Saturator has been tried in the game.
 - **Camera and tokens**: while it gathers the camera looks down on the field from above, like a map. The macro walks to the
   tokens it sees there first, the most useful one for the quest it works on or else for a hive of your colour, and then
   goes on with the pattern. On the Gather patterns tab you choose the colour (blue, red, white or mixed) and can switch

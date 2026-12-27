@@ -18,6 +18,7 @@ from bss.macro.ahk import SIZES, AhkError, AhkPattern
 from bss.macro.leash import MARGIN, fit
 from bss.macro.outline import field_size
 from bss.macro.patterns import PATTERNS
+from bss.macro.sprinkler_types import NAMES as SPRINKLERS
 from bss.paths import HERE
 
 FILE = HERE / "bss_macro_settings.json"
@@ -51,6 +52,7 @@ DEFAULTS = {
                               # Added later, so last: own_keys() leaves the others theirs
     "click_ms": 100,          # the autoclicker: from one click to the next
     "sprinkler_key": "1",
+    "sprinkler_type": "supreme",  # none | basic | silver | golden | diamond | supreme, see sprinkler_types.py
     "sprinkler_middle": True,  # in the middle of the field, with every pattern going round it; False: where each
                               # field's setup says
     "overhead": True,         # while it gathers the camera looks straight down on the field; False: it stays level
@@ -202,6 +204,8 @@ def _fits(value, default, key):
         return value in QUEST_ORDERS
     if key == "hive":
         return value in HIVES
+    if key == "sprinkler_type":
+        return isinstance(value, str) and value in SPRINKLERS
     if key == "click_ms":
         return isinstance(value, (int, float)) and not isinstance(value, bool) and CLICK_MS[0] <= value <= CLICK_MS[1]
     if key == "gather_minutes":
@@ -229,6 +233,12 @@ def own_keys(keys, scan=None):
 def safe_sprinkler_key(key):
     """Slot 1 or none: the other hotbar slots hold items, and pressing one uses it up."""
     return None if key is None or str(key).lower() == "off" else "1"
+
+
+def sprinkler_of(settings):
+    """(the key that places it or None, its type). Either of the two settings can say that there is none."""
+    key, kind = settings.get("sprinkler_key"), settings.get("sprinkler_type", DEFAULTS["sprinkler_type"])
+    return (None, "none") if key != "1" or kind == "none" else (key, kind)
 
 
 def save(settings, path=None):
