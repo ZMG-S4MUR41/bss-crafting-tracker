@@ -279,6 +279,8 @@ This project is under the GNU General Public License v3.0 (`LICENSE`), because i
 from [Natro Macro](https://github.com/NatroTeam/NatroMacro) by NatroTeam (GPL-3.0). They are kept apart in
 `third_party/natro/` and `bss/data/routes/natro/`; `third_party/natro/README.md` says exactly what was taken.
 The plan is to replace them with routes from a recorder of our own.
+The ways home end differently from Natro's: along the hive row only until your own hive's prompt shows, and not to the
+ramp first and back. A few long pushes against a wall end once the picture shows that the character stands.
 
 Recipes and item pictures come from the [Bee Swarm Simulator Wiki](https://bee-swarm-simulator.fandom.com/).
 Bee Swarm Simulator is a Roblox game by Onett; this project isn't affiliated with it.

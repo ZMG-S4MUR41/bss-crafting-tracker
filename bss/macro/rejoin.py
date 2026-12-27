@@ -183,6 +183,18 @@ def prompt_signs(frame):
     return red > 0.8, key > 0.8
 
 
+def view_hive_key(frame):
+    """Whether the R key of "View Hive" is shown, right of the own hive's prompt or banner (measured 2026-12-27 at
+    1920x1009: the key x 1145-1184, y 72-108, as white as the E key; the blue beside it lets through what is behind)."""
+    mid = frame.width // 2
+    if mid < 250 or frame.height < 130:
+        return False
+    key = [frame.pixel(mid + dx, y) for dx in (190, 195, 216, 220) for y in (77, 81, 104)]
+    beside = [frame.pixel(mid + dx, y) for dx in (230, 236) for y in (77, 104)]
+    return sum(min(p) > 215 and max(p) - min(p) < 20 for p in key) > 0.8 * len(key) and \
+        all(b - r > 40 for r, _g, b in beside)
+
+
 _TIME = re.compile(r"\(?\d{1,2}[:;.]\d\d(?:[:;.]\d\d)?\)?")
 
 

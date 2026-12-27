@@ -2,7 +2,7 @@
  "name": "wf_blue_flower",
  "measured": false,
  "method": "walk",
- "note": "Converted from Natro Macro paths/wf-blueflower.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Ends with hive_from_ramp (along the hive row until 'Make Honey' shows). Not yet checked in game.",
+ "note": "Converted from Natro Macro paths/wf-blueflower.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Its end is our own (along the hive row until 'Make Honey' shows). Not yet checked in game.",
  "lands": "hive",
  "facing": "away_from_hive",
  "params": [
@@ -155,7 +155,7 @@
   },
   {
    "walk": {
-    "tiles": 5.0,
+    "tiles": 12,
     "keys": [
      "s"
     ]
@@ -163,14 +163,17 @@
   },
   {
    "walk": {
-    "tiles": 4.0,
+    "tiles": 3.2,
     "keys": [
      "w"
     ]
    }
   },
   {
-   "route": "hive_from_ramp"
+   "to_pad": {
+    "from_ramp": 1,
+    "fallback_route": "hive_from_ramp"
+   }
   }
  ]
 }

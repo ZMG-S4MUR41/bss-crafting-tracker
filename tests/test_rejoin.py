@@ -2,9 +2,10 @@ import types
 import unittest
 from pathlib import Path
 
-from bss.core.contracts import Frame, StopRequested
+from bss.core.contracts import FakeClock, Frame, StopRequested
 from bss.core.png import load_png
 from bss.macro import rejoin as rj
+from bss.macro.detect import Detect
 
 PICTURES = Path(__file__).parent / "pictures"
 
@@ -90,6 +91,33 @@ class PromptBox(unittest.TestCase):
             red, key = rj.prompt_signs(Frame.solid(1920, 1009, behind))
             self.assertFalse(red and key)
         self.assertEqual(rj.prompt_signs(Frame.solid(100, 60, self.RED)), (False, False))
+
+    def test_the_own_hives_r_key(self):
+        """"View Hive", right of the own hive's prompt and of its banner; what is behind the box shows through the blue."""
+        def own(f, blue=(42, 102, 198)):
+            mid = f.width // 2
+            return f.with_rect(mid + 185, 72, 40, 37, self.KEY).with_rect(mid + 225, 72, 170, 37, blue)
+        for width in (1920, 1280):
+            for blue in ((42, 102, 198), (95, 155, 255), (100, 165, 190)):  # over the dark, the white, a yellow hive
+                self.assertTrue(rj.view_hive_key(own(self.shown(self.BLUE, key=True, width=width), blue)))
+                self.assertTrue(rj.view_hive_key(own(self.shown(self.BLUE, width=width), blue)))
+            self.assertFalse(rj.view_hive_key(self.shown(self.BLUE, key=True, width=width)))  # somebody else's hive
+        for behind in ((255, 255, 255), (238, 238, 242), (42, 102, 198), (0, 0, 0)):
+            self.assertFalse(rj.view_hive_key(Frame.solid(1920, 1009, behind)))
+        self.assertFalse(rj.view_hive_key(Frame.solid(100, 60, self.KEY)))
+
+    def test_until_the_r_key_was_seen_once_any_prompt_may_be_the_own_hives(self):
+        other = self.shown(self.BLUE, key=True)
+        own = other.with_rect(960 + 185, 72, 40, 37, self.KEY).with_rect(960 + 225, 72, 170, 37, self.BLUE)
+        shown = [other]
+        detect = Detect(None, lambda: shown[0], FakeClock())
+        self.assertIs(detect.own_hive_up(), True)
+        shown[0] = own
+        self.assertEqual(detect.own_hive_up(), "sure")
+        shown[0] = other
+        self.assertFalse(detect.own_hive_up())
+        shown[0] = None
+        self.assertFalse(detect.own_hive_up())
 
     def test_the_time_is_read_apart_when_it_was_passed_over(self):
         def ocr(crop, masks):

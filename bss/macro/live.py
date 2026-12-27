@@ -54,6 +54,7 @@ from bss.macro import bot, pausing, pinned
 from bss.macro.now import LiveState
 from bss.macro.pausing import MOVED, Hands, same_prompt
 from bss.macro.sprinkler import SprinklerSight, spin
+from bss.macro.wall import Wall
 from bss.macro.stopping import stoppable
 from bss.core.contracts import BrokenOff, StopRequested
 from bss.macro import quests as questlog
@@ -1055,6 +1056,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             return frame is not None and blessing_in(feed_lines(frame, ocr))
         ctx.blessed = blessed
         ctx.runner = RouteRunner(ctx.controller, ctx.walker, ctx.detect, hive_slot=hive_slot or 1)
+        ctx.runner.wall = lambda: Wall(drv.game_frame, ctx.controller.clock.now)
         ctx.state["slot_unknown"] = hive_slot is None
         ctx.rescan_slot = lambda: rescan_slot(ctx, ocr, drv)
 

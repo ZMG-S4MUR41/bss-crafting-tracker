@@ -28,6 +28,7 @@ class Detect:
         self.allow_uncalibrated = allow_uncalibrated
         self._frame, self._frame_t, self._prev = None, -1.0, None
         self._burst = None  # (last call time, baseline bag %)
+        self._view_hive = False  # see own_hive_up
 
     def forget(self):
         """After a pause: by the run's clock the last picture is still a new one."""
@@ -66,6 +67,21 @@ class Detect:
         self._frame = None
         frame = self.frame()
         return frame is not None and prompt_signs(frame)[1]
+
+    def own_hive_up(self):
+        """Whether the own hive's prompt or banner is on the screen, as fast as prompt_up. "sure": beside it stands the R
+        key for "View Hive", which no other hive's has (2026-12-27: in 86 pictures at the own hive, in none of 376 others
+        and of 7 with "Send Trade Request"). The game didn't always show it (not on 2026-12-24): until it was seen once
+        in this run any prompt counts (True), and what it says has to be read."""
+        from bss.macro.rejoin import prompt_signs, view_hive_key
+        self._frame = None
+        frame = self.frame()
+        if frame is None:
+            return False
+        if view_hive_key(frame):
+            self._view_hive = True
+            return "sure"
+        return not self._view_hive and prompt_signs(frame)[1]
 
     def _in_field(self):
         pct = self.value("backpack_pct")

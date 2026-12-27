@@ -2031,6 +2031,7 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     falls back to home_approach (line up on the hive walls and the ramp, look again). done: how many of that
     route's steps are walked already.
     With the camera facing any way (state["facing_unknown"]) the hives tell which, when it is near them."""
+    failed = getattr(ctx.runner, "failed", None)
     turn_back(ctx)  # a pattern may have turned the camera
     on_pad, field = at_hive(ctx.detect), ctx.state.get("field_here")
     if ctx.state.get("facing_unknown") and face_by_hives(ctx, near=on_pad):
@@ -2057,6 +2058,9 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
         ctx.state.update(where="hive", field_here=None)
         note(ctx, "home", how=name, bag=bag)
         return name
+    # When the second try at the cannon failed too it stands in the lane behind the ramp, not in front of the hives:
+    # home_approach found nothing from there in 23 of 23 times, 36 s each, and leave_alcove next did in 20 of them
+    # (the log up to 2026-12-27).
     # Lost (most often somewhere around the hives), or the field's way home failed: line up on the hive
     # walls; then, in case the character is wedged, escape moves and line up once more. Reset only after.
     # Those moves need the camera facing away from the hives. When it may face any way (state
@@ -2070,7 +2074,8 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     scan = ["rescan"] if getattr(ctx, "rescan_slot", None) else []
     # In the Blue HQ, its portal not found, there are no hives to look for (2026-12-24: over two minutes of that).
     tries = [] if indoors or ctx.state.get("facing_unknown") else \
-        (scan if ctx.state.get("slot_unknown") else []) + (["home_approach"] if not names else []) \
+        (scan if ctx.state.get("slot_unknown") else []) + \
+        (["home_approach"] if not names and failed != "cannon_again" else []) \
         + ["leave_alcove"] + scan + ["unstick"]
     for how in tries:
         try:

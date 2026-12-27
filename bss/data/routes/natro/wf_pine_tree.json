@@ -2,7 +2,7 @@
  "name": "wf_pine_tree",
  "measured": false,
  "method": "walk",
- "note": "Converted from Natro Macro paths/wf-pinetree.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Ends with hive_at_ramp (along the hive row until 'Make Honey' shows). Not yet checked in game.",
+ "note": "Converted from Natro Macro paths/wf-pinetree.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Its end is our own (along the hive row until 'Make Honey' shows). Not yet checked in game.",
  "lands": "hive",
  "facing": "away_from_hive",
  "params": [
@@ -14,7 +14,10 @@
     "tiles": 31.0,
     "keys": [
      "w"
-    ]
+    ],
+    "stop_at_wall": {
+     "least": 20
+    }
    }
   },
   {
@@ -22,7 +25,10 @@
     "tiles": 75.0,
     "keys": [
      "d"
-    ]
+    ],
+    "stop_at_wall": {
+     "least": 64
+    }
    }
   },
   {
@@ -114,30 +120,17 @@
   },
   {
    "walk": {
-    "tiles": 1.5,
+    "tiles": 3.2,
     "keys": [
      "w"
     ]
    }
   },
   {
-   "walk": {
-    "tiles": 35.0,
-    "keys": [
-     "a"
-    ]
+   "to_pad": {
+    "from_ramp": 23.2,
+    "fallback_route": "hive_from_ramp"
    }
-  },
-  {
-   "walk": {
-    "tiles": 2.7,
-    "keys": [
-     "w"
-    ]
-   }
-  },
-  {
-   "route": "hive_at_ramp"
   }
  ]
 }

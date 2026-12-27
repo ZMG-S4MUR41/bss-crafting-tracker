@@ -98,6 +98,22 @@ class Validation(unittest.TestCase):
     def test_unknown_field(self):
         self.assertInvalid(route({"walk": {"tiles": 1, "keys": ["w"], "speed": 3}}), "unknown field 'speed'")
 
+    def test_walk_that_stops_at_a_wall(self):
+        self.good_walk = lambda **more: {"name": "x", "measured": False,
+                                         "steps": [{"walk": {"tiles": 9, "keys": ["s"], **more}}]}
+        validate(self.good_walk(stop_at_wall={"least": 4}))
+        for bad in (True, {}, {"least": -1}, {"least": 4, "most": 9}):
+            self.assertRaises(RouteError, validate, self.good_walk(stop_at_wall=bad))
+
+    def test_to_pad(self):
+        def way(**args):
+            return {"name": "x", "measured": False, "params": ["hive_slot"], "steps": [{"to_pad": args}]}
+        validate(way(from_ramp=23.2))
+        validate(way(keys=["a"], tiles=40, fallback_route="row_to_pad"))
+        for bad in ({}, {"keys": ["a"]}, {"tiles": 4}, {"from_ramp": 3, "keys": ["a"], "tiles": 4}, {"from_ramp": -1},
+                    {"keys": ["q"], "tiles": 4}):
+            self.assertRaises(RouteError, validate, way(**bad))
+
     def test_bad_key(self):
         self.assertInvalid(route({"walk": {"tiles": 1, "keys": ["q"]}}), "'q' is not a movement key")
         self.assertInvalid(route({"tap": {"key": "f13"}}), "unknown key 'f13'")
@@ -514,18 +530,6 @@ class StepSearch(unittest.TestCase):
             self.assertEqual(keys, ("w",))
             self.assertTrue(3.4 < tiles < 4.5, tiles)  # the prompt shows from 3 on; the ramp's foot begins at 4.5
 
-    def test_the_way_home_does_not_push_on_at_the_ramp(self):
-        """Pine Tree's way ends 35 tiles to the left, at the ramp's side; Blue Flower's only 10."""
-        for name, left in (("wf_pine_tree", 35 + 12), ("wf_blue_flower", 10 + 40)):
-            clock = FakeClock()
-            c = Controller(RecordingBackend(clock), clock)
-            runner = RouteRunner(c, Walker(c, lambda: 27), lambda name: True, hive_slot=5)
-            walked, runner.walker.walk = [], lambda tiles, *keys: walked.append((tiles, keys))
-            runner.run(name)
-            end = next(i for i, (_t, keys) in enumerate(walked) if keys == ("d",) and walked[i + 1][1] == ("s",)
-                       and _t == 9.6 * 5 - 5.6)
-            self.assertEqual(sum(t for t, keys in walked[end - 7:end] if keys == ("a",)), left, name)
-
     def test_never_pushed_against_the_ramp_where_it_can_be_climbed(self):
         """The ramp's foot begins 4.5 tiles from the hives' wall. Pushed there, the character climbs it and ends in the
         lane behind it: ways home got lost by that now and then (2026-12-23)."""
@@ -534,15 +538,14 @@ class StepSearch(unittest.TestCase):
             for slot in (1, 3, 6):
                 clock = FakeClock()
                 c = Controller(RecordingBackend(clock), clock)
-                runner = RouteRunner(c, Walker(c, lambda: 27), lambda name: True, hive_slot=slot)
-                walked, runner.walker.walk = [], lambda tiles, *keys: walked.append((tiles, keys))
-                runner.run(name)
-                last = max(i for i, (tiles, keys) in enumerate(walked) if keys == ("a",))
+                runner = RouteRunner(c, Walker(c, lambda: 27), lambda name: "portal" in name, hive_slot=slot)
+                walked, runner.walker.walk = [], lambda tiles, *keys, stop=None: walked.append((tiles, keys))
+                self.assertRaises(RouteFailed, runner.run, name) if name.startswith(("wf_", "ho", "le")) else runner.run(name)
+                last = max(i for i, (tiles, keys) in enumerate(walked) if keys == ("a",) and tiles >= 9)
                 out = 0.0  # from the wall, once a walk back has ended against it
                 for tiles, keys in walked[max(i for i in range(last) if walked[i][1] == ("s",) and walked[i][0] >= 8) + 1:last]:
                     out += tiles * ((keys == ("w",)) - (keys == ("s",)))
                 self.assertLessEqual(out, 4, (name, slot))
-                self.assertGreaterEqual(walked[last][0], 9, (name, slot))
 
 
 class Ground(RecordingBackend):
@@ -618,11 +621,114 @@ class HomeFromRose(unittest.TestCase):
                     for slot in (1, 2, 6):
                         ground = self.walk("wf_rose", x, y, present, slot, speed)
                         self.assertTrue(ground.sees("hive_prompt"), (present, x, y, speed, slot, ground.x, ground.y))
-                        self.assertEqual(ground.runner.log.count("route home_approach"), 1)  # at the first go
+                        self.assertNotIn("route home_approach", ground.runner.log)  # at the first go
 
     def test_it_begins_as_natros(self):
         natro = json.loads((ROUTES_DIR / "natro" / "wf_rose.json").read_text(encoding="utf-8"))["steps"]
         self.assertEqual(load_route("wf_rose")["steps"][:6], natro[:6])
+
+
+class Row(Ground):
+    """The hive row: the ramp's side at x 0, the hives' walls at y 0. Every pad has a prompt, 2 tiles to each side of its
+    middle and 3 to 7.5 out from the wall; the own one shows Make Honey, or with an empty bag the banner."""
+
+    def __init__(self, x, slot, speed=27.0, y=0.0, sign=True, taken=True):
+        super().__init__(x, y, [(-20, -0.5, -5, 30), (-20, 80, -5, -0.5)], speed)
+        self.runner.hive_slot, self.taken, self.reads = slot, taken, 0
+        outer = self
+
+        class Detect:
+            def __call__(self, name):
+                outer.reads += 1
+                return outer.at == slot and name == "hive_prompt"
+
+            def own_hive_up(self):
+                outer.clock.sleep(0.05)  # a picture takes that long, the keys stay down
+                return (outer.at == slot and "sure") if sign else bool(outer.at)
+        self.runner.detect = Detect()
+
+    @property
+    def at(self):
+        """The number of the pad whose prompt shows, or None."""
+        n = round((self.x + 5.6) / 9.6)
+        shows = 1 <= n <= 6 and abs(self.x - 9.6 * n + 5.6) < 2 and 3 <= self.y <= 7.5
+        return n if shows and (self.taken or n == self.runner.hive_slot) else None
+
+
+class ToPad(unittest.TestCase):
+    """The end of a way home: from against the hives to the own pad without going to the ramp first."""
+
+    def end(self, field, off, slot, **kw):
+        steps = load_route(f"wf_{field}")["steps"]
+        ground = Row(max(0, steps[-1]["to_pad"]["from_ramp"] + off), slot, **kw)
+        ground.runner.run(f"wf_{field}", len(steps) - 2)
+        self.assertEqual(ground.at, slot, (field, off, slot, kw, ground.x, ground.y))
+        self.assertNotIn(("e", "down"), [(k, w) for _, k, w in ground.events])
+        self.assertEqual(ground.held, set())
+        return ground
+
+    def test_from_every_field_to_every_slot(self):
+        for field in ("pine_tree", "blue_flower", "sunflower", "pepper", "strawberry"):
+            for slot in range(1, 7):
+                for off in (-4, 0, 4):
+                    for speed in (25.5, 28.5):
+                        ground = self.end(field, off, slot, speed=speed)
+                        self.assertNotIn("route home_approach", ground.runner.log)
+
+    def test_straight_there(self):
+        """Pine Tree to slot 2, 9.6 tiles: 13 s before that at 27 (88 tiles), and the search."""
+        ground = self.end("pine_tree", 0, 2)
+        self.assertLess(ground.clock.now(), 2.6)
+        self.assertNotIn("route hive_from_ramp", ground.runner.log)
+        self.assertEqual(ground.reads, 0)  # the R key says it is the own one; everybody else's prompt is run past
+
+    def test_without_the_r_key_every_prompt_is_read(self):
+        for slot in (1, 2, 6):
+            ground = self.end("pine_tree", 0, slot, sign=False)
+            self.assertGreater(ground.reads, 1)
+            self.assertNotIn("route hive_from_ramp", ground.runner.log)
+
+    def test_much_further_off_it_goes_by_the_ramp(self):
+        self.assertIn("route hive_from_ramp", self.end("blue_flower", 25, 2).runner.log)  # it looks to the right first
+
+    def test_never_seen_it_fails_like_before(self):
+        ground = Row(23.2, 2)
+        ground.runner.detect.own_hive_up = lambda: False
+        ground.runner.detect.__class__.__call__ = lambda self, name: False
+        with self.assertRaises(RouteFailed):
+            ground.runner.run("wf_pine_tree", len(load_route("wf_pine_tree")["steps"]) - 2)
+        self.assertEqual(ground.runner.log.count("route home_approach"), 1)
+        self.assertEqual(ground.runner.failed, "row_to_pad")  # after a second try, by home_approach
+        self.assertEqual(ground.held, set())
+
+
+class StopAtWall(unittest.TestCase):
+    """walk's stop_at_wall: the watch says when, the route how early at most."""
+
+    def walk(self, stands_at, least=5, tiles=40, wall=True):
+        clock = FakeClock()
+        c = Controller(RecordingBackend(clock), clock)
+        runner = RouteRunner(c, Walker(c, lambda: 27), lambda name: True)
+        runner._cache["x"] = {"name": "x", "measured": False, "steps": [
+            {"walk": {"tiles": tiles, "keys": ["s"], "stop_at_wall": {"least": least}}}]}
+        if wall:
+            runner.wall = lambda: lambda: clock.now() * 27 / 4 >= stands_at
+        runner.run("x")
+        self.assertEqual(c.held, set())
+        return clock.now() * 27 / 4
+
+    def test_it_lets_go(self):
+        self.assertAlmostEqual(self.walk(10), 10, delta=0.2)
+
+    def test_not_before_the_least(self):
+        self.assertAlmostEqual(self.walk(2, least=15), 15, delta=0.2)
+
+    def test_never_more_than_the_tiles(self):
+        self.assertAlmostEqual(self.walk(99), 40, delta=0.1)
+        self.assertAlmostEqual(self.walk(1, wall=False), 40, delta=0.1)  # no pictures: as ever
+
+    def test_not_asked_at_the_very_end(self):
+        self.assertAlmostEqual(self.walk(39.5), 40, delta=0.05)
 
 
 class RampAndCannon(Ground):

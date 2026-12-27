@@ -18,8 +18,8 @@ Choices made where a path branches:
                                  millisecond timings for the flight)
   if (HiveBees < 12 / < 25)   -> the walking branch (bee gates only set a minimum, so it's open)
   if (HiveBees > 25)           -> both: the else branch as <name>, the other as <name>_short
-  switch HiveSlot              -> the default branch (walk to the ramp), then our own hive_from_ramp
-                                 or, when it ends at the ramp's side already, hive_at_ramp
+  switch HiveSlot              -> what comes before it, up against the hives, then our own to_pad: along the row
+                                 until the own pad's prompt shows (see home_end); hive_from_ramp if it doesn't
   nm_gotoramp()                -> our natro_ramp route (Natro's own numbers)
   E on a portal                -> an interact step that presses E only if the portal's prompt is read, and before
                                  it a look for that prompt, tile by tile: the shop's begins right beside it
@@ -532,11 +532,38 @@ def convert_after(name):
                     "in game."}
 
 
-def to_pad(steps):
-    """Our own end of a way home. Most of Natro's push 35 tiles to the left at the end: they are at the ramp's side
-    already, and 40 more tiles against it were 6 seconds of standing still on every way home (seen 2026-12-23)."""
-    pushed = any(s.get("walk", {}).get("keys") == ["a"] and s["walk"]["tiles"] >= 35 for s in steps[-2:])
-    return "hive_at_ramp" if pushed else "hive_from_ramp"
+# Where a way home comes up against the hives, in tiles from the ramp's side. PAD_3 is Natro's: with slot 3 it only steps
+# out there ("center on hive pad 3"); 23 in the pictures of Clover's and Pine Tree's (2026-12-27). The others are from how
+# long the walk to the ramp moved: Pepper and Strawberry in the films of 2026-12-23, Sunflower twice on 2026-12-27 (5 and
+# at most 11). Out by 5 tiles they still do, see RouteRunner.SLACK. The way through the Blue HQ comes out beside the ramp.
+PAD_3 = 23.2
+FROM_RAMP = {"bamboo": 1, "blueflower": 1, "pepper": 35, "strawberry": 31, "sunflower": 7}
+
+# Walks against a wall that go on for seconds after it is reached, by field and place in the way home: the tiles after
+# which it surely stands there, starting from the field's leaving spot. Measured (2026-12-27; Pepper in the films of
+# 2026-12-23): Pine Tree 15 of 31 and 55 of 75, Sunflower 10 of 45, Pepper 13 of 42.
+AT_WALL = {("pinetree", 0): 20, ("pinetree", 1): 64, ("sunflower", 1): 15, ("pepper", 0): 20}
+
+
+def home_end(natro, steps):
+    """Our own end of a way home. Natro's goes left to the ramp's side, past the own pad, and is lined up there; from
+    the ramp we had to go back to the pad: over 60 tiles more than straight to it. The walk out of the hives and to the
+    ramp is left away for to_pad, which finds the pad on the way. Not Coconut's: nobody knows how far from the ramp it
+    comes up against the hives (nor Dandelion's and Rose's, but those went 35 tiles to the ramp, so the pad is passed)."""
+    steps = [dict(s) for s in steps]
+    for (name, n), least in AT_WALL.items():
+        if name == natro:
+            steps[n] = {"walk": {**steps[n]["walk"], "stop_at_wall": {"least": least}}}
+    end = [(s.get("walk", {}).get("tiles"), *s.get("walk", {}).get("keys", ())) for s in steps[-3:]]
+    to_ramp = end[0] == (1.5, "w") and end[1][1:] == ("a",) and end[2] == (2.7, "w")
+    if to_ramp and (end[1][0] == 35 or natro in FROM_RAMP):
+        steps = steps[:-3]
+    elif natro in ("bamboo", "blueflower") and end[1:] == [(5, "s"), (4, "w")]:
+        steps[-2:] = [{"walk": {"tiles": 12, "keys": ["s"]}}]  # as far back as before, 5 and 8 with 4 out between
+    else:
+        return steps + [{"route": "hive_from_ramp"}]
+    return steps + [{"walk": {"tiles": 3.2, "keys": ["w"]}},
+                    {"to_pad": {"from_ramp": FROM_RAMP.get(natro, PAD_3), "fallback_route": "hive_from_ramp"}}]
 
 
 def main():
@@ -546,10 +573,9 @@ def main():
         steps, heading = convert(SRC / f"gtf-{natro}.ahk", tight=True)
         gtf = route(f"gtf_{ours}", steps, f"gtf-{natro}.ahk", "field")
         back, _ = convert(SRC / f"wf-{natro}.ahk", heading, tight=True)
-        end = to_pad(back)
-        back.append({"route": end})
+        back = home_end(natro, back)
         wf = route(f"wf_{ours}", back, f"wf-{natro}.ahk", "hive",
-                   f" Ends with {end} (along the hive row until 'Make Honey' shows).")
+                   " Its end is our own (along the hive row until 'Make Honey' shows).")
         out = [gtf, wf]
         csteps, cheading = convert(SRC / f"gtf-{natro}.ahk", cannon=True)
         if csteps is not None:

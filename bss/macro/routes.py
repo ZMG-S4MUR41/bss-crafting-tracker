@@ -6,7 +6,13 @@ object, {kind: args}, for example {"walk": {"tiles": 3, "keys": ["w"]}}. Short f
 {"confirm": "detector"}.
 
 Step kinds and their fields (* = required):
-  walk          tiles*, keys*            tiles is a number or {"per_slot": a, "plus": b} = a*slot + b
+  walk          tiles*, keys*, stop_at_wall
+                tiles is a number or {"per_slot": a, "plus": b} = a*slot + b. stop_at_wall {"least": n}: a walk
+                against a wall on purpose, let go once the view stands still (wall.py), but never before n tiles:
+                where the wall surely is when the walk began where it should. tiles is still the most it walks
+  to_pad        from_ramp or keys and tiles, fallback_route
+                along the hive row, about 3 tiles out from it, until the own hive's prompt shows. from_ramp: how many
+                tiles from the ramp's side it starts (the slot then says which way and how far); or keys and tiles
   rotate        presses*                 + = . (right), - = , (left)
   zoom          presses*                 + = out, - = in
   tilt          presses*                 + = Page Up, - = Page Down
@@ -52,7 +58,8 @@ OPPOSITE = {"w": "s", "s": "w", "a": "d", "d": "a"}
 
 # kind -> (required fields, optional fields)
 STEP_FIELDS = {
-    "walk": (("tiles", "keys"), ()),
+    "walk": (("tiles", "keys"), ("stop_at_wall",)),
+    "to_pad": ((), ("from_ramp", "keys", "tiles", "fallback_route")),
     "rotate": (("presses",), ()),
     "zoom": (("presses",), ()),
     "tilt": (("presses",), ()),
@@ -187,6 +194,19 @@ def _check_step(kind, args):
     if kind == "walk":
         needs_slot = _check_tiles(args["tiles"])
         _check_move_keys(args["keys"], "keys")
+        wall = args.get("stop_at_wall")
+        if wall is not None:
+            if not isinstance(wall, dict) or set(wall) != {"least"}:
+                raise RouteError(f"walk: stop_at_wall must be {{'least': tiles}}, got {wall!r}")
+            _check_number(wall, "least", minimum=0)
+    elif kind == "to_pad":
+        needs_slot = "from_ramp" in args
+        if needs_slot == ("keys" in args) or ("keys" in args) != ("tiles" in args):
+            raise RouteError("to_pad needs either from_ramp, or keys and tiles")
+        if "keys" in args:
+            _check_move_keys(args["keys"], "keys")
+        for f in ("from_ramp", "tiles"):
+            _check_number(args, f, minimum=0)
     elif kind in ("rotate", "zoom", "tilt"):
         _check_number(args, "presses", integer=True)
     elif kind == "tap":
@@ -316,6 +336,7 @@ class RouteRunner:
     SETTLE_MS = 150
     OVERSHOOT_BACK_TILES = 0.5
     MOST_LOG = 2000  # lines kept of it: a run can last for days
+    WATCHED = 12  # tiles before the least of a stop_at_wall from which on it is looked at: it has to be seen moving first
 
     def __init__(self, controller, walker, detect, hive_slot=1, folder=ROUTES_DIR):
         if not 1 <= hive_slot <= 6:
@@ -329,6 +350,8 @@ class RouteRunner:
         self.log = []
         self._cache = {}
         self._running = []  # names of the routes that are being run, each inside the one before
+        self.wall = None  # makes the watch of one walk with stop_at_wall (wall.Wall); without it they are walked in full
+        self.failed = None  # the route a step of which failed in the run before
 
     def route(self, name):
         if name not in self._cache:
@@ -343,14 +366,19 @@ class RouteRunner:
             kind, args = normalise_step(step)
             if kind == "route":
                 self.check(args["name"], _stack + (name,))
-            elif kind == "strafe_until" and args.get("fallback_route"):
+            elif kind in ("strafe_until", "to_pad") and args.get("fallback_route"):
                 self.route(args["fallback_route"])  # must exist; it runs at most once, so may loop back
 
     def run(self, name, first=0, end=None):
         """first, end: only these of its steps, as in steps[first:end]."""
         self.check(name)
         del self.log[:-self.MOST_LOG]
-        self._run(name, first, end)
+        self.failed = None
+        try:
+            self._run(name, first, end)
+        except RouteFailed as e:
+            self.failed = e.route
+            raise
 
     def _run(self, name, first=0, end=None):
         route = self.route(name)
@@ -371,7 +399,21 @@ class RouteRunner:
         tiles = resolve_tiles(args["tiles"], self.hive_slot)
         if tiles < 0:
             raise RouteFailed(name, i, step, "abort", f"tiles worked out negative ({tiles:g})")
-        self.walker.walk(tiles, *self._keys(args["keys"]))
+        keys, wall = self._keys(args["keys"]), args.get("stop_at_wall")
+        if not wall or not self.wall:
+            self.walker.walk(tiles, *keys)
+            return
+        stands, stopped = self.wall(), []
+
+        def stop(walked):
+            if walked < wall["least"] - self.WATCHED:
+                return False
+            if stands() and walked >= wall["least"]:
+                stopped.append(walked)
+            return bool(stopped)
+        self.walker.walk(tiles, *keys, stop=stop)
+        self.log.append(f"{''.join(keys)} {tiles:g}: " + (f"stands at a wall after {stopped[0]:.1f}" if stopped else
+                                                          "walked in full"))
 
     def _do_rotate(self, name, i, step, args):
         self.walker.rotate(args["presses"])
@@ -515,6 +557,69 @@ class RouteRunner:
                 self.walker.walk(size, *leg_keys)
                 self.controller.wait(settle)
         raise RouteFailed(name, i, step, on_fail, f"{detector} not seen within {args['max_s']} s")
+
+    # -- to_pad
+    HIVE = "hive_prompt|hive_banner"
+    SLACK = 5  # tiles a walk home can end beside where it should
+
+    def _pad_legs(self, args):
+        """[(keys, tiles)] to walk along the hive row, one after the other, looking for the own pad."""
+        if "keys" in args:
+            return [(self._keys(args["keys"]), args["tiles"])]
+        here, pad = args["from_ramp"], 9.6 * self.hive_slot - 5.6
+        to_ramp = here + 2  # as far as the ramp's side stops it
+        if pad < here - self.SLACK:
+            return [(("a",), to_ramp)]
+        right = max(0, pad - here) + self.SLACK
+        return [(("d",), right)] + ([(("a",), right + to_ramp)] if pad <= here + self.SLACK else [])
+
+    def _do_to_pad(self, name, i, step, args):
+        """The ways home used to go past the own pad to the ramp's side and from there back to it by count, over 60 tiles
+        or 9 seconds more. On the way past, its prompt shows: in all three walks filmed on 2026-12-27, for 0.3 s at 1.5
+        tiles from the hives and for 0.5 s at the 3.2 of today, at 7 tiles a second."""
+        up = getattr(self.detect, "own_hive_up", None) or (lambda: self._seen(self.HIVE) is True)
+        for keys, tiles in self._pad_legs(args):
+            if self._along_to_pad(keys, tiles, up):
+                return
+        again = args.get("fallback_route")
+        if again and self._running.count(again) < 2:  # row_to_pad goes on with home_approach, which ends in it once more
+            self.log.append(f"own hive not seen on the way; going on with {again}")
+            return self._run(again)
+        raise RouteFailed(name, i, step, "reset", "own hive not seen along the row")
+
+    def _along_to_pad(self, keys, tiles, up):
+        """True once it stands where the own hive's prompt or banner can be read, at most tiles further that way."""
+        settle = self.SETTLE_MS / 1000
+        for _ in range(8):  # prompts it stops at; other players' hives have one too
+            if not up():
+                met = []
+                self.walker.walk(tiles, *keys, stop=lambda walked: up() and not met.append(walked))
+                if not met:
+                    return False
+                tiles -= met[0]
+                self.walker.walk(1, *keys)  # not on the very edge of where it shows (4 tiles wide)
+            self.controller.wait(settle)
+            if up() == "sure" or self._seen(self.HIVE) is True:
+                return True
+            if up():
+                if self._seen(self.HIVE) is True:  # not readable at the first look
+                    return True
+                # Somebody else's: on, past it
+                self.log.append("another prompt than the own hive's; going on")
+                past = []
+                self.walker.walk(min(tiles, 6), *keys, stop=lambda walked: not up() and not past.append(walked))
+                tiles -= past[0] if past else 6
+                if tiles <= 0:
+                    return False
+                continue
+            for back in range(1, 5):  # run past it
+                self.log.append("the own hive's prompt is gone after stopping; stepping back 1 tile")
+                self.walker.walk(1, *(OPPOSITE[k] for k in keys))
+                self.controller.wait(settle)
+                if up() == "sure" or self._seen(self.HIVE) is True:
+                    return True
+            tiles += back
+        return False
 
     def _do_cannon(self, name, i, step, args):
         c = self.controller

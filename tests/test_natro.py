@@ -132,10 +132,30 @@ class Convert(unittest.TestCase):
             natro = next(k for k, v in nc.FIELDS.items() if v == f)
             gtf, heading = nc.convert(nc.SRC / f"gtf-{natro}.ahk", tight=True)
             wf, _ = nc.convert(nc.SRC / f"wf-{natro}.ahk", heading, tight=True)
-            for name, steps in ((f"gtf_{f}", gtf), (f"wf_{f}", wf + [{"route": nc.to_pad(wf)}])):
+            for name, steps in ((f"gtf_{f}", gtf), (f"wf_{f}", nc.home_end(natro, wf))):
                 shipped = json.loads((ROUTES_DIR / "natro" / f"{name}.json").read_text(encoding="utf-8"))
                 validate(shipped)
                 self.assertEqual(shipped["steps"], steps, f"{name}: rerun tools/natro_convert.py")
+
+    def test_the_ends_of_the_ways_home(self):
+        """All look for the own pad along the row, but Coconut's; what is before it is Natro's."""
+        for natro, f in nc.FIELDS.items():
+            _, heading = nc.convert(nc.SRC / f"gtf-{natro}.ahk", tight=True)
+            theirs, _ = nc.convert(nc.SRC / f"wf-{natro}.ahk", heading, tight=True)
+            ours = nc.home_end(natro, theirs)
+            if natro == "coconut":
+                self.assertEqual(ours, theirs + [{"route": "hive_from_ramp"}])
+                continue
+            self.assertEqual(ours[-2], {"walk": {"tiles": 3.2, "keys": ["w"]}}, f)  # from 4.5 the ramp can be climbed
+            self.assertEqual(ours[-3]["walk"]["keys"] if "walk" in ours[-3] else ours[-3]["keys"]["ops"][-1][1],
+                             ["s"] if "walk" in ours[-3] else "s", f)  # against the hives
+            self.assertEqual(ours[-1]["to_pad"]["fallback_route"], "hive_from_ramp")
+            left = [s["walk"].get("stop_at_wall") for s in ours[:-3] if "walk" in s]
+            plain = [{"walk": {k: v for k, v in s["walk"].items() if k != "stop_at_wall"}} if "walk" in s else s
+                     for s in ours[:-3]]
+            self.assertEqual(plain, theirs[:len(plain)], f)
+            for s, wall in zip([s for s in ours if "walk" in s], left):
+                self.assertTrue(wall is None or 0 < wall["least"] < s["walk"]["tiles"], f)
 
     def test_strawberrys_own_way_home(self):
         """Natro's, but for the way back along the platform beside the field: a walk that comes out shorter or longer
