@@ -2,7 +2,7 @@
   "name": "natro_cannon",
   "measured": false,
   "method": "walk",
-  "note": "Natro Macro's nm_gotoCannon (submacros/natro_macro.ahk, GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) in our keys: from where natro_ramp stops (pressed into the hive wall, against the ramp's side), jump onto the ramp holding toward the cannon end, 2 tiles, add 1.5 tiles toward the hives, then keep on toward the cannon end until 'Fire the Red Cannon' shows; if it's gone after stopping, step back 1.5 tiles. Never presses E.",
+  "note": "Natro Macro's nm_gotoCannon (submacros/natro_macro.ahk, GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) in our keys: from where natro_ramp stops (pressed into the hive wall, against the ramp's side), jump onto the ramp holding toward the cannon end, 2 tiles, add 1.5 tiles toward the hives, then keep on toward the cannon end until 'Fire the Red Cannon' shows; if it's gone after stopping, step back 1.5 tiles. When it works the prompt shows within 2 s; after 4 cannon_again goes on from there (until 2026-12-27 it pushed for 10 s and went home by a reset). Never presses E.",
   "lands": "cannon",
   "facing": "away_from_hive",
   "steps": [
@@ -54,10 +54,11 @@
           "a"
         ],
         "detector": "cannon_prompt",
-        "max_s": 10,
+        "max_s": 4,
         "settle_ms": 500,
         "overshoot_back_tiles": 1.5,
         "back_tries": 9,
+        "fallback_route": "cannon_again",
         "on_fail": "reset"
       }
     }

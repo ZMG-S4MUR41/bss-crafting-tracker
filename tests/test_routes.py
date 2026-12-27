@@ -1,7 +1,9 @@
 import json
+import math
 import tempfile
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from bss.core.contracts import Controller, FakeClock, RecordingBackend
@@ -505,6 +507,150 @@ class StepSearch(unittest.TestCase):
                     out += tiles * ((keys == ("w",)) - (keys == ("s",)))
                 self.assertLessEqual(out, 4, (name, slot))
                 self.assertGreaterEqual(walked[last][0], 9, (name, slot))
+
+
+class Ground(RecordingBackend):
+    """A character that slides along walls. In tiles; x to the right, y away from the hives, both as the camera looks.
+    walls: (left, right, near, far) of what stands there."""
+
+    def __init__(self, x, y, walls, speed=27.0):
+        clock = FakeClock()
+        super().__init__(clock)
+        self.x, self.y, self.walls, self.speed, self.held = x, y, walls, speed, set()
+        real = clock.sleep
+
+        def sleep(s):
+            for _ in range(max(1, round(s / 0.02))):
+                self.go_on(s / max(1, round(s / 0.02)))
+            real(s)
+        clock.sleep = sleep
+        c = Controller(self, clock)
+        self.runner = RouteRunner(c, Walker(c, lambda: 27.0), lambda name: self.sees(name))
+
+    def key_down(self, key):
+        super().key_down(key)
+        self.held.add(key)
+
+    def key_up(self, key):
+        super().key_up(key)
+        self.held.discard(key)
+
+    def blocked(self, x, y):
+        return any(left - 0.5 < x < right + 0.5 and near - 0.5 < y < far + 0.5 for left, right, near, far in self.walls)
+
+    def go_on(self, s):
+        across, out = ("d" in self.held) - ("a" in self.held), ("w" in self.held) - ("s" in self.held)
+        if across or out:
+            step = self.speed / 4 * s / math.hypot(across, out)
+            if not self.blocked(self.x + step * across, self.y):
+                self.x += step * across
+            if not self.blocked(self.x, self.y + step * out):
+                self.y += step * out
+
+
+class HomeFromRose(unittest.TestCase):
+    """From the foot of the red platform beside the Sunflower Field. The map is measured in the pictures of two walks
+    that failed (2026-12-26 22:29 and 23:52); 0, 0 is the middle of the pad "3"."""
+
+    PRESENT = (-7.0, -3.1, -2.5, 1.7)
+    WALLS = [(-40, -7.0, -7.5, 4), (-40, -5.4, 4, 60),  # the dark wall behind Black Bear, the red one beside the field
+             (3.8, 20, -0.2, 0.2), (20.2, 20.6, 0, 30), (14, 18, -4.5, -1),  # the white fence, the honey board
+             (-40, 80, -40, -24), (-14, 5.6, -24, -15)]  # the hives; the cannon's platform and the ramp
+
+    def walk(self, name, x, y, present=True, slot=2, speed=27.0):
+        ground = Ground(x, y, self.WALLS + [self.PRESENT] * present, speed)
+        ground.runner.hive_slot = slot
+        ground.sees = lambda name: abs(ground.x - 9.6 * slot) < 2.5 and 3 < ground.y + 24 < 7.5
+        try:
+            ground.runner.run(name, 6)
+        except RouteFailed:
+            pass
+        return ground
+
+    def test_natros_ends_in_the_wrong_lane(self):
+        real = RouteRunner.route
+        natro = json.loads((ROUTES_DIR / "natro" / "wf_rose.json").read_text(encoding="utf-8"))
+        with unittest.mock.patch.object(RouteRunner, "route", lambda r, n: natro if n == "wf_rose" else real(r, n)):
+            ground = self.walk("wf_rose", -4.3, 4)
+        self.assertFalse(ground.sees("hive_prompt"))
+
+    def test_it_gets_home(self):
+        """From a few tiles off, with the present and after Beesmas without it, a little faster or slower than counted."""
+        for present in (True, False):
+            for x, y in ((-4.3, 4), (-4.9, 2.5), (-2, 3), (0, 6), (2, 9), (-4.3, 9)):
+                for speed in (25.5, 27.0, 28.5):
+                    for slot in (1, 2, 6):
+                        ground = self.walk("wf_rose", x, y, present, slot, speed)
+                        self.assertTrue(ground.sees("hive_prompt"), (present, x, y, speed, slot, ground.x, ground.y))
+                        self.assertEqual(ground.runner.log.count("route home_approach"), 1)  # at the first go
+
+    def test_it_begins_as_natros(self):
+        natro = json.loads((ROUTES_DIR / "natro" / "wf_rose.json").read_text(encoding="utf-8"))["steps"]
+        self.assertEqual(load_route("wf_rose")["steps"][:6], natro[:6])
+
+
+class RampAndCannon(Ground):
+    """The ramp's side at x 0, it rises toward the hives (y 0) and beyond; at x -5 begins the cannon's platform, as high as
+    the ramp is up there. hive: how far the first hive stands out from the wall. short: so many jumps fall short."""
+
+    def __init__(self, hive=0.0, short=0):
+        super().__init__(3.0, 4.0, [])
+        self.hive, self.short, self.jumped, self.jumps = hive, short, -9.0, 0
+
+    def key_down(self, key):
+        if key == "space" and self.x > 0:
+            self.jumps += 1
+            if self.jumps > self.short:
+                self.jumped = self.clock.now()
+        if key == "e":
+            raise AssertionError("E")
+        super().key_down(key)
+
+    def blocked(self, x, y):
+        if self.x >= 0.5:  # on the ground: the hives behind, the ramp's side to the left but for a jump
+            return y < 0.5 + self.hive or x < 0.5 and self.clock.now() - self.jumped > 0.5
+        return x < -4.5 and self.x >= -4.5 and y > 0.5  # on the ramp, below the platform's edge
+
+    def go_on(self, s):
+        super().go_on(s)
+        if self.x < 0.5 and "a" in self.held and self.x > -0.5:
+            self.x = -0.5  # up
+
+    def sees(self, name):
+        return self.x < -4.5 and math.hypot(self.x + 7, self.y + 0.5) < 2.5
+
+
+class ToTheCannon(unittest.TestCase):
+    def go(self, **world):
+        ground = RampAndCannon(**world)
+        ground.runner.run("natro_ramp")
+        ground.runner.run("natro_cannon")
+        self.assertTrue(ground.sees("cannon_prompt"))
+        return [n[6:] for n in ground.runner.log if n.startswith("route cannon")], ground
+
+    def test_the_first_try_is_enough_as_a_rule(self):
+        self.assertEqual(self.go()[0], [])
+
+    def test_a_big_hive_beside_the_ramp(self):
+        """2026-12-27: 15 failures in 70 minutes. In the two with pictures the character held "a" for 10 s on the ramp
+        against the platform's side, and on the ground beside the ramp."""
+        for hive in (1.5, 2.0, 2.5):
+            self.assertEqual(self.go(hive=hive)[0], ["cannon_again"], hive)
+
+    def test_a_jump_that_fell_short(self):
+        for hive in (0.0, 2.0):
+            tries, ground = self.go(hive=hive, short=1)
+            self.assertEqual((tries, ground.jumps), (["cannon_again", "cannon_jump_again"], 2))
+            self.assertLess(ground.clock.now(), 25)
+
+    def test_it_gives_up(self):
+        with self.assertRaises(RouteFailed) as failed:
+            self.go(short=9)
+        self.assertEqual((failed.exception.on_fail, failed.exception.route), ("reset", "cannon_jump_again"))
+
+    def test_the_second_jump_is_the_first_ones(self):
+        first, second = load_route("natro_cannon")["steps"][0], load_route("cannon_jump_again")["steps"]
+        self.assertIn(first, second)
 
 
 class Fly(unittest.TestCase):

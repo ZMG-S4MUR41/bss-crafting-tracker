@@ -16,7 +16,8 @@ Step kinds and their fields (* = required):
   route         name*                    run another route file here
   strafe_until  keys*, detector* ("a|b": either one), max_s*, overshoot_back_tiles, poll_ms, settle_ms, on_fail,
                 step_tiles (walk in steps this long and look after each, for small targets),
-                fallback_route (step mode only: if not found, run this route once instead of failing),
+                fallback_route (if not found, run this route once instead of failing; without step_tiles its own
+                last step may name another one to go on with),
                 both_ways (step mode only: if not found ahead, search as far again the other way)
   cannon        hold*, deploy_after_ms*, glide_ms*, post_rotate, land_ms
   fly           actions*, land_ms         fire the Red Cannon (only on a confirmed "Fire the Red Cannon"
@@ -437,6 +438,10 @@ class RouteRunner:
         finally:
             c.up(*keys)
         if not found:
+            again = args.get("fallback_route")
+            if again and again not in self._running:
+                self.log.append(f"{detector} not seen; going on with {again}")
+                return self._run(again)
             raise RouteFailed(name, i, step, on_fail, f"{detector} not seen within {args['max_s']} s")
         c.wait(args.get("settle_ms", self.SETTLE_MS) / 1000)
         if self._seen(detector) is True:

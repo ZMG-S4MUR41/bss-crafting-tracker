@@ -1,0 +1,18 @@
+{
+  "name": "cannon_jump_again",
+  "measured": false,
+  "method": "walk",
+  "note": "The second jump, when neither natro_cannon nor cannon_again found the cannon's prompt: back into the hives, left against the ramp's side, back again (as natro_ramp ends), natro_cannon's jump, and then up the ramp and onto the platform as in cannon_again. Without the prompt after that the trip fails. Never presses E.",
+  "lands": "cannon",
+  "facing": "away_from_hive",
+  "steps": [
+    {"walk": {"tiles": 8, "keys": ["s"]}},
+    {"walk": {"tiles": 3, "keys": ["a"]}},
+    {"walk": {"tiles": 5, "keys": ["s"]}},
+    {"keys": {"ops": [["down", "space"], ["down", "a"], ["ms", 100], ["up", "space"], ["tiles", 2], ["down", "s"], ["tiles", 1.5], ["up", "s"], ["up", "a"]]}},
+    {"walk": {"tiles": 2.5, "keys": ["s"]}},
+    {"walk": {"tiles": 2, "keys": ["a"]}},
+    {"walk": {"tiles": 2, "keys": ["w"]}},
+    {"strafe_until": {"keys": ["a"], "detector": "cannon_prompt", "max_s": 4, "settle_ms": 500, "overshoot_back_tiles": 1.5, "back_tries": 9, "on_fail": "reset"}}
+  ]
+}
