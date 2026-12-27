@@ -39,7 +39,10 @@
     "tiles": 28.0,
     "keys": [
      "d"
-    ]
+    ],
+    "stop_at_wall": {
+     "least": 15
+    }
    }
   },
   {
@@ -47,7 +50,10 @@
     "tiles": 36.0,
     "keys": [
      "s"
-    ]
+    ],
+    "stop_at_wall": {
+     "least": 28
+    }
    }
   },
   {

@@ -14,7 +14,10 @@
     "tiles": 22.5,
     "keys": [
      "w"
-    ]
+    ],
+    "stop_at_wall": {
+     "least": 9
+    }
    }
   },
   {
@@ -22,7 +25,10 @@
     "tiles": 27.0,
     "keys": [
      "a"
-    ]
+    ],
+    "stop_at_wall": {
+     "least": 13
+    }
    }
   },
   {

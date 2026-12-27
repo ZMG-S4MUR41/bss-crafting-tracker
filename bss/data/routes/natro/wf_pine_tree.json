@@ -16,7 +16,7 @@
      "w"
     ],
     "stop_at_wall": {
-     "least": 20
+     "least": 16
     }
    }
   },

@@ -573,8 +573,14 @@ FROM_RAMP = {"bamboo": 1, "blueflower": 1, "pepper": 35, "strawberry": 31, "sunf
 
 # Walks against a wall that go on for seconds after it is reached, by field and place in the way home: the tiles after
 # which it surely stands there, starting from the field's leaving spot. Measured (2026-12-27; Pepper in the films of
-# 2026-12-23): Pine Tree 15 of 31 and 55 of 75, Sunflower 10 of 45, Pepper 13 of 42.
-AT_WALL = {("pinetree", 0): 20, ("pinetree", 1): 64, ("sunflower", 1): 15, ("pepper", 0): 20}
+# 2026-12-23), in tiles of all: Pine Tree 15 of 31 and 55 of 75, Sunflower 8 of 13.5 and 10 of 45, Pepper 13 of 42,
+# Clover 23 of 36, Blue Flower 58 of 65, Strawberry 12 of 18, Cactus 18 of 28 and 31 of 36, Spider 8 of 22.5 and 13 of 27.
+# Where the watch was wrong before the wall (Pine Tree's bare slope at 38, Cactus' last way at 8) the least is well past
+# that; elsewhere it may be before the wall, as the watch then waits for it. Not marked: Rose, whose walk gets stuck and
+# slides on, and the last way against the hives, where it is too dark to tell.
+AT_WALL = {("pinetree", 0): 16, ("pinetree", 1): 64, ("sunflower", 0): 8, ("sunflower", 1): 12, ("pepper", 0): 15,
+           ("clover", 1): 18, ("blueflower", 2): 50, ("strawberry", 2): 11, ("cactus", 3): 15, ("cactus", 4): 28,
+           ("spider", 0): 9, ("spider", 1): 13}
 
 
 def home_end(natro, steps):

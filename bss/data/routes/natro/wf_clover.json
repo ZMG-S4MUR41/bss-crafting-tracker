@@ -22,7 +22,10 @@
     "tiles": 36.0,
     "keys": [
      "a"
-    ]
+    ],
+    "stop_at_wall": {
+     "least": 18
+    }
    }
   },
   {

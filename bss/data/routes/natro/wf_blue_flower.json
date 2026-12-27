@@ -30,7 +30,10 @@
     "tiles": 65.0,
     "keys": [
      "d"
-    ]
+    ],
+    "stop_at_wall": {
+     "least": 50
+    }
    }
   },
   {
