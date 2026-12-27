@@ -49,7 +49,8 @@ CORNER = 4            # its corners are round
 TITLE_H = 40  # at the top of the menu its title and "Always Pin" stand over the first quest (78); below it a gap of 10
 HEAD_H = 30
 FACE, PIN = 42, 281   # a heading's text is between the giver's face and the box to pin it with
-TICK, TICK_GREY, HALF_TICK = (291, 15), (106, 119, 127), 7  # the middle of that box, seen from its heading's corner
+TICK, TICK_GREY = (290, 15), (106, 119, 127)  # the middle of that box, seen from its heading's corner
+HALF_TICK = 6  # so much of it to each side: it is 15 wide with round corners
 LIT = (60, 104, 48, 48)  # the menu's button: 1405 white pixels in here with the menu open, none with it closed
 NOTCH = 80  # how far one notch of the wheel moves it, about; show() goes by what it sees
 
@@ -1046,22 +1047,25 @@ class QuestMenu:
         box was clicked. A second click would unpin it, so there is only ever one, and only on a box that two pictures
         show empty in the same place. A quest that is pinned already is left as it is."""
         clicked = []
-        if not titles or not self._open():
+        if not titles:
             return clicked
         try:
-            for title in titles:
+            for title in titles if self._open() else ():
                 block = self._search(title)
                 for _ in range(4):  # until two pictures say the same: right after a scroll it may still move
                     before = block and (block.top, self._ticked(block))
                     if not block or before[1] is True:
                         break
                     self.wait(0.4)
+                    window = self.driver.game_window()
                     block = self._find(self._screen()[0], title)
                     if block and before[1] is False and (block.top, self._ticked(block)) == before:
-                        # Asked for once more right before the click: a pause may have come, and you ticked it yourself
-                        if self.driver.click(*self._at((PANEL[0] + TICK[0], PANEL[1] + block.top + TICK[1])),
-                                             sure=lambda b=block: self._ticked(b) is False and any(
-                                                 x.top == b.top and x.head for x in self._blocks() or [])):
+                        # Asked for once more right before the click: a pause may have come, and in it you ticked it
+                        # yourself, or moved the window: then another quest's box would be where it clicks
+                        if self.driver.click(window[1] + PANEL[0] + TICK[0], window[2] + PANEL[1] + block.top + TICK[1],
+                                             sure=lambda b=block, w=window: self._ticked(b) is False and any(
+                                                 x.top == b.top and x.head for x in self._blocks() or [])
+                                             and self.driver.game_window() == w):
                             clicked.append(title)
                             self.wait(0.5)
                         break

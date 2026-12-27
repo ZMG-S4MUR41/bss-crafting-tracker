@@ -34,6 +34,15 @@ def quests_of(found):
     return [p.quest_of(card) for card in p.cards(found)]
 
 
+def screen(name):
+    """A saved picture where it was in the game's window."""
+    got = load_png(PICTURES / f"{name}.png")
+    row, out = got.width * 4, bytearray(1920 * 4 * 1009)
+    for y in range(got.height):
+        out[(y + 92) * 1920 * 4:(y + 92) * 1920 * 4 + row] = got.bgra[y * row:(y + 1) * row]
+    return Frame(1920, 1009, bytes(out))
+
+
 def quest(giver, name, *texts):
     return q.Quest(giver, name, [q.parse_objective(t) for t in texts], len(texts))
 
@@ -74,14 +83,6 @@ class Cards(unittest.TestCase):
 class Read(unittest.TestCase):
     def setUp(self):
         self.addCleanup(covered.pins_seen, 0)
-
-    def screen(self, name):
-        got = load_png(PICTURES / f"{name}.png")
-        row = got.width * 4
-        out = bytearray(b"\0" * (1920 * 4) * 1009)
-        for y in range(min(got.height, 1009 - 92)):
-            out[(y + 92) * 1920 * 4:(y + 92) * 1920 * 4 + row] = got.bgra[y * row:(y + 1) * row]
-        return Frame(1920, 1009, bytes(out))
 
     @staticmethod
     def ocr(found):
@@ -239,6 +240,16 @@ class Tracking(unittest.TestCase):
             t.pin(menu()[1:2])
         self.assertEqual(len(self.fake.asked), t.TRIES)
 
+    def test_one_whose_box_can_not_be_clicked_is_not_looked_for_before_every_stay(self):
+        t = self.tracker([])
+        self.fake.pin = lambda titles: self.fake.asked.append(titles) or []
+        for _ in range(5):
+            t.pin(menu()[1:2])
+        self.assertEqual(len(self.fake.asked), t.TRIES)
+        self.time += t.OFTEN_S
+        t.pin(menu()[1:2])
+        self.assertEqual(len(self.fake.asked), t.TRIES + 1)
+
     def test_no_pinning_without_seeing_the_list_nor_over_the_field(self):
         t = self.tracker(None)
         self.assertEqual((t.pin(menu()), self.fake.asked), ([], []))
@@ -253,8 +264,10 @@ class Driver:
     def __init__(self, *own):
         self.own, self.clicks = [list(x) for x in own], []
 
+        self.at = 0
+
     def game_window(self):
-        return 1, 0, 0, 1920, 1009
+        return 1, 0, self.at, 1920, 1009
 
     def click(self, x, y, sure=None):
         if sure and not sure():
@@ -300,12 +313,36 @@ class Pin(unittest.TestCase):
         d.click = paused
         self.assertEqual((m.pin(["Bucko Bee: Petals"]), d.clicks, d.own[0][1]), ([], [], True))
 
+    def test_the_window_was_moved_during_a_pause_right_before_the_click(self):
+        """100 lower, the box of the quest above is where the click would go."""
+        m, d = self.menu(["Polar Bear: Spiced Kebab", True], ["Bucko Bee: Petals", False])
+        click = d.click
+
+        def paused(x, y, sure=None):
+            d.at = 100
+            return click(x, y, sure)
+        d.click = paused
+        self.assertEqual((m.pin(["Bucko Bee: Petals"]), d.clicks), ([], []))
+        self.assertEqual([x[1] for x in d.own], [True, False])
+
+    def test_the_menu_is_closed_even_when_it_did_not_open_well(self):
+        m, d = self.menu(["Bucko Bee: Petals", False])
+        m._open = mock.Mock(side_effect=OSError)
+        with self.assertRaises(OSError):
+            m.pin(["Bucko Bee: Petals"])
+        self.assertEqual((d.clicks, len(self.hidden)), ([], 1))
+
+    def test_the_boxes_in_the_game(self):
+        for name, want in (("menu_beesmas", [False] * 3), ("menu_ticked", [True, False])):
+            panel = q.QuestMenu._panel(screen(name))[0]
+            self.assertEqual([q.ticked(panel, b) for b in q.blocks(panel) if b.head], want, name)
+
     def test_ticked(self):
         grey, white = bytes((127, 119, 106, 255)), b"\xff" * 4
         def panel(colour, tick=0):
             rows = [[colour] * 306 for _ in range(60)]
             for i in range(tick):
-                rows[10 + q.TICK[1] - 6 + i % 12][q.TICK[0] - 6 + i // 12] = white
+                rows[10 + q.TICK[1] - 5 + i % 11][q.TICK[0] - 5 + i // 11] = white
             return Frame(306, 60, b"".join(b"".join(row) for row in rows))
         block = q.Block(10, 50, True, False, [])
         self.assertIs(q.ticked(panel(grey), block), False)

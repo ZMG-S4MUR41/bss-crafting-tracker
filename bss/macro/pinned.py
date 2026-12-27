@@ -194,7 +194,7 @@ class Tracker:
     run. looks(): a picture's pinned quests, or None. log(message)."""
 
     OFTEN_S = 30 * 60  # quests that aren't pinned get further too
-    TRIES = 2          # clicks on the same quest's box in a run
+    TRIES = 2          # so often in that time the menu is opened to pin the same quest
 
     def __init__(self, menu, read, looks, now, wait, log=None):
         self.menu, self.full, self.looks, self.now, self.wait = menu, read, looks, now, wait
@@ -202,7 +202,7 @@ class Tracker:
         self.quests, self.at = None, 0.0
         self.last = []  # the menu's, as last read
         self.working = None  # the title of the quest that the last stay was for
-        self.tried = {}
+        self.tried = {}  # title -> when
 
     def stale(self):
         """The next look has to be at the menu: something was handed in or taken."""
@@ -248,14 +248,15 @@ class Tracker:
         shown = [x for x in wanted if named(seen, x.title)]
         todo, below = [], pins_end(TOP)
         for x in wanted:
-            if x in shown or self.tried.get(x.title, 0) >= self.TRIES or below + height(x) > ROOM:
+            tried = [at for at in self.tried.get(x.title, ()) if self.now() - at < self.OFTEN_S]
+            if x in shown or len(tried) >= self.TRIES or below + height(x) > ROOM:
                 continue
             todo.append(x)
             below += height(x)
         if todo:
-            clicked = self.menu.pin([x.title for x in todo])
-            for title in clicked:
-                self.tried[title] = self.tried.get(title, 0) + 1
+            for x in todo:  # one that can't be clicked as well, or whose heading in the list is never read right
+                self.tried[x.title] = [*self.tried.get(x.title, ()), self.now()][-self.TRIES:]
+            self.menu.pin([x.title for x in todo])
             seen = self.pinned() or []
             shown = [x for x in wanted if named(seen, x.title)]
             new = [x.title for x in shown if x in todo]
