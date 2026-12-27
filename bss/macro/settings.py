@@ -57,6 +57,8 @@ DEFAULTS = {
     "rotation": [],           # mode field: these fields in turn, each for its own setup's minutes; [] = only "field"
     "quest_minutes": None,    # longest stay in a field for a quest; None: the field's own minutes
     "auto_quests": [],        # givers to walk to when their quest is done: turn it in and take the next one
+    "pin_quests": True,       # pin the quests it works on to the screen and read them there; nothing is ever unpinned.
+                              # False: it opens the quest menu each time
     "dispensers": {"blueberry": False, "strawberry": False, "glue": False, "ant_pass": False, "wealth_clock": False},
                               # collect when ready; glue also uses up one Gumdrop from the inventory
     "beesmas": {"quests": False, **dict.fromkeys(BEESMAS, False)},

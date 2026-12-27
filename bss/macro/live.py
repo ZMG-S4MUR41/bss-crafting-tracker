@@ -50,7 +50,7 @@ from bss.macro.routes import RouteFailed, RouteRunner
 from bss.macro.fieldcheck import blessing_in, current_field, feed_lines, feed_rows, fields_here, sprinkler_refusal
 from bss.macro.rejoin import claim_hive, face_hives, natro_claim, prompt_box_text, prompt_text, rejoin
 from bss.macro.guard import ShopGuard, shop_open
-from bss.macro import bot, pausing
+from bss.macro import bot, pausing, pinned
 from bss.macro.now import LiveState
 from bss.macro.pausing import MOVED, Hands, same_prompt
 from bss.macro.sprinkler import SprinklerSight, spin
@@ -553,9 +553,13 @@ class CheckedMouse:
         self.drv, self.check = drv, check
         self.game_frame, self.game_window = drv.game_frame, drv.game_window
 
-    def click(self, x, y):
+    def click(self, x, y, sure=None):
+        """sure(): asked last, when no pause can come any more. False: then nothing was clicked."""
         self.check()
+        if sure and not sure():
+            return False
         self.drv.click(x, y)
+        return True
 
     def wheel(self, x, y, notches):
         way = 1 if notches > 0 else -1
@@ -719,9 +723,11 @@ def planter_task(ctx, settings, names, gather_in):
                                 chosen["collect"], chosen["gather_minutes"])
 
 
-def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, make_watch=None):
+def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, make_watch=None,
+               pins=None):
     """The tasks for these settings: always converting, then what was chosen on the Macro page. gather is the
-    task for settings["field"]; read_quests(only=None) reads the quest menu; make_watch: see QuestTask."""
+    task for settings["field"]; read_quests(only=None) reads the quest menu; make_watch: see QuestTask.
+    pins: a pinned.Tracker, which opens the menu only when the pinned quests don't tell enough."""
     from bss.macro import errands
     convert = ConvertTask(balloon=settings["balloon"])
     tasks = [convert]
@@ -774,8 +780,14 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
                    beesmas_first=beesmas_turn(ctx))
 
     def read_menu(ctx, only=None):
-        quests = read_quests(only)
-        if only is None:
+        opened = True
+        if pins:
+            if QuestTask.talks(ctx):  # did he take it, and is there a new one? The menu tells
+                pins.stale()
+            quests, opened = pins.look(only)
+        else:
+            quests = read_quests(only)
+        if only is None and opened:
             errands.menu_seen(ctx, None if quests is None else [q.title for q in quests])
             if hunt and quests is not None:
                 hunt.quest = questlog.wants_vicious(quests, settings)
@@ -783,16 +795,39 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
                 ctx.live.quests(quests)
         return quests
 
+    def pin(quests, plan):
+        """The quest it goes for now, and those of the givers it works for. Trouble with it is no trouble for the stay."""
+        if not pins:
+            return
+        pins.working = plan.quest.title if plan else None
+        first = [q for q in quests if plan and q.title == pins.working]
+        theirs = [q for q in quests if not q.done and q not in first and q.turn_in_to in settings["auto_quests"]]
+        try:
+            pins.pin(first + theirs)
+        except (StopRequested, Crab, Died):
+            raise
+        except Exception as e:
+            ctx.log("warn", message=f"the quests couldn't be pinned ({in_short(e)})")
+
+    def then_look(trip):
+        """A trip changes what is in the menu."""
+        def go(ctx, plan):
+            try:
+                return trip(ctx, plan)
+            finally:
+                if pins:
+                    pins.stale()
+        return go
     if settings["mode"] == "quests":
         ctx.state["shut"] = None  # which machines of Beesmas aren't unlocked: the quest menu tells
         tasks.append(QuestTask(
             read=read_menu, plan=plan,
             make_gather=lambda f, mins, check, wish: gather_in(f, minutes=mins, check=check, wish=wish),
-            fallback=settings["field"], minutes=settings["quest_minutes"], trips=trips_for(ctx),
+            fallback=settings["field"], minutes=settings["quest_minutes"], trips={k: then_look(t) for k, t in trips_for(ctx).items()},
             auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings),
             make_watch=make_watch, errand=calls if waiting else None, meanwhile=stand_in(settings),
             waits=lambda quests, ctx: plan(quests, ctx, questlog.waiting),
-            hands_in=lambda quest: questlog.takes_it_in(quest, settings)))
+            hands_in=lambda quest: questlog.takes_it_in(quest, settings), pin=pin))
         return tasks
     turns = [f for f in settings["rotation"] if f in fields]
     if len(turns) > 1:
@@ -1027,9 +1062,14 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         # spare_ocr is free then: the quest watch only reads during a stay in a field
         ctx.feed_watch = lambda drops: FeedWatch(lambda: feed_look(spare_ocr), drops, ctx.controller.clock.now, paused)
 
+        pins = pinned.Tracker(menu, quest_reader(ctx, menu), lambda: pinned.read(drv.game_frame(), ocr),
+                              ctx.controller.clock.now, ctx.controller.wait,
+                              log=lambda m: write("quest", message=m)) if settings["pin_quests"] else None
+
         def make_watch(title, objective):
             # write, not log: that the menu doesn't stay open only makes a stay end later, which is no news for Discord
-            watch = questlog.QuestWatch(menu, lambda: quest_eyes(spare_ocr), title, objective, log=write)
+            watch = questlog.QuestWatch(menu, lambda: quest_eyes(spare_ocr), title, objective, log=write,
+                                        pins=pins and (lambda title: pinned.named(pins.pinned(), title)))
             watch.paused = paused
             return watch
         if trial:
@@ -1043,7 +1083,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
                 work(ctx)
             once.run = one_try
         else:
-            tasks = make_tasks(ctx, settings, gather, names, fields, quest_reader(ctx, menu), click, make_watch)
+            tasks = make_tasks(ctx, settings, gather, names, fields, quest_reader(ctx, menu), click, make_watch, pins)
         engine = Engine(ctx, tasks,
                         recover=lambda ctx: bring_back(ctx, ocr, drv), log=log)
         if pause:

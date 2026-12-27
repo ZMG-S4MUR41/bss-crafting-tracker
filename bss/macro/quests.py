@@ -14,7 +14,7 @@ import re
 import threading
 import time
 from collections import Counter
-from dataclasses import dataclass, field as dc_field
+from dataclasses import dataclass, field as dc_field, replace  # noqa: F401  (replace: for pinned.py)
 from difflib import SequenceMatcher
 from functools import lru_cache
 from itertools import groupby
@@ -49,6 +49,7 @@ CORNER = 4            # its corners are round
 TITLE_H = 40  # at the top of the menu its title and "Always Pin" stand over the first quest (78); below it a gap of 10
 HEAD_H = 30
 FACE, PIN = 42, 281   # a heading's text is between the giver's face and the box to pin it with
+TICK, TICK_GREY, HALF_TICK = (291, 15), (106, 119, 127), 7  # the middle of that box, seen from its heading's corner
 LIT = (60, 104, 48, 48)  # the menu's button: 1405 white pixels in here with the menu open, none with it closed
 NOTCH = 80  # how far one notch of the wheel moves it, about; show() goes by what it sees
 
@@ -677,6 +678,19 @@ def blocks(panel):
     return out if any(b.filled is not None for block in out for b in block.boxes) else []
 
 
+def ticked(panel, block):
+    """Whether the quest is pinned, by the box in its heading: True, False, or None when it doesn't look like either.
+    Empty it is one grey all over, else a white tick is drawn in it."""
+    x, y = TICK[0], block.top + TICK[1]
+    if not block.head or block.top < 0 or y + HALF_TICK >= panel.height or x + HALF_TICK >= panel.width:
+        return None
+    inside = [panel.pixel(a, b) for a in range(x - HALF_TICK + 1, x + HALF_TICK) for b in range(y - HALF_TICK + 1, y + HALF_TICK)]
+    grey, white = sum(_near(c, TICK_GREY, 6) for c in inside), sum(min(c) > 200 for c in inside)
+    if grey == len(inside):
+        return False
+    return True if white >= 8 and grey > len(inside) // 2 else None
+
+
 def _zeros(n):
     return len(str(n)) - len(str(n).rstrip("0"))
 
@@ -912,6 +926,11 @@ class QuestMenu:
         block = self._find(self._screen()[0], title)
         return block.quest if block else None
 
+    def glance_pinned(self, title):
+        """The same of the quests pinned to the screen, with the menu closed: only what is still to be done."""
+        from bss.macro import pinned
+        return pinned.named(pinned.read(self.driver.game_frame(), self.ocr), title)
+
     def _click_button(self):
         self.wait(0)  # during a run: stopped, or Roblox not in front? Then this raises
         self.driver.click(*self._at(BUTTON))
@@ -1022,6 +1041,38 @@ class QuestMenu:
         self.shown = block.quest
         return True
 
+    def pin(self, titles):
+        """Pin these quests: open the menu, click the empty box in the heading of each, close the menu. The titles whose
+        box was clicked. A second click would unpin it, so there is only ever one, and only on a box that two pictures
+        show empty in the same place. A quest that is pinned already is left as it is."""
+        clicked = []
+        if not titles or not self._open():
+            return clicked
+        try:
+            for title in titles:
+                block = self._search(title)
+                for _ in range(4):  # until two pictures say the same: right after a scroll it may still move
+                    before = block and (block.top, self._ticked(block))
+                    if not block or before[1] is True:
+                        break
+                    self.wait(0.4)
+                    block = self._find(self._screen()[0], title)
+                    if block and before[1] is False and (block.top, self._ticked(block)) == before:
+                        # Asked for once more right before the click: a pause may have come, and you ticked it yourself
+                        if self.driver.click(*self._at((PANEL[0] + TICK[0], PANEL[1] + block.top + TICK[1])),
+                                             sure=lambda b=block: self._ticked(b) is False and any(
+                                                 x.top == b.top and x.head for x in self._blocks() or [])):
+                            clicked.append(title)
+                            self.wait(0.5)
+                        break
+        finally:
+            self.hide()
+        return clicked
+
+    def _ticked(self, block):
+        frame = self.driver.game_frame()
+        return None if frame is None else ticked(self._panel(frame)[0], block)
+
     def hide(self):
         """Close the menu if it is open; nothing is clicked if it isn't. True: it is closed now."""
         found = self._blocks()
@@ -1059,10 +1110,12 @@ class QuestWatch:
     SHORTS = 3     # times in a row that is put right; then it gives up, as each takes a few seconds of gathering
     CALL_S = 30
 
-    def __init__(self, menu, glance_menu, title, objective, every=4.0, log=None, now=time.monotonic):
+    def __init__(self, menu, glance_menu, title, objective, every=4.0, log=None, now=time.monotonic, pins=None):
         self.menu, self.glance_menu, self.title, self.objective = menu, glance_menu, title, objective
         self.every, self.now = every, now
         self.log = log or (lambda event, **info: None)
+        # pins(title): the quest as the list of pinned ones shows it, or None. With it pinned the menu stays closed
+        self.pins, self.pinned, self._most = pins, False, 0
         self.done = None         # why to leave
         self.call = None         # call(): another reason to leave, or None. Asked in the thread, every CALL_S
         self.called = False      # that was the reason
@@ -1083,7 +1136,7 @@ class QuestWatch:
     # -- main thread
 
     def open(self):
-        """Show the quest and start looking. False: it can't be shown (the menu is closed again)."""
+        """Show the quest and start looking. False: the menu isn't open, as the quest is pinned or can't be shown."""
         self._halt(3.0)
         with self._lock:
             self.done, self.lost, self.gave_up, self.progress, self.error = None, False, False, None, None
@@ -1091,12 +1144,28 @@ class QuestWatch:
             self._missed = self._finished = self._failed = self._not_there = 0
             self._places.clear()
         self._shown_at, self._shorts = None, 0
+        self._most = 0
+        if self._pinned_now():
+            self._start()
+            return False
         return self._show()
+
+    def _pinned_now(self):
+        quest = self._quietly(lambda: self.pins(self.title)) if self.pins else None
+        self.pinned = bool(quest and self._mine(quest))
+        if self.pinned:
+            with self._lock:
+                self._turn += 1
+                self._missed, self.lost = 0, False
+                self._most = max(self._most, 0 if quest.unread else len(quest.objectives))
+        return self.pinned
 
     def again(self):
         """Show the quest once more, after it was lost or couldn't be opened."""
         if self.done or self.gave_up:
             return self._shown
+        if self.pinned and self._pinned_now():  # something was in front of it
+            return False
         if self._shown_at is not None:
             self._shorts = self._shorts + 1 if self.now() - self._shown_at < self.SHORT else 0
             if self._shorts > self.SHORTS:
@@ -1199,7 +1268,7 @@ class QuestWatch:
                                 self.done, self.called = why, True
                         return
                 menu = menu or self.glance_menu()
-                quest = menu.glance(self.title)
+                quest = menu.glance_pinned(self.title) if self.pinned else menu.glance(self.title)
             except Exception as e:
                 self.error = f"{type(e).__name__}: {e}"
             self.saw(quest, turn)
@@ -1212,7 +1281,11 @@ class QuestWatch:
             if turn is not None and turn != self._turn or self.done:
                 return
             mine = self._mine(quest) if quest else []
-            if not mine and not (quest and quest.done):
+            if mine and self.pinned and not quest.unread:
+                self._most = max(self._most, len(quest.objectives))
+            # What is done isn't in the pinned list any more. All the others have to be there, and well read
+            gone = self.pinned and quest and not (mine or quest.done or quest.unread) and 0 < len(quest.objectives) < self._most
+            if not mine and not gone and not (quest and quest.done):
                 self._missed += 1
                 self._finished = 0
                 self.lost = self._missed >= self.LOST
@@ -1228,7 +1301,7 @@ class QuestWatch:
                 self._finished = 0
                 return
             self._finished += 1
-            if self._finished >= 2:
+            if self._finished >= (3 if gone else 2):
                 need = self.progress[1] if self.progress else self.objective.need
                 self.progress = (need, need) if need else self.progress
                 self.done = "quest objective done"

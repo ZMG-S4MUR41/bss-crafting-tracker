@@ -768,6 +768,12 @@ class MacroPage:
             if self.macro["only_listed"] and not self.macro["quests"] and not self.macro["auto_quests"] else {
             "text": "Quests from the givers you switch on always count.", "fg": MUTED})
 
+        self.macro_switch(wrap, "Pin quests to the screen", self.macro["pin_quests"],
+                          lambda on: self.macro_set("pin_quests", on, redraw=True)).pack(anchor="w", pady=(20, 0))
+        self.macro_text(wrap, "It pins the quests it works on and reads them there. It never unpins a quest."
+                        if self.macro["pin_quests"] else "It opens the quest menu each time to read your quests.", 0,
+                        padx=(54, 0))
+
     def macro_quest_name(self, row, title, font, look):
         """A quest in a list with what there is to say about it: after its name, or under it if there is no room."""
         box = tk.Frame(row, bg=BG)

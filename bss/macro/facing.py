@@ -25,6 +25,7 @@ out are told too, even one alone.
 import math
 
 from bss.macro.camera import LENS, TILT
+from bss.macro.covered import pins_end
 
 SHORT = 20         # pixels an edge must be long, at 1009 high as all of these: zoomed out, a comb's are about 30
 WIDE = 15          # ... to either side at most over which its slope is taken
@@ -72,6 +73,8 @@ def _comb(frame):
         aside = 0 if a == 0 else w - 1920 * unit if c == 1920 else w / 2 - 960 * unit
         left, right = max(0, round(a * unit + aside)), min(w, round(c * unit + aside))
         if left < right:
+            if (a, b) == (0, 170):
+                d = pins_end()
             for y in range(round(b * unit), min(h, round(d * unit))):
                 out[y * w + left:y * w + right] = bytes(right - left)
     return bytes(out)

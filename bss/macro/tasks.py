@@ -309,7 +309,8 @@ class GatherTask(Task):
             if self.watch and self.watch.done:  # while the menu was put right
                 reason = self.watch.done
                 break
-            if self.check and not self.menu_open and clock.now() - checked >= self.check_s:
+            if self.check and not self.menu_open and not getattr(self.watch, "pinned", False) and \
+                    clock.now() - checked >= self.check_s:
                 checked = clock.now()
                 why = self.check(ctx)
                 if self.lookout:
@@ -537,7 +538,7 @@ class GatherTask(Task):
         w, now = self.watch, ctx.controller.clock.now()
         if not w:
             return
-        if not w.gave_up and (w.lost or not self.menu_open):
+        if not w.gave_up and (w.lost or not self.menu_open and not getattr(w, "pinned", False)):
             self.show_menu(ctx, w.again)
         if w.gave_up and self.menu_open:
             self.menu_is(ctx, False)
@@ -1321,7 +1322,9 @@ class QuestTask(Task):
 
     meanwhile: the field instead of the chosen one for as long as that is to be left alone.
 
-    waits(quests, ctx): quests.waiting for them, for the log and to tell whether there is anything to wait for."""
+    waits(quests, ctx): quests.waiting for them, for the log and to tell whether there is anything to wait for.
+
+    pin(quests, plan): before a stay for plan, pins that quest and the givers' to the screen (pinned.Tracker)."""
 
     name = "quests"
     priority = 1
@@ -1336,7 +1339,8 @@ class QuestTask(Task):
     TELL_S = 900   # a talk in an earlier run: by then the player may have handed the quest in, and counted it
 
     def __init__(self, read, plan, make_gather, fallback, minutes=10, mob_minutes=3, trips=None, auto=(),
-                 stuck=None, make_watch=None, errand=None, meanwhile=None, waits=None, hands_in=None):
+                 stuck=None, make_watch=None, errand=None, meanwhile=None, waits=None, hands_in=None, pin=None):
+        self.pin = pin or (lambda quests, plan: None)
         self.hands_in = hands_in or (lambda quest: quest.turn_in_to in self.auto)
         self.read, self.plan, self.make_gather, self.make_watch = read, plan, make_gather, make_watch
         self.waits = waits or (lambda quests, ctx: [])
@@ -1612,6 +1616,7 @@ class QuestTask(Task):
             note(ctx, "quest", quest=plan.quest.title, field=plan.field, objective=plan.objective.text)
             field = plan.field
             minutes = self.mob_minutes if plan.objective.kind == "mob" else self.minutes
+        self.pin(self.quests, plan)
 
         def check(ctx):
             why = self.called_away(ctx, now)

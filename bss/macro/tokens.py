@@ -16,6 +16,7 @@ from itertools import zip_longest
 from typing import NamedTuple
 
 from bss.macro.camera import OVERHEAD, view
+from bss.macro.covered import pins_end
 
 KINDS = {"honey": "honey", "blue": "blue ability", "red": "red ability", "blueberry": "blueberry"}
 SURE = 0.5  # what find() is at least this sure of can be walked to
@@ -102,7 +103,7 @@ def covered(width, height, menu_open=False):
     """The places (left, top, right, bottom) where the game's own buttons, bars and messages show, not the field."""
     out = [(0, 0, width, 66), (0, 66, 660, 100), (0, 100, 330, 170), (width - 100, 90, width - 50, 150),
            (width // 2 - 270, height - 147, width // 2 + 400, height), (width - 360, height - 370, width, height),
-           (0, height - 149, 690, height), (0, 170, 262, 440)]  # the last: quests that are pinned
+           (0, height - 149, 690, height), (0, 170, 262, pins_end(440))]  # the last: quests that are pinned
     return out + [(0, 160, 330, height - 109)] if menu_open else out
 
 

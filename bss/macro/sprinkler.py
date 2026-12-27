@@ -24,6 +24,7 @@ from dataclasses import dataclass
 
 from bss.core.contracts import Frame
 from bss.macro.camera import OVERHEAD, view
+from bss.macro.covered import SHORT as PINS_SHORT, TOP as PINS_TOP, WIDTH as PINS_WIDTH, pins_end
 
 COLOUR = (0, 216, 255)
 TOLERANCE = 12  # flat colour; blue bubbles, balloons and bees in Pine Tree stay outside this (68 frames)
@@ -432,7 +433,10 @@ class SprinklerSight:
 
     def places(self, frame):
         """Where the character may stand, seen from everything on the frame that looks like a sprinkler."""
+        # Two or three pinned quests never were in the way; a longer list comes nearer to the character
         covered = behind_menu(frame) if self.menu_open else None
+        if covered is None and pins_end() > PINS_SHORT:
+            covered = 0, PINS_TOP, PINS_WIDTH, pins_end()
         blobs, position_ = ((find_overhead(frame, covered), position_overhead) if self.overhead
                             else (find_blobs(frame, covered=covered), position))
         return [p for p in (position_(b, frame.width, frame.height) for b in blobs) if p]

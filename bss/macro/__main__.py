@@ -67,6 +67,7 @@ def main(argv=None):
     r.add_argument("--sprinkler", choices=("1", "off"), help="place the sprinkler from hotbar slot 1 (default), or not")
     r.add_argument("--level-camera", action="store_true", help="don't look down on the field from above; the macro "
                                                                 "sees no tokens then")
+    r.add_argument("--no-pins", action="store_true", help="don't pin quests, open the quest menu to read them")
     r.add_argument("--no-tokens", action="store_true", help="stay with the pattern, don't walk to tokens")
     r.add_argument("--hive", choices=HIVES, help="your hive's colour: which tokens are worth the most")
     r.add_argument("--no-click", action="store_true", help="don't hold the mouse button to swing the tool")
@@ -92,6 +93,7 @@ def main(argv=None):
         settings["ant_quests"] = args.ant_quests or settings["ant_quests"]
         settings["vicious"]["on"] = args.vicious or settings["vicious"]["on"]
         settings["overhead"] = settings["overhead"] and not args.level_camera
+        settings["pin_quests"] = settings["pin_quests"] and not args.no_pins
         settings["tokens"]["on"] = settings["tokens"]["on"] and not args.no_tokens
         settings["tokens"]["hive"] = args.hive or settings["tokens"]["hive"]
         if args.quest_minutes:

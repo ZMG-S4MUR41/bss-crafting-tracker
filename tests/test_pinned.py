@@ -1,0 +1,370 @@
+import types
+import unittest
+from pathlib import Path
+
+from bss.core.contracts import Frame
+from bss.core.png import load_png
+from bss.macro import covered, pinned as p, quests as q
+
+PICTURES = Path(__file__).parent / "pictures"
+
+
+def lines(*texts):
+    """(x, y, right, text) as they stand in the game: a heading at the left, a bar's text in the middle."""
+    out, y = [], None
+    for text in texts:
+        head = text.startswith("#")
+        second = text.startswith("+")
+        text = text.lstrip("#+")
+        y = 14 if y is None else y + (27 if head else 13 if second else 22)
+        half = min(119, len(text) * 5 // 2)
+        out.append((30, y, 30 + len(text) * 6, text) if head else (128 - half, y, 128 + half, text))
+        if head:
+            out.append((242, y + 2, 248, "x"))
+    return out
+
+
+NOW = lines("#Polar Bear. Spiced Kebab", "Defeat 2 Werewolves- 1/2", "#Bucko Bee: Petals",
+            "Catch 50 Blue Bloom Petals in the Clover Field.", "+4/50", "Catch a Blue Bloom Petal in the Pineapple", "+Patch. 0/1")
+
+
+def quests_of(found):
+    return [p.quest_of(card) for card in p.cards(found)]
+
+
+def quest(giver, name, *texts):
+    return q.Quest(giver, name, [q.parse_objective(t) for t in texts], len(texts))
+
+
+def menu():
+    return [quest("Honey Bee", q.HONEY_HUNT, "Collect 4,000 Honey Tokens. 3,933/4,000"),
+            quest("Polar Bear", "Spiced Kebab", "Collect 50,000 Pollen from the Clover Field. Complete!", "Defeat 2 Werewolves. 1/2"),
+            quest("Bucko Bee", "Petals", "Catch 690 Blue Bloom Petals. Complete!", "Catch 50 Blue Bloom Petals in the Clover Field. 1/50",
+                  "Catch a Blue Bloom Petal in the Pineapple Patch. 0/1")]
+
+
+class Cards(unittest.TestCase):
+    def test_two_quests(self):
+        polar, bucko = quests_of(NOW)
+        self.assertEqual((polar.title, polar.unread, polar.done), ("Polar Bear: Spiced Kebab", 0, False))
+        self.assertEqual([(o.kind, o.have, o.need) for o in polar.objectives], [("mob", 1, 2)])
+        self.assertEqual((bucko.title, bucko.unread), ("Bucko Bee: Petals", 0))
+        self.assertEqual([(o.field, o.have, o.need) for o in bucko.objectives], [("Clover", 4, 50), ("Pineapple", 0, 1)])
+
+    def test_a_finished_one(self):
+        polar = quests_of(lines("#Polar Bear: Spiced Kebab", "Complete! Talk to Polar Bear."))[0]
+        self.assertTrue(polar.done)
+        self.assertEqual(polar.turn_in_to, "Polar Bear")
+
+    def test_a_bar_that_was_passed_over_is_known_to_be_missing(self):
+        short = [line for line in NOW if "Clover" not in line[3] and line[3] != "4/50"]
+        self.assertGreater(quests_of(short)[1].unread, 0)
+        no_head = [line for line in NOW if "Bucko" not in line[3]]  # its bars must not count as Polar Bear's
+        self.assertGreater(quests_of(no_head)[0].unread, 0)
+
+    def test_a_beesmas_quest_and_one_with_only_a_name(self):
+        found = quests_of(lines("#Bucko Bee's Snow Machine", "Grow 50 Bamboo Shoots. 10/50", "#Pollenpalooza",
+                                "Share 250 Jelly Bean Tokens. 40/250"))
+        self.assertEqual([x.title for x in found][0], quest("", q.beesmas_name("Bucko Bee's Snow Machine")).title)
+        self.assertEqual(len(found), 2)
+
+
+class Read(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(covered.pins_seen, 0)
+
+    def screen(self, name):
+        got = load_png(PICTURES / f"{name}.png")
+        row = got.width * 4
+        out = bytearray(b"\0" * (1920 * 4) * 1009)
+        for y in range(min(got.height, 1009 - 92)):
+            out[(y + 92) * 1920 * 4:(y + 92) * 1920 * 4 + row] = got.bgra[y * row:(y + 1) * row]
+        return Frame(1920, 1009, bytes(out))
+
+    @staticmethod
+    def ocr(found):
+        return lambda frame, masks=None: {"width": frame.width, "lines": [
+            {"text": t, "words": [{"x": x, "y": y, "w": right - x, "h": 10}]} for x, y, right, t in found]}
+
+    def test_the_list_beside_the_closed_menu(self):
+        frame = Frame(1920, 1009, b"\0" * (1920 * 4 * 1009))
+        self.assertEqual([x.title for x in p.read(frame, self.ocr(NOW))], ["Polar Bear: Spiced Kebab", "Bucko Bee: Petals"])
+        self.assertEqual(covered.pins_end(0), p.TOP + NOW[-1][1] + 24)
+        self.assertEqual(covered.pins_end(), covered.SHORT)
+        self.assertEqual(p.read(frame, self.ocr([])), [])
+        self.assertEqual(covered.pins_end(0), 0)
+        self.assertIsNone(p.read(None, self.ocr(NOW)))
+        self.assertIsNone(p.read(frame, lambda f: None))
+        self.assertIsNone(p.read(frame, self.ocr([(90, 14, 200, "Loading the menu")])))
+
+    def test_words_of_the_game_further_down_are_not_the_lists(self):
+        frame = Frame(1920, 1009, b"\0" * (1920 * 4 * 1009))
+        found = p.read(frame, self.ocr(NOW + [(100, 300, 160, "+11.6k")]))
+        self.assertEqual([x.unread for x in found], [0, 0])
+
+    def test_progress_that_was_misread_is_looked_at_larger(self):
+        frame = Frame(1920, 1009, b"\0" * (1920 * 4 * 1009))
+        bad = NOW[:-1] + [(105, NOW[-1][1], 156, "Patch- on")]
+
+        def ocr(f):
+            if f.width == p.WIDTH:
+                return self.ocr(bad)(f)
+            return {"lines": [{"text": "Patch. 0/1" if f.width == 3 * p.CROSS_X else "Patch- on", "words": []}]}
+        self.assertEqual(p.read(frame, ocr)[1].objectives[1].need, 1)
+
+
+class Update(unittest.TestCase):
+    def test_progress(self):
+        new = p.update(menu(), quests_of(NOW))
+        self.assertEqual([o.have for o in new[2].objectives[1:]], [4, 0])
+        self.assertEqual([x.done for x in new], [False, False, False])
+        self.assertEqual(new[0], menu()[0])
+
+    def test_what_is_not_shown_any_more_is_done(self):
+        found = quests_of([line for line in NOW if "Clover" not in line[3] and line[3] != "4/50"][:5] + [
+            (20, 85, 238, "Catch a Blue Bloom Petal in the Pineapple"), (105, 98, 156, "Patch. 0/1")])
+        self.assertEqual(found[1].unread, 0)
+        new = p.update(menu(), found)
+        self.assertEqual([o.done for o in new[2].objectives], [True, True, False])
+        self.assertFalse(new[2].done)
+
+    def test_a_finished_quest_says_whom_to_talk_to(self):
+        done = quests_of(lines("#Polar Bear: Spiced Kebab", "Complete! Talk to Polar Bear."))
+        new = p.update(menu(), done)
+        self.assertTrue(new[1].done)
+        self.assertEqual((new[1].turn_in_to, new[1].takes), ("Polar Bear", False))
+        self.assertEqual(p.update(new, done), new)
+
+    def test_only_the_menu_can_tell(self):
+        a_new_one = quests_of(lines("#Polar Bear: Ladybug Poppers", "Defeat 30 Ladybugs. 0/30"))
+        self.assertIsNone(p.update(menu(), a_new_one))
+        less = quests_of(lines("#Honey Bee's Honey Hunt", "Collect 4,000 Honey Tokens. 12/4,000"))
+        self.assertIsNone(p.update(menu(), less))  # the same one, begun anew
+        half = quests_of([line for line in NOW if line[3] != "4/50" and "Clover" not in line[3]])
+        self.assertIsNone(p.update(menu(), half))
+
+    def test_a_gift_it_asks_for_is_still_known_when_it_is_done(self):
+        costs = [quest("", "Onett's Yard Art on The Lid", "Catch 250 Lobs. 1/250",
+                       "Obtain a Shining Star Sticker to give to Onett. Complete!")]
+        done = [q.Quest("", costs[0].name, [q.parse_objective("Complete! Talk to Onett.")], 1)]
+        new = p.update(costs, done)
+        self.assertTrue(new[0].done and new[0].asks_a_gift)
+
+
+class FakeMenu:
+    def __init__(self, screen):
+        self.screen, self.asked, self.works = screen, [], True
+
+    def pin(self, titles):
+        self.asked.append(titles)
+        if self.works:
+            self.screen.extend(x for x in menu() if x.title in titles)
+        return titles
+
+
+class Tracking(unittest.TestCase):
+    def tracker(self, shown):
+        self.shown, self.opened, self.time = shown, [], 0.0
+        self.list, self.fake = menu(), FakeMenu(shown)
+
+        def read(only=None):
+            self.opened.append(only)
+            return self.list
+
+        def wait(seconds):
+            self.time += seconds
+        self.addCleanup(covered.pins_seen, 0)
+        return p.Tracker(self.fake, read, lambda: self.shown and list(self.shown), lambda: self.time, wait)
+
+    def test_the_menu_is_opened_once(self):
+        t = self.tracker(quests_of(NOW))
+        self.assertEqual(t.look()[1], True)
+        for _ in range(5):
+            quests, opened = t.look()
+            self.assertFalse(opened)
+        self.assertEqual(quests[2].objectives[1].have, 4)
+        self.time += t.OFTEN_S
+        self.assertTrue(t.look()[1])
+        t.stale()
+        self.assertTrue(t.look()[1])
+        self.assertEqual(self.opened, [None] * 3)
+
+    def test_the_menu_when_the_last_stay_was_for_one_that_is_not_pinned(self):
+        t = self.tracker(quests_of(NOW))
+        t.look()
+        t.working = q.HONEY_HUNT
+        self.assertTrue(t.look()[1])
+        t.working = "Bucko Bee: Petals"
+        self.assertFalse(t.look()[1])
+
+    def test_nothing_pinned_or_nothing_seen(self):
+        for shown in ([], None):
+            t = self.tracker(shown)
+            t.look()
+            self.assertTrue(t.look()[1])
+
+    def test_a_quest_missing_in_the_menu_is_looked_for_in_the_menu_again(self):
+        t = self.tracker(quests_of(NOW))
+        t.look()
+        t.stale()
+        self.list = menu()[1:]
+        t.look()
+        self.assertTrue(t.look()[1])
+        self.assertFalse(t.look()[1])
+
+    def test_done_has_to_be_seen_twice(self):
+        t = self.tracker(quests_of(NOW))
+        t.look()
+        done = quests_of(lines("#Polar Bear: Spiced Kebab", "Complete! Talk to Polar Bear."))
+        pictures = [done, quests_of(NOW)]
+        t.looks = lambda: pictures.pop(0)
+        self.assertTrue(t.look()[1])  # the two don't agree: the menu
+        t.looks = lambda: done
+        quests, opened = t.look()
+        self.assertEqual((opened, quests[1].done), (False, True))
+
+    def test_pins_what_is_not_pinned_and_leaves_the_others(self):
+        t = self.tracker([menu()[1]])
+        self.assertEqual(t.pin(menu()[1:]), ["Polar Bear: Spiced Kebab", "Bucko Bee: Petals"])
+        self.assertEqual(self.fake.asked, [["Bucko Bee: Petals"]])
+        t.pin(menu()[1:])
+        self.assertEqual(len(self.fake.asked), 1)
+
+    def test_gives_up_on_one_that_does_not_get_pinned(self):
+        t = self.tracker([])
+        self.fake.works = False
+        for _ in range(5):
+            t.pin(menu()[1:2])
+        self.assertEqual(len(self.fake.asked), t.TRIES)
+
+    def test_no_pinning_without_seeing_the_list_nor_over_the_field(self):
+        t = self.tracker(None)
+        self.assertEqual((t.pin(menu()), self.fake.asked), ([], []))
+        t = self.tracker([])
+        covered.pins_seen(p.ROOM - 40)
+        self.assertEqual((t.pin(menu()), self.fake.asked), ([], []))
+
+
+class Driver:
+    """The open menu as blocks: [title, ticked]. Clicks on a box turn its tick, as in the game."""
+
+    def __init__(self, *own):
+        self.own, self.clicks = [list(x) for x in own], []
+
+    def game_window(self):
+        return 1, 0, 0, 1920, 1009
+
+    def click(self, x, y, sure=None):
+        if sure and not sure():
+            return False
+        self.clicks.append((x, y))
+        i = (y - q.PANEL[1] - q.TICK[1]) // 100
+        self.own[i][1] = not self.own[i][1]
+        return True
+
+
+class Pin(unittest.TestCase):
+    def menu(self, *own):
+        d = Driver(*own)
+        m = q.QuestMenu(d, None, lambda s: None)
+        blocks = lambda: [q.Block(100 * i, 100 * i + 90, True, False, [], q.Quest(*t.split(": ")))
+                          for i, (t, _on) in enumerate(d.own)]
+        m._open, m._blocks = lambda: True, blocks
+        m._screen = lambda: (blocks(), [])
+        m._ticked = lambda b: d.own[b.top // 100][1]
+        m._search = lambda title: m._find(blocks(), title)
+        self.hidden = []
+        m.hide = lambda: self.hidden.append(1)
+        return m, d
+
+    def test_clicks_the_empty_box_once(self):
+        m, d = self.menu(["Polar Bear: Spiced Kebab", True], ["Bucko Bee: Petals", False])
+        self.assertEqual(m.pin(["Bucko Bee: Petals"]), ["Bucko Bee: Petals"])
+        self.assertEqual([x[1] for x in d.own], [True, True])
+        self.assertEqual((len(d.clicks), len(self.hidden)), (1, 1))
+
+    def test_never_a_ticked_one_nor_one_that_can_not_be_told(self):
+        for state in (True, None):
+            m, d = self.menu(["Bucko Bee: Petals", state])
+            self.assertEqual((m.pin(["Bucko Bee: Petals"]), d.clicks), ([], []))
+
+    def test_you_ticked_it_during_a_pause_right_before_the_click(self):
+        m, d = self.menu(["Bucko Bee: Petals", False])
+        click = d.click
+
+        def paused(x, y, sure=None):
+            d.own[0][1] = True
+            return click(x, y, sure)
+        d.click = paused
+        self.assertEqual((m.pin(["Bucko Bee: Petals"]), d.clicks, d.own[0][1]), ([], [], True))
+
+    def test_ticked(self):
+        grey, white = bytes((127, 119, 106, 255)), b"\xff" * 4
+        def panel(colour, tick=0):
+            rows = [[colour] * 306 for _ in range(60)]
+            for i in range(tick):
+                rows[10 + q.TICK[1] - 6 + i % 12][q.TICK[0] - 6 + i // 12] = white
+            return Frame(306, 60, b"".join(b"".join(row) for row in rows))
+        block = q.Block(10, 50, True, False, [])
+        self.assertIs(q.ticked(panel(grey), block), False)
+        self.assertIs(q.ticked(panel(grey, 19), block), True)
+        self.assertIsNone(q.ticked(panel(grey, 3), block))
+        self.assertIsNone(q.ticked(panel(white), block))
+        self.assertIsNone(q.ticked(panel(grey), q.Block(50, 60, True, False, [])))
+
+
+class Watch(unittest.TestCase):
+    def watch(self, seen):
+        self.menu = types.SimpleNamespace(show=lambda t: self.opened.append(t) or True, hide=lambda: True, shown=None)
+        self.opened, self.seen = [], seen
+        w = q.QuestWatch(self.menu, None, "Bucko Bee: Petals", menu()[2].objectives[1], pins=lambda t: self.seen)
+        w._start = lambda: None
+        return w
+
+    def test_pinned_the_menu_stays_closed(self):
+        w = self.watch(quests_of(NOW)[1])
+        self.assertFalse(w.open())
+        self.assertTrue(w.pinned and not w.lost and not w.gave_up)
+        w.saw(quests_of(NOW)[1])
+        self.assertEqual((w.progress, w.done), ((4, 50), None))
+        self.assertEqual(self.opened, [])
+
+    def test_its_bar_gone_means_done_when_the_others_are_there(self):
+        w = self.watch(quests_of(NOW)[1])
+        w.open()
+        left = q.Quest("Bucko Bee", "Petals", [q.parse_objective("Catch a Blue Bloom Petal in the Pineapple Patch. 0/1")], 1)
+        for _ in range(2):
+            w.saw(left)
+        self.assertIsNone(w.done)
+        w.saw(left)
+        self.assertEqual(w.done, "quest objective done")
+
+    def test_not_when_a_bar_was_passed_over(self):
+        w = self.watch(quests_of(NOW)[1])
+        w.open()
+        left = q.Quest("Bucko Bee", "Petals", [q.parse_objective("Catch a Blue Bloom Petal in the Pineapple Patch. 0/1")], 2)
+        for _ in range(5):
+            w.saw(left)
+        self.assertEqual((w.done, w.lost), (None, True))
+        self.assertFalse(w.again())  # it shows again
+        self.assertTrue(w.pinned and not w.lost)
+        self.seen = None
+        w.saw(None), w.saw(None), w.saw(None)
+        self.assertTrue(w.again())  # not any more: the menu, as before
+        self.assertEqual((w.pinned, self.opened), (False, ["Bucko Bee: Petals"]))
+
+    def test_all_done(self):
+        w = self.watch(quests_of(NOW)[1])
+        w.open()
+        for _ in range(2):
+            w.saw(quests_of(lines("#Bucko Bee: Petals", "Complete! Talk to Bucko Bee."))[0])
+        self.assertEqual(w.done, "quest objective done")
+
+    def test_not_pinned_it_opens_the_menu(self):
+        w = self.watch(None)
+        self.assertTrue(w.open())
+        self.assertEqual((w.pinned, self.opened), (False, ["Bucko Bee: Petals"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -31,6 +31,7 @@ from operator import itemgetter, mul
 from pathlib import Path
 
 from bss.macro.camera import BACK, TILT, view
+from bss.macro.covered import pins_end
 
 MAPS = Path(__file__).resolve().parent.parent / "data" / "field_maps.json"
 GROUND, GRASS, OTHER, RED, BLUE, WHITE = range(6)  # what a pixel shows: a field's ground, a lawn's, ..., a flower
@@ -108,7 +109,7 @@ _SQUARES = bytes(_square(a, b, c) if a + b + c <= 16 else END for a in range(17)
 
 def _covered(width, height):
     unit, mid = height / HEIGHT, width / 2
-    return [((a - 960) * unit + mid, b * unit, (c - 960) * unit + mid, d * unit) for a, b, c, d in COVERED]
+    return [((a - 960) * unit + mid, b * unit, (c - 960) * unit + mid, (d if (a, b) != (0, 175) else pins_end()) * unit) for a, b, c, d in COVERED]
 
 
 # -- how close the camera is
