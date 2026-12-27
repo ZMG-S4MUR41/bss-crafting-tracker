@@ -907,9 +907,11 @@ class CommandLine(unittest.TestCase):
 
     def test_camera_and_tokens(self):
         s = self.run_with()
-        self.assertEqual((s["overhead"], s["tokens"]), (True, {"on": True, "hive": "blue", "buffs": True}))
-        s = self.run_with("--level-camera", "--no-tokens", "--no-buffs", "--hive", "red")
-        self.assertEqual((s["overhead"], s["tokens"]), (False, {"on": False, "hive": "red", "buffs": False}))
+        self.assertEqual((s["overhead"], s["tokens"]), (True, {"on": True, "hive": "blue", "buffs": True,
+                                                                 "coconuts": True}))
+        s = self.run_with("--level-camera", "--no-tokens", "--no-buffs", "--no-coconuts", "--hive", "red")
+        self.assertEqual((s["overhead"], s["tokens"]), (False, {"on": False, "hive": "red", "buffs": False,
+                                                                  "coconuts": False}))
 
     def test_a_misspelled_name_stops_it(self):
         with self.assertRaises(SystemExit):

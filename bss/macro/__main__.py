@@ -73,6 +73,7 @@ def main(argv=None):
     r.add_argument("--no-pins", action="store_true", help="don't pin quests, open the quest menu to read them")
     r.add_argument("--no-tokens", action="store_true", help="stay with the pattern, don't walk to tokens")
     r.add_argument("--no-buffs", action="store_true", help="choose tokens by fixed values, whatever buffs are on")
+    r.add_argument("--no-coconuts", action="store_true", help="don't walk to falling coconuts")
     r.add_argument("--hive", choices=HIVES, help="your hive's colour: which tokens are worth the most")
     r.add_argument("--no-click", action="store_true", help="don't hold the mouse button to swing the tool")
     q = sub.add_parser("quests", help="open the quest menu, read it and show the plan (nothing else is done)")
@@ -100,6 +101,7 @@ def main(argv=None):
         settings["pin_quests"] = settings["pin_quests"] and not args.no_pins
         settings["tokens"]["on"] = settings["tokens"]["on"] and not args.no_tokens
         settings["tokens"]["buffs"] = settings["tokens"]["buffs"] and not args.no_buffs
+        settings["tokens"]["coconuts"] = settings["tokens"]["coconuts"] and not args.no_coconuts
         settings["tokens"]["hive"] = args.hive or settings["tokens"]["hive"]
         if args.quest_minutes:
             settings["quest_minutes"] = args.quest_minutes

@@ -19,6 +19,7 @@ that is about to end does. CHANGES says by how much. Where nothing is known of a
 import math
 
 from bss.macro.buffbar import LASTS, Buffs
+from bss.macro.coconuts import Coconuts, way
 from bss.macro.tokens import GROUP
 
 # What a token is worth. TILES_EACH for every point is the most it may cost, in tiles walked more than the pattern alone
@@ -109,12 +110,6 @@ def worth(kind, hive, wish, buffs=None, around=None, bag=None):
     return fixed
 
 
-def way(a, b):
-    """Tiles walked from a to b: the keys lead in eight directions."""
-    x, y = sorted((abs(a[0] - b[0]), abs(a[1] - b[1])))
-    return y + (math.sqrt(2) - 1) * x
-
-
 def rejoin(place, base, ahead):
     """Where the pattern's way, from base on by `ahead`, is nearest to a place: (which share of it that is, the spot)."""
     length = ahead[0] ** 2 + ahead[1] ** 2
@@ -150,10 +145,11 @@ class Spot:
 
 class Course:
     """hive: "blue" | "red" | "white" | "mixed". wish: the kinds a quest needs, or None. One for a stay in a field.
-    buffs: whether the ones that are on count as well (buffed, bag)."""
+    buffs: whether the ones that are on count as well (buffed, bag). coconuts: whether it goes for falling ones too."""
 
-    def __init__(self, hive="blue", wish=None, buffs=False):
+    def __init__(self, hive="blue", wish=None, buffs=False, coconuts=False):
         self.hive, self.wish = hive, wish
+        self.coconuts = Coconuts() if coconuts else None
         self.buffs, self.bag = Buffs() if buffs else None, None
         self.instead, self.changed = None, [0, 0]  # what the fixed values say now; how often they said something else:
         #                                            [gone to another one, one left lying]
@@ -194,6 +190,8 @@ class Course:
             spot.place = spot.place[0] + by[0], spot.place[1] + by[1]
         for visit in self.been:
             visit[0] = visit[0][0] + by[0], visit[0][1] + by[1]
+        if self.coconuts:
+            self.coconuts.moved(by)
 
     def _left_alone(self, place, now):
         return any(now < until and math.dist(at, place) <= SAME for at, until, _n, _last in self.been)
@@ -219,8 +217,11 @@ class Course:
 
     # -- while it walks
     def walked(self, tiles, here, now, detour):
-        """So many tiles more, to `here`: takes what lay there off the list."""
-        if detour:
+        """So many tiles more, to `here`: takes what lay there off the list. Those to a coconut neither cost the purse
+        anything nor fill it: there are five every few minutes, and the tokens shall still get their share then."""
+        if self.coconuts and self.coconuts.target:
+            self.coconuts.tiles += tiles
+        elif detour:
             self.purse, self.tiles = self.purse - tiles, self.tiles + tiles
         else:
             self.purse = min(PURSE, self.purse + EARNS * tiles)
@@ -297,6 +298,15 @@ class Course:
             self._changed(0, spot.last, self.instead, spot, self.buffs.at(spot.last))
         self.target = spot
 
+    def wanted(self, spot):
+        """Whether a quest needs what lies there. That comes before a coconut, which is pollen out of the bag as honey and
+        a stack of Haste: good, but the hive does that too. Any other token waits, as it lies there for longer."""
+        return bool(self.wish) and worth(spot.kind, self.hive, self.wish) >= WISH
+
+    def put_off(self):
+        """On to something better: the token it was walking to stays on the list."""
+        self.target = None
+
     def there(self):
         """Whether the token it is walking to still seems to be there."""
         return any(s is self.target for s in self.spots)
@@ -314,6 +324,8 @@ class Course:
     def report(self):
         """For the log: known tokens seen, gone to and taken on the way, the tiles spent, and the same for each kind."""
         seen, gone, passed = (sum(c[i] for c in self.counts.values()) for i in range(3))
-        by_buffs = {"by_buffs": "{} others gone to, {} left".format(*self.changed)} if self.buffs else {}
+        more = {"by_buffs": "{} others gone to, {} left".format(*self.changed)} if self.buffs else {}
+        if self.coconuts:
+            more["coconuts"] = self.coconuts.report()
         return {"seen": seen, "gone_to": gone, "on_the_way": passed, "tiles": round(self.tiles),
-                "kinds": {kind: f"{c[1] + c[2]} of {c[0]}" for kind, c in sorted(self.counts.items())}, **by_buffs}
+                "kinds": {kind: f"{c[1] + c[2]} of {c[0]}" for kind, c in sorted(self.counts.items())}, **more}

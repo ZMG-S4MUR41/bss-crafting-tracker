@@ -532,7 +532,8 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
         info = {**info, "length": round(2 * y, 1), "width": round(2 * x, 1), "estimated": True}
     chosen = settings["tokens"]
     if settings["overhead"] and chosen["on"]:  # with the camera level none are seen
-        extra["tokens"] = {"hive": chosen["hive"], "wish": wish, "buffs": chosen["buffs"]}
+        extra["tokens"] = {"hive": chosen["hive"], "wish": wish, "buffs": chosen["buffs"],
+                           "coconuts": chosen["coconuts"]}
     return GatherTask(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
                       size=size or setup.size, reps=reps or setup.reps, until_pct=until_pct or setup.until_pct,
                       max_minutes=minutes or setup.minutes, sprinkler_key=settings["sprinkler_key"],
@@ -591,11 +592,11 @@ def aim(drv):
             drv.move(*to)
 
 
-def field_eyes(sight, haste, bar=None):
+def field_eyes(sight, haste, bar=None, coconuts=False):
     """lookout.Lookout's look() -> (places the character may stand in, its Haste, the tokens round it), or None without a
     picture. Made on its thread. sight: the run's SprinklerSight, which knows whether the quest menu is open and whether
     the camera is straight above: only from there are tokens looked for. bar: a buffbar.BuffBar; then the buffs that are
-    on come last, as long as tokens are looked for."""
+    on come last, as long as tokens are looked for. coconuts: the falling ones (coconuts.py) come with the tokens."""
     drv = ScreenDriver()
 
     def look():
@@ -606,6 +607,10 @@ def field_eyes(sight, haste, bar=None):
         if sight.overhead:
             from bss.macro.tokens import find
             tokens = find(frame, sight.menu_open)
+            if coconuts:
+                with contextlib.suppress(Exception):  # the rest matters more
+                    from bss.macro.coconuts import find as falling
+                    tokens = [*tokens, *falling(frame, sight.menu_open)]
             with contextlib.suppress(Exception):  # where it stands and its Haste matter more
                 buffs = (bar.read(frame),) if bar else ()
         return sight.places(frame), haste.read(frame), tokens, *buffs
@@ -1052,7 +1057,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.field_sight = FieldSight(drv.game_frame)
         ctx.hive_sight = HiveSight(drv.game_frame)
         ctx.lookout = lambda: Lookout(lambda: field_eyes(ctx.sprinkler, HasteReader(),
-                                                         BuffBar() if settings["tokens"]["buffs"] else None),
+                                                         BuffBar() if settings["tokens"]["buffs"] else None,
+                                                         settings["tokens"]["coconuts"]),
                                       lambda: field_reader(field_ocr, ctx.controller.clock, bool(ctx.hunt)),
                                       ctx.controller.clock.now).start()
         ctx.field_here = lambda: current_field(drv.game_frame(), ocr)

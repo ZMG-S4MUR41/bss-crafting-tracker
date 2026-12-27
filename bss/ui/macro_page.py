@@ -1093,6 +1093,10 @@ class MacroPage:
                               lambda on: change(buffs=on)).pack(side="left")
             self.macro_text(wrap, "A Blue Boost matters more when yours is about to end than when it is full. Off, every "
                                   "token always counts the same.", 0, padx=(54, 0))
+            self.macro_switch(self.macro_row(wrap), "Catch falling coconuts", tokens["coconuts"],
+                              lambda on: change(coconuts=on)).pack(side="left")
+            self.macro_text(wrap, "It goes and stands on the green circles it can reach in time. That turns pollen into "
+                                  "honey and gives Haste.", 0, padx=(54, 0))
 
     # ---- tab: keys
 

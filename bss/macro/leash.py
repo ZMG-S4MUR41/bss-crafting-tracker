@@ -14,6 +14,7 @@ sides are numbered 0 left, 1 near, 2 right, 3 far.
 import math
 
 from bss.macro.ahk import Hands, LeaveRound, Rehearsal
+from bss.macro.coconuts import REACH
 from bss.macro.course import rejoin
 from bss.macro.movement import MIN_WAIT_S, TAP_S
 from bss.macro.sprinkler import AXES, shift, spin
@@ -261,6 +262,13 @@ class Leash:
         return all(max(low, self.edges[axis] + MARGIN) <= v <= min(high, self.edges[axis + 2] - MARGIN)
                    for axis, (v, (low, high)) in enumerate(zip(self.field(p), self.box())))
 
+    def near(self, p, within):
+        """The place nearest to p that the character may go to (holds), if it is that near; else None."""
+        q = self.field(p)
+        to = [max(low, self.edges[axis] + MARGIN, min(v, high, self.edges[axis + 2] - MARGIN))
+              for axis, (v, (low, high)) in enumerate(zip(q, self.box()))]
+        return self.from_sprinkler(to) if math.dist(q, to) <= within else None
+
     def off_by(self, p):
         """Tiles that a place seen from the sprinkler is past the field's edge (below 0: inside)."""
         q = self.field(p)
@@ -490,11 +498,14 @@ class WalkingHands(LeashedHands):
                 self.moved_tokens([a - b for a, b in zip(track.place, before)])
             self.note_tokens(tokens, t)
             self.note_buffs(buffs, t)
+            if self.course and self.course.coconuts and stacks:
+                self.course.coconuts.haste(stacks[1], t)
         if track.turn_lost:  # maybe (Track.check_turns): turn more slowly from now on, as before 2026-12-23
             self.walker.turn_s = max(self.walker.turn_s, TAP_S)
             leash.say("turn_lost", presses=track.turn_lost)
             track.turn_lost = 0
-        self.lookout.hurry = track.unseen(self.c.clock.now()) > 6 and not track.tilt
+        self.lookout.hurry = track.unseen(self.c.clock.now()) > 6 and not track.tilt or \
+            bool(self.course and self.course.coconuts and self.course.coconuts.falling)
         self.may_leave()
         return changed
 
@@ -510,7 +521,10 @@ class WalkingHands(LeashedHands):
         turn, gone = track.then(t)[2], track.since(t)
         x, y = here = track.x - gone[0], track.y - gone[1]
         places = [(token, spin((token.x, token.y), turn)) for token in tokens]
-        self.course.saw([(token.kind, (x + dx, y + dy), token.sure) for token, (dx, dy) in places], here, t)
+        places = [(token, (x + dx, y + dy)) for token, (dx, dy) in places]
+        self.course.saw([(token.kind, at, token.sure) for token, at in places if token.kind != "coconut"], here, t)
+        if self.course.coconuts:
+            self.course.coconuts.saw([(at, token.left) for token, at in places if token.kind == "coconut"], here, t)
 
     def note_buffs(self, buffs, t):
         """What a picture of time t says of the buffs (none, if they weren't read), and how full the bag is."""
@@ -590,16 +604,28 @@ class WalkingHands(LeashedHands):
 
         def spot():
             return course.next(self.c.clock.now(), track.place, base(), ahead, leash.holds)
+
+        def better():
+            """A coconut that can be caught, unless a quest needs the token."""
+            return self.coconut() if not (token and course.wanted(token)) else None
         token = spot()
         self.say_why()
-        if not token:
+        if not (token or better()):
             return False
         self.detour = True
         try:
-            while token:
+            while token or better():
+                one = better()
+                if one:
+                    self.stand_under(one)
+                    token = spot()
+                    continue
                 course.set_out(token)
                 self.say_why()
-                self.go(lambda: token.place if course.there() and leash.holds(token.place) else None)
+                self.go(lambda: token.place if course.there() and leash.holds(token.place) and not better() else None)
+                if better():
+                    course.put_off()
+                    continue
                 course.arrived(self.c.clock.now())
                 token = spot()
             share = rejoin(track.place, base(), ahead)[0]
@@ -609,6 +635,35 @@ class WalkingHands(LeashedHands):
             self.detour = False
         leash.watch("count")
         return True
+
+    # -- falling coconuts
+    def coconut(self):
+        """The one to go to now (coconuts.Coconuts.next), or None."""
+        coconuts, now = self.course.coconuts, self.c.clock.now()
+        if not (coconuts and coconuts.falling):
+            return None
+        return coconuts.next(self.track.place, now, self.walker.speed_fn() / 4, lambda at: self.leash.near(at, REACH))
+
+    def stand_under(self, one):
+        """Walks to where a coconut will land and stands there until it has."""
+        coconuts, clock = self.course.coconuts, self.c.clock
+        coconuts.target = one
+        try:
+            for _ in range(10 * LEGS):  # Coconuts.over ends it long before
+                now, here = clock.now(), self.track.place
+                to = self.leash.near(one.place, REACH)
+                if not to or coconuts.over(one, now) or not coconuts.in_time(one, here, now, self.walker.speed_fn() / 4):
+                    break
+                move = [b - a for a, b in zip(self.leash.field(here), self.leash.field(to))]
+                if math.hypot(*move) < CLOSE:
+                    self.press(())
+                    self.c.wait(0.05)
+                else:
+                    move = [v if abs(v) >= CLOSE / 1.5 else 0.0 for v in move]
+                    self.stretch(*self.leash.ways(move)[0])
+                self.heed()
+        finally:
+            coconuts.landed(one, self.track.place, clock.now())
 
     def say_why(self):
         news = self.course.told()

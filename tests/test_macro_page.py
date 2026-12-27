@@ -328,7 +328,7 @@ class Page(unittest.TestCase):
                     if w.cget("text") not in [name for _key, name, _text in NEWS]:  # they do nothing while it is off
                         on = w.cget("text") in ("Sprinkler in the middle of the field",  # they use nothing up
                                                 "Camera looks down on the field", "Go for tokens first",
-                                                "Choose by the buffs that are on",
+                                                "Choose by the buffs that are on", "Catch falling coconuts",
                                                 "Convert the hive balloon too", "Add the chart to honey reports",
                                                 "Collect them when they are grown", "Pin quests to the screen",
                                                 ) or ", level " in w.cget("text")
@@ -988,15 +988,20 @@ class Page(unittest.TestCase):
         said = lambda words: any(words in t for t in self.texts())  # noqa: E731
         self.assertEqual(self.after("Your hive's colour", Choice).get(), "Blue")
         self.pick(self.after("Your hive's colour", Choice), "Mixed")
-        self.assertEqual(self.app.macro["tokens"], {"on": True, "hive": "mixed", "buffs": True})
-        self.assertEqual(self.saved.call_args.args[0]["tokens"], {"on": True, "hive": "mixed", "buffs": True})
+        chosen = {"on": True, "hive": "mixed", "buffs": True, "coconuts": True}
+        self.assertEqual(self.app.macro["tokens"], chosen)
+        self.assertEqual(self.saved.call_args.args[0]["tokens"], chosen)
         switch("Choose by the buffs that are on").invoke()
-        self.assertEqual(self.saved.call_args.args[0]["tokens"], {"on": True, "hive": "mixed", "buffs": False})
+        self.assertEqual(self.saved.call_args.args[0]["tokens"], {**chosen, "buffs": False})
+        switch("Catch falling coconuts").invoke()
+        chosen = {**chosen, "buffs": False, "coconuts": False}
+        self.assertEqual(self.saved.call_args.args[0]["tokens"], chosen)
         switch("Go for tokens first").invoke()
         self.redrawn()
-        self.assertEqual(self.app.macro["tokens"], {"on": False, "hive": "mixed", "buffs": False})
+        self.assertEqual(self.app.macro["tokens"], {**chosen, "on": False})
         self.assertNotIn("Your hive's colour", self.texts())
         self.assertNotIn("Choose by the buffs that are on", self.texts())
+        self.assertNotIn("Catch falling coconuts", self.texts())
         switch("Go for tokens first").invoke()
         self.redrawn()
         self.assertFalse(said("can't see tokens"))
@@ -1007,8 +1012,9 @@ class Page(unittest.TestCase):
         self.assertNotIn("Go for tokens first", self.texts())
         switch("Camera looks down on the field").invoke()
         self.redrawn()
-        self.assertEqual(self.app.macro, defaults(tokens={"on": True, "hive": "mixed", "buffs": False}))  # kept for then
-        self.assertEqual(macro_settings.DEFAULTS["tokens"], {"on": True, "hive": "blue", "buffs": True})
+        self.assertEqual(self.app.macro, defaults(tokens=chosen))  # kept for then
+        self.assertEqual(macro_settings.DEFAULTS["tokens"],
+                         {"on": True, "hive": "blue", "buffs": True, "coconuts": True})
 
     def test_typing_counts_before_leaving_the_box(self):
         self.open()
