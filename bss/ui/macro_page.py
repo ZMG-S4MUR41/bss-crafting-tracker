@@ -1040,7 +1040,17 @@ class MacroPage:
         self.macro_choice(row, "Size", setup.size, list(SIZES), lambda v: change("size", v), 5)
         self.macro_number(row, "Repeats", setup.reps, lambda v: change("reps", v), low=1, whole=True)
         self.macro_minutes(self.macro_row(main), "Minutes", field)
-        middle = self.macro["sprinkler_middle"]
+        middle, kinds = self.macro["sprinkler_middle"], macro_settings.SPRINKLERS
+        kind = macro_settings.sprinkler_of(self.macro)[1]
+
+        def own(value):
+            self.macro["sprinkler_key"] = "1"  # "off" can only have come from the settings file
+            self.macro_set("sprinkler_type", next(k for k, name in kinds.items() if name == value), redraw=True)
+        self.macro_choice(self.macro_row(main), "Your sprinkler", kinds[kind], list(kinds.values()), own, 20)
+        self.macro_text(main, {"none": "None is placed. The sprinkler's key is never pressed.",
+                               "basic": "One press.", "supreme": "One press."}.get(
+            kind, "Placed one after the other in jumps, a few steps apart, as Natro does. Not yet tried in the game."),
+            0, padx=(54, 0))
         self.macro_switch(self.macro_row(main), "Sprinkler in the middle of the field", middle,
                           lambda on: self.macro_set("sprinkler_middle", on, redraw=True)).pack(side="left")
         self.macro_text(main, "In every field. Each pattern then goes round it." if middle else
@@ -1054,7 +1064,9 @@ class MacroPage:
         self.macro_choice(self.macro_row(main), "Camera turns", f"{int(setup.turns):+d}",
                           [f"{n:+d}" for n in range(-4, 5)], lambda v: change("turns", int(v)), 5)
         self.macro_text(main, "After each round the macro checks where your sprinkler is and walks back if the pattern "
-                              "drifted. That needs a Supreme Saturator.", 16)
+                              "drifted." if kind == "supreme" else
+                        "The macro can only find a Supreme Saturator in the picture. Without one it counts its steps, and "
+                        "every 3 minutes it looks round for where in the field it stands.", 16)
         self.macro_tokens_block(main)
 
         head = self.section(side, "Your own patterns", first=True)

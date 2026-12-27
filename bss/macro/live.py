@@ -525,6 +525,7 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
     else:  # these run in our own way of facing, and their way home starts from where the path ends
         middle = spin(middle, view)
         extra = {"view": view, "middle": middle, "leave_from": (-middle[0], -middle[1])}
+    sprinkler_key, sprinkler_type = macro_settings.sprinkler_of(settings)
     info = fields[field]
     if not info.get("length") or not info.get("width"):  # not measured: about its size, for the built-in patterns
         x, y = macro_settings.field_half(field)
@@ -535,7 +536,7 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
         extra["tokens"] = {"hive": chosen["hive"], "wish": wish, "buffs": chosen["buffs"]}
     return GatherTask(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
                       size=size or setup.size, reps=reps or setup.reps, until_pct=until_pct or setup.until_pct,
-                      max_minutes=minutes or setup.minutes, sprinkler_key=settings["sprinkler_key"],
+                      max_minutes=minutes or setup.minutes, sprinkler_key=sprinkler_key, sprinkler_type=sprinkler_type,
                       field_info=info, click=click, check=check, stay=stay, overhead=settings["overhead"],
                       **extra)
 

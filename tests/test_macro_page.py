@@ -982,6 +982,15 @@ class Page(unittest.TestCase):
         self.assertNotIn("Distance (0-10)", self.texts())
         self.assertEqual(self.app.macro["fields"]["Rose"], own)  # kept for when it is switched off again
 
+    def test_your_sprinkler(self):
+        self.open(field="Rose")
+        box = self.after("Your sprinkler", Choice)
+        self.assertEqual((box.get(), len(box.cget("values"))), ("Supreme Saturator", 6))
+        for name, kind in (("Golden Gushers", "golden"), ("None", "none"), ("Basic Sprinkler", "basic")):
+            self.pick(self.after("Your sprinkler", Choice), name)
+            self.assertEqual(self.after("Your sprinkler", Choice).get(), name)
+            self.assertEqual(macro_settings.sprinkler_of(self.app.macro)[1], kind)
+
     def test_camera_and_tokens(self):
         self.open()
         switch = lambda text: self.named(text, tk.Checkbutton)[0]  # noqa: E731

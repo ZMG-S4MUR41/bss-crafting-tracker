@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from bss.macro import dryrun  # noqa: E402
 from bss.macro.patterns import PATTERNS, SIZES  # noqa: E402
-from bss.macro.settings import HIVES  # noqa: E402
+from bss.macro.settings import HIVES, SPRINKLERS  # noqa: E402
 
 
 def main(argv=None):
@@ -68,6 +68,8 @@ def main(argv=None):
     r.add_argument("--until", type=float, help="go and convert when the bag is this full (%%)")
     r.add_argument("--gather-minutes", type=float)
     r.add_argument("--sprinkler", choices=("1", "off"), help="place the sprinkler from hotbar slot 1 (default), or not")
+    r.add_argument("--sprinkler-type", choices=tuple(SPRINKLERS), help="which sprinkler you have (default: the one chosen "
+                                                                       "on the Macro page)")
     r.add_argument("--level-camera", action="store_true", help="don't look down on the field from above; the macro "
                                                                 "sees no tokens then")
     r.add_argument("--no-pins", action="store_true", help="don't pin quests, open the quest menu to read them")
@@ -121,6 +123,7 @@ def main(argv=None):
             settings["rotation"] = []
         if args.sprinkler:
             settings["sprinkler_key"] = st.safe_sprinkler_key(args.sprinkler)
+        settings["sprinkler_type"] = args.sprinkler_type or settings["sprinkler_type"]
         from bss.macro import live
         ctx = live.run(settings, pattern=args.pattern, size=args.size, reps=args.reps, until_pct=args.until,
                        gather_minutes=args.gather_minutes, click=not args.no_click)
