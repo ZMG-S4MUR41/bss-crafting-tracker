@@ -163,7 +163,7 @@ class Tasks(unittest.TestCase):
         ctx.log = lambda e, **i: said.append((e, i))
         ctx.state.update(where="hive", need_convert=True)
         ConvertTask().run(ctx)
-        self.assertLess(ctx.controller.clock.now(), 2)
+        self.assertLess(ctx.controller.clock.now(), 10)
         self.assertEqual([i["how"] for e, i in said if e == "converted"], ["bar"])
         self.assertFalse(ctx.state["need_convert"])
 
@@ -345,7 +345,8 @@ class Balloon(unittest.TestCase):
     def test_off_it_leaves_with_the_empty_bag(self):
         pad = HivePad(balloon=100)
         self.assertIsNone(pad.convert(balloon=False))
-        self.assertLess(pad.clock.now(), 4)
+        # and with the honey of what the bees took out of it: 8 seconds (2026-12-27: else the game gives it back)
+        self.assertTrue(10 <= pad.clock.now() < 12, pad.clock.now())
         self.assertNotIn("balloon_at", pad.ctx.state)
 
     def test_no_second_stay_within_40_minutes(self):

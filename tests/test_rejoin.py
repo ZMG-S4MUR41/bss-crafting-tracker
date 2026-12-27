@@ -187,6 +187,16 @@ class Claim(unittest.TestCase):
         slot, taps, _ = self.sweep(12, "Claim Hive", press=False, mine_only=True)
         self.assertEqual((slot, taps), (None, []))
 
+    def test_your_own_hive_missed_is_looked_for_once_more_further_out(self):
+        """2026-12-27: over its own pad too near the wall, no prompt, and a reset."""
+        walker = Walker()
+        outs = lambda: [t for k, t in walker.moves if k == ("s",)]
+        steps = lambda: next(i for i, m in enumerate(reversed(walker.moves)) if m[0] == ("s",))
+        slot = rj.claim_hive(walker, FakeOcr(lambda box: []), frame, None, press=False, log=lambda m: None,
+                             mine_only=True, is_mine=lambda: outs()[-1] > 5 and steps() == 12)
+        self.assertEqual(slot, 2)
+        self.assertEqual(outs(), [3.6, 3.6, 5.2, 5.2])
+
     def test_banner_marks_your_own_pad(self):
         walker, taps = Walker(), []
         steps = lambda: sum(1 for k, t in walker.moves if k == ("a",) and t == 1)

@@ -34,6 +34,7 @@ HUD = (0.33, 0.015, 0.35, 0.045)   # honey and pollen counters
 # Hive row, measured 2026-12-20: pad k (1 = cannon end) is centred about 9.6 x k - 5.6 tiles from the
 # ramp's side, and its prompt shows from about 2 tiles before the centre.
 PAD_SPACING, PAD_OFFSET, PAD_ZONE_EDGE = 9.6, -5.6, 2
+SCAN_FURTHER = 1.6
 SCAN_OUT = 3.6  # tiles out from a hive: "Make Honey" shows 3 to 7.5 out (2026-12-24: at 3 a scan missed the own pad;
                 # from the posts between the hives, 1.5 tiles farther out, it is 1.5 to 5.5), "Claim Hive" only on the
                 # white pads nearer the hives (missed at 4.5 after the ramp drift, 2026-12-21). And from 4.5 out the
@@ -214,12 +215,12 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
     sign of your own pad (the hive's banner, which shows instead of "Make Honey" when the bag is empty).
     """
     toward_hives, away, to_ramp, from_ramp = ("w", "s", "d", "a") if facing_hives else ("s", "w", "a", "d")
-    def to_the_ramp():
+    def to_the_ramp(out=SCAN_OUT):
         walker.walk(12, toward_hives)
-        walker.walk(SCAN_OUT, away)
+        walker.walk(out, away)
         walker.walk(9.6 * slots + 12, to_ramp)
         walker.walk(8, toward_hives)  # pushing along the ramp's side drifts the character outward: square up again
-        walker.walk(SCAN_OUT, away)
+        walker.walk(out, away)
 
     def mine(text):
         return "make honey" in text or (is_mine is not None and bool(is_mine()))
@@ -245,20 +246,26 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
                 log("claim_hive: the hive's prompt is gone; stepping back")
                 walker.walk(round(abs(more), 1), back)
 
-    for tiles in range(int(9.6 * slots + 8)):
-        text = prompt_text(ocr, frame_source()).lower()
-        slot = max(1, min(slots, round((tiles + PAD_ZONE_EDGE - PAD_OFFSET) / PAD_SPACING)))
-        if "claim hive" in text and not mine_only:
-            if press:
-                tap("e", 0.08)
-            log(f"claim_hive: {'claimed' if press else 'found free'} slot {slot} ({tiles} tiles from the ramp)")
-            to_the_middle(tiles, slot)
-            return slot
-        if mine(text):
-            log(f"claim_hive: slot {slot} is already yours ({tiles} tiles from the ramp)")
-            to_the_middle(tiles, slot)
-            return slot
-        walker.walk(1, from_ramp)
+    # Your own hive is there: missed (2026-12-27: the character went over its own pad too near the wall and no prompt
+    # showed), the row is walked once more, further out
+    for again in ((False, True) if mine_only else (False,)):
+        if again:
+            log("claim_hive: your hive's prompt didn't show; along the row again, further out")
+            to_the_ramp(SCAN_OUT + SCAN_FURTHER)
+        for tiles in range(int(9.6 * slots + 8)):
+            text = prompt_text(ocr, frame_source()).lower()
+            slot = max(1, min(slots, round((tiles + PAD_ZONE_EDGE - PAD_OFFSET) / PAD_SPACING)))
+            if "claim hive" in text and not mine_only:
+                if press:
+                    tap("e", 0.08)
+                log(f"claim_hive: {'claimed' if press else 'found free'} slot {slot} ({tiles} tiles from the ramp)")
+                to_the_middle(tiles, slot)
+                return slot
+            if mine(text):
+                log(f"claim_hive: slot {slot} is already yours ({tiles} tiles from the ramp)")
+                to_the_middle(tiles, slot)
+                return slot
+            walker.walk(1, from_ramp)
     log("claim_hive: none of the hives is yours" if mine_only else "claim_hive: no free hive found")
     return None
 

@@ -1711,6 +1711,8 @@ class ConvertTask(Task):
 
     FULL_S = 150  # a bag can hold several times what fits (435M/73M at the hive: 35 s until it read less than full)
 
+    CARRIED_S = 8  # see carried
+
     # convert_balloon
     BALLOON_S = 600  # at most, as Natro
     GONE_S = 8     # so long no prompt of the pad: there is nothing left to make honey of
@@ -1794,6 +1796,8 @@ class ConvertTask(Task):
                     break  # can't read the bag or the banner: convert for a fixed time instead
                 if now - start >= self.max_s:
                     raise TaskFailed("converting took too long")
+            if how in ("bar", "bag") and (not self.balloon or balloon_rests(ctx)):
+                self.carried(ctx)
         finally:
             ctx.state["converting"] = False
         note(ctx, "converted", seconds=round(c.clock.now() - start, 1), how=how)
@@ -1804,6 +1808,16 @@ class ConvertTask(Task):
             if self.convert_balloon(ctx) not in ("errand", "run time"):  # those left it for the next time home
                 self.balloon_got(ctx)
         self.balloon_done(ctx)
+
+    def carried(self, ctx):
+        """The bag shows 0 as soon as the bees have taken the last of it; the first honey of that comes 2 to 3 seconds
+        later. Leaving before gives it all back (2026-12-27: 0/94,905,891, a step, and it said 94,905,891/94,905,891;
+        the next field was over after 3 seconds with a full bag)."""
+        until = ctx.controller.clock.now() + self.CARRIED_S
+        while ctx.controller.clock.now() < until:
+            ctx.controller.wait(self.poll_s)
+            if ctx.detect.value("hive_banner") is True:
+                return
 
     @staticmethod
     def balloon_got(ctx):
@@ -1837,7 +1851,7 @@ class ConvertTask(Task):
                 if now - start >= self.BALLOON_S:
                     done, how = False, "time"
                     break
-                if self.errand and self.errand(ctx):
+                if self.errand and now - start >= self.CARRIED_S and self.errand(ctx):
                     done, how = False, "errand"
                     break
                 if value("hive_banner") is True:
