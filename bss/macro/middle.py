@@ -202,10 +202,11 @@ def walk_to_middle(look, step, counted, before=None):
     else:
         why = why or f"not there after {TRIES} looks"
     side, ahead = walked[0] - by_steps[0], walked[1] - by_steps[1]
-    # Sure at last, after a look that wasn't, goes by what that one saw: Blue Flower again, 13 tiles ahead and "sure"
-    if doubt and (
-            abs(side) > ASIDE or abs(ahead) > ASIDE and apart > 2 * ASIDE):
+    # Ahead, a look that is sure at last doesn't undo the doubt: it goes by what the ones before it saw. (Blue Flower
+    # again, 13 tiles past the middle and "sure".) To the side it does: that is how a way in that ends beside is found
+    if why in ("other flowers", "more than one place fits") and abs(side) > ASIDE or (
+            doubt and abs(ahead) > ASIDE and apart > 2 * ASIDE):
         step(-side, -ahead)
         off = f"{side:.0f} tiles to the side" if abs(side) > ASIDE else f"{ahead:.0f} tiles ahead"
-        why, walked = f"{doubt}, {off}, so back to where the steps end", by_steps
+        why, walked = f"{why or doubt}, {off}, so back to where the steps end", by_steps
     return (round(walked[0], 1), round(walked[1], 1)), looks, why
