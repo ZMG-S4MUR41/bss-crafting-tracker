@@ -578,13 +578,20 @@ def aim(drv):
 
 
 def field_eyes(sight, haste):
-    """lookout.Lookout's look() -> (places the character may stand in, its Haste), or None without a picture. Made on
-    its thread. sight: the run's SprinklerSight, which knows whether the quest menu is open."""
+    """lookout.Lookout's look() -> (places the character may stand in, its Haste, the tokens round it), or None without a
+    picture. Made on its thread. sight: the run's SprinklerSight, which knows whether the quest menu is open and whether
+    the camera is straight above: only from there are tokens looked for."""
     drv = ScreenDriver()
 
     def look():
         frame = drv.game_frame()
-        return None if frame is None else (sight.places(frame), haste.read(frame))
+        if frame is None:
+            return None
+        tokens = []
+        if sight.overhead:
+            from bss.macro.tokens import find
+            tokens = find(frame, sight.menu_open)
+        return sight.places(frame), haste.read(frame), tokens
     return look
 
 

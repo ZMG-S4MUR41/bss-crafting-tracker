@@ -1,10 +1,10 @@
 """Looks at the screen while the character keeps walking in a field.
 
 Standing still for every look took a quarter to a third of a gather (2026-12-23). So two threads look instead. The
-first takes a picture every EVERY seconds and works out where the character may stand (sprinkler.SprinklerSight.places)
-and its Haste; as that takes a moment, every answer goes with the time of its picture (sprinkler.Track.take). The
-second reads what only has to be known every few seconds: the bag, whether the game is still connected, the fields in
-the message feed and, when asked to, whether this is the hive.
+first takes a picture every EVERY seconds and works out where the character may stand (sprinkler.SprinklerSight.places),
+its Haste and, from above, the tokens; as that takes a moment, every answer goes with the time of its picture
+(sprinkler.Track.take). The second reads what only has to be known every few seconds: the bag, whether the game is still
+connected, the fields in the message feed and, when asked to, whether this is the hive.
 
 Neither presses a key or clicks, or writes to the log. They live as long as the stay in the field. Whatever goes wrong
 in them counts as a look that saw nothing; when the pictures stop coming (asleep), the character stands still for its
@@ -15,7 +15,9 @@ import threading
 import time
 from collections import deque
 
-EVERY, HURRY = 0.8, 0.25  # seconds from one picture to the next; HURRY: when one is waited for
+# Seconds from one picture to the next. HURRY: when one is waited for; OFTEN: while tokens are walked to, some of which
+# are gone after 4 seconds
+EVERY, HURRY, OFTEN = 0.8, 0.25, 0.35
 # A picture shows what the keys did up to this many seconds earlier. Lookout.late, in the log at the end of a stay, is
 # what it really was too little (above 0) or too much. (2026-12-23: with 0.035 it said 92 and 107 ms in two stays. In
 # pretend stays with pictures known to be 100 ms late it says 95 to 117.)
@@ -28,13 +30,13 @@ READ = {"bag": 2.0, "disconnected": 4.0, "night": 4.0, "fields": 6.0, "hive": 4.
 
 
 class Lookout:
-    """make_eyes() gives look() -> (places, Haste as HasteReader reads it) or None; make_reader() gives read(name), name as in READ.
-    Both are called on the thread that uses what they give, as ScreenDriver wants it."""
+    """make_eyes() gives look() -> (places, Haste as HasteReader reads it, tokens.Tokens) or None; make_reader() gives
+    read(name), name as in READ. Both are called on the thread that uses what they give, as ScreenDriver wants it."""
 
     def __init__(self, make_eyes, make_reader, now=time.perf_counter):
         self.make_eyes, self.make_reader, self.now = make_eyes, make_reader, now
-        self.hurry = self.doubtful = False
-        self.pictures = deque(maxlen=20)  # (when it was taken, places, Haste), not taken in yet
+        self.hurry = self.often = self.doubtful = False
+        self.pictures = deque(maxlen=20)  # (when it was taken, places, Haste, tokens), not taken in yet
         self.last = None                  # when the last one was
         self.facts = {}                   # name -> (when it was read, what it said)
         self.taken = self.seen = 0
@@ -95,7 +97,7 @@ class Lookout:
             except Exception as e:
                 self.error = f"{type(e).__name__}: {e}"
             while not self._stop.is_set():  # hurry may be asked for meanwhile
-                left = began + (HURRY if self.hurry else EVERY) - self.now()
+                left = began + (HURRY if self.hurry else OFTEN if self.often else EVERY) - self.now()
                 if left <= 0:
                     break
                 self._stop.wait(min(0.1, left))
