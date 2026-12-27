@@ -19,15 +19,15 @@ def at(hours, minutes=0):
     return MIDNIGHT + 3600 * hours + 60 * minutes
 
 
-def run(began, *counts, marks=None, turned_in=(), **more):
+def run(began, *counts, marks=None, turned_in=(), vicious=(), **more):
     """A run's file: counts are (minutes since the start, billions)."""
     meter = HoneyMeter()
     for minutes, honey in counts:
         meter.readings.append((minutes * 60.0, round(honey * B)))
     meter.base = meter.readings[0] if meter.readings else None
     return {"began": began, "started": time.strftime("%Y-%m-%d %H:%M", time.localtime(began)),
-            "marks": marks or [[0.0, began]], "handed_in": list(turned_in),
-            "events": {"handed_in": len(turned_in)}, **meter.summary(), **more}
+            "marks": marks or [[0.0, began]], "handed_in": list(turned_in), "vicious": list(vicious),
+            "events": {"handed_in": len(turned_in), "vicious_defeated": len(vicious)}, **meter.summary(), **more}
 
 
 def days(hours, began=at(0), rate=2):
@@ -120,19 +120,32 @@ class Numbers(unittest.TestCase):
         self.assertEqual((words["Honey in the last hour"], words["Quests turned in"]), ("5.00B (08:00 to 08:50)", "1"))
         self.assertIn("08:00 to 08:50", " ".join(str(part) for piece in chart.layout(d, 960, 540) for part in piece))
 
+    def test_vicious_bees_in_their_hour(self):
+        r = run(at(3), (0, 1000), (120, 1010), vicious=[at(3, 59), at(4), at(4, 30), at(6, 10)])
+        for now in (at(6, 20), None):  # the last one came after the last count
+            d = chart.data(r, now)
+            self.assertEqual(([b["vicious"] for b in d["bars"]], d["vicious"]), ([1, 2, 0, 1], 4))
+        self.assertEqual([chart.about(b) for b in d["bars"][:3]], [
+            "03:00 to 04:00: 5.00B. 1 Vicious Bee defeated", "04:00 to 05:00: 5.00B. 2 Vicious Bees defeated",
+            "05:00 to 06:00: nothing counted"])
+        self.assertEqual(chart.fields(d)[4], ("Vicious Bees", "4"))
+        marks = [op for op in chart.layout(d) if op[0] == "rect" and op[5] == chart.POLLEN]
+        self.assertEqual(len(marks), 3 + 1)  # and one in the legend
+
     def test_a_file_from_before(self):
-        r = run(at(3), (0, 1000), (120, 1010), turned_in=[[at(3), "x", "y"]])
-        for key in ("began", "marks", "handed_in"):
+        r = run(at(3), (0, 1000), (120, 1010), turned_in=[[at(3), "x", "y"]], vicious=[at(4)] * 3)
+        for key in ("began", "marks", "handed_in", "vicious"):
             del r[key]
         d = chart.data(r)
         self.assertEqual(self.honey(d), [("03:00", 5), ("04:00", 5)])
         self.assertEqual((d["quests"], [b["quests"] for b in d["bars"]]), (1, [0, 0]))
+        self.assertEqual((d["vicious"], [b["vicious"] for b in d["bars"]]), (3, [0, 0]))
 
     def test_in_words(self):
         d = chart.data(run(at(11), (0, 1000), (92, 1009.2)), at(12, 40))
         self.assertEqual(chart.fields(d), [
             ("Honey per hour", "6.00B"), ("Honey this hour", "3.20B (since 12:00)"), ("Honey this session", "9.20B"),
-            ("Quests turned in", "0")])
+            ("Quests turned in", "0"), ("Vicious Bees", "0")])
         d = chart.data(run(at(11), (0, 1000), (92, 1009.2)))
         self.assertEqual(chart.fields(d)[1:3], [("Honey in the last hour", "3.20B (12:00 to 12:32)"),
                                                 ("Honey last session", "9.20B")])
@@ -150,7 +163,7 @@ class Numbers(unittest.TestCase):
 
 class Drawn(unittest.TestCase):
     def test_the_trackers_colours_and_fonts(self):
-        for name in ("WAX", "EDGE", "CREAM", "MUTED", "HONEY", "LEAF", "INK"):
+        for name in ("WAX", "EDGE", "CREAM", "MUTED", "HONEY", "LEAF", "POLLEN", "INK"):
             self.assertEqual(getattr(chart, name), getattr(theme, name), name)
         self.assertEqual(chart.PALE, theme.mix(theme.WAX, theme.HONEY, 0.5))
         self.assertEqual((chart.HEAD, chart.BODY), ("Bahnschrift SemiBold", theme.BODY_FAMILY))
@@ -160,7 +173,7 @@ class Drawn(unittest.TestCase):
             for now in (at(hours), None):
                 d = chart.data(days(hours), now)
                 for b in d["bars"]:
-                    b["quests"] = 12
+                    b["quests"] = b["vicious"] = 12
                 for w, h, k in ((960, 540, 1), (664, 360, 0.68), (1130, 360, 0.68)):
                     bars = 0
                     for op in chart.layout(d, w, h, k):

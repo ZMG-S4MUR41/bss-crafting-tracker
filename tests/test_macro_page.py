@@ -1291,7 +1291,7 @@ class Page(unittest.TestCase):
         self.app.navigate("Macro", "Honey")
         self.happen("macro_chart")
         words = self.drawn()
-        for text in ("Last session", "6.00B", "3.00B", "Quests turned in", "Honey in each hour"):
+        for text in ("Last session", "6.00B", "3.00B", "Quests turned in", "Vicious Bees", "Honey in each hour"):
             self.assertIn(text, words)
         self.assertNotIn("This session", words)
         with mock.patch.object(self.app.macro_chart, "winfo_width", return_value=664):

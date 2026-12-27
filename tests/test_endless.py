@@ -121,15 +121,20 @@ class Run(unittest.TestCase):
 
         def work(_task, ctx):
             ctx.log("handed_in", giver="Bucko Bee", quest="Petals")
+            for result in ("defeated", "nothing"):
+                ctx.log("vicious", result=result, field="Rose")
             made.append(self.notifier.call_args.kwargs["chart"]())
         with mock.patch.object(live, "Notifier") as self.notifier:
             ctx = self.go(Work(1000 + 600, work))
         self.assertEqual((made[0]["quests"], made[0]["bars"][-1]["names"], made[0]["running"]),
                          (1, ["Bucko Bee: Petals"], True))
+        self.assertEqual((made[0]["vicious"], made[0]["bars"][-1]["vicious"]), (1, 1))
         saved = json.loads((self.folder / "run_20260102_000000.json").read_text(encoding="utf-8"))
         self.assertAlmostEqual(saved["began"], time.time(), delta=60)
         self.assertEqual(saved["marks"][0], [0.0, saved["began"]])
         self.assertEqual([q[1:] for q in saved["handed_in"]], [["Bucko Bee", "Petals"]])
+        self.assertAlmostEqual(saved["vicious"][0], time.time(), delta=60)
+        self.assertEqual(len(saved["vicious"]), 1)
         self.assertEqual(saved["events"], ctx.summary["events"])
 
     def test_time_that_stands_still_does_not_count(self):

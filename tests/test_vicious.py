@@ -500,6 +500,22 @@ class Hunt(unittest.TestCase):
             rig.go()
         self.assertEqual((rig.world.held, rig.c.held, rig.watch.on), (set(), set(), False))
 
+    def test_a_defeat_counts_once_though_the_way_home_breaks_off(self):
+        for how, error in (("stop", StopRequested), ("disconnected", TaskFailed)):
+            with self.subTest(how):
+                rig = Rig(HuntTask(ways("Rose")), bee=("Rose", (0, 0)))
+                detect, play = rig.ctx.detect.value, rig.play
+
+                def after_it():
+                    play()
+                    if rig.watch.over and how == "stop":
+                        rig.c.stop.set()
+                rig.play = after_it
+                rig.ctx.detect = lambda n: bool(rig.watch.over) and how == n if n == "disconnected" else detect(n)
+                self.assertRaises(error, rig.go)
+                self.assertEqual([i["result"] for i in rig.said("vicious")], ["defeated"])
+                self.assertEqual((rig.hunt.vain, rig.watch.on), (0, False))
+
     def test_never_an_item_nor_e(self):
         rig, pressed = Rig(HuntTask(ways()), bee=("Cactus", (0, 0))), set()
         down = rig.world.key_down
