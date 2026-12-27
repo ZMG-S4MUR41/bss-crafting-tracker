@@ -14,6 +14,7 @@ sides are numbered 0 left, 1 near, 2 right, 3 far.
 import math
 
 from bss.macro.ahk import Hands, LeaveRound, Rehearsal
+from bss.macro.course import rejoin
 from bss.macro.movement import MIN_WAIT_S, TAP_S
 from bss.macro.sprinkler import AXES, shift, spin
 
@@ -37,6 +38,8 @@ PART = 8.0     # tiles walked at most before standing still for a look (1.2 s at
 LOOSE = 0.5    # tiles outside that aren't worth a step back
 PAUSE = 0.15   # seconds to stand still for what was cut, so that a pattern kept at the edge doesn't spin
 JOIN = 2.5     # tiles beside its start that a round's first stretch makes up for, whichever way it goes
+CLOSE = 0.3    # tiles from a token, or from the way back to the pattern, that count as there
+LEGS = 30      # stretches at most on the way to one of them: each ends with a picture, so after some 10 seconds
 ONWARD = 1e-5  # a step that asks for nothing new, only for what is left of the way to where the pattern wants to be
 WAYS = (("w",), ("w", "d"), ("d",), ("s", "d"), ("s",), ("s", "a"), ("a",), ("w", "a"))  # by eighths to the right
 
@@ -252,6 +255,12 @@ class Leash:
         """The place nearest to p that the leash allows; both seen from the sprinkler."""
         return self.from_sprinkler([min(high, max(low, v)) for v, (low, high) in zip(self.field(p), self.box())])
 
+    def holds(self, p):
+        """Whether the character may go to p for a token: where the leash lets it, and never toward a wall that a pattern
+        leans on, which may not be there."""
+        return all(max(low, self.edges[axis] + MARGIN) <= v <= min(high, self.edges[axis + 2] - MARGIN)
+                   for axis, (v, (low, high)) in enumerate(zip(self.field(p), self.box())))
+
     def off_by(self, p):
         """Tiles that a place seen from the sprinkler is past the field's edge (below 0: inside)."""
         q = self.field(p)
@@ -417,11 +426,15 @@ class WalkingHands(LeashedHands):
     """LeashedHands that never stand still for a look: a lookout.Lookout takes the pictures meanwhile. Steps are counted
     by the clock from one change of the keys to the next, so what is walked between two of them counts too. A picture
     that changes the count breaks into the stretch being walked and the rest is worked out anew: seen outside the field
-    or close to its edge, the character goes back in there and then. One pair of hands walks one round."""
+    or close to its edge, the character goes back in there and then. One pair of hands walks one round.
 
-    def __init__(self, walker, track, leash, leave, lookout):
+    course (course.Course), with the camera straight above: tokens are walked to first (fetch). The pattern isn't told of
+    that either, and a detour is nothing that was in the way: it leaves the leash's cut as it was."""
+
+    def __init__(self, walker, track, leash, leave, lookout, course=None):
         super().__init__(walker, track, leash, leave)
-        self.lookout = lookout
+        self.lookout, self.course = lookout, course
+        self.detour = False  # on the way to a token or back from one
         self.counting, self.counted = True, self.c.clock.now()
         self.first = True  # the round's first stretch isn't over yet
         track.mark(self.counted)
@@ -433,6 +446,10 @@ class WalkingHands(LeashedHands):
         if self.counting and shift(self.pressed, 1) != (0.0, 0.0):
             tiles = self.walker.speed_fn() / 4 * (now - self.counted)
             self.track.moved(self.pressed, tiles, now)
+            if self.detour:
+                self.not_as_planned(shift(self.pressed, tiles, self.track.turn), 1)
+            if self.course:
+                self.course.walked(tiles, self.track.place, now, self.detour)
         self.counted = now
         return tiles
 
@@ -456,11 +473,13 @@ class WalkingHands(LeashedHands):
         self.count()
         track, leash, changed = self.track, self.leash, False
         noted = getattr(self.walker.speed_fn, "noted", lambda stacks, t: None)
-        for t, places, stacks in self.lookout.news():
+        for t, places, stacks, tokens in self.lookout.news():
             self.lookout.taken += 1
             change = noted(stacks, t)
             if change:
-                self.not_as_planned(track.rescale(*change), 1)
+                by = track.rescale(*change)
+                self.not_as_planned(by, 1)
+                self.moved_tokens(by)
                 changed = True
             before, gone = track.place, track.since(t)
             if track.take(places, t):
@@ -468,6 +487,8 @@ class WalkingHands(LeashedHands):
                 self.lookout.seen += 1
                 self.how_late(before, gone)
                 self.put_right(before, gone)
+                self.moved_tokens([a - b for a, b in zip(track.place, before)])
+            self.note_tokens(tokens, t)
         if track.turn_lost:  # maybe (Track.check_turns): turn more slowly from now on, as before 2026-12-23
             self.walker.turn_s = max(self.walker.turn_s, TAP_S)
             leash.say("turn_lost", presses=track.turn_lost)
@@ -475,6 +496,20 @@ class WalkingHands(LeashedHands):
         self.lookout.hurry = track.unseen(self.c.clock.now()) > 6 and not track.tilt
         self.may_leave()
         return changed
+
+    def moved_tokens(self, by):
+        if self.course:
+            self.course.moved(by)
+
+    def note_tokens(self, tokens, t):
+        """The tokens of a picture of time t, at their places seen from the sprinkler."""
+        track = self.track
+        if not self.course or not track.steady(t) or track.tilt:
+            return
+        turn, gone = track.then(t)[2], track.since(t)
+        x, y = here = track.x - gone[0], track.y - gone[1]
+        places = [(token, spin((token.x, token.y), turn)) for token in tokens]
+        self.course.saw([(token.kind, (x + dx, y + dy), token.sure) for token, (dx, dy) in places], here, t)
 
     def put_right(self, before, gone):
         """Tells the leash as things were when the picture was taken: what was walked since, maybe into a wall, says
@@ -524,10 +559,61 @@ class WalkingHands(LeashedHands):
             tiles = self.stretch(keys, tiles)
             walks = [(keys, tiles), *walks[1:]] if tiles > 1e-6 else walks[1:]
             left = [shift(held, n, self.track.turn) for held, n in walks]
-            if self.lookout.pictures and self.heed():
-                for step in left:
-                    self.not_as_planned(step, -1)
-                walks = again()
+            if self.lookout.pictures:
+                changed = self.heed()
+                if self.fetch(left) or changed:
+                    for step in left:
+                        self.not_as_planned(step, -1)
+                    walks = again()
+
+    # -- tokens
+    def fetch(self, left=()):
+        """Walks to the tokens that are worth it, one after the other, and back to the pattern's way: the point of the
+        rest of this stretch (left, as moves) that is nearest to the last of them. True if there was one."""
+        if not self.course:
+            return False
+        course, track, leash = self.course, self.track, self.leash
+        ahead = tuple(sum(step[axis] for step in left) for axis in (0, 1))
+        gap = [w - v for w, v in zip(leash.want, leash.field(track.place))]
+
+        def base():
+            """Where it left the pattern's way. A picture that puts the count right moves what the pattern wants too."""
+            return leash.from_sprinkler([w - g for w, g in zip(leash.want, gap)])
+
+        def spot():
+            return course.next(self.c.clock.now(), track.place, base(), ahead, leash.holds)
+        token = spot()
+        if not token:
+            return False
+        self.detour = True
+        try:
+            while token:
+                course.set_out(token)
+                self.go(lambda: token.place if course.there() and leash.holds(token.place) else None)
+                course.arrived(self.c.clock.now())
+                token = spot()
+            share = rejoin(track.place, base(), ahead)[0]
+            self.go(lambda: leash.inside([b + share * a for b, a in zip(base(), ahead)]))
+            course.resumed(share * math.hypot(*ahead))
+        finally:
+            self.detour = False
+        leash.watch("count")
+        return True
+
+    def go(self, goal):
+        """Walks to goal(), a place seen from the sprinkler that every picture may change; None: not any more."""
+        for _ in range(LEGS):
+            to = goal()
+            if to is None:
+                return
+            move = [b - a for a, b in zip(self.leash.field(self.track.place), self.leash.field(to))]
+            if math.hypot(*move) < CLOSE:
+                return
+            move = [v if abs(v) >= CLOSE / 1.5 else 0.0 for v in move]  # no other key for next to nothing
+            keys, tiles = self.leash.ways(move)[0]
+            self.stretch(keys, tiles)
+            if self.lookout.pictures:
+                self.heed()
 
     def join(self, walks):
         """A round begins where the last one ended, and the leash knows where it should have begun: a step makes up for
@@ -557,6 +643,7 @@ class WalkingHands(LeashedHands):
             part = min(tiles, PART)
             tiles -= part
             self.heed()
+            self.fetch()
             walks, short = self.leash.plan(moving, part)
             walks = self.join(walks)
             self.along(walks, lambda: self.join(self.leash.plan(moving, ONWARD)[0]))

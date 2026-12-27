@@ -271,7 +271,7 @@ class LatePictures(unittest.TestCase):
                 self.clock = types.SimpleNamespace(now=lambda: t)
                 place = World.once(self, (0, 0), 1e9)
                 self.clock = real
-                film.queue.append((t + late + 0.2, (t + late, [place] if place else [], 0)))  # shows it as it was at t
+                film.queue.append((t + late + 0.2, (t + late, [place] if place else [], 0, [])))  # shows it as it was at t
             World.advance(self)
         said = []
         with mock.patch.object(looks.Filmed, "advance", advance):
@@ -290,7 +290,7 @@ class LatePictures(unittest.TestCase):
 
     def test_what_two_stays_in_the_game_said_is_made_up_for(self):
         self.assertAlmostEqual(lookout.LATE, 0.035 + (0.092 + 0.107) / 2, delta=0.02)
-        out = lookout.Lookout(lambda: lambda: ([], 0), lambda: lambda name: None)
+        out = lookout.Lookout(lambda: lambda: ([], 0, []), lambda: lambda name: None)
         out._stop.wait = lambda s: out._stop.set()
         out.now = lambda: 50.0
         out._look()

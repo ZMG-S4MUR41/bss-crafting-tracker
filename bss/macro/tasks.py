@@ -10,6 +10,7 @@ from dataclasses import replace
 
 from bss.core.contracts import BrokenOff, StopRequested
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
+from bss.macro.course import Course
 from bss.macro.crab import FIELD as CRABS_FIELD, JUMP, WAY_HOME, Crab, Steps, left_alone, way_out
 from bss.macro.died import Died, expected, has_died
 from bss.macro.engine import Task, TaskFailed, let_go
@@ -26,6 +27,9 @@ AT_HIVE = "back at the hive"  # why a round is broken off, see GatherTask.told
 NIGHT = "night: looking for a Vicious Bee"  # and a stay, see GatherTask.dark
 BALLOON_AGAIN_S = 2700  # the Balloon Blessing runs out after about an hour: home for one after 45 minutes
 BALLOON_REST_S = 2400   # and no stay for one sooner than 40 minutes after the last, whatever else goes home
+# With the camera straight above (GatherTask.tend_camera): so long without the sprinkler and it goes level, as something
+# hangs over the picture (the trees in Pine Tree). It stays so for LEVEL_S, twice as long each time that comes soon again
+BLIND_S, LEVEL_S, LEVEL_MOST = 25, 180, 900
 
 
 def note(ctx, event, **info):
@@ -66,6 +70,9 @@ class GatherTask(Task):
 
     ctx.lookout (lookout.Lookout), when there is one and the field's size is known, does the looking while the character
     walks: it stops neither for a look at the sprinkler nor at the end of a round. Without one it stands still for that.
+
+    overhead: then the camera also looks straight down during the rounds, and with tokens ({"hive": ..., "wish": ...}, see
+    course.Course) those seen from there are walked to first. All else is looked at with the camera level.
     """
 
     priority = 1
@@ -75,14 +82,17 @@ class GatherTask(Task):
     for_quest = False  # whether this stay is for a quest (QuestTask says so)
     left_for = None    # why the last stay ended
     ASTRAY_S = 12  # seconds the feed has to name only other fields: near an edge it does so for a moment
+    above, course = False, None  # whether the camera is straight above; what is known of the tokens, during a stay
     REACH = 6.0    # tiles a round should have on every side; closer to the edge it goes round a point further in
 
     def __init__(self, field, route_to, route_back=None, pattern="snake", size="M", reps=3,
                  until_pct=95, max_minutes=15, sprinkler_key="1", invert_fb=False, invert_lr=False,
                  field_info=None, click=True, home_min_pct=25, realign_route=None, realign_minutes=1,
                  setup=None, ahk=None, view=0, spot=(0.0, 0.0), leave_from=(0.0, 0.0), check=None, check_minutes=3, stay=None,
-                 half=None, watch=None, middle=(0.0, 0.0), centre=False):
+                 half=None, watch=None, middle=(0.0, 0.0), centre=False, overhead=False, tokens=None):
         self.field = field
+        self.overhead, self.tokens = overhead, tokens
+        self.above_from, self.level_s = 0.0, LEVEL_S  # since when it is above, or when it may be; see tend_camera
         self.watch, self.menu_open = watch, False
         self.lookout = None
         self.feed_at = self.bag_at = self.honey_at = self.other_since = None  # what the lookout read last, see told
@@ -186,12 +196,14 @@ class GatherTask(Task):
             note(ctx, "gathered", task=self.name, cycles=cycles, reason=reason, bag=bag,
                  seconds=round(clock.now() - start, 1))
             self.close_menu(ctx)
+            self.look_level(ctx, "leaving")
         except StopRequested:  # stopped, or Roblox isn't in front: no click any more, the menu stays as it is
             self.leave_menu(ctx)
             raise
         except Crab:  # first away from it, see flee
             raise
-        except Exception:
+        except Exception as e:
+            self.level_after(ctx, e)
             self.clear_menu(ctx)
             raise
         self.stop_looking(ctx)
@@ -255,6 +267,7 @@ class GatherTask(Task):
         while True:
             if not self.knows("disconnected") and ctx.detect("disconnected") is True:
                 raise TaskFailed("disconnected")
+            self.tend_camera(ctx)
             why = self.one_cycle(ctx)
             cycles += 1
             if why == AT_HIVE:
@@ -271,7 +284,9 @@ class GatherTask(Task):
             if self.ahk:
                 began = self.round_began
                 self.hold_place(ctx)
-                if self.track.unseen(clock.now()) > LOST_S:
+                if self.above and self.tend_camera(ctx):
+                    pass  # level now: from there it may well be in sight
+                elif self.track.unseen(clock.now()) > LOST_S:
                     self.find_again(ctx)
                 elif self.track.last_seen < began and clock.now() - self.track.last_seen > 30:
                     self.check_gathering(ctx)  # not one glimpse of the sprinkler lately: still in the field?
@@ -326,15 +341,81 @@ class GatherTask(Task):
         self.full, self.zoomed_at = 0, ctx.controller.clock.now()
         make = getattr(ctx, "lookout", None)
         self.lookout = make() if make and self.leash else None
+        self.above_from, self.level_s = 0.0, LEVEL_S
+        self.course = Course(**self.tokens) if self.tokens and self.overhead and self.lookout else None
 
     def stop_looking(self, ctx):
+        if self.above:  # left without a key: whoever walks next from here levels it (face_by_hives, natro_start)
+            self.seen_from(ctx, above=False)
         out, self.lookout = self.lookout, None
+        course, self.course = self.course, None
         if not out:
             return
+        if course:
+            note(ctx, "tokens", **course.report())
         out.stop()
         note(ctx, "looks", pictures=out.taken, seen=out.seen, late_ms=out.late)
         if out.error:
             note(ctx, "warn", task=self.name, message=f"a look while walking failed ({out.error})")
+
+    # -- the camera, straight above during the rounds
+    def seen_from(self, ctx, above):
+        """The pictures from now on are taken from above, or level: for whoever reads them."""
+        self.above = ctx.sprinkler.overhead = above
+        if self.lookout:
+            self.lookout.often = above and bool(self.course)
+
+    def tend_camera(self, ctx):
+        """Between two rounds: straight above when it can be, and level for a while when the sprinkler isn't seen
+        from there. True if it has just gone level. Coconut's crab is seen only with the camera level (crab.py)."""
+        out, now = self.lookout, ctx.controller.clock.now()
+        if not (self.overhead and out and self.track.sight) or self.steps:
+            return False
+        if not self.above:
+            if now >= self.above_from and not out.asleep():
+                self.look_down(ctx)
+            return False
+        why = "no pictures come" if out.asleep() else "the sprinkler isn't seen from above" \
+            if min(now - self.above_from, self.track.unseen(now)) > BLIND_S else None
+        if why:
+            if now - self.above_from > LEVEL_S:  # it did work for a good while
+                self.level_s = LEVEL_S
+            self.look_level(ctx, why, again_in=self.level_s)
+            self.level_s = min(LEVEL_MOST, 2 * self.level_s)
+        return bool(why)
+
+    def look_down(self, ctx):
+        self.above = True  # first: broken off half way, it isn't level any more either
+        ctx.walker.overhead()
+        ctx.walker.zoom_out()
+        self.seen_from(ctx, above=True)
+        self.above_from = ctx.controller.clock.now()
+        self.track.mark(None)  # no picture from before or meanwhile
+        note(ctx, "camera", view="overhead", why="gathering")
+
+    def look_level(self, ctx, why, again_in=0):
+        """Before anything that reads the field as the routes and sights know it. again_in: seconds until tend_camera may
+        try from above again."""
+        if not self.above:
+            return
+        self.seen_from(ctx, above=False)
+        ctx.walker.level()
+        ctx.walker.zoom_out()
+        self.above_from = ctx.controller.clock.now() + again_in
+        self.track.mark(None)
+        note(ctx, "camera", view="level", why=why)
+
+    def level_after(self, ctx, error):
+        """Something went wrong, and recover walks home next. After a death the way home levels the camera itself."""
+        if not self.above or isinstance(error, Died):
+            return
+        try:
+            ctx.controller.release_all()
+            self.look_level(ctx, "something went wrong")
+        except (StopRequested, Crab):
+            raise
+        except Exception as e:  # what went wrong first is what counts
+            note(ctx, "warn", task=self.name, message=f"camera not levelled ({type(e).__name__}: {e})")
 
     def knows(self, name, seconds=10):
         """What the lookout read in the last seconds, as (when, what), or None."""
@@ -552,6 +633,7 @@ class GatherTask(Task):
             bag = read_bag(ctx, tries=1)
             if bag is None or bag > 0.01 or ctx.field_here():
                 return
+            self.look_level(ctx, "is this still the field?")
             if self.sprinkler_key and ctx.sprinkler.look(self.home if self.ahk else self.goal()):
                 return
             if i < looks - 1:
@@ -578,6 +660,7 @@ class GatherTask(Task):
                     self.check_field(ctx)  # the feed often names no field in the first round
                     self.check_gathering(ctx)
                 return
+            self.look_level(ctx, "looking for the sprinkler")
             if self.realign_on_sprinkler(ctx):
                 self.back_at_start(ctx)
                 return
@@ -605,6 +688,8 @@ class GatherTask(Task):
     def check_back_at_hive(self, ctx):
         """Defeated by a mob, the character comes back at the hive with the camera any way round."""
         if at_hive(ctx.detect):
+            if self.above:  # orient_at_hive levels the camera
+                self.seen_from(ctx, above=False)
             ctx.state.update(where="walking", field_here=None)  # first: when orient_at_hive fails it isn't in the field
             orient_at_hive(ctx)
             ctx.state["where"] = "hive"
@@ -649,6 +734,7 @@ class GatherTask(Task):
         if self.lookout and not self.lookout.asleep():
             self.carry_on(ctx, fresh)
             return
+        self.look_level(ctx, "no pictures come", again_in=LEVEL_S)
         now = ctx.controller.clock.now
         off, cut = None, (0.0, 0.0)
         blind = self.track.last_seen is None or self.track.last_seen < self.round_began
@@ -713,6 +799,7 @@ class GatherTask(Task):
             if self.silent < 2:
                 return
         self.silent = 0
+        self.look_level(ctx, "looking for the sprinkler", again_in=LEVEL_S)
         ctx.walker.zoom_out()
         found = False
         for spot in (None, (-4.0, -4.0), (4.0, -4.0)):  # standing on it hides it
@@ -1068,7 +1155,8 @@ class GatherTask(Task):
     def hands(self, ctx):
         leave = (lambda: self.leave_now(ctx)) if self.watch or self.lookout else None
         if self.leash and self.lookout:
-            return WalkingHands(ctx.walker, self.track, self.leash, leave, self.lookout)
+            course = self.course if self.above else None
+            return WalkingHands(ctx.walker, self.track, self.leash, leave, self.lookout, course)
         return LeashedHands(ctx.walker, self.track, self.leash, leave) if self.leash else \
             Hands(ctx.walker, self.track, leave)
 

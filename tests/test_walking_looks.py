@@ -31,7 +31,7 @@ class Film:
     def __init__(self, now, every=0.8, delay=(0.1, 0.1), rng=None):
         self.now, self.every, self.delay, self.rng = now, every, delay, rng or random.Random(0)
         self.queue, self.facts, self.lags = [], {}, []
-        self.hurry = self.doubtful = self.stopped = self.sleeping = False
+        self.hurry = self.often = self.doubtful = self.stopped = self.sleeping = False
         self.taken = self.seen = 0
         self.late = self.error = None
         self.next = now() + 0.3
@@ -70,13 +70,20 @@ class Filmed(World):
         film = self.film
         while film and not film.stopped and film.next <= self.clock.now():
             t, real = film.next, self.clock
-            film.next = t + (0.3 if film.hurry else film.every)
+            film.next = t + (0.3 if film.hurry else lo.OFTEN if film.often else film.every)
             self.clock = types.SimpleNamespace(now=lambda: t)
-            place = World.once(self, (0, 0), 1e9)  # brings the character to where it was at t
+            place = self.filmed_place()  # brings the character to where it was at t
+            tokens = self.tokens_seen()
             self.clock = real
             places = [(place[0] + film.beside, place[1])] if place else []
-            film.queue.append((t + self.rng.uniform(*film.delay), (t, places, (0, False))))
+            film.queue.append((t + self.rng.uniform(*film.delay), (t, places, (0, False), tokens)))
         super().advance()
+
+    def filmed_place(self):
+        return World.once(self, (0, 0), 1e9)
+
+    def tokens_seen(self):
+        return []
 
 
 def filmed(settings, field, minutes, facts=None, delay=(0.08, 0.3), prepare=None, **kw):
@@ -316,7 +323,7 @@ class Walking(unittest.TestCase):
     def test_a_long_stretch_without_letting_go(self):
         h = self.hands()
         for i in range(20):  # pictures that show nothing
-            self.film.queue.append((i / 4, (i / 4, [], 0)))
+            self.film.queue.append((i / 4, (i / 4, [], 0, [])))
         h.walk(25, "w")
         h.finish()
         self.assertEqual([e[1:] for e in self.keys.events], [("w", "down"), ("w", "up")])
@@ -326,7 +333,7 @@ class Walking(unittest.TestCase):
 
     def test_a_picture_on_the_way_does_not_change_the_length(self):
         h = self.hands()
-        self.film.queue.append((1.0, (0.8, [(0.0, SPEED * 0.8 + 2)], (0, False))))  # two tiles further than counted
+        self.film.queue.append((1.0, (0.8, [(0.0, SPEED * 0.8 + 2)], (0, False), [])))  # two tiles further than counted
         h.walk(20, "w")
         h.finish()
         self.assertAlmostEqual(self.clock.now(), 20 / SPEED, delta=0.06)
@@ -335,7 +342,7 @@ class Walking(unittest.TestCase):
 
     def test_seen_outside_it_goes_back_in_there_and_then(self):
         h = self.hands(half=(30.0, 10.0))
-        self.film.queue.append((0.45, (0.3, [(0.0, 5 + SPEED * 0.3 + 2.9)], (0, False))))
+        self.film.queue.append((0.45, (0.3, [(0.0, 5 + SPEED * 0.3 + 2.9)], (0, False), [])))
         self.track.y = 5.0
         self.l.new_round()
         h.walk(8, "w")
@@ -351,7 +358,7 @@ class Walking(unittest.TestCase):
             asked.append(self.clock.now())
             return "bag full" if self.clock.now() > 1 else None
         h = self.hands(leave=leave)
-        self.film.queue.append((1.5, (1.4, [], (0, False))))
+        self.film.queue.append((1.5, (1.4, [], (0, False), [])))
         with self.assertRaises(LeaveRound):
             h.walk(25, "w")
         self.assertEqual(self.c.held, set())
