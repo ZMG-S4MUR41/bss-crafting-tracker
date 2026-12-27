@@ -54,12 +54,13 @@ class _Look(NamedTuple):
 
 
 _GOLD, _DARK_GOLD = ((160, 255), (130, 225), (0, 99)), ((92, 169), (72, 135), (0, 41))
+_BADGE = (184, 215), (200, 231), (56, 88)  # the ring of the round badges that pop up over the character
 _BERRY = ((6, 26), (20, 58), (34, 80)), ((22, 42), (46, 84), (62, 104))
 _PALE, _DARK_PALE = ((125, 195), (190, 255), (110, 184)), ((62, 91), (104, 133), (70, 99))
 _BLUE_FLOWER, _RED_FLOWER = ((38, 73), (66, 111), (92, 145)), ((92, 151), (32, 67), (32, 63))
 LOOKS = (
     _Look("honey", (_GOLD, _DARK_GOLD), (_GOLD,), (_DARK_GOLD,), (), (0.06, 0.07, 0),
-          (((0, 24), (0, 24), (0, 24)),)),
+          (((0, 24), (0, 24), (0, 24)), _BADGE)),
     # At night nothing shines on it: all of it is one dark gold, and only the drop stands out
     _Look("honey", (_DARK_GOLD,), (), (((102, 117), (82, 97), (0, 16)),), (((118, 215), (62, 160), (0, 90)),
           ((70, 101), (45, 81), (0, 20))), (0, 0.3, 0.12), (((160, 255), (161, 225), (0, 99)),)),
@@ -101,7 +102,7 @@ def covered(width, height, menu_open=False):
     """The places (left, top, right, bottom) where the game's own buttons, bars and messages show, not the field."""
     out = [(0, 0, width, 66), (0, 66, 660, 100), (0, 100, 330, 170), (width - 100, 90, width - 50, 150),
            (width // 2 - 270, height - 147, width // 2 + 400, height), (width - 360, height - 370, width, height),
-           (0, height - 149, 690, height)]
+           (0, height - 149, 690, height), (0, 170, 262, 440)]  # the last: quests that are pinned
     return out + [(0, 160, 330, height - 109)] if menu_open else out
 
 
