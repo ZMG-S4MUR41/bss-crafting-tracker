@@ -1053,7 +1053,7 @@ class TheWholeRun(Case):
             if len(tries) == 1:
                 raise BrokenOff(MOVED)
 
-        def make_tasks(ctx, settings, gather, names, fields, read, click, make_watch):
+        def make_tasks(ctx, settings, gather, names, fields, read, click, make_watch, pins):
             task, made = Task(), Nothing.made
 
             def work(ctx):

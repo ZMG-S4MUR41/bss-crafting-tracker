@@ -1,6 +1,8 @@
+import json
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from bss.core.contracts import Frame
 from bss.core.png import load_png
@@ -364,6 +366,63 @@ class Watch(unittest.TestCase):
         w = self.watch(None)
         self.assertTrue(w.open())
         self.assertEqual((w.pinned, self.opened), (False, ["Bucko Bee: Petals"]))
+
+
+class InTheRun(unittest.TestCase):
+    """live.make_tasks with a pinned.Tracker."""
+
+    def setUp(self):
+        from bss.macro import live, settings as st
+        self.live = live
+        self.talks = {}
+        self.ctx = types.SimpleNamespace(state={}, live=mock.Mock(), log=mock.Mock(),
+                                         errands=types.SimpleNamespace(talks=lambda: self.talks))
+        self.pins = mock.Mock()
+        self.pins.look.return_value = (menu(), False)
+        settings = {**json.loads(json.dumps(st.DEFAULTS)), "mode": "quests", "auto_quests": ["Bucko Bee"]}
+        self.menu_read = mock.Mock()
+        self.task = live.make_tasks(self.ctx, settings, None, (), {}, self.menu_read, pins=self.pins)[-1]
+
+    def test_only_a_look_at_the_menu_tells_which_machines_are_unlocked(self):
+        with mock.patch("bss.macro.errands.menu_seen") as seen:
+            self.assertEqual(self.task.read(self.ctx), menu())
+            seen.assert_not_called()
+            self.pins.look.return_value = (menu(), True)
+            self.task.read(self.ctx)
+            seen.assert_called_once()
+        self.menu_read.assert_not_called()
+        self.assertEqual(self.ctx.live.quests.call_count, 2)
+        self.pins.stale.assert_not_called()
+
+    def test_after_a_talk_the_menu_is_asked(self):
+        self.talks = {"Bucko Bee": ("Petals", 1.0, True)}
+        with mock.patch("bss.macro.errands.menu_seen"):
+            self.task.read(self.ctx)
+        self.pins.stale.assert_called_once()
+
+    def test_after_a_trip_too_however_it_went(self):
+        with mock.patch.object(self.live, "trips_for", return_value={"turn_in": mock.Mock(side_effect=OSError)}):
+            from bss.macro import settings as st
+            settings = {**json.loads(json.dumps(st.DEFAULTS)), "mode": "quests"}
+            task = self.live.make_tasks(self.ctx, settings, None, (), {}, self.menu_read, pins=self.pins)[-1]
+        with self.assertRaises(OSError):
+            task.trips["turn_in"](self.ctx, None)
+        self.pins.stale.assert_called_once()
+
+    def test_what_gets_pinned(self):
+        """The one it goes for first, then those of the givers it works for; no others and none that is done."""
+        quests = menu() + [quest("Bucko Bee", "Picnic", "Collect 5 Pollen from the Clover Field. Complete!")]
+        self.task.pin(quests, types.SimpleNamespace(quest=quests[1]))
+        self.assertEqual([x.title for x in self.pins.pin.call_args.args[0]], ["Polar Bear: Spiced Kebab", "Bucko Bee: Petals"])
+        self.assertEqual(self.pins.working, "Polar Bear: Spiced Kebab")
+
+    def test_trouble_with_it_ends_nothing_but_a_stop_does(self):
+        self.pins.pin.side_effect = ValueError("x")
+        self.task.pin(menu(), None)
+        self.assertEqual(self.ctx.log.call_args.args[0], "warn")
+        self.pins.pin.side_effect = self.live.StopRequested
+        with self.assertRaises(self.live.StopRequested):
+            self.task.pin(menu(), None)
 
 
 if __name__ == "__main__":

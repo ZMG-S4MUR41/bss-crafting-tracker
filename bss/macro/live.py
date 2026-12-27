@@ -787,8 +787,9 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
             quests, opened = pins.look(only)
         else:
             quests = read_quests(only)
-        if only is None and opened:
-            errands.menu_seen(ctx, None if quests is None else [q.title for q in quests])
+        if only is None:
+            if opened:  # the pinned list alone doesn't tell which quests are gone
+                errands.menu_seen(ctx, None if quests is None else [q.title for q in quests])
             if hunt and quests is not None:
                 hunt.quest = questlog.wants_vicious(quests, settings)
             if quests is not None and getattr(ctx, "live", None):
