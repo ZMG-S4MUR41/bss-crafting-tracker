@@ -1,15 +1,17 @@
 """The inventory's Grid View: real pictures of 2026-12-25 (the menu's column only, 330 pixels wide)."""
 
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from bss.core.contracts import Frame
 from bss.core.png import load_png
 from bss.macro import errands
 from bss.tracker import inventory_counts, inventory_grid as grid
 from bss.tracker.data import ITEMS
-from bss.tracker.inventory_scan import prepare_inventory
+from bss.tracker.inventory_scan import button_says, prepare_inventory
 from bss.tracker.ocr_parse import add_count_reads, count_spots, merge_pages, parse_ocr
 
 PICTURES = Path(__file__).parent / "pictures"
@@ -105,6 +107,30 @@ class Grid(unittest.TestCase):
         self.assertEqual(moves, [at])
         for x, _y, w, _h in grid.cells(frame):
             self.assertFalse(x <= at[0] - 100 < x + w)
+
+
+class Button(unittest.TestCase):
+    """The egg above the list, white while the inventory is open. 2026-12-27: with it closed the pinned quests were taken
+    for the list, and no planter was put down any more."""
+
+    def window(self, i):
+        eggs, buf = load_png(PICTURES / "menu_eggs.png"), bytearray(b"\x18\x0e\x10\xff" * (400 * 300))
+        for y in range(56):
+            at = (y * eggs.width + 56 * i) * 4
+            buf[(100 + y) * 400 * 4:((100 + y) * 400 + 56) * 4] = eggs.bgra[at:at + 56 * 4]
+        return Frame(400, 300, bytes(buf))
+
+    def test_open_closed_and_not_there(self):
+        self.assertIs(button_says(self.window(0)), True)
+        self.assertIs(button_says(self.window(1)), False)
+        self.assertIsNone(button_says(Frame.solid(400, 300, (16, 14, 24))))
+        self.assertIsNone(button_says(Frame.solid(400, 300, (255, 255, 255)).crop(0, 0, 40, 40)))
+
+    def test_pinned_quests_are_not_the_menu(self):
+        with mock.patch.object(errands, "item_rows", lambda ctx: {"Blueberries": 90}):
+            for i, menu in ((0, {"Blueberries"}), (1, None)):
+                got = errands.item_pictures(types.SimpleNamespace(frame=lambda: self.window(i)))
+                self.assertEqual(got and set(got), menu)
 
 
 class Gumdrop(unittest.TestCase):

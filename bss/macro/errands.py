@@ -40,7 +40,7 @@ from bss.macro.died import Died, expected
 from bss.macro.tasks import ConvertTask, after_death, at_hive, note, orient_at_hive, read_bag, reset_to_hive, walk_home
 from bss.paths import HERE
 from bss.tracker import inventory_grid
-from bss.tracker.inventory_scan import INVENTORY_BUTTON, inventory_layout
+from bss.tracker.inventory_scan import INVENTORY_BUTTON, button_says, inventory_layout
 from bss.tracker.ocr_parse import _names_and_numbers
 
 try:
@@ -993,6 +993,8 @@ def item_pictures(ctx):
     if len(inventory_grid.cells(crop)) >= 2 * inventory_grid.COLUMNS:  # only cells that are in view whole
         return {i["item"]: (x + i["box"][0] + i["box"][2] // 2, y + i["box"][1] + i["box"][3] // 2)
                 for i in inventory_grid.items_in(crop)}
+    if button_says(frame) is False:  # what is read there then is the list of pinned quests
+        return None
     rows = item_rows(ctx)
     lowest = frame.height - 115 - 80  # its picture must be in view too
     return None if rows is None else {i: (PICTURE[0], int(at) + PICTURE[1]) for i, at in rows.items() if at <= lowest}

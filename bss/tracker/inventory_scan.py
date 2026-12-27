@@ -18,6 +18,22 @@ from bss.tracker.ocr_parse import _center, _key, _names_and_numbers, _row_height
 INVENTORY_BUTTON = (28, 128)
 
 
+def button_says(frame):
+    """Is the inventory open? By its button in a picture of the game's window: white while it is, light grey while it
+    isn't. None when neither is seen there."""
+    x, y = INVENTORY_BUTTON
+    if frame.width < x + 22 or frame.height < y + 22:
+        return None
+    white = grey = 0
+    for row in range(y - 22, y + 22, 2):
+        at = (row * frame.width + x - 22) * 4
+        for i in range(at, at + 44 * 4, 8):
+            low, high = min(frame.bgra[i:i + 3]), max(frame.bgra[i:i + 3])
+            white += low >= 250
+            grey += low >= 190 and high <= 225 and high - low <= 8
+    return True if white > 120 else False if grey > 120 and white < 25 else None
+
+
 def inventory_layout(ocr):
     """Find the open inventory's item list in a screenshot.
 
@@ -69,7 +85,9 @@ def prepare_inventory(sd, report):
             sd.move(gl + x, gt + y)  # wherever it was: over a cell it would bring up a name that covers others
             return gl + x, gt + y
         write_png(check, gw, gh, shot)
-        layout = inventory_layout(run_ocr(image=check, counts=False))
+        # The pinned quests stand in the same place while it is closed, and they name items too
+        closed = hwnd and button_says(Frame(gw, gh, bytes(shot))) is False
+        layout = None if closed else inventory_layout(run_ocr(image=check, counts=False))
         if layout:
             break
         if not hwnd or clicks >= 2:
