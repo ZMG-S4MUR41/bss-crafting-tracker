@@ -21,7 +21,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from bss.tracker.data import COUNTERS, ITEMS, QUESTLINES, RECIPES, TARGETS
-from bss.tracker.planning import goal_parts, goal_status
+from bss.tracker.planning import fmt, goal_parts, goal_status
 from bss.ui import theme
 from bss.ui.theme import (
     B, BERRY, BG, COMB, CREAM, EDGE, FAINT, G, GLYPH, H, HONEY, HONEY_DIM, HONEY_HI, INK, LEAF, LINE, MUTED, PAGE_PAD,
@@ -94,8 +94,8 @@ class Shell:
         "Craft plan": ("Blend now", "Still to collect", "All steps", "Buy"),
         "Scan": ("Scan key", "Last scan", "Scan history", "Item pictures"),
         "Macro": ("What to do", "Hive balloon", "Time limit", "Which quests first", "Quest givers", "Ants",
-                  "Collect on the way", "Beesmas", "Vicious Bee", "Gather patterns", "Import patterns", "Getting around",
-                  "Keys", "Autoclicker", "Discord", "Commands from Discord", "Honey", "Log"),
+                  "Collect", "Beesmas", "Vicious Bee", "Planters", "Gather patterns", "Import patterns",
+                  "Getting around", "Keys", "Autoclicker", "Discord", "Commands from Discord", "Honey", "Log"),
     }
 
     def shell_init(self):
@@ -932,7 +932,7 @@ class Palette:
             yield name, "Quest giver", None, name.removesuffix(" repeats"), ("Quests", name)
         for name in ITEMS:
             made = name in RECIPES
-            yield name, f"{'Recipe' if made else 'Item'}, you have {app.inv.get(name, 0):,}", None, name, \
+            yield name, f"{'Recipe' if made else 'Item'}, you have {fmt(name, app.inv.get(name, 0))}", None, name, \
                 ("Recipes" if made else "Inventory", name)
 
     @staticmethod

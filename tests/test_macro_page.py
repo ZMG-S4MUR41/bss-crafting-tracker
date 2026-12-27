@@ -19,8 +19,8 @@ from bss.macro import bot, stopping
 from bss.macro.engine import load_fields
 from bss.macro.quests import Quest, rank
 from bss.macro.session import uptime
-from bss.ui.macro_page import (BEESMAS, DISPENSERS, FIXED_TIME, GIVERS, LOG_LINES, NEWS, OWN_TIME, is_set_up, move_quest,
-                               newest_chart, summary, tidy)
+from bss.ui.macro_page import (BEESMAS, DISPENSERS, FIXED_TIME, GIVERS, LEAVE_ALONE, LOG_LINES, LOOK_AFTER, NECTAR_OF, NEWS,
+                               OWN_TIME, PLANTERS, is_set_up, move_quest, newest_chart, summary, tidy)
 from bss.ui.widgets import B, BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry, walk
 
 REAL_LOAD = macro_settings.load
@@ -34,6 +34,14 @@ def defaults(**changes):
 
 def hook(**changes):
     return {**defaults()["webhook"], **changes}
+
+
+def planters(*slots, **changes):
+    """The planters' settings with these (planter, field, leave)."""
+    s = {**defaults()["planters"], **changes}
+    for slot, given in zip(s["slots"], slots):
+        slot.update(zip(("planter", "field", "leave"), given))
+    return s
 
 
 class Order(unittest.TestCase):
@@ -63,6 +71,12 @@ class Tidy(unittest.TestCase):
     def test_unknown_names_are_dropped(self):
         s = self.tidy(field="Nowhere", mode="x", move="fly", bloom_field="", auto_quests=["Mother Bear", "Riley Bee"])
         self.assertEqual(s, defaults(auto_quests=["Riley Bee"]))
+
+    def test_planters_and_fields_it_does_not_know(self):
+        s = self.tidy(planters=planters(("Candy Planter", "Nowhere"), ("Flower Pot", "Rose"),
+                                        ("Festive Planter", "Stump", True)))
+        self.assertEqual(s["planters"], planters(("Candy Planter", ""), ("", "Rose"),
+                                                 ("Festive Planter", "Stump", True)))
 
     def test_no_messages_without_a_good_address(self):
         self.assertIs(self.tidy(webhook=hook(on=True, url="https://x"))["webhook"]["on"], False)
@@ -124,6 +138,15 @@ class Summary(unittest.TestCase):
         self.assertIn(" Works on the quests of Beesmas too.", self.says(mode="quests", beesmas=on))
         self.assertNotIn("Beesmas", self.says(beesmas=on))  # it doesn't work on quests
 
+    def test_planters(self):
+        mine = ("Festive Planter", "Stump", True)
+        two = planters(("Candy Planter", "Pine Tree"), mine, ("Petal Planter", "Rose"), on=True)
+        self.assertTrue(self.says(planters=two).endswith(" Places 2 planters, and collects them when they are grown."))
+        one = planters(("Candy Planter", "Pine Tree"), mine, ("Petal Planter", ""), on=True)
+        self.assertTrue(self.says(planters=one).endswith(" Places 1 planter, and collects it when it is grown."))
+        self.assertTrue(self.says(planters={**one, "collect": False}).endswith(" Places 1 planter."))
+        for none in ({**two, "on": False}, planters(mine, on=True)):
+            self.assertNotIn("planter", self.says(planters=none))
 
     def test_discord(self):
         self.assertTrue(self.says(webhook=hook(on=True)).endswith(" Sends messages to your Discord channel."))
@@ -282,7 +305,7 @@ class Page(unittest.TestCase):
             self.open(mode=mode)
             for text in ("Quest givers", "Bucko Bee", "Ants", "Longest stay for a quest"):
                 self.assertEqual(text in self.texts(), there, (mode, text))
-            for text in ("Collect on the way", "Gather patterns", "Bees in your hive"):
+            for text in ("Collect", "Planters", "Gather patterns", "Bees in your hive"):
                 self.assertIn(text, self.texts(), mode)
             self.assertEqual("Add a field" in self.texts(), not there)
 
@@ -294,6 +317,7 @@ class Page(unittest.TestCase):
                     if w.cget("text") not in [name for _key, name, _text in NEWS]:  # they do nothing while it is off
                         on = w.cget("text") in ("Sprinkler in the middle of the field",  # they use nothing up
                                                 "Convert the hive balloon too", "Add the chart to honey reports",
+                                                "Collect them when they are grown",
                                                 ) or ", level " in w.cget("text")
                         self.assertEqual(w.var.get(), on, w.cget("text"))
                 elif isinstance(w, Entry):
@@ -339,6 +363,58 @@ class Page(unittest.TestCase):
         self.assertEqual(macro_settings.DEFAULTS["vicious"], off)
         self.app.navigate("Macro", "Vicious Bee")
         self.assertIn("Hunt at night", self.texts())
+
+    def planter_box(self, i, key):
+        return next(w for w in self.widgets() if getattr(w, "macro_key", None) == ("planters", i, key))
+
+    def test_planters(self):
+        self.open()
+        self.assertEqual(set(NECTAR_OF), set(load_fields()))
+        self.named("Place planters by itself", tk.Checkbutton)[0].invoke()
+        self.assertTrue([t for t in self.texts() if t.startswith("Choose a planter and a field below")])
+        self.pick(self.planter_box(0, "planter"), "Candy Planter")
+        self.assertIn("Choose a field, or it isn't placed.", self.texts())
+        self.pick(self.planter_box(0, "field"), "Pine Tree")
+        self.assertIn("Gives Comforting Nectar.", self.texts())
+        self.pick(self.planter_box(1, "planter"), "Festive Planter")
+        self.pick(self.planter_box(1, "leave"), LEAVE_ALONE)
+        self.assertIn("Choose the field it stands in, so that the macro knows which one to leave alone.", self.texts())
+        self.pick(self.planter_box(1, "field"), "Stump")
+        self.named("Collect them when they are grown", tk.Checkbutton)[0].invoke()
+        want = planters(("Candy Planter", "Pine Tree"), ("Festive Planter", "Stump", True), on=True, collect=False)
+        self.assertEqual(self.app.macro["planters"], want)
+        self.assertEqual(self.saved.call_args.args[0]["planters"], want)
+        self.pick(self.planter_box(0, "planter"), "None")  # not used any more; its field stays for the next
+        self.assertEqual(self.app.macro["planters"]["slots"][0], {"planter": "", "field": "Pine Tree", "leave": False})
+        self.assertEqual(macro_settings.DEFAULTS["planters"], planters())
+
+    def test_minutes_for_the_drops(self):
+        self.open()
+        box = self.after("Gather there for", Entry)
+        self.assertEqual(box.get(), "1.5")
+        for text, minutes in (("2.5", 2.5), ("0", 0), ("99", 30)):
+            self.type(box, text)
+            self.assertEqual(self.app.macro["planters"]["gather_minutes"], minutes)
+        self.type(box, "-1")
+        self.assertEqual((box.get(), self.app.macro["planters"]["gather_minutes"]), ("30", 30))
+
+    def test_two_planters_in_one_field(self):
+        def warned():
+            return [t for t in self.texts() if "one planter per field" in t]
+        self.open(planters=planters(("Candy Planter", "Rose"), ("Festive Planter", "Rose", True), ("", "Rose")))
+        self.assertEqual(len(warned()), 1)
+        self.pick(self.planter_box(0, "field"), "Clover")
+        self.assertFalse(warned())
+
+    def test_planters_that_are_used_up(self):
+        def intro():
+            return self.app.macro_intro_label.cget("text")
+        self.open(planters=planters(("Candy Planter", "Rose"), ("Festive Planter", "Stump", True), on=True))
+        self.assertIn("never spends anything", intro())
+        self.pick(self.planter_box(1, "leave"), LOOK_AFTER)
+        self.assertIn("only where a switch below says so: a Festive Planter each time it places one", intro())
+        self.assertIn("Gives Motivating Nectar. Used up by planting: it doesn't come back.", self.texts())
+        self.assertEqual(len(PLANTERS), 13)
 
     def test_the_hive_balloon(self):
         for changes, comes_home in (({"mode": "field"}, True), ({"rotation": ["Sunflower", "Rose"]}, False),
@@ -457,6 +533,13 @@ class Page(unittest.TestCase):
     def test_what_to_collect_fits_its_window(self):
         for window in (1020, 1170, 1400):
             self.assertEqual(self.cut(self.quests_tab(window - 308, self.app.macro_collect_tab)), [], window)
+
+    def test_planters_fit_their_window(self):
+        self.app.macro["planters"] = planters(
+            ("The Planter of Plenty", "Mountain Top"), ("Heat-Treated Planter", "Mountain Top", True),
+            ("Ticket Planter", "Blue Flower"))
+        for window in (1020, 1170, 1400):
+            self.assertEqual(self.cut(self.quests_tab(window - 308, self.app.macro_planters_tab)), [], window)
 
     def test_a_note_goes_under_a_long_name(self):
         """And back behind it when it says something shorter."""
@@ -966,10 +1049,10 @@ class Page(unittest.TestCase):
         self.assertEqual((self.shown(), self.after("Field", Choice, -1).get()), ("Gather patterns", "Rose"))
         self.app.go_back()
         self.assertEqual(self.shown(), "What to do")
-        self.app.macro_pick_tab("Collect on the way")
+        self.app.macro_pick_tab("Collect")
         self.app.navigate("Goals")
         self.app.go_back()
-        self.assertEqual(self.shown(), "Collect on the way")
+        self.assertEqual(self.shown(), "Collect")
 
     def test_choosing_the_mode_with_the_cards(self):
         self.open()
@@ -1280,7 +1363,7 @@ class Page(unittest.TestCase):
 
     def test_all_tabs_fit_in_the_smallest_window(self):
         self.open(mode="quests")
-        self.assertEqual(len(self.app.macro_segments.buttons), 9)
+        self.assertEqual(len(self.app.macro_segments.buttons), 10)
         self.root.update_idletasks()
         self.assertLessEqual(self.app.macro_segments.winfo_reqwidth(), 1020 - 308)
 
