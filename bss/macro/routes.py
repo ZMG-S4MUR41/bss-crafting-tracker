@@ -597,7 +597,6 @@ class RouteRunner:
                 if not met:
                     return False
                 tiles -= met[0]
-                self.walker.walk(1, *keys)  # not on the very edge of where it shows (4 tiles wide)
             self.controller.wait(settle)
             if up() == "sure" or self._seen(self.HIVE) is True:
                 return True
