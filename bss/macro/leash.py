@@ -524,7 +524,9 @@ class WalkingHands(LeashedHands):
         places = [(token, (x + dx, y + dy)) for token, (dx, dy) in places]
         self.course.saw([(token.kind, at, token.sure) for token, at in places if token.kind != "coconut"], here, t)
         if self.course.coconuts:
-            self.course.coconuts.saw([(at, token.left) for token, at in places if token.kind == "coconut"], here, t)
+            # Only those it can stand under: the cactus beside the Cactus Field looks like one from above (2026-12-27)
+            self.course.coconuts.saw([(at, token.left) for token, at in places
+                                      if token.kind == "coconut" and self.leash.near(at, REACH)], here, t)
 
     def note_buffs(self, buffs, t):
         """What a picture of time t says of the buffs (none, if they weren't read), and how full the bag is."""
