@@ -8,7 +8,9 @@ import tkinter as tk
 
 from bss.paths import CRAFT_MINUTES
 from bss.tracker.data import RECIPES, TARGETS
-from bss.tracker.planning import USED_IN, craft_order, fmt, item_groups, max_craftable, plan, plan_item
+from bss.tracker.planning import (
+    USED_IN, craft_order, fmt, item_groups, max_craftable, plan, plan_item, three_digits,
+)
 from bss.ui.pages.inventory import cut, draw_check, draw_item, draw_recipe_mark
 from bss.ui.theme import measure
 from bss.ui.widgets import (
@@ -26,16 +28,6 @@ def blend_time(crafts):
         if minutes >= 2 * size:
             return f"{minutes / size:,.0f} {unit}"
     return f"{minutes} minutes"
-
-
-def brief(n):
-    """A long number in three digits, for where the whole of it doesn't fit."""
-    for suffix, size in (("T", 10**12), ("B", 10**9), ("M", 10**6), ("K", 10**3)):
-        if n >= size * 0.9995:
-            v = n / size
-            text = f"{v:.{0 if v >= 99.95 else 1 if v >= 9.995 else 2}f}"
-            return (text.rstrip("0").rstrip(".") if "." in text else text) + suffix
-    return f"{n:,}"
 
 
 class Rows(tk.Canvas):
@@ -554,16 +546,17 @@ class RecipesPage:
         c.text(INSET + 54, mid + 11, f"{per:,} for each", B(9), MUTED)
         widest = max(measure(c, f"{n * self.recipe_qty:,}", H(11)) for n in RECIPES[recipe].values())
         room = x_need - INSET - 54 - max(measure(c, i, S(11)) for i in RECIPES[recipe]) - 30
-        c.text(x_need, mid, f"{need:,}" if widest <= room else brief(need), H(11), CREAM, "e")
+        c.text(x_need, mid, f"{need:,}" if widest <= room else three_digits(need), H(11), CREAM, "e")
         full = f"{have:,}"
-        c.text(x_have, mid, full if measure(c, full, B(11)) <= x_have - x_need - 10 else brief(have), B(11), MUTED, "e")
+        c.text(x_have, mid, full if measure(c, full, B(11)) <= x_have - x_need - 10 else three_digits(have), B(11),
+               MUTED, "e")
         if have >= need:
             c.text(right, mid, "Enough", S(10), LEAF, "e")
             c.tick(right - measure(c, "Enough", S(10)) - 18, mid)
         else:
             full = f"Need {need - have:,} more"
             fits = measure(c, full, S(10)) <= right - x_have - 14
-            c.text(right, mid, full if fits else f"Need {brief(need - have)} more", S(10), BERRY, "e")
+            c.text(right, mid, full if fits else f"Need {three_digits(need - have)} more", S(10), BERRY, "e")
 
     def paint_step(self, c, w, _behind):
         item, n, amount, color = c.thing

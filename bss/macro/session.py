@@ -20,6 +20,7 @@ from collections import deque
 from pathlib import Path
 
 from bss.paths import HERE
+from bss.tracker.planning import short_number
 
 RUNS_DIR = HERE / "bss_macro_runs"
 MAX_JUMP = 0.5  # a new reading more than 50% above the last good one is a misread
@@ -153,10 +154,8 @@ def read_honey(read, wait, tries=3, gap=0.3):
 
 
 def short(n):
-    for suffix, size in (("Q", 1e15), ("T", 1e12), ("B", 1e9), ("M", 1e6), ("K", 1e3)):
-        if abs(n) >= size:
-            return f"{n / size:.2f}{suffix}"
-    return f"{n:,.0f}"
+    """Honey in the log and in Discord: "33.42B"."""
+    return short_number(n, "K")
 
 
 def hunted(events):

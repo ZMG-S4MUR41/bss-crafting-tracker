@@ -50,14 +50,6 @@ def item_groups(chosen):
     return goal_items, tree, other
 
 
-def short_honey(n):
-    for suffix, size in (("T", 1e12), ("B", 1e9), ("M", 1e6)):
-        if n >= size:
-            v = n / size
-            return f"{v:g}{suffix}" if v == int(v) or v >= 100 else f"{v:.1f}{suffix}"
-    return f"{n:,}"
-
-
 USED_IN = {i: [r for r, ings in RECIPES.items() if i in ings] for i in ITEMS}
 ICON_NAMES = _ordered_unique(list(TARGETS) + ITEMS)
 
@@ -93,15 +85,40 @@ def parse_number(text):
     return value
 
 
-def short_number(n):
-    for suffix, size in (("Q", 1e15), ("T", 1e12), ("B", 1e9), ("M", 1e6)):
-        if n >= size:
-            return f"{n / size:.2f}{suffix}"
-    return f"{n:,}"
+def _with_suffix(n, write, smallest):
+    """n in the unit it has once it is rounded: 999.996B is 1.00T, never 1000.00B. write(1.234) -> "1.23". Below the
+    smallest unit it is written in full."""
+    if abs(n) >= SUFFIXES[smallest]:
+        for suffix, size in SUFFIXES.items():
+            text = write(n / size)
+            if size >= SUFFIXES[smallest] and (abs(float(text)) < 1000 or suffix == "Q"):
+                return text + suffix
+    return f"{n:,.0f}"
+
+
+def _no_noughts(text):
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def short_number(n, smallest="M"):
+    """Always two decimals: "2.50M", "3.00B"."""
+    return _with_suffix(n, lambda v: f"{v:.2f}", smallest)
+
+
+def short_honey(n):
+    """Honey as the tracker shows it, in up to two decimals: "5.13T", "804M"."""
+    return _with_suffix(n, lambda v: _no_noughts(f"{v:.2f}"), "M")
+
+
+def three_digits(n):
+    """At most three digits, for where there is little room: "40B", "2.41B", "5K"."""
+    return _with_suffix(n, lambda v: _no_noughts(
+        f"{v:.{0 if abs(v) >= 99.95 else 1 if abs(v) >= 9.995 else 2}f}"), "K")
 
 
 def fmt(item, n):
-    return short_number(n) if item == "Honey" else f"{n:,}"
+    """How many of an item, as the pages show it. Honey is short, so a box you type in never starts from this."""
+    return short_honey(n) if item == "Honey" else f"{n:,}"
 
 
 def expand(inventory, wants, buy=()):
@@ -180,7 +197,7 @@ def shopping(short, tickets, rj_price, ticket_price=0):
         if with_owned:
             parts.append(f"{with_owned:,} with your tickets ({with_owned * 6:,})")
         if via_shop:
-            parts.append(f"{via_shop:,} from the Royal Jelly Shop for {short_number(honey)} honey")
+            parts.append(f"{via_shop:,} from the Royal Jelly Shop for {short_honey(honey)} honey")
         if via_tickets:
             parts.append(f"{via_tickets:,} with {via_tickets * 6:,} bought tickets")
         rows.append({"item": "Royal Jelly", "need": n, "tickets": (with_owned + via_tickets) * 6, "honey": honey,

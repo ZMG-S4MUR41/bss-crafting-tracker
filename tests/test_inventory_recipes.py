@@ -113,6 +113,59 @@ class Pages(unittest.TestCase):
 
     # ---- Inventory
 
+    def test_honey_is_short_and_stays_exact(self):
+        exact = 5_130_123_456_789
+        self.app.inv["Honey"] = exact
+        self.go("Inventory")
+        g = self.grid("Honey")
+
+        def drawn():
+            return [g.itemcget(i, "text") for i in g.find_withtag(f"row{g.items.index('Honey')}") if g.type(i) == "text"]
+        self.assertIn("5.13T", drawn())
+        self.assertEqual((g.in_full("Honey"), g.in_full("Glue")), (f"{exact:,}", ""))
+        with mock.patch.object(self.app, "schedule_save") as save:
+            self.click("Honey")  # looked at, and left again
+            self.assertEqual((g.editor.get(), g.in_full("Honey")), (f"{exact:,}", ""))
+            self.key("Return")
+            self.assertFalse(save.called)
+        self.assertEqual(self.app.inv["Honey"], exact)
+        self.assertIn("5.13T", drawn())
+        for typed, n in (("5.2t", 52 * 10**11), ("150b", 15 * 10**10), ("1,500", 1500)):
+            self.click("Honey")
+            self.type(typed)
+            self.key("Return")
+            self.assertEqual(self.app.inv["Honey"], n)
+        self.assertIn("1,500", drawn())
+
+    def test_honey_in_the_review_of_a_scan(self):
+        read = 5_140_987_654_321
+        self.app.inv["Honey"] = 5_130_123_456_789
+        found = [{"item": i, "value": n, "confidence": "high", "score": 0, "name_box": None, "num_box": None, "page": 0}
+                 for i, n in (("Honey", read), ("Glue", 700))]
+        review = self.app.review({"detections": found, "pages": [("none.png", 0)]})
+        self.addCleanup(lambda: review.win.winfo_exists() and review.win.destroy())
+        self.wait()
+        honey = next(r for r in review.rows if r.item == "Honey")
+        box = honey.line.entry
+        self.assertEqual((box.get(), honey.number()), ("5.14T", read))
+        honey.line.in_full()  # the keyboard comes, and goes
+        self.assertEqual((box.get(), honey.number()), (f"{read:,}", read))
+        honey.line.rest()
+        self.assertEqual((box.get(), honey.number()), ("5.14T", read))
+        honey.line.in_full()
+        box.delete(0, "end")
+        honey.line.rest()
+        self.assertEqual(box.get(), "")
+        box.insert(0, "5.2T")
+        honey.line.rest()
+        self.assertEqual(honey.number(), 52 * 10**11)
+        box.delete(0, "end")
+        box.insert(0, f"{read:,}")
+        honey.line.rest()
+        with mock.patch.object(self.app, "keep_scan") as keep:
+            review.apply()
+        self.assertEqual(keep.call_args.args[0]["Honey"], read)
+
     def test_typing_saves_and_enter_goes_on(self):
         self.go("Inventory")
         self.click("Glue")

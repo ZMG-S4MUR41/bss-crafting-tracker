@@ -1,7 +1,9 @@
 import unittest
 
 from bss.tracker.data import DEFAULT_INVENTORY, RECIPES
-from bss.tracker.planning import craft_order, max_craftable, parse_number, plan, short_number
+from bss.tracker.planning import (
+    craft_order, fmt, max_craftable, parse_number, plan, short_honey, short_number, three_digits,
+)
 
 
 class Numbers(unittest.TestCase):
@@ -20,6 +22,19 @@ class Numbers(unittest.TestCase):
     def test_short(self):
         self.assertEqual([short_number(n) for n in (0, 999, 1500, 2.5e6, 3e9, 2.38e12)],
                          ["0", "999", "1,500", "2.50M", "3.00B", "2.38T"])
+
+    def test_short_honey(self):
+        self.assertEqual([short_honey(n) for n in (0, 999_999, 804 * 10**6, 5_130_123_456_789, 10**13, 25 * 10**11)],
+                         ["0", "999,999", "804M", "5.13T", "10T", "2.5T"])
+        self.assertEqual((fmt("Honey", 5_130_123_456_789), fmt("Glue", 1_234_567)), ("5.13T", "1,234,567"))
+
+    def test_rounding_never_makes_a_thousand_of_a_unit(self):
+        n = 999_996 * 10**6
+        self.assertEqual((short_number(n), short_honey(n), three_digits(n)), ("1.00T", "1T", "1T"))
+        self.assertEqual((short_number(999_990 * 10**6), short_honey(999_990 * 10**6)), ("999.99B", "999.99B"))
+        self.assertEqual(short_number(999_999, "K"), "1.00M")
+        self.assertEqual(short_number(-33_420_000_000, "K"), "-33.42B")
+        self.assertEqual(short_honey(5 * 10**18), "5000Q")  # there is no larger one
 
 
 class Planning(unittest.TestCase):

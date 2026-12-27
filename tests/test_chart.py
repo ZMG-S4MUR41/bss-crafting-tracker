@@ -138,7 +138,7 @@ class Numbers(unittest.TestCase):
                                                 ("Honey last session", "9.20B")])
 
     def test_short_numbers(self):
-        self.assertEqual([chart.compact(n) for n in (0, 7, 999.6e9, 999.4e9, 40e9, 31.88e9, 2.409e9, 100e6, 5000)],
+        self.assertEqual([chart.three_digits(n) for n in (0, 7, 999.6e9, 999.4e9, 40e9, 31.88e9, 2.409e9, 100e6, 5000)],
                          ["0", "7", "1T", "999B", "40B", "31.9B", "2.41B", "100M", "5K"])
 
     def test_steps_of_the_axis(self):

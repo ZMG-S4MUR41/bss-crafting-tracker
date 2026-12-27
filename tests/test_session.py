@@ -132,6 +132,7 @@ class Summary(unittest.TestCase):
     def test_short(self):
         self.assertEqual(short(8_000_000_000), "8.00B")
         self.assertEqual(short(950), "950")
+        self.assertEqual(short(999_996_000_000), "1.00T")
 
 
 class TimesOfDay(unittest.TestCase):

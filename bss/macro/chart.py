@@ -19,6 +19,7 @@ from ctypes import wintypes
 
 from bss.core.contracts import Frame
 from bss.macro.session import believable, short
+from bss.tracker.planning import three_digits
 
 MOST_HOURS = 24
 WHOLE_S = 55 * 60  # an hour that was measured for less is shown as part of one
@@ -141,16 +142,6 @@ def about(bar):
     return f"{clock(bar['at'])} to {clock(bar['at'] + 3600)}: {honey}{part}{quests}"
 
 
-def compact(n):
-    """At most three digits, for the axis and the bars: "40B", "2.41B"."""
-    for suffix, size in (("Q", 1e15), ("T", 1e12), ("B", 1e9), ("M", 1e6), ("K", 1e3)):
-        v = n / size
-        if v >= 0.9995:  # 999.6B is 1T
-            text = f"{v:.{0 if v >= 99.95 else 1 if v >= 9.995 else 2}f}"
-            return (text.rstrip("0").rstrip(".") if "." in text else text) + suffix
-    return f"{n:.0f}"
-
-
 # -- where everything goes
 
 def _step(top):
@@ -207,7 +198,7 @@ def layout(d, w=WIDTH, h=HEIGHT, k=1.0):
         line = round(y(i * step))
         rect(left, line, right, line + 1, EDGE)
         if i == 0 or highest:
-            text(left - 10 * k, line - 15 * k, compact(i * step), 22, MUTED, BODY, "right")
+            text(left - 10 * k, line - 15 * k, three_digits(i * step), 22, MUTED, BODY, "right")
     if not counted:
         text((left + right) / 2, (top + bottom) / 2 - 16 * k,
              "Nothing counted yet. The first count comes when it makes honey." if d["running"] else
@@ -221,7 +212,7 @@ def layout(d, w=WIDTH, h=HEIGHT, k=1.0):
             rect(x - wide / 2, min(y(honey), bottom - 2), x + wide / 2, bottom, HONEY if b["whole"] else PALE)
         # The latest only where it has room beside its neighbours: it is among the big numbers too
         if honey and (i == best or i == len(bars) - 1 and slot >= 70 * k):
-            text(max(x, left + 30 * k), min(y(honey), bottom - 2) - 31 * k, compact(honey), 24, align="center")
+            text(max(x, left + 30 * k), min(y(honey), bottom - 2) - 31 * k, three_digits(honey), 24, align="center")
         if (len(bars) - 1 - i) % every == 0:
             text(x, bottom + 6 * k, time.strftime("%H", time.localtime(b["at"])), 24, MUTED, BODY, "center")
         if b["quests"]:

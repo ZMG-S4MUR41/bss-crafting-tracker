@@ -16,7 +16,6 @@ from bss.tracker.planning import (
     plan,
     short_days,
     short_honey,
-    short_number,
     time_to_goal,
 )
 from bss.ui import theme
@@ -140,8 +139,7 @@ def amount(item, n):
     """A number short enough for a cell: honey, and anything from a million, as 4.58T or 100B."""
     if item != "Honey" and n < 10**6:
         return f"{n:,}"
-    text = short_number(n)
-    return f"{float(text[:-1]):g}{text[-1]}" if text[-1].isalpha() else text
+    return short_honey(n)
 
 
 class Cell:
@@ -612,8 +610,8 @@ class GoalsPage:
         for item, need in TARGETS[name].items():
             have = self.inv.get(item, 0)
             count = f"{amount(item, have)} / {amount(item, need)}"
-            note = f"{item}: {amount(item, have)} of {amount(item, need)}."
-            note += " Enough." if have >= need else f" Need {amount(item, need - have)} more."
+            note = f"{item}: {have:,} of {need:,}."  # in full: the cell has it short
+            note += " Enough." if have >= need else f" Need {need - have:,} more."
             note += "\nClick to open its recipe." if item in RECIPES else "\nClick to change how many you have."
             cells.append(Cell(item, have, need, count, note, lambda i=item: self.open_item(i)))
         if name in QUESTS:
