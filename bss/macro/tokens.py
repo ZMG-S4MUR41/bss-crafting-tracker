@@ -26,7 +26,7 @@ ABOVE, ACROSS = 0.9, 1.1
 VIEW = view(ABOVE, OVERHEAD)
 STEP, FINE = 4, 3     # every so many pixels when looking for a token, and when looking at one
 SEED = 8              # points of its colour that make it worth a closer look
-MOST = 64             # closer looks at one picture, biggest first
+MOST = 100            # closer looks at one picture, biggest first
 # Length and breadth of its oval, in tokens. From the edge it looks longer than it is; a doubled token hangs up high and
 # is bigger still, and where it shows isn't where it is
 LONG, BROAD = (0.8, 1.5), 1.15
@@ -72,8 +72,8 @@ LOOKS = (
     _Look("blue", (((34, 65), (96, 149), (76, 121)),), (((62, 151), (165, 255), (132, 217)),),
           (((34, 65), (96, 149), (76, 121)),), (((20, 42), (50, 95), (30, 75)),), (0.14, 0.18, 0.1)),
     # Blue Bomb: a black slab with a blue star on it, by day and at night. The last four keep out numbers, goo and bees
-    _Look("blue", (_BLACK,), (), (_BLACK,), (((40, 125), (90, 175), (150, 255)), ((22, 60), (48, 100), (95, 165))),
-          (0, 0.3, 0.08), (((120, 255), (0, 90), (0, 60)), ((0, 90), (130, 255), (0, 110)), ((200, 255), (150, 200), (0, 70)),
+    _Look("blue", (_BLACK,), (), (_BLACK,), (((40, 76), (72, 140), (148, 236)), ((22, 60), (48, 100), (95, 165))),
+          (0, 0.42, 0.08), (((120, 255), (0, 90), (0, 60)), ((0, 90), (130, 255), (0, 110)), ((200, 255), (150, 200), (0, 70)),
                            ((225, 255), (225, 255), (225, 255)))),
     # Blue Boost and Red Boost: the same slab with another flower
     _Look("blue", (_BLUE_FLOWER,), (_PALE,), (_DARK_PALE,), (_BLUE_FLOWER,), (0.1, 0.07, 0.1)),

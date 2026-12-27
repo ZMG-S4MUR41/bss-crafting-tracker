@@ -79,7 +79,8 @@ class Spot:
 
     @property
     def known(self):
-        return self.times > 1 or self.sure >= SURE
+        """Honey only at the second glimpse: gold numbers drift on and gold beams are gone by then."""
+        return self.times > 1 or self.sure >= SURE and self.kind != "honey"
 
 
 class Course:

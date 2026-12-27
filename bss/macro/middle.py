@@ -179,10 +179,10 @@ def walk_to_middle(look, step, counted, before=None):
     A likeliest place more than ASIDE to the side isn't believed: it goes back to where the steps end. (2026-12-27, Pine
     Tree: 12 to 18 tiles to the right, "other flowers", and each time it gathered beside Pumpkin or Cactus.) Nor is one
     so far ahead, when the pictures by themselves are for places twice as far from each other. (2026-12-27, Blue Flower:
-    20 tiles ahead by one, 13 back by the other, so it walked 15 on and gathered at the field's end.) Else it is: that
+    at the far end by one and at the near end by the other, so it walked 15 on and gathered at the field's end.) Else it is: that
     way in ends short now and then."""
     walked, again, left = (0.0, 0.0), False, counted  # left: how far to go when nothing is seen
-    by_steps, apart = counted, 0.0
+    by_steps, apart, doubt = counted, 0.0, ""
     for looks in range(1, TRIES + 1):
         found = look(counted, again, before)
         x, y = found.middle if found else left
@@ -190,6 +190,7 @@ def walk_to_middle(look, step, counted, before=None):
         far = math.hypot(x, y)
         before = found and found.points or before
         apart = max(apart, found.apart if found else 0.0)
+        doubt = why if why in ("other flowers", "more than one place fits") else doubt
         if far >= 0.5:
             step(x, y)
             before = before and _moved(before, x, y)
@@ -201,9 +202,10 @@ def walk_to_middle(look, step, counted, before=None):
     else:
         why = why or f"not there after {TRIES} looks"
     side, ahead = walked[0] - by_steps[0], walked[1] - by_steps[1]
-    if why in ("other flowers", "more than one place fits") and (
+    # Sure at last, after a look that wasn't, goes by what that one saw: Blue Flower again, 13 tiles ahead and "sure"
+    if doubt and (
             abs(side) > ASIDE or abs(ahead) > ASIDE and apart > 2 * ASIDE):
         step(-side, -ahead)
         off = f"{side:.0f} tiles to the side" if abs(side) > ASIDE else f"{ahead:.0f} tiles ahead"
-        why, walked = f"{why}, {off}, so back to where the steps end", by_steps
+        why, walked = f"{doubt}, {off}, so back to where the steps end", by_steps
     return (round(walked[0], 1), round(walked[1], 1)), looks, why

@@ -232,6 +232,16 @@ class WalkingThere(unittest.TestCase):
             self.assertEqual(self.at, at)
             self.assertEqual("13 tiles ahead, so back to where the steps end" in why, apart == 33)
 
+    def test_nor_when_a_last_look_calls_it_sure(self):
+        """2026-12-27, Blue Flower: 13 tiles past the middle, and there it was sure, by what the look before had seen."""
+        def look(x, y):
+            return Found((0, 15), "more than one place fits", apart=42)
+        _off, _looks, why = self.walk((0, -2), look, lambda x, y: Found((0, 0), apart=42), counted=(0, 2))
+        self.assertEqual(self.at, (0, 0))
+        self.assertIn("back to where the steps end", why)
+        self.walk((0, -15), lambda x, y: Found((0, 15), apart=42), self.right, counted=(0, 2))  # sure from the start
+        self.assertEqual(self.at, (0, 0))
+
     def test_it_gives_up_after_a_few_tries(self):
         looks = [lambda x, y: Found((6.0, 0.0))] * 3
         self.assertEqual(self.walk((0, 0), *looks), ((18, 0), 3, "not there after 3 looks"))

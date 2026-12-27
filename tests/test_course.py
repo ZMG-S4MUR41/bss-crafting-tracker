@@ -146,6 +146,13 @@ class Choice(unittest.TestCase):
         self.course.moved((1.0, -1.0))
         self.assertEqual(self.next(), (4, -1))
 
+    def test_one_sure_glimpse_will_do_but_for_honey(self):
+        """A gold number that drifts by looks just like it."""
+        self.see(("blue", (4, 0), 1.0), ("honey", (-4, 0), 1.0), times=1)
+        self.assertEqual({spot.kind: spot.known for spot in self.course.spots}, {"blue": True, "honey": False})
+        self.see(("honey", (-4, 0), 1.0), times=1, t=0.4)
+        self.assertTrue(all(spot.known for spot in self.course.spots))
+
     def test_most_glimpses_say_what_it_is(self):
         for kind in ("blue", "red", "blue"):
             self.see((kind, (3, 0)), times=1)
