@@ -228,9 +228,14 @@ class Walker:
         and four presses back. A respawn leaves it at 22.9 degrees, joining the game at 20, a player anywhere.
         The game adds up what is pressed within one frame before it looks how far the camera may go. So without a pause
         the last press up could swallow the first one down (2026-12-23: in two of five times the camera ended at 35)."""
+        self.overhead()
+        self.tilt(-TILT_UP)
+
+    def overhead(self):
+        """The camera straight above the character (camera.OVERHEAD), from any tilt: more presses up than there are steps,
+        as it goes no further than that. With the pause after them a press down right behind counts."""
         self.tilt(TILT_UP + TILT_DOWN + 1)
         self.controller.wait(TILT_PAUSE_S)
-        self.tilt(-TILT_UP)
 
     def jump(self):
         self._taps("space", 1)

@@ -14,6 +14,7 @@ from collections import namedtuple
 LENS = 0.5 / math.tan(math.radians(35))  # from the eye to the picture, in heights of the picture
 BACK, UP = 14.975, 0.595
 TILT = 20.0
+OVERHEAD = 80.0  # as far down as the game lets it look: like a map, with the character in the middle of the picture
 
 # All in heights of the picture and tiles. A spot x tiles to the right and `far` tiles away shows at
 # (middle + scale * x / far, horizon + drop / far). `here` is how far the character is away in that sense, and `level`

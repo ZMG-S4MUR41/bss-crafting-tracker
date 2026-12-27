@@ -4,14 +4,16 @@ import math
 import threading
 import types
 import unittest
+from pathlib import Path
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend
+from bss.core.png import load_png
 from bss.macro.ahk import AhkPattern
-from bss.macro.camera import BACK, view
+from bss.macro.camera import BACK, OVERHEAD, view
 from bss.macro.movement import Walker
 from bss.macro.settings import FieldSetup
 from bss.macro.sprinkler import (BODY, BODY_UP, DEPTH, DROP, HORIZON, SCALE, SprinklerSight, Track, behind_menu,
-                                  find_blobs, find_lamps, pick, position)
+                                  find_blobs, find_lamps, find_overhead, pick, position)
 from bss.macro.tasks import GatherTask, TaskFailed
 
 W, H = 1920, 1009
@@ -244,6 +246,94 @@ class BehindTheMenu(unittest.TestCase):
     def test_a_small_window(self):
         f = Frame.solid(300, 200, (0, 0, 0))
         self.assertEqual(find_blobs(f, covered=behind_menu(f)), [])
+
+
+def above(*places, colour=(0, 216, 255), dial=(250, 240, 90), wide=1.65, deep=0.65, back=BACK, cut=0.0):
+    """A frame from straight above with a Saturator for each place of the character seen from it: a bar with its dial
+    on it. cut: how much of the bar, in tiles, the dial hides over its whole depth."""
+    buf = bytearray(b"\x30\x60\x20\xff" * (W * H))
+    horizon, drop, scale, here = view(BODY_UP, OVERHEAD, back)
+
+    def box(x, y, wide, deep, rgb):
+        top, bottom = (int((horizon + drop / (here + y + d)) * H) for d in (deep / 2, -deep / 2))
+        for row in range(max(0, top), min(H, bottom)):
+            far = drop / (row / H - horizon)
+            a, b = (max(0, min(W, int(W / 2 + (x + d) * scale * H / far))) for d in (-wide / 2, wide / 2))
+            buf[(row * W + a) * 4:(row * W + b) * 4] = bytes((rgb[2], rgb[1], rgb[0], 255)) * (b - a)
+
+    for px, py in places:
+        box(-px, -py, wide, deep, colour)
+        box(-px, -py, cut or 0.5, deep if cut else 0.5, dial)
+    return Frame(W, H, bytes(buf))
+
+
+class FromAbove(unittest.TestCase):
+    """The camera looks straight down."""
+
+    # Parts of real pictures (Pine Tree Forest, 2026-12-23 and 24), where they were in them
+    AT = {"above_across": (693, 487), "above_whole": (979, 375), "above_blue": (749, 309), "above_turned": (1579, 241),
+          "above_planter": (1091, 343)}
+
+    def setUp(self):
+        self.sight = SprinklerSight(None, None)
+        self.sight.overhead = True
+
+    def picture(self, name):
+        part, (x, y) = load_png(Path(__file__).parent / "pictures" / f"{name}.png"), self.AT[name]
+        buf = bytearray(b"\x30\x60\x20\xff" * (W * H))
+        for row in range(part.height):
+            at = ((y + row) * W + x) * 4
+            buf[at:at + part.width * 4] = part.bgra[row * part.width * 4:(row + 1) * part.width * 4]
+        return Frame(W, H, bytes(buf))
+
+    def near(self, got, place, delta=0.2):
+        self.assertEqual(len(got), 1, got)
+        self.assertLess(math.dist(got[0], place), delta)
+
+    def test_position_comes_back(self):
+        for place in ((0, 0), (-3.5, 2.2), (6, -4), (-5, 4.5), (9, 1)):
+            with self.subTest(place):
+                self.near(self.sight.places(above(place)), place)
+
+    def test_with_the_camera_level_nothing_changes(self):
+        self.assertFalse(SprinklerSight(None, None).overhead)
+        self.sight.overhead = False
+        self.near(self.sight.places(screen((2, 1))), (2, 1), 0.3)
+
+    def test_everyones(self):
+        self.assertEqual(len(self.sight.places(above((3, 2), (-6, -1)))), 2)
+
+    def test_the_dial_hides_its_middle(self):
+        self.near(self.sight.places(above((3, 2), cut=0.6)), (3, 2))
+
+    def test_half_of_it_hidden(self):
+        """The middle of what shows: a third of a tile off at the most."""
+        self.near(self.sight.places(above((3, 2), wide=1.1)), (3, 2), 0.35)
+        self.assertEqual(self.sight.places(above((3, 2), wide=0.8)), [])
+
+    def test_behind_something_blue(self):
+        self.near(self.sight.places(above((3, 2), colour=(15, 140, 255))), (3, 2))
+
+    def test_blue_without_the_dial_is_something_else(self):
+        blue = (15, 140, 255)
+        self.assertEqual(self.sight.places(above((3, 2), colour=blue, dial=blue)), [])
+
+    def test_camera_pushed_closer(self):
+        self.near(self.sight.places(above((3, 2), wide=1.75, back=0.5 * BACK)), (3, 2), 0.5)
+
+    def test_real_ones(self):
+        for name, place in (("above_across", (3.9, 1.2)), ("above_whole", (-2, -1.2)), ("above_blue", (3, -2.8))):
+            with self.subTest(name):
+                self.near(self.sight.places(self.picture(name)), place, 0.4)
+        self.assertEqual(len(self.sight.places(self.picture("above_turned"))), 1)
+
+    def test_a_planter_is_none(self):
+        self.assertEqual(find_overhead(self.picture("above_planter")), [])
+
+    def test_beside_and_behind_the_menu(self):
+        self.sight.menu_open = True
+        self.near(self.sight.places(above((3, 2))), (3, 2))
+        self.assertEqual(self.sight.places(above((13.5, 0))), [])
 
 
 class Tracking(unittest.TestCase):
