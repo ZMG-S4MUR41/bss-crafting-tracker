@@ -594,9 +594,9 @@ class RouteRunner:
             if not up():
                 met = []
                 self.walker.walk(tiles, *keys, stop=lambda walked: up() and not met.append(walked))
-                if not met:
+                if not met and not up():  # it can come up with the last step (Sunflower, 2026-12-27)
                     return False
-                tiles -= met[0]
+                tiles -= met[0] if met else tiles
             self.controller.wait(settle)
             if up() == "sure" or self._seen(self.HIVE) is True:
                 return True
