@@ -610,7 +610,11 @@ class RouteRunner:
                     return False
                 tiles -= met[0] if met else tiles
             self.controller.wait(settle)
-            if up() == "sure" or self._seen(self.HIVE) is True:
+            if up() == "sure":
+                self.controller.wait(settle)  # at the very edge of the pad it goes again (Blue Flower, 2026-12-27)
+                if up():
+                    return True
+            elif self._seen(self.HIVE) is True:
                 return True
             if up():
                 if self._seen(self.HIVE) is True:  # not readable at the first look

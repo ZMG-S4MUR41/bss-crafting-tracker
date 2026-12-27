@@ -223,7 +223,8 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   what else lies about, and with the bag nearly full honey counts for more. What a quest needs still comes first. The
   numbers are in one table in `bss/macro/course.py`; how much each is worth is an opinion. The switch is "Choose by the
   buffs that are on", in a terminal `--no-buffs`. It tells honey,
-  blueberries, Token Link, Focus, Summon Frog, Blue Bomb, Blue Boost and Red Boost; others it doesn't know yet and
+  blueberries, Inflate Balloons (first of all, unless a quest needs something), Token Link, Focus, Summon Frog, Blue
+  Bomb, Red Bomb, Blue Boost and Red Boost; others it doesn't know yet and
   leaves alone. Not yet tried in the game.
 - **Falling coconuts**: seen from above, the green circle where one will land shows some 2 seconds before. The macro walks
   there when it can be in time and stays until it has landed: that turns pollen from your bag into honey and gives Haste.

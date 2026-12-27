@@ -24,8 +24,8 @@ from bss.macro.tokens import GROUP
 
 # What a token is worth. TILES_EACH for every point is the most it may cost, in tiles walked more than the pattern alone
 TILES_EACH = 2.5
-WORTH = {"link": 8, "ticket": 6, "gumdrop": 5.5, "morph": 5.5, "treat": 4.5, "blueberry": 4, "strawberry": 4,
-         "sunflower_seed": 4, "pineapple": 4, "honey": 3.5, "white": 3, "other": 2}
+WORTH = {"balloon": 10, "link": 8, "ticket": 6, "gumdrop": 5.5, "morph": 5.5, "treat": 4.5, "blueberry": 4,
+         "strawberry": 4, "sunflower_seed": 4, "pineapple": 4, "honey": 3.5, "white": 3, "other": 2}
 HIVES = {"blue": {"blue": 7, "blueberry": 5, "red": 1},
          "red": {"red": 7, "strawberry": 5, "blue": 1},
          "white": {"white": 7, "pineapple": 5, "sunflower_seed": 5, "blue": 2, "red": 2},
@@ -94,7 +94,7 @@ def worth(kind, hive, wish, buffs=None, around=None, bag=None):
         if around is None:
             return fixed
         alone, share, (least, most) = LINK
-        others = [k for k in around if k != "link" and GROUP.get(k, k) in ("blue", "red", "white")]
+        others = [k for k in around if k == "balloon" or k != "link" and GROUP.get(k, k) in ("blue", "red", "white")]
         return min(most, max(least, alone + share * sum(worth(k, hive, wish, buffs, None, bag) for k in others)))
     name, little, much = CHANGES.get(kind, (None, 1, 1))
     if name in buffs:

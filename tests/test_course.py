@@ -11,12 +11,13 @@ from unittest import mock
 
 from bss.macro import lookout as lo
 from bss.macro.buffbar import LASTS, Buff
-from bss.macro.course import (AGAIN_S, ASIDE, CHANGES, FORGET_S, LINK, MISSED, PURSE, SAY_S, WISH, Course, need, rejoin,
-                              way, worth)
+from bss.macro.course import (AGAIN_S, ASIDE, CHANGES, FORGET_S, HIVES, LINK, MISSED, PURSE, SAY_S, WISH, Course, need,
+                              rejoin, way, worth)
 from bss.macro.leash import MARGIN, WalkingHands
 from bss.macro.movement import TILT_UP
 from bss.macro.sprinkler import spin
 from bss.macro.tasks import BLIND_S, LEVEL_S, GatherTask
+from bss.macro.tokens import KINDS
 from tests import test_leash, test_walking_looks as looks
 
 Token = namedtuple("Token", "kind x y sure")  # as tokens.Token
@@ -48,6 +49,14 @@ class Worth(unittest.TestCase):
                          ["strawberry", "red", "link"])
         # however far away it is
         self.assertGreater(worth("red", "blue", {"red"}) - PURSE / 2.5, worth("link", "blue", None))
+
+    def test_a_balloon_first_but_for_what_a_quest_needs(self):
+        others = [kind for kind in KINDS if kind != "balloon"]
+        for hive in HIVES:
+            self.assertGreater(worth("balloon", hive, None), max(worth(kind, hive, None) for kind in others))
+        self.assertGreater(worth("honey", "blue", {"honey"}), worth("balloon", "blue", {"honey"}))
+        self.assertGreater(worth("link", "blue", None, {"focus": Buff(0, None)}, ["balloon"]),
+                           worth("link", "blue", None, {"focus": Buff(0, None)}, []))  # it takes the balloon's too
 
     def test_a_finer_kind_is_worth_what_its_group_is(self):
         for kind, group in (("frog", "blue"), ("blue_bomb", "blue"), ("blue_boost", "blue"), ("red_boost", "red"),

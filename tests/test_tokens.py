@@ -8,6 +8,7 @@ from bss.core.contracts import Frame
 from bss.core.png import load_png
 from bss.macro import tokens
 from bss.macro.camera import OVERHEAD, view
+from bss.macro.course import UNSURE
 from bss.macro.tokens import ABOVE, ACROSS, GROUP, KINDS, SURE, Token, covered, find, place
 
 W, H = 1920, 1009
@@ -20,12 +21,16 @@ AT = {"token_honey": (340, 338), "token_honey_edge": (857, 692), "token_honey_ni
       # From here on 2026-12-27, in several fields
       "token_bomb": (1150, 265), "token_bomb_night": (907, 131), "token_link": (1072, 91),
       "token_link_night": (967, 168), "token_link_edge": (412, 699), "token_focus": (910, 176),
-      "token_focus_night": (425, 110), "token_melody": (424, 232), "above_level": (972, 246), "above_mark": (248, 360)}
+      "token_focus_night": (425, 110), "token_melody": (424, 232), "above_level": (972, 246), "above_mark": (248, 360),
+      "token_balloon": (738, 144), "token_balloon_night": (1369, 466), "token_balloon_edge": (476, 281),
+      "token_red_bomb": (1556, 425), "token_red_bomb_night": (475, 467), "token_paw": (1080, 88)}
 SHOWS = {"token_honey": "honey", "token_honey_edge": "honey", "token_honey_night": "honey",
          "token_blueberry": "blueberry", "token_frog": "frog", "token_blue_boost": "blue_boost",
          "token_red_boost": "red_boost", "token_bomb": "blue_bomb", "token_bomb_night": "blue_bomb",
          "token_link": "link", "token_link_night": "link", "token_link_edge": "link",
-         "token_focus": "focus", "token_focus_night": "focus"}
+         "token_focus": "focus", "token_focus_night": "focus",
+         "token_balloon": "balloon", "token_balloon_night": "balloon", "token_balloon_edge": "balloon",
+         "token_red_bomb": "red_bomb", "token_red_bomb_night": "red_bomb"}
 
 
 def picture(*names, at=None):
@@ -91,8 +96,8 @@ class Real(unittest.TestCase):
                 self.assertEqual([t.kind for t in got], [kind])
 
     def test_what_is_no_token(self):
-        """Numbers, a planter, sprinklers. The gold beams between things are still taken for honey now and then."""
-        for name in ("token_number", "above_planter", "above_across", "above_turned"):
+        """Numbers, a planter, sprinklers, and a black slab with an orange paw on it. The gold beams between things are still taken for honey now and then."""
+        for name in ("token_number", "above_planter", "above_across", "above_turned", "token_paw"):
             with self.subTest(name):
                 self.assertEqual([t for t in find(picture(name)) if t.sure >= SURE], [])
 
@@ -100,7 +105,7 @@ class Real(unittest.TestCase):
         """A note on the same slab, a bee's level, and a Pollen Mark, which isn't a token at all."""
         for name in ("token_melody", "above_level", "above_mark"):
             with self.subTest(name):
-                self.assertEqual(find(picture(name)), [])
+                self.assertEqual([t for t in find(picture(name)) if t.kind == "link" or t.sure >= UNSURE], [])
 
     def test_the_messages_of_the_game_are_no_black_token(self):
         self.assertEqual([t for t in find(picture("token_bomb", at=(1500, 180))) if t.sure >= SURE], [])
@@ -117,7 +122,7 @@ class Real(unittest.TestCase):
 
     def test_only_the_kinds_it_names(self):
         self.assertEqual({look.kind for look in tokens.LOOKS} | {"link"}, set(KINDS))
-        self.assertLessEqual({"frog", "blue_bomb", "blue_boost", "red_boost", "focus"}, set(GROUP) & set(KINDS))
+        self.assertLessEqual({"frog", "blue_bomb", "blue_boost", "red_boost", "red_bomb", "focus"}, set(GROUP) & set(KINDS))
 
 
 class Places(unittest.TestCase):

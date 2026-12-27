@@ -7,7 +7,7 @@ of the right size are hardly ever anything else. So a token is only told when bo
 balloon are left out. They turn all the time and bees move on, so another look may find them.
 
 KINDS are the ones that could be told apart in pictures of 2026-12-23 to 27. Of the others (treats, strawberries,
-balloons, haste, melody, a gold star on a dark slab ...) there were too few, or something else looks just like them.
+haste, melody, a gold star on a dark slab, an orange paw on a black one ...) there were too few, or something else looks just like them.
 
 Token Link has no colour to go by, only a plain grey that walls, snow and white flowers have as well, so it is found by
 its shape: a flat grey oval with short black rays on it. Pollen and Honey Marks look much like it, but have gold on them.
@@ -21,8 +21,9 @@ from typing import NamedTuple
 from bss.macro.camera import OVERHEAD, view
 from bss.macro.covered import pins_end
 
-KINDS = {"honey": "honey", "frog": "Summon Frog", "blue_bomb": "Blue Bomb", "blue_boost": "Blue Boost",
-         "red_boost": "Red Boost", "link": "Token Link", "focus": "Focus", "blueberry": "blueberry"}
+KINDS = {"honey": "honey", "frog": "Summon Frog", "blue_bomb": "Blue Bomb", "red_bomb": "Red Bomb",
+         "blue_boost": "Blue Boost", "red_boost": "Red Boost", "link": "Token Link", "focus": "Focus",
+         "blueberry": "blueberry", "balloon": "Inflate Balloons"}
 # Finer kinds -> the sort they belong to, for whoever only asks for that (a quest, course.py's fixed values)
 GROUP = {"frog": "blue", "blue_bomb": "blue", "blue_boost": "blue", "blue_pulse": "blue", "red_bomb": "red",
          "red_boost": "red", "focus": "white", "melody": "white", "haste": "white", "baby_love": "white",
@@ -70,6 +71,9 @@ _PALE, _DARK_PALE = ((125, 195), (190, 255), (110, 184)), ((62, 91), (104, 133),
 _BLACK = (0, 24), (0, 26), (0, 30)
 _BLUE_FLOWER, _RED_FLOWER = ((38, 73), (66, 111), (92, 145)), ((92, 151), (32, 67), (32, 63))
 _GREEN, _LIGHT_GREEN = ((3, 48), (88, 255), (0, 9)), ((21, 48), (180, 255), (0, 24))  # bamboo has more blue in it
+_NAVY, _DEEP, _OLIVE = ((0, 32), (14, 100), (62, 200)), ((0, 26), (16, 92), (92, 180)), ((74, 178), (74, 178), (0, 66))
+_NOT_BALLOON = (((60, 150), (188, 245), (212, 255)),  # the party hat of a blue bee with yellow stripes
+                ((125, 178), (80, 108), (0, 60)), _BADGE, ((184, 215), (200, 231), (40, 88)))  # honey's shade; badges
 LOOKS = (
     _Look("honey", (_GOLD, _DARK_GOLD), (_GOLD,), (_DARK_GOLD,), (), (0.06, 0.07, 0),
           (((0, 47), (0, 47), (0, 47)), _BADGE, ((225, 255), (225, 255), (0, 60)))),  # the last: sunflowers
@@ -85,9 +89,16 @@ LOOKS = (
           (((40, 76), (72, 140), (148, 236)), ((22, 60), (48, 100), (95, 165))), (0, 0.42, 0.08),
           (((120, 255), (0, 90), (0, 60)), ((0, 90), (130, 255), (0, 110)), ((200, 255), (150, 200), (0, 70)),
            ((225, 255), (225, 255), (225, 255)))),
+    # The same with a red star. Another black slab has orange blotches, which are never as red
+    _Look("red_bomb", (_BLACK,), (), (_BLACK,), (((82, 200), (14, 66), (0, 46)),), (0, 0.3, 0.08)),
     # Focus: a black slab with a green eye and a green rim, by day and at night. Petals of that green have nothing black
     _Look("focus", (_GREEN,), (), (((0, 17), (0, 19), (0, 17)),), (_GREEN, _LIGHT_GREEN),
           (0, 0.1, 0.2), (((225, 255),) * 3,)),
+    # Inflate Balloons: a yellow slab with a blue balloon on it, darker than a flower's blue by day
+    _Look("balloon", (_DEEP,), (((179, 255), (179, 255), (0, 125)),), (_OLIVE,), (_NAVY,), (0.05, 0.12, 0.08),
+          _NOT_BALLOON),
+    # and at night, when nothing shines on it
+    _Look("balloon", (_DEEP,), (), (((74, 205), (74, 205), (0, 82)),), (_NAVY,), (0, 0.3, 0.1), _NOT_BALLOON),
     # The same slab with another flower
     _Look("blue_boost", (_BLUE_FLOWER,), (_PALE,), (_DARK_PALE,), (_BLUE_FLOWER,), (0.1, 0.07, 0.1)),
     _Look("red_boost", (_RED_FLOWER,), (_PALE,), (_DARK_PALE,), (_RED_FLOWER,), (0.1, 0.07, 0.1)),
@@ -112,7 +123,8 @@ def _tables(colours):
 
 
 _SEEDS = {colour: [look for look in LOOKS if colour in look.seeds] for look in LOOKS for colour in look.seeds}
-_SEED_TABLES = _tables(list(_SEEDS))
+# A point's colours are bits of one byte: the picture is gone through once for every eight colours
+_SEED_TABLES = [_tables(list(_SEEDS)[i:i + 8]) for i in range(0, len(_SEEDS), 8)]
 _BIT = [bytes(v >> i & 1 for v in range(256)) for i in range(8)]
 _ANY = bytes(0 < v < 4 for v in range(256))
 _GREY_TABLES, _GREY = _tables([(grey,) * 3 for grey in _GREYS]), bytes(v > 0 for v in range(256))
@@ -251,11 +263,12 @@ def _rows(frame, areas, tables, step=STEP):
 def _seeds(frame, areas):
     """(looks, x, y, points) of the patches that have a colour and about the size of a token."""
     found = [[] for _ in _SEEDS]
-    for y, flags in _rows(frame, areas, _SEED_TABLES):
-        for i, rows in enumerate(found):
-            one = flags.translate(_BIT[i])
-            if 1 in one:
-                rows.append((y, one))
+    for i, tables in enumerate(_SEED_TABLES):
+        for y, flags in _rows(frame, areas, tables):
+            for bit, rows in zip(_BIT, found[8 * i:]):
+                one = flags.translate(bit)
+                if 1 in one:
+                    rows.append((y, one))
     out = []
     for looks, rows in zip(_SEEDS.values(), found):
         for p in _patches(rows, 1):
