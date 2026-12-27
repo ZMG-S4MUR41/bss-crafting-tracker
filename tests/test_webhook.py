@@ -458,6 +458,9 @@ class Said(unittest.TestCase):
         self.assertNotIn("Vicious", webhook.about(s))
         s["vicious"]["on"] = True
         self.assertIn("Hunts the Vicious Bee at night.", webhook.about(s))
+        self.assertNotIn("Memory", webhook.about(s))
+        s["memory_match"]["games"]["normal"] = True
+        self.assertIn("Plays Memory Match, and pays for it: ", webhook.about(s))
 
     def test_a_bad_address_is_said_but_not_shown(self):
         log = []

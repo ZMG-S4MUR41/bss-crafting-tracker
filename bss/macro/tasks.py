@@ -24,7 +24,7 @@ from bss.macro.sprinkler import LOST_S, Track, spin
 
 
 AT_HIVE = "back at the hive"  # why a round is broken off, see GatherTask.told
-NIGHT = "night: looking for a Vicious Bee"  # and a stay, see GatherTask.dark
+NIGHT = "it got dark"  # and a stay, see GatherTask.dark
 BALLOON_AGAIN_S = 2700  # the Balloon Blessing runs out after about an hour: home for one after 45 minutes
 BALLOON_REST_S = 2400   # and no stay for one sooner than 40 minutes after the last, whatever else goes home
 # With the camera straight above (GatherTask.tend_camera): so long without the sprinkler and it goes level, as something

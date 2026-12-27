@@ -38,6 +38,11 @@ READY = {
     "gingerbread": "Check the Gingerbread House", "snow_machine": "Use the Snow Machine",
     "candles": "Admire the Honeyday Candles", "samovar": "Use the Samovar", "lid_art": "Gander at Onett's Lid Art",
     "gummy_beacon": "Use the Gummy Beacon", "wreath": "Admire the Honey Wreath",
+    "memory:normal": "Spend 25,000 Honey to Play Memory Match",
+    "memory:mega": "Spend 500,000 Honey to Play Mega Memory Match",
+    "memory:night": "Spend 5,000,000 Honey to Play Night Memory Match",
+    "memory:extreme": "Spend 25,000,000 Honey to Play Extreme Memory Match",
+    "memory:winter": "Spend 100 Snowflakes to Play Winter Memory Match",
 }
 OTHERS = ["Make Honey", "Stop Making Honey", "Claim Hive", "Fire the Red Cannon", "Send Trade Request to Bucko123",
           "Send Trade Request to TalkToBlackBear", "Open Shop", "Leave Shop", "Enter the Portal",
@@ -342,7 +347,7 @@ class Prompts(unittest.TestCase):
             if place["seen"]:  # what the game said on 2026-12-22 (it had 10 Ant Passes already)
                 self.assertEqual(judge(name, place["seen"])[0], "full" if name == "ant_pass" else "ready", name)
             else:
-                self.assertIn(name, ("glue", *errands.MACHINES, "wreath"))
+                self.assertTrue(name in ("glue", *errands.MACHINES, "wreath") or name.startswith("memory:"), name)
             text = re.split("[;]", place["expect"])[0]
             self.assertEqual(judge(name, text)[0], "ready", name)
 

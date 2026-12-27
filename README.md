@@ -110,8 +110,8 @@ go on, the second one pauses it until you continue. If Roblox crashes, it is sta
 you choose another pace. It never moves the pointer. It switches itself off when Roblox is no longer in front or the
 pointer isn't over the game, and it stays off while the macro runs, but for pauses.
 
-The macro only presses keys while Roblox is in front. Close or pause Natro first. It never spends honey or tickets. It
-uses up items only if you switch that on (a Gumdrop for the Glue Dispenser, an Ant Pass for ant quests, a Paper, Ticket
+The macro only presses keys while Roblox is in front. Close or pause Natro first. It never spends tickets, and honey only
+for a Memory Match you switch on. It uses up items only if you switch that on (a Gumdrop for the Glue Dispenser, an Ant Pass for ant quests, 100 Snowflakes for the Winter Memory Match, a Paper, Ticket
 or Festive Planter you let it place), and turns in and accepts quests only for the givers you switch on. It never
 presses an item's hotbar slot (only slot 1, the sprinkler), and presses E only on a prompt it has just read.
 
@@ -170,6 +170,14 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   messages while it picks up, and walks round once more when it saw fewer than 3. The log says `3 of 3` with the names, or
   `2 of 3` as a warning, which also goes to Discord. For the Feast, the Samovar and the Lid Art it only logs what it saw. This
   counting is not yet tried in the game.
+- **Memory Match** (off until you switch it on, on the Macro page, Collect; **not yet tried in the game**, nor are the ways
+  to its machines): `--memory-match "normal, mega"` plays these when they are ready. Every game costs something, each time:
+  normal 25,000 Honey (every 2 hours), mega 500,000 (4 hours, wants 15 badges), night 5 million (8 hours), extreme 25 million
+  (8 hours), winter 100 Snowflakes (4 hours, in Beesmas). It presses E only when the prompt names that very game and that
+  very price. `--memory-blacklist "treat, sunflower_seed"` is what not to match for: never on purpose, though two
+  tiles it hasn't seen yet can turn out to be such a pair. It remembers every tile, tells them apart by how they look, and names what it
+  has a picture of. When something isn't as expected it stops clicking and says so in the log. The night one is the
+  riskiest: only by cannon, only in the first 80 seconds of a night, over 11 jumps to the Moon.
 - **Mobs and blooms**: a mob quest goes to a field that mob guards, then to its other fields or another quest
   until it respawns. Petals of one colour go to the field where blooms have that colour most often (wiki). There
   are no published spawn rates per field, so "any petals" goes to `--bloom-field`. Within a quest, mobs that are back come
@@ -256,6 +264,7 @@ Screen positions were measured on a 1920x1009 window.
 | `bss/core/vision.py`, `bss/core/png.py` | Screen checks driven by `bss/data/ui_profile.json`; PNG reader |
 | `bss/macro/stopping.py` | The stop signal every run listens to, and the key-ups for a run that hangs |
 | `bss/macro/bot.py`, `bss/macro/now.py`, `bss/core/websocket.py` | The Discord bot, what it knows of the run, and its connection |
+| `bss/macro/memory.py` | Memory Match: which tile next, what the board shows, the errand |
 | `bss/macro/` | Engine, tasks, movement, patterns, routes, simulator, dry run |
 | `bss/data/` | Fields, routes, UI profile |
 

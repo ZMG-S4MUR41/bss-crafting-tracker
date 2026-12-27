@@ -26,6 +26,8 @@ NATRO_FIELDS = Path(__file__).resolve().parent.parent / "data" / "natro_fields.j
 SPOTS = ("Center", "Upper Left", "Upper", "Upper Right", "Right", "Lower Right", "Lower", "Lower Left", "Left")
 BEESMAS = ("stockings", "wreath", "feast", "gingerbread", "snow_machine", "candles", "samovar", "lid_art",
            "gummy_beacon")  # the machines of the event that ask for nothing
+MEMORY_GAMES = ("normal", "mega", "night", "extreme", "winter")  # the Memory Match machines, see memory.py
+MEMORY_FILE = NATRO_FIELDS.with_name("memory_match.json")
 GIVERS = ("Black Bear", "Brown Bear", "Bucko Bee", "Honey Bee", "Polar Bear", "Riley Bee")  # quests without end
 HIVES = ("blue", "red", "white", "mixed")  # the colour most of its bees have
 CLICK_MS = (20, 10000)
@@ -69,6 +71,9 @@ DEFAULTS = {
         "on": False, "collect": True, "gather_minutes": 1.5,  # so long it gathers for what a planter dropped
         # Up to three stand at once. leave: that one is the player's own, never collected and never placed
         "slots": [{"planter": "", "field": "", "leave": False} for _ in range(3)]},
+    # Play these when they are ready. Each costs honey or snowflakes (memory_match.json), so all are off; what is on the
+    # blacklist (its ids) is never matched on purpose
+    "memory_match": {"games": dict.fromkeys(MEMORY_GAMES, False), "blacklist": []},
     "ant_quests": False,      # quests that need ants: use an Ant Pass for the Ant Challenge
     "hive_bees": 25,          # Natro has a shorter way to some places with more than 25 bees
     "vicious": {              # hunt the Vicious Bee at night, see vicious.py
@@ -144,6 +149,11 @@ def load(path=None):
                 s[k].update({c: f for c, f in v.items() if f is None or isinstance(f, str)})
             elif k in ("dispensers", "beesmas"):
                 s[k].update({d: on for d, on in v.items() if d in s[k] and isinstance(on, bool)})
+            elif k == "memory_match":
+                games, blacklist = v.get("games"), v.get("blacklist")
+                s[k]["games"].update({g: on for g, on in games.items() if g in s[k]["games"] and isinstance(on, bool)}
+                                     if isinstance(games, dict) else {})
+                s[k]["blacklist"] = [i for i in memory_items() if isinstance(blacklist, list) and i in blacklist]
             elif k == "vicious":
                 fields = v.pop("fields", None)
                 s[k].update({name: x for name, x in v.items() if name in s[k] and _fits(x, s[k][name], name)})
@@ -171,6 +181,11 @@ def load(path=None):
     s["sprinkler_key"] = safe_sprinkler_key(s["sprinkler_key"])
     s["keys"] = own_keys(s["keys"])
     return s
+
+
+def memory_items():
+    """The ids of all that a Memory Match can give, for its blacklist."""
+    return list(json.loads(MEMORY_FILE.read_text(encoding="utf-8"))["items"])
 
 
 def _fits(value, default, key):

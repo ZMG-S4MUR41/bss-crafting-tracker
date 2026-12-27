@@ -26,6 +26,7 @@ from bss.macro import settings as macro_settings
 from bss.macro import bot, chart, stopping, webhook
 from bss.macro.ahk import SIZES
 from bss.macro.engine import load_fields
+from bss.macro.memory import cost_text, data as memory_data, items_of
 from bss.macro.quests import whose
 from bss.macro.session import UptimeShown, newest_run, past_runs, uptime
 from bss.macro.vicious import FIELDS as VICIOUS_FIELDS
@@ -56,6 +57,11 @@ BEESMAS = (("stockings", "Stockings", "Brown Bear", "Every hour", "A Beequip and
            ("samovar", "Samovar", "Honeysuckle", "Every 6 hours", "Nectar, Honeysuckle and other items."),
            ("lid_art", "Lid Art", "Onett", "Every 8 hours", "Three bees, seeds and other items."),
            ("gummy_beacon", "Gummy Beacon", "Gummy Mask", "Every 8 hours", "Gumdrops on five fields. The server is told your name."))
+# The Memory Match machines: its picture, how often it is ready and what else there is to know (the price: memory.py)
+MEMORY = (("normal", "Royal Jelly", "Every 2 hours", ""), ("mega", "Ticket", "Every 4 hours", "It wants 15 badges."),
+          ("extreme", "Star Jelly", "Every 8 hours", ""),
+          ("night", "Moon Charm", "Every 8 hours", "Over 11 jumps: this one can fail."),
+          ("winter", "Gumdrops", "Every 4 hours", "In Beesmas, after Spirit Bear's quest."))
 VICIOUS_LEVELS = {"Clover": "1-3", "Spider": "2-4", "Cactus": "4-7", "Rose": "5-7", "Mountain Top": "6-8",
                   "Pepper": "9-12"}
 # As the game names them; the last three are used up by planting, the others come back when they are collected
@@ -212,8 +218,10 @@ def summary(s):
     if machines:
         collects.append(words(machines) if len(machines) == 1 else f"from {len(machines)} Beesmas machines")
     planters = len(planted(s))
+    games = [memory_data()["games"][key]["name"] for key, *_ in MEMORY if s["memory_match"]["games"][key]]
     return (out + (["Works on the quests of Beesmas too."] if s["mode"] == "quests" and beesmas["quests"] else [])
             + ([f"Collects {words(collects)} on the way."] if collects else [])
+            + ([f"Pays for {words(games) if len(games) < 3 else f'{len(games)} Memory Matches'} and plays."] if games else [])
             + (["Hunts the Vicious Bee at night."] if s["vicious"]["on"] else [])
             + ([f"Places {counted(planters, 'planter')}" + (
                 f", and collects {'it when it is' if planters == 1 else 'them when they are'} grown."
@@ -357,9 +365,12 @@ class MacroPage:
         beesmas = quests and self.macro["beesmas"]["quests"]
         hands_in = " It also hands in finished Beesmas quests, but none that costs you something." if beesmas else ""
         text = "It never spends anything"
-        if glue or ants or once:
-            text = ("It never spends honey or tickets, and uses up items only where a switch below says so: "
-                    + words([w for w, on in (("one Gumdrop each time it gets glue", glue),
+        games = [f"{cost_text(key)} for each {memory_data()['games'][key]['name']}" for key, *_ in MEMORY
+                 if self.macro["memory_match"]["games"][key]]
+        if glue or ants or once or games:
+            text = (("It never spends tickets, and pays or uses up items only where a switch below says so: " if games else
+                     "It never spends honey or tickets, and uses up items only where a switch below says so: ")
+                    + words(games + [w for w, on in (("one Gumdrop each time it gets glue", glue),
                                              ("one Ant Pass each time it fights ants", ants)) if on]
                             + [f"{p} each time it places one" for p in once]))
         if givers:
@@ -368,7 +379,7 @@ class MacroPage:
                        f"{len(givers)} quest givers you switched on.") + hands_in)
         if beesmas:
             return text + "." + hands_in
-        return text + (". It never accepts or turns in quests." if glue or ants or once else
+        return text + (". It never accepts or turns in quests." if glue or ants or once or games else
                        ", and never accepts or turns in quests.")
 
     def macro_fields(self):
@@ -821,6 +832,7 @@ class MacroPage:
         self.macro_text(wrap, "When one is ready, the macro goes there before the next field.", 0, pady=(0, 8))
         for i, (key, text, every) in enumerate(DISPENSERS):
             self.macro_collect_row(wrap, "dispensers", key, text, PICTURES[key], every, USES_UP.get(key, ""), i > 0)
+        self.macro_memory_block(wrap)
         self.anchor("Macro", "Beesmas", self.section(wrap, "Beesmas"))
         self.macro_text(wrap, "A machine works only once you have finished the quest it is named after. Until then the "
                               "macro only looks every 2 hours. It never uses one that asks for anything.", 0,
@@ -831,6 +843,48 @@ class MacroPage:
             self.macro_collect_row(wrap, "beesmas", key, text, picture, every, gives, True, MUTED)
         self.macro_text(wrap, "The macro gets to the Gummy Beacon only by cannon and parachute.", 4)
         self.macro_vicious_block(wrap)
+
+    def macro_memory_block(self, wrap):
+        """Memory Match (memory.py): which games, and what not to match for."""
+        def change(redraw=False, **changes):
+            self.macro_set("memory_match", {**self.macro["memory_match"], **changes}, redraw)
+        chosen = self.macro["memory_match"]
+        self.anchor("Macro", "Memory Match", self.section(wrap, "Memory Match"))
+        self.macro_text(wrap, "The macro walks to the machine, pays for a game and matches the tiles by itself. It goes "
+                              "the next time it is at the hive, half an hour later at the latest.", 0)
+        self.macro_text(wrap, "Every game costs what it says here, each time. It pays only for the ones you switch on, and "
+                              "not if the price in the game is another one.", 4, CREAM, pady=(0, 8))
+        for i, (key, picture, every, note) in enumerate(MEMORY):
+            self.macro_collect_row(
+                wrap, "memory_match", key, key.capitalize(), picture, every,
+                f"Costs {cost_text(key)}. {note}".strip(), i > 0, value=chosen["games"][key],
+                change=lambda on, k=key: change(True, games={**self.macro["memory_match"]["games"], k: on}))
+        self.macro_text(wrap, "The macro gets to the Night Memory Match only by cannon and parachute, and only at night.", 4)
+        games = [key for key, *_ in MEMORY if chosen["games"][key]]
+        if not games:
+            return
+        self.label(wrap, "What not to match for", S(11)).pack(anchor="w", pady=(16, 0))
+        self.macro_text(wrap, "It never matches these on purpose. Two tiles it hasn't seen yet can still turn out to be "
+                              "such a pair.", 2)
+        grid = tk.Frame(wrap, bg=BG)
+        grid.pack(anchor="w", pady=(8, 0))
+        items = memory_data()["items"]
+        for i, item in enumerate(sorted({item for key in games for item in items_of(key)}, key=lambda i: items[i]["name"])):
+            cell = tk.Frame(grid, bg=BG)
+            cell.grid(row=i // 3, column=i % 3, sticky="w", padx=(0, 10), pady=2)
+            self.icon(cell, items[item]["icon"] or items[item]["name"], 28).pack(side="left", padx=(0, 4))
+            switch = self.macro_switch(cell, items[item]["name"], item in chosen["blacklist"], lambda on, i=item: change(
+                blacklist=[k for k in items if (on if k == i else k in self.macro["memory_match"]["blacklist"])]))
+            switch.pack(side="left")
+            switch.macro_key = ("leave", item)  # there is a switch for Glue above
+        self.macro_follow(self.macro_text(wrap, "", 4, CREAM), self.macro_memory_empty)
+
+    def macro_memory_empty(self):
+        """The games that are paid for and have nothing left to match for."""
+        chosen = self.macro["memory_match"]
+        empty = [memory_data()["games"][key]["name"] for key, *_ in MEMORY
+                 if chosen["games"][key] and set(items_of(key)) <= set(chosen["blacklist"])]
+        return {"text": f"Nothing is left to match for in {words(empty)}, but it still costs the same." if empty else ""}
 
     def macro_vicious_block(self, wrap):
         """The hunt for the Vicious Bee (vicious.py)."""
@@ -865,15 +919,16 @@ class MacroPage:
         few = [f for f, (more_than, _way) in VICIOUS_FIELDS.items() if bees <= more_than]
         return {"text": f"With {bees} bees in your hive (Getting around tab) it leaves out {words(few)}." if few else ""}
 
-    def macro_collect_row(self, wrap, group, key, text, picture, every, note, line, fg=CREAM):
-        """One thing to collect, or the like: its switch, how often it is ready and a few words about it."""
+    def macro_collect_row(self, wrap, group, key, text, picture, every, note, line, fg=CREAM, value=None, change=None):
+        """One thing to collect, or the like: its switch, how often it is ready and a few words about it. value and
+        change: for a switch that isn't simply group's key."""
         row = self.macro_row(wrap, line=line)
         self.icon(row, picture, 28).pack(side="left", padx=(0, 12))
         name = tk.Frame(row, bg=BG, width=200, height=33)
         name.pack(side="left")
         name.pack_propagate(False)
-        self.macro_switch(name, text, self.macro[group][key], lambda on: self.macro_set(
-            group, {**self.macro[group], key: on}), S(11)).pack(side="left")
+        self.macro_switch(name, text, self.macro[group][key] if value is None else value, change or (
+            lambda on: self.macro_set(group, {**self.macro[group], key: on})), S(11)).pack(side="left")
         if every:
             self.label(row, every, B(10), MUTED, width=16, anchor="w").pack(side="left")
         if note:
