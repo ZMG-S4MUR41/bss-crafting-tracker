@@ -197,12 +197,14 @@ def summary(s):
         only = [listed[0] if len(listed) == 1 else f"the {len(listed)} quests on your list"] if listed else []
         if givers:
             only.append(f"the quests from {words(givers) if len(givers) < 4 else f'the {len(givers)} givers you switched on'}")
+        easiest = s["quest_order"] == "easiest"
         if not s["only_listed"]:
-            text = "Works on your quests" + (", the ones on your list first" if listed else "")
+            text = "Works on your quests" + (
+                ", the easiest first" if easiest else ", the ones on your list first" if listed else "")
         elif not only:
             text = "Works on no quests, because your list is empty and no quest giver is switched on"
         else:
-            text = f"Works only on {words(only)}"
+            text = f"Works only on {words(only)}" + (", the easiest first" if easiest and (givers or listed[1:]) else "")
         out = [f"{text}, and gathers in {s['field']}{' in between' if only or not s['only_listed'] else ''}."]
     elif len(turns) > 4:
         out = [f"Gathers in {len(turns)} fields in turn, in each for its own time."]
@@ -739,6 +741,20 @@ class MacroPage:
                    tip="Brings the game to the front and looks through your quest menu.")
         read.pack(side="right")
         read.enable(not self.macro_busy)
+        by_list = self.macro["quest_order"] == "list"
+        which = Segments(wrap, (("easiest", "Easiest first"), ("list", "By my list")), self.macro["quest_order"],
+                         lambda v: self.macro_set("quest_order", v, True))
+        which.pack(anchor="w", pady=(0, 8))
+        for v, b in which.buttons.items():
+            b.macro_key = ("quest order", v)
+        if not by_list:
+            self.macro_text(wrap, "It works out how long each quest still takes, from how fast things came in so far, and "
+                                  "does the shortest first. Quests with parts that only you can do come last.", 0,
+                            pady=(0, 12))
+            if order:
+                self.macro_text(wrap, ("Only what is on your list counts now, not its order." if self.macro["only_listed"]
+                                       else "Your list doesn't count now.") + " It is kept for when you go by it again.",
+                                0, pady=(0, 4))
 
         def state(title):
             giver = whose(title)
@@ -753,10 +769,10 @@ class MacroPage:
                     "the next one takes its place" if next_here else "not in your quest menu now"}
         for i, title in enumerate(order, 1):
             row = self.macro_row(wrap, line=i > 1, pad=4)
-            self.label(row, str(i), H(11), HONEY, width=2, anchor="w").pack(side="left", padx=(0, 8))
+            self.label(row, str(i), H(11), HONEY if by_list else FAINT, width=2, anchor="w").pack(side="left", padx=(0, 8))
             self.macro_movers(row, title, i == 1, i == len(order), lambda step, t=title: self.macro_set(
                 "quests", move_quest(self.macro["quests"], t, step), True), lambda t=title: self.macro_toggle_quest(t))
-            self.macro_quest_name(row, title, S(11), lambda t=title: state(t))
+            self.macro_quest_name(row, title, S(11), lambda t=title: state(t), CREAM if by_list else FAINT)
         rest = [t for t in known if t not in order]
         if rest:
             self.label(wrap, "Click a quest to put it on the list", B(9), FAINT).pack(
@@ -770,8 +786,9 @@ class MacroPage:
             row.macro_key = ("remove", title)  # put on the list by keyboard, the keyboard is at its Remove button
         if not known:
             self.macro_text(wrap, "Read your quests to see the others here." if order else
-                            "Read your quests to see them here. With nothing on the list, the macro takes them in the "
-                            "game's own order, those from givers you switched on first.", 16 if order else 0)
+                            "Read your quests to see them here." + (
+                                " With nothing on the list, the macro takes them in the game's own order, those from "
+                                "givers you switched on first." if by_list else ""), 16 if order else 0)
         self.macro_switch(wrap, "Leave every other quest alone", self.macro["only_listed"],
                           lambda on: self.macro_set("only_listed", on)).pack(anchor="w", pady=(20, 0))
         self.macro_follow(self.macro_text(wrap, "", 0, padx=(54, 0)), lambda: {
@@ -784,11 +801,11 @@ class MacroPage:
             "text": "It pins the quests it works on and reads them there. It never unpins a quest."
             if self.macro["pin_quests"] else "It opens the quest menu each time to read your quests."})
 
-    def macro_quest_name(self, row, title, font, look):
+    def macro_quest_name(self, row, title, font, look, fg=CREAM):
         """A quest in a list with what there is to say about it: after its name, or under it if there is no room."""
         box = tk.Frame(row, bg=BG)
         box.pack(side="left", fill="x", expand=True)
-        name = self.label(box, title, font, anchor="w")
+        name = self.label(box, title, font, fg, anchor="w")
         name.grid(row=0, column=0, sticky="w")
         note = self.macro_follow(self.label(box, "", B(9)), look)
 
@@ -838,7 +855,9 @@ class MacroPage:
                               "macro only looks every 2 hours. It never uses one that asks for anything.", 0,
                         pady=(0, 8))
         self.macro_collect_row(wrap, "beesmas", "quests", "Beesmas quests", "Gumdrops", "",
-                               "Half of the time in the fields. Hands in finished ones where it knows the way.", False, MUTED)
+                               ("Half of the time in the fields." if self.macro["quest_order"] == "list" else
+                                "In one order with the others.") + " Hands in finished ones where it knows the way.",
+                               False, MUTED)
         for key, text, picture, every, gives in BEESMAS:
             self.macro_collect_row(wrap, "beesmas", key, text, picture, every, gives, True, MUTED)
         self.macro_text(wrap, "The macro gets to the Gummy Beacon only by cannon and parachute.", 4)

@@ -736,7 +736,7 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
     """The tasks for these settings: always converting, then what was chosen on the Macro page. gather is the
     task for settings["field"]; read_quests(only=None) reads the quest menu; make_watch: see QuestTask.
     pins: a pinned.Tracker, which opens the menu only when the pinned quests don't tell enough."""
-    from bss.macro import errands
+    from bss.macro import easiest, errands
     convert = ConvertTask(balloon=settings["balloon"])
     tasks = [convert]
     # In DispenserTask's order: QuestTask takes one that is still ready after a stay ended for it for one nobody does
@@ -781,13 +781,15 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         return dispenser_ready(ctx) or (planters.calls_home(ctx) if planters else None)
     waiting = bool(wanted or planters)
 
-    def plan(quests, ctx, ask=questlog.choose):
+    paces = easiest.Paces(settings, getattr(ctx, "errands", None))
+
+    def plan(quests, ctx, ask=questlog.choose, **how):
         left = errands.time_left(ctx)  # near the run's end no trip is started that would go on past it
         now = settings if left > errands.ANT_TRIP_S else {**settings, "ant_quests": False}
         return ask(quests, now, ctx.controller.clock.now(), ctx.state.get("mob_visits"),
                    blocked=ctx.state.get("quest_blocked", ()),
                    errands=ctx.errands if left > errands.TRIP_S else None, wall=ctx.now(),
-                   beesmas_first=beesmas_turn(ctx))
+                   paces=paces, current=ctx.state.get("quest_now"), **how)
 
     def read_menu(ctx, only=None):
         opened = True
@@ -832,13 +834,14 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
     if settings["mode"] == "quests":
         ctx.state["shut"] = None  # which machines of Beesmas aren't unlocked: the quest menu tells
         tasks.append(QuestTask(
-            read=read_menu, plan=plan,
+            read=read_menu, plan=lambda quests, ctx: plan(quests, ctx, beesmas_first=beesmas_turn(ctx)),
             make_gather=lambda f, mins, check, wish: gather_in(f, minutes=mins, check=check, wish=wish),
             fallback=settings["field"], minutes=settings["quest_minutes"], trips={k: then_look(t) for k, t in trips_for(ctx).items()},
             auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings),
             make_watch=make_watch, errand=calls if waiting else None, meanwhile=stand_in(settings),
             waits=lambda quests, ctx: plan(quests, ctx, questlog.waiting),
-            hands_in=lambda quest: questlog.takes_it_in(quest, settings), pin=pin))
+            hands_in=lambda quest: questlog.takes_it_in(quest, settings), pin=pin, paces=paces,
+            order=(lambda quests, ctx: plan(quests, ctx, easiest.order)) if questlog.by_time(settings) else None))
         return tasks
     turns = [f for f in settings["rotation"] if f in fields]
     if len(turns) > 1:

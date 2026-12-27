@@ -44,6 +44,11 @@ class Follows(Case):
         for event, info, expected in (
                 ("start", {"task": "quests"}, (None, None)),
                 ("quest", {"quest": "Riley Bee: Goo", "field": "Rose"}, (None, "Riley Bee: Goo")),
+                ("quest", {"quest": "Riley Bee: Goo", "field": "Rose", "left": "about 12 min"},
+                 (None, "Riley Bee: Goo (about 12 min left)")),
+                ("quest", {"message": "quest order: Riley Bee: Goo about 12 min"},
+                 (None, "Riley Bee: Goo (about 12 min left)")),
+                ("quest", {"quest": "Riley Bee: Goo", "field": "Rose"}, (None, "Riley Bee: Goo")),
                 ("field", {"here": "Clover"}, (None, "Riley Bee: Goo")),
                 ("field", {"here": "Rose"}, ("Rose", "Riley Bee: Goo")),
                 ("gathered", {"task": "gather Rose"}, (None, "Riley Bee: Goo")),

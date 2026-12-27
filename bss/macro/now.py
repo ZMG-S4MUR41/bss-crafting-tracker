@@ -80,7 +80,8 @@ class LiveState:
             if "field" in info:
                 self.going = info["field"]
             if "field" in info or info.get("action"):
-                state["quest"] = plain(info["quest"]) if info.get("quest") else None
+                left = f" ({info['left']} left)" if info.get("left") else ""
+                state["quest"] = plain(info["quest"]) + left if info.get("quest") else None
         elif self.going and (event in ("round", "gathering") or event == "field" and info.get("here") == self.going):
             state["field"], self.going = plain(self.going), None
         elif event == "paused":

@@ -12,8 +12,10 @@ from bss.core.png import load_png
 from bss.macro import quests as q
 from bss.macro.engine import TaskFailed
 from bss.macro.routes import RouteError
-from bss.macro.settings import DEFAULTS
+from bss.macro.settings import DEFAULTS as SETTINGS
 from bss.macro.tasks import QuestTask, turn, turn_back
+
+DEFAULTS = {**SETTINGS, "quest_order": "list"}  # by the player's list; the easiest first is test_easiest.py's
 
 # OCR lines of the real menu (2026-12-21), as (top, text)
 PAGE = [(18, "Polar Bear: Strawberry Skewers"), (56, "Collect 120.000 Pollen from the Strawberry"),

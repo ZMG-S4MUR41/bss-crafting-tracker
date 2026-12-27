@@ -136,10 +136,19 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   The second takes every pattern plus each field's setup (pattern, size, camera turns, sprinkler spot).
 - **Quests or a field**: `--mode field --field Rose` stays in one field. `--mode quests` reads the game's quest
   menu and goes where the next unfinished objective can be done; `--quests "Brown Bear, Riley Bee: Extraction"`
-  puts those first and `--only-listed` leaves the rest alone. Quests from the
+  puts those first and `--only-listed` leaves the rest alone. Without `--quests` it does the quest first that takes the
+  least time, see the next point. Quests from the
   givers you switch on (`--auto-quests`) always count, whatever they are called: the next one takes the place of the one
   on your list. It gathers in `--field` only while there is nothing to do for any quest, for example until a mob is back,
   and the log says what it waits for.
+- **Easiest first** (`--quest-order easiest`, the default; **not yet tried in the game**): before each stay the macro
+  works out how many minutes every quest still takes, and does the shortest first. It goes by what is left and how fast
+  that came in there in earlier stays, which it keeps in `bss_macro_state.json`; until it has seen a field it uses set
+  values, some of them guesses. A field that helps two quests is worth more, waiting for a mob or an ant pass runs beside
+  the gathering, and it changes to another quest only when that takes less than two thirds of the time. Quests with parts
+  that only you can do come last. Beesmas quests, if switched on, are in the same order. The log says it: `quest order:
+  Black Bear: Pepper Patrol about 5 min, ...`. `--quest-order list`, or **By my list** on the Macro page under **What to
+  do**, goes by your list instead.
 - **Gather times**: every field has its own minutes. `--fields "Pine Tree:45, Rose:10"` gathers in several fields in
   turn; quests use the field's own time unless `--quest-minutes` says otherwise.
 - **Pinned quests**: the macro pins the quests it works on, and those of the givers you switched on, to the left of the
@@ -159,8 +168,8 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   keeps your amulet.
 - **Beesmas** (every machine's way walked and its prompt read in the game on 2026-12-25; collected from so far: the Honey Wreath): `--beesmas "stockings, feast"` collects from
   the machines of the event when they are ready: stockings, wreath, feast, gingerbread, snow_machine, candles, samovar, lid_art
-  and gummy_beacon (only by cannon). `quests` in that list works on the Beesmas quests too: for half of the time in the
-  fields, so that they get their turn beside those of the givers you switched on. Finished ones are handed in to Bee Bear and
+  and gummy_beacon (only by cannon). `quests` in that list works on the Beesmas quests too: in one order with the others,
+  or, when you go by your list, for half of the time in the fields. Finished ones are handed in to Bee Bear and
   to the six givers above, unless that costs you something; the others you hand in yourself. All are off until you switch them on,
   here or on the Macro page under **Collect**. A machine works only once the quest it is named after is done; until
   then the macro leaves it alone for 2 hours at a time. It never presses E on one that asks for anything. The machines wait for
@@ -258,6 +267,7 @@ Screen positions were measured on a 1920x1009 window.
 | `bss/ui/shell.py` | The window round the pages: sidebar, search, back and forward, wheel and keys, keeping pages |
 | `bss/ui/pages/` | One module for each page |
 | `bss/ui/app.py` | Your numbers, scanning, saving |
+| `bss/macro/easiest.py` | How long each quest still takes, and how fast things came in so far |
 | `bss/ui/macro_page.py` | The Macro page |
 | `bss/core/contracts.py` | Macro basics: key names, clocks, the key controller with stop, frames |
 | `bss/core/input.py` | Real keyboard input (SendInput scancodes); only sends once armed, stops if Roblox loses focus |

@@ -110,7 +110,17 @@ class Summary(unittest.TestCase):
         self.assertEqual(self.says(quests=["Brown Bear"], only_listed=True, ant_quests=True, auto_quests=["Bucko Bee"]),
                          "Gathers in Sunflower for 15 minutes at a time.")
 
+    def test_the_easiest_quests_first(self):
+        first, only = "the easiest first,", dict(mode="quests", only_listed=True)
+        self.assertEqual(self.says(mode="quests", quests=["Brown Bear"]),
+                         f"Works on your quests, {first} and gathers in Sunflower in between.")
+        self.assertIn(f"only on the 2 quests on your list, {first}", self.says(**only, quests=["a", "b"]))
+        self.assertIn(f"only on the quests from Bucko Bee, {first}", self.says(**only, auto_quests=["Bucko Bee"]))
+        self.assertNotIn("first", self.says(**only, quests=["Brown Bear"]) + self.says(**only))  # one, and none
+
     def test_quests(self):
+        says = self.says
+        self.says = lambda **changes: says(**{"quest_order": "list", **changes})
         self.assertEqual(self.says(mode="quests", field="Rose", rotation=["Rose", "Clover"]),
                          "Works on your quests, and gathers in Rose in between.")
         self.assertIn("the ones on your list first", self.says(mode="quests", quests=["Brown Bear"]))
@@ -479,6 +489,22 @@ class Page(unittest.TestCase):
         for words in ("Uses up one Gumdrop", "Uses up one Ant Pass each time", "always keeps the one you have",
                       "Taking a quest can't be undone", "feeding or crafting stay for you"):
             self.assertIn(words, said)
+
+    def test_easiest_first_or_by_the_list(self):
+        title, note = "Brown Bear: Solo", "Your list doesn't count now. It is kept for when you go by it again."
+        self.open(mode="quests", quests=[title])
+        self.assertIn(note, self.texts())
+        dimmed = self.named(title, tk.Label)[0].cget("fg")
+        self.named("By my list")[0].invoke()
+        self.redrawn()
+        self.assertEqual(self.app.macro["quest_order"], "list")
+        self.assertNotIn(note, self.texts())
+        self.assertNotEqual(self.named(title, tk.Label)[0].cget("fg"), dimmed)
+        self.named("Easiest first")[0].invoke()
+        self.redrawn()
+        self.assertEqual((self.app.macro["quest_order"], self.app.macro["quests"]), ("easiest", [title]))
+        self.open(only_listed=True)
+        self.assertTrue(any("Only what is on your list counts now" in t for t in self.texts()))
 
     def test_a_finished_quest_says_who_turns_it_in(self):
         self.open(mode="quests")
