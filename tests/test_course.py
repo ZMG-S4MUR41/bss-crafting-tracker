@@ -12,7 +12,7 @@ from unittest import mock
 from bss.macro import lookout as lo
 from bss.macro.course import AGAIN_S, ASIDE, FORGET_S, MISSED, PURSE, Course, rejoin, way, worth
 from bss.macro.leash import MARGIN, WalkingHands
-from bss.macro.movement import TILT_DOWN, TILT_UP, Walker
+from bss.macro.movement import TILT_UP
 from bss.macro.sprinkler import spin
 from bss.macro.tasks import BLIND_S, LEVEL_S, GatherTask
 from tests import test_leash, test_walking_looks as looks
@@ -23,12 +23,6 @@ NOWHERE = (0.0, 0.0)
 
 def anywhere(_place):
     return True
-
-
-def overhead(walker):
-    """As movement.Walker's."""
-    walker.tilt(TILT_UP + TILT_DOWN + 1)
-    walker.controller.wait(0.15)
 
 
 class Worth(unittest.TestCase):
@@ -367,11 +361,6 @@ class Stay(test_leash.Gathering):
     """Whole gathers. LAP comes back to where it begins; WIDE is as wide as the field."""
     LAP = "nm_Walk(4, RightKey)\nnm_Walk(6, FwdKey)\nnm_Walk(8, LeftKey)\nloop 2 {\nnm_Walk(3, BackKey)\n" \
           "nm_Walk(8, RightKey)\nnm_Walk(3, BackKey)\nnm_Walk(8, LeftKey)\n}\nnm_Walk(6, FwdKey)\nnm_Walk(4, RightKey)"
-
-    def setUp(self):
-        patch = mock.patch.object(Walker, "overhead", overhead, create=True)
-        patch.start()
-        self.addCleanup(patch.stop)
 
     def stay(self, text=None, minutes=6, field="Mushroom", above=True, tokens=None, prepare=None, world=None, facts=None,
              setup=None, **kw):

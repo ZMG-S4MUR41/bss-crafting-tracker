@@ -413,6 +413,7 @@ class Gathering(unittest.TestCase):
     def settings(self, field, text=None, **setup):
         s = st.json.loads(st.json.dumps(st.DEFAULTS))
         s["move"] = "walk"
+        s["overhead"] = False  # these are about the level camera; test_course.py is about the other
         if text:
             s["fields"][field] = {"pattern": "x", **setup}
             old = st.load_pattern
