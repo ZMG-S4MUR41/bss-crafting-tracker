@@ -71,8 +71,8 @@ class GatherTask(Task):
     ctx.lookout (lookout.Lookout), when there is one and the field's size is known, does the looking while the character
     walks: it stops neither for a look at the sprinkler nor at the end of a round. Without one it stands still for that.
 
-    overhead: then the camera also looks straight down during the rounds, and with tokens ({"hive": ..., "wish": ...}, see
-    course.Course) those seen from there are walked to first. All else is looked at with the camera level.
+    overhead: then the camera also looks straight down during the rounds, and with tokens ({"hive": ..., "wish": ..., "buffs": ...},
+    see course.Course) those seen from there are walked to first. All else is looked at with the camera level.
     """
 
     priority = 1

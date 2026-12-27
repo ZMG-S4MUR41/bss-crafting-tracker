@@ -194,7 +194,11 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   tokens it sees there first, the most useful one for the quest it works on or else for a hive of your colour, and then
   goes on with the pattern. On the Gather patterns tab you choose the colour (blue, red, white or mixed) and can switch
   off either; in a terminal it is `--hive red`, `--no-tokens` and `--level-camera`. With the camera level it sees no
-  tokens. Not yet tried in the game.
+  tokens. Which token is best also depends on the buffs that are on, which it reads off the buff bar (`bss/macro/
+  buffbar.py`): Blue Boost or Focus that is about to end comes before one that is full and fresh, a Token Link counts by
+  what else lies about, and with the bag nearly full honey counts for more. What a quest needs still comes first. The
+  numbers are in one table in `bss/macro/course.py`; how much each is worth is an opinion. The switch is "Choose by the
+  buffs that are on", in a terminal `--no-buffs`. Not yet tried in the game.
 - **Coconut Crab**: when it comes, the macro runs out of the Coconut field by the way home at once, and for the next 2
   hours it gathers in other fields: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).
 - **Planters** (off until you switch it on, on the Macro page, Planters): up to three, each with its field. The macro
