@@ -400,8 +400,7 @@ class GatherTask(Task):
 
     def look_down(self, ctx):
         self.above = True  # first: broken off half way, it isn't level any more either
-        ctx.walker.overhead()
-        ctx.walker.zoom_out()
+        ctx.walker.look_down()
         self.seen_from(ctx, above=True)
         self.above_from = ctx.controller.clock.now()
         self.track.mark(None)  # no picture from before or meanwhile
@@ -413,8 +412,7 @@ class GatherTask(Task):
         if not self.above:
             return
         self.seen_from(ctx, above=False)
-        ctx.walker.level()
-        ctx.walker.zoom_out()
+        ctx.walker.look_level()
         self.above_from = ctx.controller.clock.now() + again_in
         self.track.mark(None)
         note(ctx, "camera", view="level", why=why)
@@ -960,9 +958,8 @@ class GatherTask(Task):
 
     def natro_start(self, ctx):
         """From the end of Natro's path: its view, the sprinkler, then the setup's camera turns."""
-        ctx.walker.level()  # what is seen on the ground and the sprinkler's distance are worked out for this
+        ctx.walker.level_out()  # what is seen on the ground and the sprinkler's distance are worked out for this
         turn(ctx, self.view)
-        ctx.walker.zoom_out()  # and for the camera all the way out
         ctx.controller.wait(0.2)
         if self.find_middle(ctx):
             self.step(ctx, *(s - m for s, m in zip(self.spot, self.field_middle)))

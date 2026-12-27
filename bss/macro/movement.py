@@ -20,6 +20,9 @@ TURN_S = 0.02
 # (Walker.level, 20 degrees) is this many presses of Page Up from the one end and this many whole ones of Page Down from
 # the other; pressed on, it stays at the end.
 TILT_UP, TILT_DOWN = 4, 6
+# The game zooms one step for every press, however long the key is held (2026-12-27: held for 0.85 s five times in a row, the
+# camera came out a step each time). From beside the character it takes 5 to where it goes no further.
+ZOOM_STEPS = 7
 TILT_PAUSE_S = 0.15  # longer than a frame of the game, however slow it runs
 STOP_LOOK_S = 0.15  # a walk that ends within this isn't asked any more whether to stop: a picture takes a third of it
 MIN_WAIT_S = 1e-4  # smallest wait in a walk, so float rounding can't stall the clock
@@ -204,7 +207,7 @@ class Walker:
             self.controller.tap(key, TAP_S, times=n, gap=TAP_GAP_S)
 
     def camera(self, key, n):
-        """n presses of a key that turns or tilts the camera."""
+        """n presses of a key that turns, tilts or zooms the camera."""
         if n > 0:
             self.controller.check_stop()  # without it crab.Steps takes this press and one right before it for one
             self.controller.tap(key, self.turn_s, times=n, gap=self.turn_s)
@@ -220,13 +223,42 @@ class Walker:
     def zoom_out(self):
         """All the way out, after a turn and before a look. Whatever is behind the camera (a tree, the ramp, a hive)
         pushes it closer, and there it stays when nothing is behind it any more (2026-12-23), so one thing in the way
-        spoiled every look after it. It took 0.4 seconds from beside the character to where it goes no further, and up
-        to 0.75 since the snow fell (2026-12-25)."""
-        self.controller.tap("o", 0.85)
+        spoiled every look after it."""
+        self.camera("o", ZOOM_STEPS)
 
     def tilt(self, n):
         """Tilt n presses: positive = Page Up, negative = Page Down."""
         self.camera("pageup" if n > 0 else "pagedown", abs(n))
+
+    def together(self, ups):
+        """That many presses up with one out along with every one of them: the camera does both at once."""
+        c, s = self.controller, self.turn_s
+        c.check_stop()
+        for i in range(max(ups, ZOOM_STEPS)):
+            keys = ("pageup", "o") if i < min(ups, ZOOM_STEPS) else ("pageup",) if i < ups else ("o",)
+            c.down(*keys)
+            try:
+                c.wait(s)
+            finally:
+                c.up(*keys)
+            c.wait(s)
+
+    def look_down(self):
+        """From level (Walker.level) to straight above and all the way out, with two presses to spare. 0.3 seconds."""
+        self.together(TILT_UP + 2)
+
+    def look_level(self):
+        """From straight above (look_down) back to level, and all the way out. Up a little first, in case a press got
+        lost: level is counted from the top. Half a second."""
+        self.together(2)
+        self.controller.wait(max(0.0, TILT_PAUSE_S - self.turn_s))
+        self.tilt(-TILT_UP)
+
+    def level_out(self):
+        """level and zoom_out in one, from anywhere."""
+        self.together(TILT_UP + TILT_DOWN + 1)
+        self.controller.wait(TILT_PAUSE_S)
+        self.tilt(-TILT_UP)
 
     def level(self):
         """The camera looking down as camera.py has it: up to where it goes no further, straight over the character,

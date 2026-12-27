@@ -22,7 +22,7 @@ from bss.macro.dryrun import route_names
 from bss.macro.engine import Engine, Task, TaskFailed, load_fields
 from bss.macro.errands import DispenserTask
 from bss.macro.middle import Found
-from bss.macro.movement import Walker
+from bss.macro.movement import ZOOM_STEPS, Walker
 from bss.macro.quests import Quest, parse_objective
 from bss.macro.routes import RouteRunner, load_route
 from bss.macro.session import HoneyMeter, Tally
@@ -591,9 +591,8 @@ class Stays(Field):
         w = self.stay(12, self.settings("send \"{\" ZoomIn \" 3}\"\n" + self.ROUND))
         self.out_of_it(w)
         zooms = [(t, key) for t, key in w.keys if key in "io"]
-        self.assertEqual("".join(key for _t, key in zooms)[-4:], "iiio")
+        self.assertEqual("".join(key for _t, key in zooms)[-10:], "iii" + "o" * ZOOM_STEPS)  # a step for each press
         self.assertGreater(zooms[-1][0], w.left)
-        self.assertGreater(w.let_go["o"] - zooms[-1][0], 0.4)  # held until it is all the way out
 
     def test_while_it_searches_the_sprinkler(self):
         quiet = self.stay(seen=0.0, lookout=False)

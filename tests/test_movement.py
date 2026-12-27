@@ -169,6 +169,27 @@ class Camera(unittest.TestCase):
                     looks_down = max(-80, min(80, looks_down + {"pageup": 15, "pagedown": -15}[key]))
                 self.assertEqual(looks_down, there)
 
+    def test_out_and_tilted_at_once(self):
+        """look_down, look_level and level_out, from wherever the camera is zoomed to; a press each for a step, and one
+        press up may get lost."""
+        for zoomed in range(6):
+            for lost in (None, 0, 3):
+                c, backend, walker = recording()
+                looks_down, near = TILT, zoomed
+                for look, there in ((walker.look_down, OVERHEAD), (walker.look_level, TILT), (walker.level_out, TILT)):
+                    if look == walker.level_out:
+                        looks_down, near = -47.5, zoomed
+                    backend.events.clear()
+                    look()
+                    downs = [k for _t, k, e in backend.events if e == "down"]
+                    if lost is not None:
+                        downs.pop(lost if downs[lost] != "pagedown" else 0)
+                    for key in downs:
+                        near = max(0, near - (key == "o"))
+                        looks_down = max(-80, min(80, looks_down + {"pageup": 15, "pagedown": -15}.get(key, 0)))
+                    self.assertEqual((looks_down, near), (there, 0), (look.__name__, zoomed, lost))
+                    self.assertLess(backend.events[-1][0] - backend.events[0][0], 0.9)
+
     def test_level_however_slow_the_game_runs(self):
         """It adds up the presses of a frame before it holds the camera at the end of its way."""
         for frames in (8, 15, 24, 30, 45, 60, 144):
