@@ -217,7 +217,7 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
     toward_hives, away, to_ramp, from_ramp = ("w", "s", "d", "a") if facing_hives else ("s", "w", "a", "d")
     def to_the_ramp(out=SCAN_OUT):
         walker.walk(12, toward_hives)
-        walker.walk(out, away)
+        walker.walk(SCAN_OUT, away)  # never further out here: from 4.5 the push climbs the ramp
         walker.walk(9.6 * slots + 12, to_ramp)
         walker.walk(8, toward_hives)  # pushing along the ramp's side drifts the character outward: square up again
         walker.walk(out, away)

@@ -195,7 +195,7 @@ class Claim(unittest.TestCase):
         slot = rj.claim_hive(walker, FakeOcr(lambda box: []), frame, None, press=False, log=lambda m: None,
                              mine_only=True, is_mine=lambda: outs()[-1] > 5 and steps() == 12)
         self.assertEqual(slot, 2)
-        self.assertEqual(outs(), [3.6, 3.6, 5.2, 5.2])
+        self.assertEqual(outs(), [3.6, 3.6, 3.6, 5.2])
 
     def test_banner_marks_your_own_pad(self):
         walker, taps = Walker(), []
