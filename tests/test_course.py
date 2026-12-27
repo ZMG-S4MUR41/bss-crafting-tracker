@@ -47,6 +47,14 @@ class Worth(unittest.TestCase):
         # however far away it is
         self.assertGreater(worth("red", "blue", {"red"}) - PURSE / 2.5, worth("link", "blue", None))
 
+    def test_a_finer_kind_is_worth_what_its_group_is(self):
+        for kind, group in (("frog", "blue"), ("blue_bomb", "blue"), ("blue_boost", "blue"), ("red_boost", "red"),
+                            ("focus", "white")):
+            for hive in ("blue", "red", "white", "mixed"):
+                self.assertEqual(worth(kind, hive, None), worth(group, hive, None))
+                self.assertEqual(worth(kind, hive, {group}), worth(group, hive, {group}))
+        self.assertGreater(worth("frog", "blue", {"frog"}), worth("blue_bomb", "blue", {"frog"}))  # a quest may name one
+
     def test_a_kind_nobody_knows(self):
         self.assertEqual(worth("new", "blue", None), worth("other", "blue", None))
 

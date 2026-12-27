@@ -194,7 +194,8 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   tokens it sees there first, the most useful one for the quest it works on or else for a hive of your colour, and then
   goes on with the pattern. On the Gather patterns tab you choose the colour (blue, red, white or mixed) and can switch
   off either; in a terminal it is `--hive red`, `--no-tokens` and `--level-camera`. With the camera level it sees no
-  tokens. Not yet tried in the game.
+  tokens. Not yet tried in the game. It tells honey, blueberries, Token Link, Focus, Summon Frog, Blue Bomb, Blue Boost
+  and Red Boost; others it doesn't know yet and leaves alone.
 - **Coconut Crab**: when it comes, the macro runs out of the Coconut field by the way home at once, and for the next 2
   hours it gathers in other fields: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).
 - **Planters** (off until you switch it on, on the Macro page, Planters): up to three, each with its field. The macro

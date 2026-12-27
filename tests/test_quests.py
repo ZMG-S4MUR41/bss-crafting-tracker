@@ -195,10 +195,10 @@ class Slips(unittest.TestCase):
         for _name, kinds in q.NAMED_TOKENS:
             self.assertLessEqual(kinds, q.TOKEN_KINDS)
         try:
-            from bss.macro.tokens import KINDS
+            from bss.macro.tokens import GROUP, KINDS
         except ImportError:
             self.skipTest("no tokens.py yet")
-        self.assertEqual(set(KINDS) - q.TOKEN_KINDS, set())  # else "Tokens in the Clover Field" leaves some out
+        self.assertEqual({GROUP.get(kind, kind) for kind in KINDS} - q.TOKEN_KINDS, set())  # else "Tokens in the Clover Field" leaves some out
 
     def test_the_wish_for_a_stay(self):
         """What the quest asks for in the same field counts together, and what is done or grows elsewhere doesn't."""

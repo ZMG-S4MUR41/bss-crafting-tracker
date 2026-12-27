@@ -8,7 +8,7 @@ from bss.core.contracts import Frame
 from bss.core.png import load_png
 from bss.macro import tokens
 from bss.macro.camera import OVERHEAD, view
-from bss.macro.tokens import ABOVE, ACROSS, KINDS, SURE, Token, covered, find, place
+from bss.macro.tokens import ABOVE, ACROSS, GROUP, KINDS, SURE, Token, covered, find, place
 
 W, H = 1920, 1009
 GRASS = b"\x30\x60\x20\xff"
@@ -17,10 +17,15 @@ AT = {"token_honey": (340, 338), "token_honey_edge": (857, 692), "token_honey_ni
       "token_blueberry": (1287, 200), "token_frog": (1068, 208), "token_blue_boost": (1143, 206),
       "token_red_boost": (351, 332), "token_number": (945, 283), "above_planter": (1091, 343),
       "above_across": (693, 487), "above_turned": (1579, 241),
-      "token_bomb": (1150, 265), "token_bomb_night": (907, 131)}  # these two 2026-12-27, Dandelion and Bamboo
+      # From here on 2026-12-27, in several fields
+      "token_bomb": (1150, 265), "token_bomb_night": (907, 131), "token_link": (1072, 91),
+      "token_link_night": (967, 168), "token_link_edge": (412, 699), "token_focus": (910, 176),
+      "token_focus_night": (425, 110), "token_melody": (424, 232), "above_level": (972, 246), "above_mark": (248, 360)}
 SHOWS = {"token_honey": "honey", "token_honey_edge": "honey", "token_honey_night": "honey",
-         "token_blueberry": "blueberry", "token_frog": "blue", "token_blue_boost": "blue", "token_red_boost": "red",
-         "token_bomb": "blue", "token_bomb_night": "blue"}
+         "token_blueberry": "blueberry", "token_frog": "frog", "token_blue_boost": "blue_boost",
+         "token_red_boost": "red_boost", "token_bomb": "blue_bomb", "token_bomb_night": "blue_bomb",
+         "token_link": "link", "token_link_night": "link", "token_link_edge": "link",
+         "token_focus": "focus", "token_focus_night": "focus"}
 
 
 def picture(*names, at=None):
@@ -57,6 +62,26 @@ def drawn(x, y, turn=0.4, thin=0.6, size=1.0, bright=(230, 190, 40), face=(125, 
     return Frame(W, H, bytes(buf))
 
 
+def slab(x, y, rays, turn=0.4, thin=0.6, face=(126, 126, 126)):
+    """A slab at that place in tiles with black rays at these angles in degrees, turned with it."""
+    horizon, drop, scale, here = view(ABOVE, OVERHEAD)
+    far = here + y
+    px, py = W / 2 + x * scale * H / far, (horizon + drop / far) * H
+    long = ACROSS * scale * H / far / 2
+    buf = bytearray(GRASS * (W * H))
+    for row in range(int(py - long), int(py + long) + 1):
+        for col in range(int(px - long), int(px + long) + 1):
+            a = ((col - px) * math.cos(turn) + (row - py) * math.sin(turn)) / long
+            b = ((row - py) * math.cos(turn) - (col - px) * math.sin(turn)) / long / thin
+            out = math.hypot(a, b)
+            if out <= 1:
+                black = 0.4 < out < 0.88 and any(
+                    abs((math.degrees(math.atan2(b, a)) - ray + 180) % 360 - 180) < 9 for ray in rays)
+                r, g, b = (8, 8, 8) if black else face
+                buf[(row * W + col) * 4:(row * W + col) * 4 + 3] = bytes((b, g, r))
+    return Frame(W, H, bytes(buf))
+
+
 class Real(unittest.TestCase):
     def test_each_kind(self):
         for name, kind in SHOWS.items():
@@ -70,6 +95,12 @@ class Real(unittest.TestCase):
         for name in ("token_number", "above_planter", "above_across", "above_turned"):
             with self.subTest(name):
                 self.assertEqual([t for t in find(picture(name)) if t.sure >= SURE], [])
+
+    def test_what_is_grey_and_black_but_no_token_link(self):
+        """A note on the same slab, a bee's level, and a Pollen Mark, which isn't a token at all."""
+        for name in ("token_melody", "above_level", "above_mark"):
+            with self.subTest(name):
+                self.assertEqual(find(picture(name)), [])
 
     def test_the_messages_of_the_game_are_no_black_token(self):
         self.assertEqual([t for t in find(picture("token_bomb", at=(1500, 180))) if t.sure >= SURE], [])
@@ -85,7 +116,8 @@ class Real(unittest.TestCase):
         self.assertEqual(find(picture()), [])
 
     def test_only_the_kinds_it_names(self):
-        self.assertEqual({look.kind for look in tokens.LOOKS}, set(KINDS))
+        self.assertEqual({look.kind for look in tokens.LOOKS} | {"link"}, set(KINDS))
+        self.assertLessEqual(set(GROUP), set(KINDS))
 
 
 class Places(unittest.TestCase):
@@ -104,6 +136,19 @@ class Places(unittest.TestCase):
             with self.subTest(turn):
                 got = find(drawn(3, 1, turn=math.radians(turn)))
                 self.assertEqual([t.kind for t in got if t.sure >= SURE], ["honey"])
+
+    def test_the_rays_of_a_token_link_whichever_way_they_point(self):
+        for ahead in range(0, 180, 20):
+            with self.subTest(ahead):
+                got = find(slab(3, 1, [ahead + side + ray for side in (0, 180) for ray in (-32, 0, 32)]))
+                self.assertEqual([t.kind for t in got if t.sure >= SURE], ["link"])
+                self.assertLess(math.dist(got[0][1:3], (3, 1)), 0.25)
+
+    def test_a_slab_without_its_rays_or_of_another_colour_is_no_token_link(self):
+        rays = [side + ray for side in (0, 180) for ray in (-32, 0, 32)]
+        self.assertEqual(find(slab(3, 1, [])), [])
+        self.assertEqual(find(slab(3, 1, [0, 180])), [])
+        self.assertEqual(find(slab(3, 1, rays, face=(150, 126, 100))), [])
 
     def test_another_size_is_something_else(self):
         for size in (0.6, 1.8):

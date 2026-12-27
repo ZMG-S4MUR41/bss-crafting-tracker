@@ -15,6 +15,8 @@ lies on the way comes first by its price, and nothing waits for later.
 
 import math
 
+from bss.macro.tokens import GROUP
+
 # What a token is worth. TILES_EACH for every point is the most it may cost, in tiles walked more than the pattern alone
 TILES_EACH = 2.5
 WORTH = {"link": 8, "ticket": 6, "gumdrop": 5.5, "morph": 5.5, "treat": 4.5, "blueberry": 4, "strawberry": 4,
@@ -40,9 +42,10 @@ AGAIN, KEPT_S = 4, 60.0  # what still looks like a token there is a flower
 
 
 def worth(kind, hive, wish):
-    """What a token of that kind (tokens.KINDS) is worth to that hive; 0: not walked to. wish: the kinds a quest needs."""
-    of = {**WORTH, **HIVES.get(hive, HIVES["mixed"])}
-    return of.get(kind, of["other"]) + (WISH if wish and kind in wish else 0)
+    """What a token of that kind (tokens.KINDS) is worth to that hive, or else one of its group (tokens.GROUP); 0: not
+    walked to. wish: the kinds or groups a quest needs."""
+    of, group = {**WORTH, **HIVES.get(hive, HIVES["mixed"])}, GROUP.get(kind, kind)
+    return of.get(kind, of.get(group, of["other"])) + (WISH if wish and (kind in wish or group in wish) else 0)
 
 
 def way(a, b):

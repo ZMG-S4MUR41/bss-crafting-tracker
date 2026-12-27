@@ -6,8 +6,11 @@ it. One colour alone says little (goo, balloons, planters and petals have them a
 of the right size are hardly ever anything else. So a token is only told when both show; the ones half behind a bee or a
 balloon are left out. They turn all the time and bees move on, so another look may find them.
 
-KINDS are the ones that could be told apart in pictures of 2026-12-23 and 24. Of the others (treats, strawberries,
-bombs, balloons, haste, focus, melody, token link ...) there were too few, or something else looks just like them.
+KINDS are the ones that could be told apart in pictures of 2026-12-23 to 27. Of the others (treats, strawberries,
+balloons, haste, melody, a gold star on a dark slab ...) there were too few, or something else looks just like them.
+
+Token Link has no colour to go by, only a plain grey that walls, snow and white flowers have as well, so it is found by
+its shape: a flat grey oval with short black rays on it. Pollen and Honey Marks look much like it, but have gold on them.
 """
 
 import math
@@ -64,7 +67,7 @@ _BERRY = ((6, 26), (20, 58), (34, 80)), ((22, 42), (46, 84), (62, 104))
 _PALE, _DARK_PALE = ((125, 195), (190, 255), (110, 184)), ((62, 91), (104, 133), (70, 99))
 _BLACK = (0, 24), (0, 26), (0, 30)
 _BLUE_FLOWER, _RED_FLOWER = ((38, 73), (66, 111), (92, 145)), ((92, 151), (32, 67), (32, 63))
-_GREEN = (3, 48), (88, 255), (0, 24)
+_GREEN, _LIGHT_GREEN = ((3, 48), (88, 255), (0, 9)), ((21, 48), (180, 255), (0, 24))  # bamboo has more blue in it
 LOOKS = (
     _Look("honey", (_GOLD, _DARK_GOLD), (_GOLD,), (_DARK_GOLD,), (), (0.06, 0.07, 0),
           (((0, 47), (0, 47), (0, 47)), _BADGE, ((225, 255), (225, 255), (0, 60)))),  # the last: sunflowers
@@ -76,18 +79,21 @@ LOOKS = (
     _Look("frog", (((34, 65), (96, 149), (76, 121)),), (((62, 151), (165, 255), (132, 217)),),
           (((34, 65), (96, 149), (76, 121)),), (((20, 42), (50, 95), (30, 75)),), (0.14, 0.18, 0.1)),
     # Blue Bomb: a black slab with a blue star on it, by day and at night. The last four keep out numbers, goo and bees
-    _Look("blue_bomb", (_BLACK,), (), (_BLACK,), (((40, 76), (72, 140), (148, 236)), ((22, 60), (48, 100), (95, 165))),
-          (0, 0.42, 0.08), (((120, 255), (0, 90), (0, 60)), ((0, 90), (130, 255), (0, 110)), ((200, 255), (150, 200), (0, 70)),
-                           ((225, 255), (225, 255), (225, 255)))),
+    _Look("blue_bomb", (_BLACK,), (), (_BLACK,),
+          (((40, 76), (72, 140), (148, 236)), ((22, 60), (48, 100), (95, 165))), (0, 0.42, 0.08),
+          (((120, 255), (0, 90), (0, 60)), ((0, 90), (130, 255), (0, 110)), ((200, 255), (150, 200), (0, 70)),
+           ((225, 255), (225, 255), (225, 255)))),
     # Focus: a black slab with a green eye and a green rim, by day and at night. Petals of that green have nothing black
-    _Look("focus", (_GREEN,), (), (((0, 17), (0, 19), (0, 17)),), (_GREEN,), (0, 0.1, 0.2), (((225, 255),) * 3,)),
+    _Look("focus", (_GREEN,), (), (((0, 17), (0, 19), (0, 17)),), (_GREEN, _LIGHT_GREEN),
+          (0, 0.1, 0.2), (((225, 255),) * 3,)),
     # The same slab with another flower
     _Look("blue_boost", (_BLUE_FLOWER,), (_PALE,), (_DARK_PALE,), (_BLUE_FLOWER,), (0.1, 0.07, 0.1)),
     _Look("red_boost", (_RED_FLOWER,), (_PALE,), (_DARK_PALE,), (_RED_FLOWER,), (0.1, 0.07, 0.1)),
 )
 
-# Token Link is a slab of plain grey with six black rays on it, three to one side and three to the other. Plain means that
-# red, green and blue are the same, so all three lie in one of these; how light it is depends on the sun
+# Token Link is a slab of plain grey with six black rays on it, three to a side. Plain means that red, green and blue are
+# the same, so all three lie in one of these; how light it is depends on the sun. In 1271 pictures of 2026-12-27 all 27
+# it was sure of were real, very roughly two thirds of those to be seen; most numbers were chosen on 718 of them
 _GREYS = tuple((v, v + 19) for v in range(108, 204, 12))
 WIDER = 5            # every so many pixels when looking for them
 PLAIN, FLAT = 13, 5  # so far apart are its red, green and blue at most, and its face from one grey all over
@@ -448,7 +454,7 @@ def _link(frame, x, y):
     if len(drawn) < CLEAR * 5 * TURN or len(middle) < 0.6 * 2 * TURN:
         return None  # letters or a coloured picture on it, or bees all over it
     black = drawn[int(0.95 * len(drawn))]
-    if black < BLACK or sum(d > 0.3 * black for d in middle) > 0.25 * len(middle):
+    if black < BLACK:
         return None
     counts = []
     for ring in rings[2:]:
@@ -457,7 +463,8 @@ def _link(frame, x, y):
         lengths = [next(n for n in range(1, TURN + 1) if not rays[(i + n) % TURN]) for i in starts]
         counts.append(sum(1 if n <= THIN else -1 for n in lengths))
     count = sorted(counts)[2]
-    if count < 3:
+    # With only three, a picture on a slab seen from its edge could be mistaken for them, so its middle has to be clear
+    if count < 3 or sum(d > 0.3 * black for d in middle) > (0.25 if count == 3 else 0.4) * len(middle):
         return None
     return x, y, (min(1.0, 0.1 + 0.15 * count) * min(1.0, (black - 0.3) / 0.4)
                   * min(1.0, (len(drawn) / 5 / TURN - 0.6) / 0.3))

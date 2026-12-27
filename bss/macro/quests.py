@@ -1462,8 +1462,9 @@ def fields_for(o, settings, data):
 
 
 def token_wish(o):
-    """The kinds of tokens (tokens.KINDS) an objective is served by, a set, or None when it makes no difference which
-    are picked up. The ability tokens of a colour are what brings the most pollen of that colour."""
+    """The kinds of tokens (tokens.KINDS, or groups of them, tokens.GROUP) an objective is served by, a set, or None when
+    it makes no difference which are picked up. The ability tokens of a colour are what brings the most pollen of that
+    colour."""
     if o.kind == "pollen":
         return {o.colour} if o.colour else None
     if o.mob == ANY_MOB:  # it asks for Rage tokens; whether one looks red or white from above isn't known
