@@ -424,19 +424,9 @@ class RouteRunner:
                     return self._run(again)
                 finally:
                     self._in_fallback = False
-        end = c.clock.now() + args["max_s"]
-        found = False
-        c.down(*keys)
-        try:
-            while True:
-                if self._seen(detector) is True:
-                    found = True
-                    break
-                if c.clock.now() >= end:
-                    break
-                c.wait(min(poll, max(0.0, end - c.clock.now())))
-        finally:
-            c.up(*keys)
+        up = getattr(self.detect, "prompt_up", None) if detector.endswith("_prompt") and "|" not in detector else None
+        found = self._run_to_prompt(keys, detector, args, 0.01, up) if up else self._run_until(
+            keys, detector, args["max_s"], poll)
         if not found:
             again = args.get("fallback_route")
             if again and again not in self._running:
@@ -456,6 +446,55 @@ class RouteRunner:
                 break
         else:
             raise RouteFailed(name, i, step, on_fail, f"{detector} lost after overshoot correction")
+
+    def _run_until(self, keys, detector, max_s, poll):
+        """Holds the keys until the detector says yes: True, or False after max_s seconds."""
+        c = self.controller
+        end = c.clock.now() + max_s
+        c.down(*keys)
+        try:
+            while True:
+                if self._seen(detector) is True:
+                    return True
+                if c.clock.now() >= end:
+                    return False
+                c.wait(min(poll, max(0.0, end - c.clock.now())))
+        finally:
+            c.up(*keys)
+
+    def _run_to_prompt(self, keys, detector, args, poll, up):
+        """_run_until for a prompt: stops at once for any prompt, seen by its colours (up), and only then reads what it
+        says. Read while running, the cannon's was missed on a busy computer: it shows for half a second on the way past
+        (2026-12-27: 22 trips in a night). True when it stands at one that says the right thing or has just run past
+        one; another one, to trade with somebody say, is run past."""
+        c = self.controller
+        left = args["max_s"]
+        while left > 0:
+            began = c.clock.now()
+            if not self._hold_until(keys, up, left, poll):
+                return False
+            left -= c.clock.now() - began
+            c.wait(args.get("settle_ms", self.SETTLE_MS) / 1000)
+            if self._seen(detector) is True or not up() or self._seen(detector) is True:
+                return True
+            self.log.append(f"another prompt than {detector}; going on")
+            began = c.clock.now()
+            self._hold_until(keys, lambda: not up(), left, poll)
+            left -= c.clock.now() - began
+        return False
+
+    def _hold_until(self, keys, true, max_s, poll):
+        c = self.controller
+        end = c.clock.now() + max_s
+        c.down(*keys)
+        try:
+            while not true():
+                if c.clock.now() >= end:
+                    return False
+                c.wait(min(poll, max(0.0, end - c.clock.now())))
+            return True
+        finally:
+            c.up(*keys)
 
     def _step_until(self, name, i, step, args, keys, detector, on_fail):
         """Short steps with a look after each, for small targets a held key would run past

@@ -59,6 +59,14 @@ class Detect:
         v = self.value(name)
         return v if v is None or isinstance(v, bool) else bool(v)
 
+    def prompt_up(self):
+        """Whether any prompt with the E key is on the screen, whatever it says: by its colours, in a twentieth of a
+        second. Reading one takes several times that, and more on a busy computer."""
+        from bss.macro.rejoin import prompt_signs
+        self._frame = None
+        frame = self.frame()
+        return frame is not None and prompt_signs(frame)[1]
+
     def _in_field(self):
         pct = self.value("backpack_pct")
         if pct is None:

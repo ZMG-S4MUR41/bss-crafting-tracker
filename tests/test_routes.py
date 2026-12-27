@@ -165,6 +165,42 @@ class Running(unittest.TestCase):
         self.assertAlmostEqual(x, strafed - 0.5, delta=0.01)
         self.assertTrue(any("stepping back" in line for line in rig.runner.log))
 
+    def _past_prompts(self, shows, reads=0.4):
+        """Prompts along the way: {(from, to) in tiles: whether it is the cannon's}. Reading one takes `reads` seconds,
+        while the character walks on."""
+        rig = Rig([route({"strafe_until": {"keys": ["d"], "detector": "cannon_prompt", "max_s": 3, "settle_ms": 500,
+                                           "overshoot_back_tiles": 1.5, "back_tries": 9}})], sim=True)
+
+        def at():
+            x = rig.backend.position[0]
+            return next((is_it for (a, b), is_it in shows.items() if a <= x <= b), None)
+
+        class Eyes:
+            def __call__(self, name):
+                said = at()
+                rig.c.wait(reads)
+                return bool(said)
+
+            def prompt_up(self):
+                rig.c.wait(0.05)
+                return at() is not None
+        rig.runner.detect = Eyes()
+        return rig
+
+    def test_stops_for_a_prompt_before_it_is_read(self):
+        rig = self._past_prompts({(5, 7): True})
+        rig.run()
+        self.assertTrue(5 <= rig.backend.position[0] <= 7)
+
+    def test_runs_past_somebody_elses_prompt(self):
+        rig = self._past_prompts({(2, 3): False, (6, 8): True})
+        rig.run()
+        self.assertTrue(6 <= rig.backend.position[0] <= 8)
+
+    def test_no_prompt_at_all(self):
+        with self.assertRaises(RouteFailed):
+            self._past_prompts({(2, 3): False}).run()
+
     def test_overshoot_still_lost_fails(self):
         det = Detector(cannon_prompt=[True, False])
         rig = Rig([route({"strafe_until": {"keys": ["d"], "detector": "cannon_prompt", "max_s": 3,

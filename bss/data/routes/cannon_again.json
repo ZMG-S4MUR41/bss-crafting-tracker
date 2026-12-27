@@ -10,7 +10,7 @@
     {"walk": {"tiles": 3, "keys": ["a"]}},
     {"walk": {"tiles": 5, "keys": ["s"]}},
     {"walk": {"tiles": 2, "keys": ["w"]}},
-    {"keys": {"ops": [["down", "space"], ["down", "a"], ["ms", 100], ["up", "space"], ["tiles", 2], ["down", "s"], ["tiles", 8], ["up", "s"], ["up", "a"]]}},
+    {"keys": {"ops": [["down", "space"], ["down", "a"], ["ms", 100], ["up", "space"], ["tiles", 2], ["down", "s"], ["tiles", 8], ["up", "s"], ["down", "w"], ["tiles", 3], ["up", "w"], ["up", "a"]]}},
     {"strafe_until": {"keys": ["a"], "detector": "cannon_prompt", "max_s": 3, "settle_ms": 500, "overshoot_back_tiles": 1.5, "back_tries": 9, "on_fail": "reset"}}
   ]
 }
