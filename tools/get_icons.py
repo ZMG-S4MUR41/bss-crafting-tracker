@@ -25,16 +25,27 @@ NAMES = ["Gummy Boots", "Tide Popper", "Honey", "Blue Extract", "Red Extract", "
          "Dark Scythe", "Gummyballer", "Gummy Mask", "Demon Mask", "Coconut Belt", "Planter of Plenty",
          "Invigorating Vial", "Refreshing Vial", "Ticket", "Ant Pass",
          "Black Bear", "Brown Bear", "Bucko Bee", "Honey Bee", "Polar Bear", "Riley Bee", "Mother Bear",
-         "Panda Bear", "Science Bear", "Spirit Bear", "Onett"]
+         "Panda Bear", "Science Bear", "Spirit Bear", "Onett",
+         # What the macro collects, matches and plants
+         "Treat", "Star Treat", "Jelly Beans", "Micro-Converter", "Festive Bean", "Cloud Vial", "Gingerbread Bear",
+         "Night Bell", "Silver Egg", "Gold Egg", "Diamond Egg", "Mythic Egg", "Snowflake", "Beequip Case",
+         "Memory Match", "Mega Memory Match", "Winter Memory Match", "Wealth Clock", "Honey Wreath", "Beesmas Feast",
+         "Honeyday Candles", "Samovar", "Gummy Beacon",
+         *(f"{kind} Planter" for kind in ("Plastic", "Candy", "Red Clay", "Blue Clay", "Tacky", "Pesticide",
+                                          "Heat-Treated", "Hydroponic", "Petal", "Paper", "Ticket", "Festive"))]
 WIKI_FILE = {"Planter of Plenty": "The_Planter_Of_Plenty.png",  # wiki file names that differ from the item name
              "Black Bear": "Black.png", "Brown Bear": "Brown.png", "Polar Bear": "Polar.png", "Honey Bee": "HoneyBee.png",
              "Mother Bear": "MotherBearTrans.png", "Panda Bear": "Panda.png", "Science Bear": "Science.png",
-             "Spirit Bear": "SpiritBear.png", "Onett": "Onett2023.png"}
+             "Spirit Bear": "SpiritBear.png", "Onett": "Onett2023.png",
+             "Mega Memory Match": "MegaMemoryMatch.png"}
 # The part to use, as shares of the trimmed picture: a whole bear, or a bee with both wings, is too small at 24 pixels
 PART = {"Black Bear": (0, 0, 0.77, 0.56), "Brown Bear": (0.16, 0, 0.88, 0.52), "Polar Bear": (0.12, 0, 0.92, 0.485),
         "Mother Bear": (0, 0, 0.80, 0.405), "Panda Bear": (0.08, 0, 0.92, 0.55), "Science Bear": (0.09, 0, 0.90, 0.51),
         "Spirit Bear": (0.38, 0, 0.96, 0.51), "Onett": (0.28, 0, 0.72, 0.245),
-        "Bucko Bee": (0.24, 0, 0.92, 1), "Riley Bee": (0.24, 0, 0.92, 1), "Honey Bee": (0.2, 0, 0.92, 1)}
+        "Bucko Bee": (0.24, 0, 0.92, 1), "Riley Bee": (0.24, 0, 0.92, 1), "Honey Bee": (0.2, 0, 0.92, 1),
+        # A machine of Beesmas without the hall it stands in
+        "Honey Wreath": (0.14, 0.06, 0.86, 0.52), "Honeyday Candles": (0.12, 0.22, 0.88, 0.66),
+        "Samovar": (0.3, 0.08, 0.78, 0.68), "Beesmas Feast": (0.2, 0, 1, 0.52), "Wealth Clock": (0.12, 0, 0.88, 0.42)}
 LIGHTER = {"Black Bear": 1.9, "Bucko Bee": 1.35, "Riley Bee": 1.25}  # too dark to make out on the dark pages
 AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
          "Chrome/131.0 Safari/537.36")

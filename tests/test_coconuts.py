@@ -28,10 +28,10 @@ PARTS = [(864, 400), (1024, 504), (712, 72), (544, 424),  # a disc each: two bri
 DISCS = [(1.8, -2.9), (4.9, -5.8), (-1.4, 5.7), (-5.1, -1.8)]
 
 
-def part(i):
+def part(i, name="coconut_discs.png", at=None):
     """Grass with that part of a picture on it, where it was."""
-    strip, buf, (left, top) = load_png(Path(__file__).parent / "pictures" / "coconut_discs.png"), \
-        bytearray(GRASS * (W * H)), PARTS[i]
+    strip, buf, (left, top) = load_png(Path(__file__).parent / "pictures" / name), bytearray(GRASS * (W * H)), \
+        at or PARTS[i]
     n = strip.height
     for row in range(n):
         at = (row * strip.width + i * n) * 4
@@ -58,16 +58,27 @@ def drawn(*discs, size=ACROSS):
 FULL, HALF = (41, 255, 44), (43, 190, 40)
 
 
+def fallen(frame):
+    """What find() has of it but for the one word that the character stands on something."""
+    return [c for c in find(frame) if c.left is not None]
+
+
 class Pictures(unittest.TestCase):
     def test_real_discs(self):
         for i, want in enumerate(DISCS):
             with self.subTest(i):
-                got = find(part(i))
+                got = fallen(part(i))
                 self.assertEqual(len(got), 1)
                 self.assertLess(math.dist((got[0].x, got[0].y), want), 0.3)
                 self.assertEqual(got[0].kind, "coconut")
-        self.assertLess(find(part(1))[0].left, 0.5)     # the brightest
-        self.assertGreater(find(part(3))[0].left, 1.5)  # the thin one
+        self.assertEqual(find(part(1))[0].left, LEFT[-1][1])  # the brightest: full, and nobody knows for how long
+        self.assertGreater(find(part(3))[0].left, 2.8)        # the thin one
+
+    def test_the_one_it_stands_on(self):
+        """Of 2026-12-27, a second before it landed: a balloon, bees, numbers and the character are on it."""
+        got = find(part(0, "coconut_under.png", (664, 208)))
+        self.assertEqual([c.left for c in got], [None])
+        self.assertLess(math.hypot(got[0].x, got[0].y), 1)
 
     def test_what_is_none(self):
         for i in range(len(DISCS), len(PARTS)):
@@ -82,12 +93,12 @@ class Pictures(unittest.TestCase):
         self.assertLess(got[0].left, got[1].left)
 
     def test_two_that_touch(self):
-        got = find(drawn((-2.4, 2, FULL), (2.4, 3, FULL)))
+        got = fallen(drawn((-2.4, 2, FULL), (2.4, 3, FULL)))
         self.assertEqual(sorted(round(c.x / 2.4) for c in got), [-1, 1])
 
     def test_the_wrong_size_is_none(self):
-        self.assertEqual(find(drawn((0, 2, FULL), size=9)), [])
-        self.assertEqual(find(drawn((0, 2, FULL), size=2.4)), [])
+        self.assertEqual(fallen(drawn((0, 2, FULL), size=9)), [])
+        self.assertEqual(fallen(drawn((0, 2, FULL), size=2.4)), [])
 
     def test_place(self):
         x, y = place(W / 2, (VIEW.horizon + VIEW.drop / VIEW.here) * H, W, H)
@@ -142,6 +153,25 @@ class Choice(unittest.TestCase):
         self.c.saw([((3.4, 0), 0.25)], (0, 0), 1.2)  # still there: it hasn't landed
         self.assertAlmostEqual(self.c.falling[0].lands, 1.2 + LAST)
 
+    def test_as_long_as_it_shows_it_has_not_landed(self):
+        """2026-12-27: it went by the time alone and left 0.8 s before the coconut was there."""
+        self.c.saw([((3, 0), 0.5)], (3, 0), 0)
+        one = self.c.falling[0]
+        for t in (0.3, 0.6, 0.9, 1.2, 1.5):
+            self.c.saw([((2.2, 0.7), None)], (3, 0), t)
+            self.assertFalse(self.c.over(one, t + 0.29))
+            self.assertTrue(self.c.in_time(one, (3, 0), t + 0.29, 6.75))
+        self.c.saw([], (3, 0), 1.75)
+        self.assertTrue(self.c.over(one, 1.5 + WAIT + 0.01))
+        self.assertEqual((one.place, one.lands, self.c.seen), ((3, 0), 0.5, 1))
+
+    def test_the_word_that_it_stands_on_one_begins_none(self):
+        self.c.saw([((0, 0), None)], (0, 0), 0)
+        self.assertEqual((self.c.falling, self.c.seen), ([], 0))
+        self.c.saw([((9, 0), 2)], (0, 0), 0.3)
+        self.c.saw([((0, 0), None)], (0, 0), 0.6)  # nor is it the one over there
+        self.assertEqual(self.c.falling[0].last, 0.3)
+
     def test_gone_too_soon_was_none(self):
         self.c.saw([((3, 0), 2.4)], (0, 0), 0)
         self.c.saw([], (0, 0), 0.3)
@@ -187,7 +217,7 @@ class Under(looks.Walking):
         h.course = self.course = Course("blue", wish, coconuts=True)
         return h
 
-    def shown(self, spots, until, lands=None, tokens=(), step=0.3, haste=lambda t: False):
+    def shown(self, spots, until, lands=None, tokens=(), step=0.3, haste=lambda t: False, told=lambda left: left):
         """Pictures every so often of what lies at places in the field. spots: [(x, y, when it lands)]. They come 0.1 s
         late, taken where the character then is."""
         film = self.film
@@ -198,7 +228,7 @@ class Under(looks.Walking):
             while t + 0.1 <= now and t < until:
                 walked = self.track.then(t)
                 here = [at + then - now for at, then, now in zip(self.track.place, walked[1], self.track.walked)]
-                seen = [Coconut("coconut", *spin((x - here[0], y - here[1]), -walked[2]), 0.8, at - t)
+                seen = [Coconut("coconut", *spin((x - here[0], y - here[1]), -walked[2]), 0.8, told(at - t))
                         for x, y, at in spots if at - 2.4 < t < at]
                 seen += [Token(kind, *spin((x - here[0], y - here[1]), -walked[2]), 0.7) for kind, x, y in tokens]
                 film.queue.append((t + 0.1, (t, [], (0, haste(t)), seen)))
@@ -228,6 +258,18 @@ class Under(looks.Walking):
         self.assertIn("1 seen, 1 stood under", self.course.report()["coconuts"])
         self.assertLess(self.clock.now(), 2.2 + WAIT + 0.4 + 17 / looks.SPEED * 1.1)
         self.assertEqual(self.c.held, set())
+
+    def test_it_stays_until_the_disc_is_gone(self):
+        """However wrong the time was that its colour told."""
+        h = self.hands()
+        self.shown([(5.0, 5.0, 3.0)], 6, told=lambda left: max(left - 0.6, 0.1))
+        path = self.where()
+        h.walk(20, "w")
+        h.finish()
+        near = [t for t, p in path if math.dist(p, (5, 5)) < REACH]
+        self.assertLess(near[0], 2.5)
+        self.assertLess(math.dist([p for t, p in path if t < 3.0][-1], (5, 5)), REACH)  # and no step away before that
+        self.assertEqual(self.course.coconuts.under, 1)
 
     def test_it_waits_with_no_key_down(self):
         h = self.hands()

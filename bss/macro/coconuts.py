@@ -6,14 +6,16 @@ The Coconut Canister drops five of them, half a second apart, with every fifth s
 character (wiki, "Coconut", "Coconut Canister", "Coconut Clogs", 2026-12-27; of harm from these it says nothing). The
 Coconut Crab's hurt; but where that may come the camera stays level (tasks.tend_camera), and then nothing is looked for.
 
-Where one lands a flat green disc lies on the flowers. It comes on very thin and gets thicker until the coconut is there,
-so its colour says how much time is left. The coconut itself shows only in the last half second.
+Where one lands a flat green disc lies on the flowers. It comes on thin, is full after some 0.8 seconds and stays so for
+2.3 more; then the coconut is there and the disc is gone. So only while it still gets thicker does its colour say how much
+time is left, and who stands on one stays until it is gone. The coconut itself shows only in the last half second.
 
 What this rests on: 1,271 pictures of 2026-12-26 and 27, most from above and three seconds and more apart. All that
 find() took, and what it nearly took, looked at by eye: 33 discs in 19 of those from above and nothing else; one on green
 goo it misses, and very thin ones it leaves for the next picture. And one disc in grey pictures of a level camera, ten a second, up to its end.
-No picture shows the character walk to one: how near is near enough, and that it gets there in time, is for the game to
-show.
+How it goes on in time is from four discs filmed from their beginning to their end in Pineapple (9 pictures a second,
+2026-12-27). Before that the times here were too short, and the character walked away 0.8 s too soon.
+How near is near enough was never measured.
 """
 
 import math
@@ -33,10 +35,13 @@ LOOKS = 6
 THICK = 118           # a disc's own green, as 6 of 10 of its points are below it: thinner, goo looks like it
 FILLED, ROUND = 0.4, 0.12  # share of green in it at least (bees and numbers lie on it), and just outside it at most
 SHOWS = 0.45          # share of it that lies in the picture and not under a button, at least
-# Its green -> seconds until it lands. The grey disc: 0.47 of the white of a flower came through it 1.9 s before the end,
-# 0.36 at 1.6, 0.23 at 1.2 and 0.14 at 0.9. Discs of one picture, half a second from one to the next, fit that. On light
-# goo it is up to 0.4 s less than this says (Coconuts.saw takes the least)
-LEFT = ((118, 2.4), (126, 2.25), (150, 1.8), (171, 1.3), (191, 0.85), (205, 0.5), (213, 0.25))
+# Its green -> seconds until it lands, at most: a full one (205 and more) may have been so for long, and with something
+# on it or under it one looks thinner than it is. So the least time counts (Coconuts.saw)
+LEFT = ((108, 3.2), (140, 2.9), (170, 2.65), (205, 2.35))
+# The disc the character stands on, with its bees and balloons on it: the share of green in a disc's round near it, and
+# how much more than just outside. In the film 0.31 to 0.71 until it landed, and 0.2 without one
+UNDER, MORE = 0.27, 0.18
+UNDER_AT = [(0.7 * i, 0.7 * j) for i in range(-3, 4) for j in range(-3, 4) if math.hypot(i, j) < 3.2]
 
 # -- which one to stand under. How near is near enough was never measured: this is well inside the disc
 REACH = 1.5           # tiles from its middle
@@ -44,23 +49,25 @@ FAR = 12.0            # tiles; the furthest one that is walked to
 SAME = 2.0            # tiles; two discs in two pictures this close together are one
 SPARE = 0.1           # seconds it wants to be there before
 LAST = 0.15           # a disc that still shows is not hit yet: it has at least so many seconds left
+STANDS = 3.0          # tiles; the disc round the character is the one that is at most so far from it
 WAIT = 0.3            # seconds to wait on when it should have landed. Its disc is hidden or gone by then
 MISSED = 2            # so many pictures in a row without its disc and it was none, unless it is about to land
-LONGEST = 3.5         # seconds; what shows for longer is something else that is green. A disc shows for about 3
+LONGEST = 4.0         # seconds; what shows for longer is something else that is green. A disc shows for about 3.2
 HASTY = 1.0           # Coconut Haste not seen for so many seconds is over; if it shows again another one was caught
 
 
 class Coconut(NamedTuple):
-    """x tiles to the right of the character, y tiles ahead of it, as tokens.Token; left: seconds until it lands."""
+    """x tiles to the right of the character, y tiles ahead of it, as tokens.Token; left: seconds until it lands, at most.
+    None: only that the disc the character stands on is still there."""
     kind: str
     x: float
     y: float
     sure: float
-    left: float
+    left: float | None
 
 
 def time_left(green):
-    """Seconds until a disc of that green is hit."""
+    """Seconds until a disc of that green is hit, at most."""
     if green <= LEFT[0][0]:
         return LEFT[0][1]
     for (low, more), (high, less) in zip(LEFT, LEFT[1:]):
@@ -73,6 +80,12 @@ def place(x, y, width, height):
     """The tiles (to the right, ahead) from the character to what lies on the flowers at a pixel."""
     far = VIEW.drop / (y / height - VIEW.horizon)
     return (x - width / 2) * far / (VIEW.scale * height), far - VIEW.here
+
+
+def pixel(x, y, width, height):
+    """The other way round."""
+    far = VIEW.here + y
+    return width / 2 + x * VIEW.scale * height / far, (VIEW.drop / far + VIEW.horizon) * height
 
 
 def _spread(low, high, half):
@@ -185,8 +198,23 @@ class _Picture:
         return sorted(found)[len(found) * 6 // 10] if found else 0
 
 
+def _under(picture, frame):
+    """The disc the character stands on or beside, or None."""
+    best = None
+    for x, y in UNDER_AT:
+        at_x, at_y = pixel(x, y, frame.width, frame.height)
+        at = (at_x - picture.left) / STEP, (at_y - picture.top) / STEP
+        filled = picture.fit(*at)[0]
+        if filled >= UNDER:
+            more = filled - picture.round_it(*at)
+            if more >= MORE and (best is None or more > best[0]):
+                best = more, Coconut("coconut", x, y, filled, None)
+    return best and best[1]
+
+
 def find(frame, menu_open=False):
-    """The falling coconuts of one picture taken from straight above, the next to land first."""
+    """The falling coconuts of one picture taken from straight above, the next to land first; at the end, with no time, the
+    one the character stands on when that can't be told apart any more."""
     picture, discs, out = _Picture(frame, menu_open), [], []
     whole = [bytes(row) for row in picture.green], [bytes(row) for row in picture.seen]
     for _ in range(LOOKS):
@@ -211,7 +239,10 @@ def find(frame, menu_open=False):
         if round_it <= ROUND:
             at = place(picture.left + x * STEP, picture.top + y * STEP, frame.width, frame.height)
             out.append(Coconut("coconut", *at, min(1.0, 0.5 + (filled - FILLED) - round_it), time_left(green)))
-    return sorted(out, key=lambda c: c.left)
+    picture.green, picture.seen = (list(map(bytearray, rows)) for rows in whole)
+    under = _under(picture, frame) if any(1 in row for row in whole[0]) else None
+    out.sort(key=lambda c: c.left)
+    return [*out, under] if under and all(math.hypot(c.x, c.y) > STANDS for c in out) else out
 
 
 class Falling:
@@ -219,6 +250,10 @@ class Falling:
 
     def __init__(self, place, lands, t):
         self.place, self.lands, self.began, self.last, self.missed = place, lands, t, t, 0
+
+    def until(self):
+        """So long it is worth waiting there: a little longer than it was seen, whatever the time said."""
+        return min(max(self.lands, self.last) + WAIT, self.began + LONGEST)
 
 
 class Coconuts:
@@ -232,10 +267,16 @@ class Coconuts:
         self.hasty = None  # when Coconut Haste was last seen
 
     def saw(self, found, here, t):
-        """A picture of time t, taken from `here`: [(place, seconds left)]."""
+        """A picture of time t, taken from `here`: [(place, seconds left at most, or None: see Coconut)]."""
         old, matched = list(self.falling), []
         self.done = [d for d in self.done if t - d[1] < 1]
         for place, left in found:
+            if left is None:  # where exactly can't be told, but it is still there
+                one = min((f for f in old if f not in matched), default=None, key=lambda f: math.dist(f.place, here))
+                if one and math.dist(one.place, here) <= STANDS:
+                    matched.append(one)
+                    one.last, one.missed = t, 0
+                continue
             again = next((d for d in self.done if math.dist(place, d[0]) <= SAME), None)
             if again:
                 again[1] = max(again[1], t)
@@ -256,7 +297,7 @@ class Coconuts:
         for one in self.falling:
             if t - one.began > LONGEST:
                 self.done.append([one.place, t])
-        self.falling = [f for f in self.falling if t - f.began <= LONGEST and t < f.lands + WAIT
+        self.falling = [f for f in self.falling if t - f.began <= LONGEST and t < f.until()
                         and (f.missed < MISSED or f.lands - t < 2 * WAIT)]
 
     def moved(self, by):
@@ -273,7 +314,7 @@ class Coconuts:
 
     def over(self, one, now):
         """It has landed, or it never was one."""
-        return one not in self.falling or now > one.lands + WAIT
+        return one not in self.falling or now > one.until()
 
     def next(self, here, now, speed, stand):
         """The one to go to now from `here`, at so many tiles a second, or None: the first of those that can be caught one
@@ -295,7 +336,7 @@ class Coconuts:
 
     def in_time(self, one, here, now, speed):
         """Whether it still pays to go on to one; a little late is no reason to turn round."""
-        return now + max(0.0, math.dist(here, one.place) - REACH) / speed < one.lands + WAIT
+        return now + max(0.0, math.dist(here, one.place) - REACH) / speed < one.until()
 
     def landed(self, one, here, now):
         """Done with that one, whatever came of it."""

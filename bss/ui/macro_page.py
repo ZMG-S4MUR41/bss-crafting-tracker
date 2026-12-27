@@ -46,22 +46,22 @@ DISPENSERS = (("blueberry", "Blueberries", "Every 4 hours"), ("strawberry", "Str
               ("wealth_clock", "Wealth Clock", "Every hour"))
 USES_UP = {"glue": "Uses up one Gumdrop from your inventory each time."}
 PICTURES = {"blueberry": "Blueberry", "strawberry": "Strawberry", "glue": "Glue", "ant_pass": "Ant Pass",
-            "wealth_clock": "Ticket"}
+            "wealth_clock": "Wealth Clock"}
 # The machines of Beesmas: what each is called here, its picture, how often it is ready and what it gives
-BEESMAS = (("stockings", "Stockings", "Brown Bear", "Every hour", "A Beequip and two other items. It counts all 3."),
-           ("wreath", "Honey Wreath", "Black Bear", "Every 30 minutes", "Makes honey of a bag that is at least half full."),
-           ("feast", "Beesmas Feast", "Polar Bear", "Every 90 minutes", "Bond, treats, berries and seeds."),
-           ("gingerbread", "Gingerbread House", "Mother Bear", "Every 2 hours", "A Gingerbread Bear. They pile up."),
-           ("snow_machine", "Snow Machine", "Bucko Bee", "Every 2 hours", "Snow on every field. The server is told your name."),
-           ("candles", "Honeyday Candles", "Riley Bee", "Every 4 hours", "Three red bees for 30 minutes, and waxes."),
-           ("samovar", "Samovar", "Honeysuckle", "Every 6 hours", "Nectar, Honeysuckle and other items."),
+BEESMAS = (("stockings", "Stockings", "Beequip Case", "Every hour", "A Beequip and two other items. It counts all 3."),
+           ("wreath", "Honey Wreath", "Honey Wreath", "Every 30 minutes", "Makes honey of a bag that is at least half full."),
+           ("feast", "Beesmas Feast", "Beesmas Feast", "Every 90 minutes", "Bond, treats, berries and seeds."),
+           ("gingerbread", "Gingerbread House", "Gingerbread Bear", "Every 2 hours", "A Gingerbread Bear. They pile up."),
+           ("snow_machine", "Snow Machine", "Snowflake", "Every 2 hours", "Snow on every field. The server is told your name."),
+           ("candles", "Honeyday Candles", "Honeyday Candles", "Every 4 hours", "Three red bees for 30 minutes, and waxes."),
+           ("samovar", "Samovar", "Samovar", "Every 6 hours", "Nectar, Honeysuckle and other items."),
            ("lid_art", "Lid Art", "Onett", "Every 8 hours", "Three bees, seeds and other items."),
-           ("gummy_beacon", "Gummy Beacon", "Gummy Mask", "Every 8 hours", "Gumdrops on five fields. The server is told your name."))
+           ("gummy_beacon", "Gummy Beacon", "Gummy Beacon", "Every 8 hours", "Gumdrops on five fields. The server is told your name."))
 # The Memory Match machines: its picture, how often it is ready and what else there is to know (the price: memory.py)
-MEMORY = (("normal", "Royal Jelly", "Every 2 hours", ""), ("mega", "Ticket", "Every 4 hours", "It wants 15 badges."),
-          ("extreme", "Star Jelly", "Every 8 hours", ""),
-          ("night", "Moon Charm", "Every 8 hours", "Over 11 jumps: this one can fail."),
-          ("winter", "Gumdrops", "Every 4 hours", "In Beesmas, after Spirit Bear's quest."))
+MEMORY = (("normal", "Memory Match", "Every 2 hours", ""), ("mega", "Mega Memory Match", "Every 4 hours", "It wants 15 badges."),
+          ("extreme", "Mega Memory Match", "Every 8 hours", ""),
+          ("night", "Night Bell", "Every 8 hours", "Over 11 jumps: this one can fail."),
+          ("winter", "Winter Memory Match", "Every 4 hours", "In Beesmas, after Spirit Bear's quest."))
 VICIOUS_LEVELS = {"Clover": "1-3", "Spider": "2-4", "Cactus": "4-7", "Rose": "5-7", "Mountain Top": "6-8",
                   "Pepper": "9-12"}
 # As the game names them; the last three are used up by planting, the others come back when they are collected
@@ -955,12 +955,12 @@ class MacroPage:
 
     def macro_planters_tab(self, wrap):
         """Up to three planters: which, where, and whose they are (planters.py)."""
-        def change(**changes):
-            self.macro_set("planters", {**self.macro["planters"], **changes})
+        def change(redraw=False, **changes):
+            self.macro_set("planters", {**self.macro["planters"], **changes}, redraw)
 
-        def set_slot(i, **changes):
+        def set_slot(i, redraw=False, **changes):
             slots = self.macro["planters"]["slots"]
-            change(slots=[{**slot, **changes} if k == i else slot for k, slot in enumerate(slots)])
+            change(redraw, slots=[{**slot, **changes} if k == i else slot for k, slot in enumerate(slots)])
         p, fields = self.macro["planters"], list(load_fields())
         self.macro_text(wrap, "The macro takes a planter out of your items and places it near the sprinkler, where it "
                               "builds nectar while it grows.", 0)
@@ -978,9 +978,13 @@ class MacroPage:
         for i, slot in enumerate(p["slots"]):
             row = self.macro_row(wrap, line=i > 0)
             self.label(row, str(i + 1), H(11), HONEY, width=2, anchor="w").pack(side="left", padx=(0, 8))
+            picture = tk.Frame(row, bg=BG, width=28, height=28)  # empty as long as none is chosen
+            picture.pack(side="left", padx=(0, 10))
+            if slot["planter"]:
+                self.icon(picture, slot["planter"].removeprefix("The "), 28).pack()
             for key, value, values, take, width in (
                     ("planter", slot["planter"] or NO_PLANTER, [NO_PLANTER, *PLANTERS],
-                     lambda v, i=i: set_slot(i, planter="" if v == NO_PLANTER else v), 20),
+                     lambda v, i=i: set_slot(i, True, planter="" if v == NO_PLANTER else v), 20),
                     ("field", slot["field"] or NO_FIELD, fields, lambda v, i=i: set_slot(i, field=v), 14),
                     ("leave", LEAVE_ALONE if slot["leave"] else LOOK_AFTER, [LOOK_AFTER, LEAVE_ALONE],
                      lambda v, i=i: set_slot(i, leave=v == LEAVE_ALONE), 22)):
