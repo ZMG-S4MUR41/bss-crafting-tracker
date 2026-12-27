@@ -127,7 +127,7 @@ class Covered(unittest.TestCase):
                 self.assertEqual([t for t in find(picture("token_honey", at=at)) if t.sure >= SURE], [])
 
     def test_the_menu_only_while_it_is_open(self):
-        frame = picture("token_honey", at=(120, 400))
+        frame = picture("token_honey", at=(120, 600))
         self.assertEqual(len([t for t in find(frame) if t.sure >= SURE]), 1)
         self.assertEqual(find(frame, menu_open=True), [])
 

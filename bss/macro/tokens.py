@@ -60,7 +60,7 @@ _PALE, _DARK_PALE = ((125, 195), (190, 255), (110, 184)), ((62, 91), (104, 133),
 _BLUE_FLOWER, _RED_FLOWER = ((38, 73), (66, 111), (92, 145)), ((92, 151), (32, 67), (32, 63))
 LOOKS = (
     _Look("honey", (_GOLD, _DARK_GOLD), (_GOLD,), (_DARK_GOLD,), (), (0.06, 0.07, 0),
-          (((0, 24), (0, 24), (0, 24)), _BADGE)),
+          (((0, 47), (0, 47), (0, 47)), _BADGE, ((225, 255), (225, 255), (0, 60)))),  # the last: sunflowers
     # At night nothing shines on it: all of it is one dark gold, and only the drop stands out
     _Look("honey", (_DARK_GOLD,), (), (((102, 117), (82, 97), (0, 16)),), (((118, 215), (62, 160), (0, 90)),
           ((70, 101), (45, 81), (0, 20))), (0, 0.3, 0.12), (((160, 255), (161, 225), (0, 99)),)),
