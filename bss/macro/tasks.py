@@ -82,6 +82,7 @@ class GatherTask(Task):
     SAY_S = 60     # between two lines in the log about how far the objective is
     for_quest = False  # whether this stay is for a quest (QuestTask says so)
     left_for = None    # why the last stay ended
+    stayed = None      # and how many seconds it was in the field, without the ways
     ASTRAY_S = 12  # seconds the feed has to name only other fields: near an edge it does so for a moment
     above, course = False, None  # whether the camera is straight above; what is known of the tokens, during a stay
     REACH = 6.0    # tiles a round should have on every side; closer to the edge it goes round a point further in
@@ -193,7 +194,7 @@ class GatherTask(Task):
             self.look_out(ctx)
             self.open_menu(ctx)
             cycles, reason, bag = self.rounds(ctx)
-            self.left_for = reason
+            self.left_for, self.stayed = reason, clock.now() - start
             note(ctx, "gathered", task=self.name, cycles=cycles, reason=reason, bag=bag,
                  seconds=round(clock.now() - start, 1))
             self.close_menu(ctx)
@@ -1325,7 +1326,10 @@ class QuestTask(Task):
 
     waits(quests, ctx): quests.waiting for them, for the log and to tell whether there is anything to wait for.
 
-    pin(quests, plan): before a stay for plan, pins that quest and the givers' to the screen (pinned.Tracker)."""
+    pin(quests, plan): before a stay for plan, pins that quest and the givers' to the screen (pinned.Tracker).
+
+    order(quests, ctx): easiest.order for them, when the easiest is to be done first, else []. For the log: plan() goes by
+    it anyway. paces: the easiest.Paces that learns from the stays."""
 
     name = "quests"
     priority = 1
@@ -1340,7 +1344,9 @@ class QuestTask(Task):
     TELL_S = 900   # a talk in an earlier run: by then the player may have handed the quest in, and counted it
 
     def __init__(self, read, plan, make_gather, fallback, minutes=10, mob_minutes=3, trips=None, auto=(),
-                 stuck=None, make_watch=None, errand=None, meanwhile=None, waits=None, hands_in=None, pin=None):
+                 stuck=None, make_watch=None, errand=None, meanwhile=None, waits=None, hands_in=None, pin=None,
+                 order=None, paces=None):
+        self.order, self.paces, self.told_order = order, paces, None
         self.pin = pin or (lambda quests, plan: None)
         self.hands_in = hands_in or (lambda quest: quest.turn_in_to in self.auto)
         self.read, self.plan, self.make_gather, self.make_watch = read, plan, make_gather, make_watch
@@ -1536,6 +1542,19 @@ class QuestTask(Task):
             if n >= 2 and now - t < min(self.MOST_S, self.FORGIVE_S * 2 ** (n - 2))}
         return self.plan(self.without_stalled(now), ctx)
 
+    def time_left(self, ctx, quest=None):
+        """Log the quests' order when it is another than the last time, and return how long this one still takes: "about
+        12 min", or None when the time isn't what they go by."""
+        if not self.order:
+            return None
+        from bss.macro import easiest
+        lefts = self.order(self.without_stalled(ctx.controller.clock.now()), ctx)
+        titles = [x.quest.title for x in lefts if x.doable]
+        if titles and titles != self.told_order:
+            self.told_order = titles
+            note(ctx, "quest", message=f"quest order: {easiest.in_words(lefts)}")
+        return next((easiest.about(x.minutes) for x in lefts if quest and x.quest.title == quest.title), None)
+
     def called_away(self, ctx, since):
         """Why to end a stay in a field that began at `since` for something that isn't gathering, or None."""
         long_enough = ctx.controller.clock.now() - since >= self.STAY_S
@@ -1593,6 +1612,8 @@ class QuestTask(Task):
             self.called = None
         self.undone = self.called
         read = self.look(ctx)
+        if self.paces and read:
+            self.paces.read(self.quests)
         now = ctx.controller.clock.now()
         plan = self.next_plan(ctx)
         while plan is not None and getattr(plan, "action", "gather") == "gather" and self.getting_nowhere(ctx, plan):
@@ -1601,6 +1622,9 @@ class QuestTask(Task):
             waits = self.waits(self.quests, ctx)
             if all(left is None for _quest, _what, left in waits):
                 plan = self.set_aside_longest(ctx)
+        left = self.time_left(ctx, plan and plan.quest)
+        if plan is not None and plan.objective:  # not for a talk
+            ctx.state["quest_now"] = plan.quest.title
         if plan is None:
             field, minutes = self.fallback, self.minutes
             if self.meanwhile and field in ctx.state["quest_blocked"] and (
@@ -1614,7 +1638,8 @@ class QuestTask(Task):
             self.trip(ctx, plan)
             return
         else:
-            note(ctx, "quest", quest=plan.quest.title, field=plan.field, objective=plan.objective.text)
+            note(ctx, "quest", quest=plan.quest.title, field=plan.field, **({"left": left} if left else {}),
+                 objective=plan.objective.text)
             field = plan.field
             minutes = self.mob_minutes if plan.objective.kind == "mob" else self.minutes
         self.pin(self.quests, plan)
@@ -1635,17 +1660,27 @@ class QuestTask(Task):
             gather.watch = self.make_watch(plan.quest.title, plan.objective) if watched else None
             if watched and self.errand:
                 gather.watch.call = lambda: self.called_away(ctx, now)
+            if self.paces:
+                self.paces.begin(self.quests)
             gather.run(ctx)
             if getattr(gather.watch, "done", None) and not getattr(gather.watch, "called", False):
                 self.doubted.add(key)
+            if self.paces:
+                done = plan and getattr(gather, "left_for", None) == "quest objective done"
+                self.paces.end(field, (getattr(gather, "stayed", None) or ctx.controller.clock.now() - now) / 60,
+                               plan.objective if done else None)
             took_its_turn(ctx, plan and plan.quest, ctx.controller.clock.now() - now)
         except BrokenOff:  # you moved the character: that was no stay, and no fault of the field's
+            if self.paces:
+                self.paces.drop()
             if plan is not None:
                 self.stays.pop(self._key(plan.quest, plan.objective), None)
             raise
         except StopRequested:
             raise
         except Exception:  # whatever went wrong, a field that keeps failing is left alone for a while
+            if self.paces:
+                self.paces.drop()
             self.field_failures[field] = [self.field_failures.get(field, (0, 0))[0] + 1, ctx.controller.clock.now()]
             if plan is not None:
                 self.stays.pop(self._key(plan.quest, plan.objective), None)  # that was no stay

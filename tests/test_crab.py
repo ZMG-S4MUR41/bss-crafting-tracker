@@ -798,7 +798,7 @@ class TwoHours(Field):
         self.assertEqual(self.runs(task, 4), ["Rose", "Coconut", "Clover", "Rose"])
 
     def test_the_next_quest(self):
-        task = self.task(self.quests("Coconut", "Rose"), mode="quests")
+        task = self.task(self.quests("Coconut", "Rose"), mode="quests", quest_order="list")
         self.assertEqual(self.runs(task, 4), ["Coconut", "Rose", "Rose", "Rose"])
         self.assertEqual(self.ctx.state["quest_blocked"], {"Coconut"})
         self.clock.sleep(AWAY_S)

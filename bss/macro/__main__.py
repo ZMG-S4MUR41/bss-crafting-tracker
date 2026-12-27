@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from bss.macro import dryrun  # noqa: E402
 from bss.macro.patterns import PATTERNS, SIZES  # noqa: E402
-from bss.macro.settings import HIVES  # noqa: E402
+from bss.macro.settings import HIVES, QUEST_ORDERS  # noqa: E402
 
 
 def main(argv=None):
@@ -53,7 +53,10 @@ def main(argv=None):
     r.add_argument("--ant-quests", action="store_true", help="use an Ant Pass for quests that need ants")
     r.add_argument("--vicious", action="store_true", help="hunt the Vicious Bee at night (the character can die)")
     r.add_argument("--quest-minutes", type=float, help="longest stay in a field for a quest (default: the field's own)")
-    r.add_argument("--quests", help='work on these first, e.g. "Brown Bear, Riley Bee: Extraction"')
+    r.add_argument("--quests", help='work on these first, e.g. "Brown Bear, Riley Bee: Extraction" (with '
+                                     '--only-listed: on no others). Goes by this list unless --quest-order says otherwise')
+    r.add_argument("--quest-order", choices=QUEST_ORDERS, help="easiest: the quest that is done soonest first; list: by "
+                                                               "--quests or the list on the Macro page")
     r.add_argument("--only-listed", action="store_true", help="leave quests not named in --quests alone, but for those "
                                                                  "of the --auto-quests givers")
     r.add_argument("--bloom-field", help="where to go for a quest that takes any petals")
@@ -78,6 +81,7 @@ def main(argv=None):
     r.add_argument("--no-click", action="store_true", help="don't hold the mouse button to swing the tool")
     q = sub.add_parser("quests", help="open the quest menu, read it and show the plan (nothing else is done)")
     q.add_argument("--quests", help="as for run")
+    q.add_argument("--quest-order", choices=QUEST_ORDERS, help="as for run")
     i = sub.add_parser("import-pattern", help="add your own .ahk patterns")
     i.add_argument("paths", nargs="+")
     n = sub.add_parser("import-natro", help="take over patterns and field setups from a Natro Macro folder")
@@ -89,6 +93,9 @@ def main(argv=None):
     settings = st.load()
     if args.command in ("run", "quests") and args.quests is not None:
         settings["quests"] = [w.strip() for w in args.quests.split(",") if w.strip()]
+        settings["quest_order"] = "list"
+    if args.command in ("run", "quests") and args.quest_order:
+        settings["quest_order"] = args.quest_order
     if args.command == "run":
         for key, value in (("mode", args.mode), ("field", args.field), ("move", args.move), ("minutes", args.minutes),
                            ("hive_slot", args.slot), ("speed", args.speed), ("bloom_field", args.bloom_field)):
@@ -197,7 +204,8 @@ def show_quests(settings):
 
     from bss.core.capture import ScreenDriver
     from bss.core.ocr_service import OcrService
-    from bss.macro import quests
+    from bss.macro import easiest, quests
+    from bss.macro.errands import ErrandState
     from bss.macro.live import focus_game
     drv = ScreenDriver()
     if not focus_game(drv):
@@ -208,17 +216,23 @@ def show_quests(settings):
     if found is None:
         print("Couldn't open the quest menu")
         return 1
-    for q in quests.rank(found, settings["quests"], settings["only_listed"], settings["auto_quests"],
-                         settings["beesmas"]["quests"]):
-        print(q.title + ("  (finished: turn it in)" if q.done else ""))
+    when = {"errands": ErrandState(), "wall": time.time()}
+    in_turn, takes = quests.rank(found, settings["quests"], settings["only_listed"], settings["auto_quests"],
+                                 settings["beesmas"]["quests"]), {}
+    if quests.by_time(settings):
+        when["paces"] = easiest.Paces(settings, when["errands"])
+        lefts = easiest.order(found, settings, **when)
+        in_turn = [q for q in in_turn if q.done] + [x.quest for x in lefts]
+        takes = {x.quest.title: f"  ({easiest.about(x.minutes)}{'' if x.whole else ', and the rest needs you'})"
+                 for x in lefts if x.doable}
+    for q in in_turn:
+        print(q.title + ("  (finished: turn it in)" if q.done else takes.get(q.title, "")))
         for o in q.objectives:
             trip = {"ant": "Ant Challenge", "booster": f"{o.colour} field booster",
                     "vicious": "a Vicious Bee, at night"}.get(o.kind)
             where = "done" if o.done else trip or "/".join(quests.fields_for(o, settings, quests.load_data())) \
                 or "not something it can do"
             print(f"    {o.text}  -> {where}")
-    from bss.macro.errands import ErrandState
-    when = {"errands": ErrandState(), "wall": time.time()}
     plan = quests.choose(found, settings, **when)
     what = plan and (plan.field or f"{plan.action.replace('_', ' ')} {plan.giver or plan.colour or ''}".strip())
     print("Next:", f"{what} ({plan.why})" if plan else f"no quest to work on; gathering in {settings['field']} "

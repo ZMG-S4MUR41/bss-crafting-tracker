@@ -29,6 +29,7 @@ BEESMAS = ("stockings", "wreath", "feast", "gingerbread", "snow_machine", "candl
 MEMORY_GAMES = ("normal", "mega", "night", "extreme", "winter")  # the Memory Match machines, see memory.py
 MEMORY_FILE = NATRO_FIELDS.with_name("memory_match.json")
 GIVERS = ("Black Bear", "Brown Bear", "Bucko Bee", "Honey Bee", "Polar Bear", "Riley Bee")  # quests without end
+QUEST_ORDERS = ("easiest", "list")
 HIVES = ("blue", "red", "white", "mixed")  # the colour most of its bees have
 CLICK_MS = (20, 10000)
 SPARE_KEYS = ("F6", "F7", "F10", "F5", "Insert", "Home", "Pause")
@@ -37,6 +38,7 @@ MS_TO_TILES = 18 / 4 / 1000  # Natro's sprinkler distances are walking times at 
 DEFAULTS = {
     "mode": "field",          # field | quests
     "field": "Sunflower",
+    "quest_order": "easiest",  # easiest: the quest that is done soonest first, see easiest.py; list: by "quests"
     "quests": [],             # which quests first: givers ("Brown Bear") or quests ("Riley Bee: Extraction"); [] = all
     "only_listed": False,     # True: leave quests not in the list alone, but for those of auto_quests' givers
     "bloom_field": "Sunflower",  # for "any petals" quests; nobody has published spawn rates per field
@@ -196,6 +198,8 @@ def _fits(value, default, key):
         return value is None or isinstance(value, (int, float)) and not isinstance(value, bool)
     if key in ("hive_slot", "sprinkler_key"):
         return value is None or isinstance(value, int if key == "hive_slot" else str)
+    if key == "quest_order":
+        return value in QUEST_ORDERS
     if key == "hive":
         return value in HIVES
     if key == "click_ms":

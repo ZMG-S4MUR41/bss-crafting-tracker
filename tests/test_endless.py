@@ -212,7 +212,7 @@ class Lasting(unittest.TestCase):
         """With one left out for good after a few failures, a run could come to stand on the pad, or end."""
         fields, names = load_fields(), live.route_names()
         every, beesmas = dict.fromkeys(errands.DISPENSERS, True), dict.fromkeys(macro_settings.DEFAULTS["beesmas"], True)
-        ctx = mock.Mock(state={})
+        ctx = mock.Mock(state={}, **{"errands.paces.return_value": {}})
         for changes in ({}, {"field": "Coconut"}, {"rotation": ["Sunflower", "Rose"]}, {"mode": "quests"}):
             s = settings(**changes, dispensers=every, beesmas=beesmas)
             gather = live.gather_task(s, s["field"], names, fields)

@@ -155,6 +155,23 @@ class ErrandState:
                 and when(r.get("seen")) and when(r.get("next")) and all(r.get(n) is None or when(r[n]) for n in
                 ("placed", "grown")) and isinstance(r.get("misses", 0), int)} if isinstance(kept, dict) else {}
 
+    # -- how fast things come in (easiest.py)
+    def paces(self):
+        """{"blue petals@Clover": (amount, minutes)}, as far as they can be used."""
+        try:
+            kept = self._load().get("paces")
+        except OSError:
+            kept = None
+        return {k: (e["amount"], e["minutes"]) for k, e in kept.items() if isinstance(e, dict) and all(
+            isinstance(e.get(n), (int, float)) and not isinstance(e[n], bool) and math.isfinite(e[n]) and e[n] >= 0
+            for n in ("amount", "minutes")) and 0 < e["minutes"] <= 1440} if isinstance(kept, dict) else {}
+
+    def keep_pace(self, name, amount, minutes):
+        """False: it can't be written; this run still knows it."""
+        return self._save(lambda data: {"paces": {
+            **(data["paces"] if isinstance(data.get("paces"), dict) else {}),
+            name: {"amount": round(float(amount), 2), "minutes": round(float(minutes), 2)}}})
+
     # -- the file
     def _entry(self, name, now):
         try:
