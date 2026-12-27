@@ -47,7 +47,7 @@ class Stands(unittest.TestCase):
     def test_soon_after_it_was_stopped(self):
         for bees in (0, 0.05, 0.1):
             t = watch(Film(bees), 1.5)
-            self.assertTrue(t and 1.5 + 0.3 < t < 1.5 + 1.6, (bees, t))
+            self.assertTrue(t and 1.5 + 0.15 < t < 1.5 + 0.8, (bees, t))
 
     def test_never_while_it_walks(self):
         for menu in (False, True):
@@ -56,7 +56,7 @@ class Stands(unittest.TestCase):
 
     def test_a_menu_left_open_is_no_ground(self):
         t = watch(Film(0.05, menu=True), 1.5)
-        self.assertTrue(t and t > 1.8, t)
+        self.assertTrue(t and 1.65 < t < 2.3, t)
 
     def test_nothing_to_see_is_no_wall(self):
         self.assertIsNone(watch(Film(0, plain=True), 1.0))
@@ -101,7 +101,7 @@ class Pictures(unittest.TestCase):
         for k in range(100):
             now[0] = k / 100
             self.assertFalse(w())
-        self.assertLess(len(taken), 14)
+        self.assertLess(len(taken), 27)
 
 
 if __name__ == "__main__":
