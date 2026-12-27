@@ -265,6 +265,14 @@ def _amount(task):
     return _int((re.search(r"\d\S*", task) or [""])[0])
 
 
+def may_be(o, other):
+    """Whether these may be the same objective, with a word misread in one of them ("Defeat 1 spidg"): they ask for the
+    same amount, and in what both were understood they agree."""
+    need, theirs = (x.need or _amount(_task(x.text)) for x in (o, other))
+    return bool(need) and need == theirs and (o.kind == other.kind or "other" in (o.kind, other.kind)) and all(
+        a == b or a is None or b is None for a, b in ((o.field, other.field), (o.colour, other.colour), (o.mob, other.mob)))
+
+
 def field_of(task):
     """The field a task names ("Ant" for the Ant Field), or None: its whole name, then with slips, then what is
     left of it when the box's second line is missing ("... Pollen from the Strawberry")."""
@@ -1319,6 +1327,8 @@ class QuestWatch:
             return o.kind, o.field, o.colour, o.mob
         like = [o for o in quest.objectives if asks(o) == asks(self.objective)] or \
             [o for o in quest.objectives if _same(o.text, self.objective.text) and _shape(_task(o.text))]
+        if self.pinned and not like:  # it is read over the field there: more words come out wrong
+            like = [o for o in quest.objectives if may_be(o, self.objective)]
         self._places.update(o.place for o in like if o.place is not None)
         often = max(self._places.values(), default=0)
         return [o for o in quest.objectives if any(o is x for x in like) or 2 * self._places[o.place] >= often > 0]

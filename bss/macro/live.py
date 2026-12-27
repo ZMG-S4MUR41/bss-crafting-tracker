@@ -402,6 +402,8 @@ def off_course(ctx, why):
     if state.get("away") and why not in (CLOSED, CUT_OFF):
         state["wandered"] = True  # not at the spawn point any more, where the look for a hive begins
     ctx.deaths.forget()
+    if getattr(ctx, "pins", None):
+        ctx.pins.stale()  # you may have handed a quest in, or taken one
 
 
 def time_passed(ctx, engine, seconds):
@@ -1063,7 +1065,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         # spare_ocr is free then: the quest watch only reads during a stay in a field
         ctx.feed_watch = lambda drops: FeedWatch(lambda: feed_look(spare_ocr), drops, ctx.controller.clock.now, paused)
 
-        pins = pinned.Tracker(menu, quest_reader(ctx, menu), lambda: pinned.read(drv.game_frame(), ocr),
+        pins = ctx.pins = pinned.Tracker(menu, quest_reader(ctx, menu), lambda: pinned.read(drv.game_frame(), ocr),
                               ctx.controller.clock.now, ctx.controller.wait,
                               log=lambda m: write("quest", message=m)) if settings["pin_quests"] else None
 

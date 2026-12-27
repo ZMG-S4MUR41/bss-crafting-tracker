@@ -86,8 +86,26 @@ class Read(unittest.TestCase):
 
     @staticmethod
     def ocr(found):
+        """Of the whole list; in a strip of it that is looked at once more there is nothing."""
         return lambda frame, masks=None: {"width": frame.width, "lines": [
-            {"text": t, "words": [{"x": x, "y": y, "w": right - x, "h": 10}]} for x, y, right, t in found]}
+            {"text": t, "words": [{"x": x, "y": y, "w": right - x, "h": 10}]} for x, y, right, t in found
+            if frame.width == p.WIDTH]}
+
+    @staticmethod
+    def strips(found, all_of_it):
+        """What stands in the game is all_of_it, and the look at the whole list finds only found."""
+        def ocr(f):
+            if f.width == p.WIDTH:
+                return Read.ocr(found)(f)
+            top = max(y for _x, y, _r, _t in found if y < 250) + 9
+            for _ in range(ocr.looks):
+                top = max([y for _x, y, _r, _t in all_of_it if top <= y < top + 34], default=top) + 9
+            ocr.looks += 1
+            return {"width": f.width, "lines": [
+                {"text": t, "words": [{"x": 2 * x, "y": 2 * (y - top), "w": 2 * (right - x), "h": 20}]}
+                for x, y, right, t in all_of_it if top <= y < top + 34]}
+        ocr.looks = 0
+        return ocr
 
     def test_the_list_beside_the_closed_menu(self):
         frame = Frame(1920, 1009, b"\0" * (1920 * 4 * 1009))
@@ -100,6 +118,32 @@ class Read(unittest.TestCase):
         self.assertIsNone(p.read(frame, lambda f: None))
         self.assertIsNone(p.read(frame, self.ocr([(90, 14, 200, "Loading the menu")])))
 
+    def test_a_dropped_line_never_makes_the_rest_look_done(self):
+        """Read by the whole way, with each line passed over in turn, and each bar: nothing unfinished may count as done."""
+        frame = Frame(1920, 1009, b"\0" * (1920 * 4 * 1009))
+        whole = lines("#Bucko Bee: Petals", "Collect 200 Blueberries. 10/200", "Catch 50 Blue Bloom Petals in the Clover Field.",
+                      "+4/50", "Catch a Blue Bloom Petal in the Pineapple", "+Patch. 0/1",
+                      "#Polar Bear: Spiced Kebab", "Complete! Talk to Polar Bear.")
+        state = [quest("Bucko Bee", "Petals", "Collect 200 Blueberries. 10/200",
+                       "Catch 50 Blue Bloom Petals in the Clover Field. 4/50",
+                       "Catch a Blue Bloom Petal in the Pineapple Patch. 0/1"), quest("Polar Bear", "Spiced Kebab",
+                                                                                      "Defeat 2 Werewolves. 1/2")]
+        texts = [i for i, line in enumerate(whole) if line[3] != "x"]
+        for lost in [{i} for i in texts] + [set(pair) for pair in zip(texts, texts[1:])]:
+            found = p.read(frame, self.ocr([line for i, line in enumerate(whole) if i not in lost]))
+            new = p.update(state, found) if found else None
+            if new is not None:
+                self.assertFalse(any(o.done for o in new[0].objectives) or new[0].done, [whole[i][3] for i in lost])
+            mine = p.named(found, "Bucko Bee: Petals")
+            self.assertFalse(mine and mine.done, [whole[i][3] for i in lost])
+
+    def test_a_bar_passed_over_at_the_end_is_looked_for_once_more(self):
+        frame = Frame(1920, 1009, b"\0" * (1920 * 4 * 1009))
+        for lost in (1, 2, 4):  # its second line, the last bar, the last two
+            found = p.read(frame, self.strips(NOW[:-lost], NOW))
+            self.assertEqual([(x.unread, [(o.have, o.need) for o in x.objectives]) for x in found],
+                             [(0, [(1, 2)]), (0, [(4, 50), (0, 1)])], lost)
+
     def test_words_of_the_game_further_down_are_not_the_lists(self):
         frame = Frame(1920, 1009, b"\0" * (1920 * 4 * 1009))
         found = p.read(frame, self.ocr(NOW + [(100, 300, 160, "+11.6k")]))
@@ -110,7 +154,7 @@ class Read(unittest.TestCase):
         bad = NOW[:-1] + [(105, NOW[-1][1], 156, "Patch- on")]
 
         def ocr(f):
-            if f.width == p.WIDTH:
+            if f.width == p.WIDTH or f.height > 70:
                 return self.ocr(bad)(f)
             return {"lines": [{"text": "Patch. 0/1" if f.width == 3 * p.CROSS_X else "Patch- on", "words": []}]}
         self.assertEqual(p.read(frame, ocr)[1].objectives[1].need, 1)
@@ -130,6 +174,26 @@ class Update(unittest.TestCase):
         new = p.update(menu(), found)
         self.assertEqual([o.done for o in new[2].objectives], [True, True, False])
         self.assertFalse(new[2].done)
+
+    def test_two_that_ask_for_the_same_are_told_apart_by_the_amount(self):
+        both = [quest("Bucko Bee", "Scavenge", "Collect 1,155 Blue Ability Tokens. 3/1,155", "Collect 155 Blueberry Tokens. 3/155")]
+        one = quests_of(lines("#Bucko Bee: Scavenge", "Collect 155 Blueberry Tokens. 9/155"))
+        new = p.update(both, one)
+        self.assertEqual([(o.done, o.have) for o in new[0].objectives], [(True, 1155), (False, 9)])
+        self.assertEqual(p.update(new, one), new)  # and the next look needs no menu either
+
+    def test_a_word_that_came_out_wrong(self):
+        state = [quest("Polar Bear", "Mashed Blooms", "Collect 90,000 Pollen from the Pumpkin Patch. 0/90,000",
+                       "Catch 100 White Bloom Petals. 0/100", "Catch 10 Cyan Bloom Petals. 0/10", "Defeat 1 Spider. 0/1")]
+        for bad in ("Catch 10 cm Bloom Peta. 3/10", "Defeat 1 spidg. 0/1", "Catch 100 Whe Bloom Petals. 5/100"):
+            good = [o.text for o in state[0].objectives]
+            i = next(i for i, text in enumerate(good) if text.split()[1] == bad.split()[1])
+            new = p.update(state, [quest("Polar Bear", "Mashed Blooms", *good[:i], bad, *good[i + 1:])])
+            self.assertEqual(new and [o.done for o in new[0].objectives], [False] * 4, bad)
+
+    def test_a_number_that_was_not_read_is_not_the_old_one(self):
+        one = quests_of(lines("#Polar Bear: Spiced Kebab", "Defeat 2 Werewolves."))
+        self.assertIsNone(p.update(menu(), one)[1].objectives[1].have)
 
     def test_a_finished_quest_says_whom_to_talk_to(self):
         done = quests_of(lines("#Polar Bear: Spiced Kebab", "Complete! Talk to Polar Bear."))
@@ -215,16 +279,37 @@ class Tracking(unittest.TestCase):
         self.assertTrue(t.look()[1])
         self.assertFalse(t.look()[1])
 
-    def test_done_has_to_be_seen_twice(self):
+    def test_that_something_is_done_the_menu_confirms_once(self):
         t = self.tracker(quests_of(NOW))
         t.look()
-        done = quests_of(lines("#Polar Bear: Spiced Kebab", "Complete! Talk to Polar Bear."))
-        pictures = [done, quests_of(NOW)]
-        t.looks = lambda: pictures.pop(0)
-        self.assertTrue(t.look()[1])  # the two don't agree: the menu
-        t.looks = lambda: done
+        self.shown[0] = quests_of(lines("#Polar Bear: Spiced Kebab", "Complete! Talk to Polar Bear."))[0]
+        self.assertTrue(t.look()[1])
+        self.list = p.update(menu(), self.shown[:1])
+        self.assertTrue(t.look()[1])
         quests, opened = t.look()
         self.assertEqual((opened, quests[1].done), (False, True))
+
+    def test_a_look_that_went_wrong_is_taken_again_before_the_menu_is_opened(self):
+        t = self.tracker(quests_of(NOW))
+        t.look()
+        half = quests_of([line for line in NOW if line[3] != "4/50" and "Clover" not in line[3]])
+        pictures = [half, half, quests_of(NOW)]
+        t.looks = lambda: pictures.pop(0)
+        self.assertFalse(t.look()[1])
+
+    def test_a_pinned_quest_that_is_gone_was_handed_in_by_you(self):
+        t = self.tracker(quests_of(NOW))
+        t.look()
+        t.working = "Bucko Bee: Petals"
+        t.look()
+        polar = self.shown.pop(0)
+        self.assertTrue(t.look()[1])
+        self.assertFalse(t.look()[1])
+        self.shown.insert(0, polar)
+        t.look()
+        pictures = [self.shown[1:], list(self.shown)]  # its heading was passed over, that's all
+        t.looks = lambda: pictures.pop(0)
+        self.assertFalse(t.look()[1])
 
     def test_pins_what_is_not_pinned_and_leaves_the_others(self):
         t = self.tracker([menu()[1]])
@@ -385,6 +470,13 @@ class Watch(unittest.TestCase):
         self.assertIsNone(w.done)
         w.saw(left)
         self.assertEqual(w.done, "quest objective done")
+
+    def test_not_when_it_is_there_with_a_word_misread(self):
+        w = self.watch(quests_of(NOW)[1])
+        w.open()
+        for _ in range(4):
+            w.saw(q.Quest("Bucko Bee", "Petals", [q.parse_objective("Catch 50 Blue Bloom Petals in the over Fiel 8/50")], 1))
+        self.assertEqual((w.done, w.progress), (None, (8, 50)))
 
     def test_not_when_a_bar_was_passed_over(self):
         w = self.watch(quests_of(NOW)[1])

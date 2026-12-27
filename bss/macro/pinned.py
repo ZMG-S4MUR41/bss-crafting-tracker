@@ -19,8 +19,9 @@ FACE = 28       # the giver's picture before the heading: what is read there are
 SAME_BAR = 17   # the two lines of a bar are 12 to 14 apart, two bars 22 or more
 NEXT_BAR = (18, 26)   # from the last line before a bar to its first one
 NEXT_HEAD = (26, 33)  # from the last line of a quest to the next heading
-GAP = 52        # a line that was passed over leaves less than this
+GAP = 75        # a bar of two lines that was passed over leaves up to 62
 ROOM = 640      # no quest is pinned that would make the list go on below this: it lies over the field
+OF_A_BAR = re.compile(r"\d\s*/\s*\d|omplete!")
 HEAD, BAR = 28, 35    # about how much of the list a heading takes, and a bar of two lines at most
 
 
@@ -70,8 +71,31 @@ def quest_of(card):
         giver = q.giver_of(clean)
         named = giver, q.HONEY_HUNT if giver == "Honey Bee" else clean
     own = [q.parse_objective(bar) for bar in bars]
+    talks = [q._talk_to(o.text) for o in own]
+    if any(t is not None for t in talks):
+        giver = q.giver_name(named[0])
+        if missing or len(own) > 1 or talks[0] and giver and talks[0] != giver:
+            # It is all that is left of a finished quest: here it belongs to the next one, whose heading was passed over
+            own, missing = [o for o, t in zip(own, talks) if t is None], True
     good = [o for o in own if o.done or q._verb(o.text) and q._shape(q._task(o.text)) or o.kind != "other"]
     return q.Quest(*named, good, len(own) + (missing or not own)) if named[1] else None
+
+
+def _below(panel, ocr, line):
+    """What stands under the last line that was read. A line passed over further up leaves a gap, but not one at the end:
+    it is looked for once more, larger. [line] as in cards."""
+    y = int(line[1]) + 9
+    if y + 20 > panel.height:
+        return []
+    strip = panel.crop(0, y, CROSS_X, 42)
+    result, out = ocr(q.larger(strip, 2)) or {}, []
+    k = strip.width / (result.get("width") or 2 * strip.width)
+    for words, text in ((x.get("words"), x["text"]) for x in result.get("lines", [])):
+        if words and (OF_A_BAR.search(text) or q.VERB.match(text.strip())):
+            x, right = words[0]["x"] * k, (words[-1]["x"] + words[-1]["w"]) * k
+            if abs((x + right) / 2 - MIDDLE) <= OFF:
+                out.append([x, y + sorted(w["y"] for w in words)[len(words) // 2] * k, right, text])
+    return sorted(out, key=lambda line: line[1])
 
 
 def _strip_again(panel, ocr, y, size):
@@ -97,13 +121,18 @@ def read(frame, ocr):
             lines.append([words[0]["x"] * k, sorted(w["y"] for w in words)[len(words) // 2] * k, (words[-1]["x"] + words[-1]["w"]) * k,
                           line["text"]])
     lines = _the_list(sorted(lines, key=lambda line: line[1]))
+    for _ in range(3):  # bars at the end, one after the other
+        more = _below(panel, ocr, lines[-1]) if lines else []
+        if not more:
+            break
+        lines += more
     for line in lines:
         x, y, right, text = line
         # the last words of a bar are how far it is
         if x < CROSS_X and re.search(r"\w", text) and not re.search(r"/|omplete", text) and abs(
                 (x + right) / 2 - MIDDLE) <= OFF and not any(0 < o[1] - y <= SAME_BAR for o in lines):
             again = next((a for a in (_strip_again(panel, ocr, y, size) for size in (2, 3))
-                          if re.search(r"\d\s*/\s*\d|omplete!", a)), None)
+                          if OF_A_BAR.search(a)), None)
             line[3] = again or text
     listed = cards(lines)
     if lines and not listed:
@@ -135,13 +164,15 @@ def asks(o):
 
 
 def match(o, others):
-    """Which of the objectives is this one, or None: what it asks for and how much, else its words."""
-    like = [x for x in others if q._same(x.text, o.text) and q._shape(q._task(x.text))] or \
-        [x for x in others if o.kind != "other" and asks(x) == asks(o)]
-    if len(like) > 1:
-        same = [x for x in like if (x.need or q._amount(q._task(x.text))) == (o.need or q._amount(q._task(o.text)))]
-        like = same or like
-    return like[0] if like else None
+    """Which of the objectives is this one, or None: by its words, else by what it asks for and how much. Blue Ability and
+    Blueberry Tokens ask for the same as far as gathering goes: there the amount tells."""
+    def amount(x):
+        return x.need or q._amount(q._task(x.text))
+    like = [x for x in others if q._same(x.text, o.text) and q._shape(q._task(x.text))]
+    if not like:
+        like = [x for x in others if o.kind != "other" and asks(x) == asks(o)
+                and (amount(x) == amount(o) or not amount(x) or not amount(o))]
+    return next((x for x in like if amount(x) == amount(o)), like[0]) if like else None
 
 
 def update(quests, pinned):
@@ -163,18 +194,23 @@ def update(quests, pinned):
         if p.unread:
             return None
         left, new, seen = [o for o in old.objectives if not o.done], [], []
-        for o in old.objectives:
-            now = match(o, [x for x in p.objectives if not any(x is s for s in seen)])
+        pairs = [None] * len(old.objectives)
+        for which in (match, lambda o, others: next((x for x in others if not o.done and q.may_be(o, x)), None)):
+            for i, o in enumerate(old.objectives):
+                if pairs[i] is None:
+                    pairs[i] = which(o, [x for x in p.objectives if not any(x is s for s in seen)])
+                    seen += [pairs[i]] if pairs[i] else []
+        for o, now in zip(old.objectives, pairs):
             if now is None:  # isn't shown any more
                 new.append(q.replace(o, done=True, have=o.need))
                 continue
             if o.done:
                 return None
-            seen.append(now)
             back = now.have is not None and o.have is not None and now.have < o.have
             if back:
                 return None  # misread, or begun anew
-            new.append(q.replace(o, have=o.have if now.have is None else now.have, need=o.need or now.need))
+            # Not read is None: with the old number it would look as if nothing came of the stay
+            new.append(q.replace(o, have=now.have, need=o.need or now.need))
         if len(seen) != len(p.objectives) or len(p.objectives) > len(left):
             return None
         out[out.index(old)] = q.replace(old, objectives=new, boxes=max(old.boxes or 0, len(new)))
@@ -194,6 +230,7 @@ class Tracker:
     run. looks(): a picture's pinned quests, or None. log(message)."""
 
     OFTEN_S = 30 * 60  # quests that aren't pinned get further too
+    LOOKS = 3          # pictures of the list before the menu is opened
     TRIES = 2          # so often in that time the menu is opened to pin the same quest
 
     def __init__(self, menu, read, looks, now, wait, log=None):
@@ -203,6 +240,7 @@ class Tracker:
         self.last = []  # the menu's, as last read
         self.working = None  # the title of the quest that the last stay was for
         self.tried = {}  # title -> when
+        self.shown = ()  # the titles that were pinned at the last look
 
     def stale(self):
         """The next look has to be at the menu: something was handed in or taken."""
@@ -216,22 +254,30 @@ class Tracker:
             return self.looks()
         return first
 
+    def gone(self, seen):
+        """Whether a quest that was pinned at the last look isn't any more."""
+        return seen is not None and any(not named(seen, title) for title in self.shown)
+
     def look(self, only=None):
         """(quests, whether the menu was opened): as QuestMenu.read, from the pinned list if that will do."""
         seen = self.pinned()
-        if seen and self.quests is not None and self.now() - self.at < self.OFTEN_S:
-            new = update(self.quests, seen)
-            if new is not None and (only is None and (not self.working or named(seen, self.working))
-                                    or only is not None and named(seen, only)):
-                # Done, by a bar that isn't there any more: a second picture has to say so as well
-                if _done(new) != _done(self.quests):
-                    self.wait(0.7)
-                    again = self.looks()
-                    new = update(self.quests, again) if again and [p.title for p in again] == [
-                        p.title for p in seen] else None
-                if new is not None:
-                    self.quests = new
-                    return new, False
+        if self.gone(seen):
+            self.wait(0.7)
+            seen = self.looks() or seen
+            if self.gone(seen):  # you handed it in, or unpinned it
+                self.stale()
+        self.shown = [x.title for x in seen] if seen is not None else self.shown
+        for more in range(self.LOOKS if self.quests is not None and self.now() - self.at < self.OFTEN_S else 0):
+            if more:  # a word that came out wrong may be read right in the next picture
+                self.wait(0.7)
+                seen = self.looks()
+            new = update(self.quests, seen) if seen else None
+            # Something is done: by a bar that isn't there any more, or that was passed over. The menu tells, this once
+            if new is not None and _done(new) == _done(self.quests) and (
+                    only is None and (not self.working or named(seen, self.working))
+                    or only is not None and named(seen, only)):
+                self.quests = new
+                return new, False
         quests = self.full(only)
         if only is None:
             gone = {x.title for x in self.last if not x.done} - {x.title for x in quests or ()}
