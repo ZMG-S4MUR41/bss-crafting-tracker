@@ -47,6 +47,9 @@ def main(argv=None):
     r.add_argument("--beesmas", help="collect from these machines of the event when ready, once their quests are done: "
                                       "stockings, wreath, feast, gingerbread, snow_machine, candles, samovar, lid_art, "
                                       "gummy_beacon; quests: work on its quests too")
+    r.add_argument("--memory-match", help="play these when ready: normal (25,000 honey a game), mega (500,000), night "
+                                           "(5 million), extreme (25 million), winter (100 snowflakes)")
+    r.add_argument("--memory-blacklist", help='what not to match for there, e.g. "treat, sunflower_seed"')
     r.add_argument("--ant-quests", action="store_true", help="use an Ant Pass for quests that need ants")
     r.add_argument("--vicious", action="store_true", help="hunt the Vicious Bee at night (the character can die)")
     r.add_argument("--quest-minutes", type=float, help="longest stay in a field for a quest (default: the field's own)")
@@ -69,6 +72,7 @@ def main(argv=None):
                                                                 "sees no tokens then")
     r.add_argument("--no-pins", action="store_true", help="don't pin quests, open the quest menu to read them")
     r.add_argument("--no-tokens", action="store_true", help="stay with the pattern, don't walk to tokens")
+    r.add_argument("--no-buffs", action="store_true", help="choose tokens by fixed values, whatever buffs are on")
     r.add_argument("--hive", choices=HIVES, help="your hive's colour: which tokens are worth the most")
     r.add_argument("--no-click", action="store_true", help="don't hold the mouse button to swing the tool")
     q = sub.add_parser("quests", help="open the quest menu, read it and show the plan (nothing else is done)")
@@ -95,6 +99,7 @@ def main(argv=None):
         settings["overhead"] = settings["overhead"] and not args.level_camera
         settings["pin_quests"] = settings["pin_quests"] and not args.no_pins
         settings["tokens"]["on"] = settings["tokens"]["on"] and not args.no_tokens
+        settings["tokens"]["buffs"] = settings["tokens"]["buffs"] and not args.no_buffs
         settings["tokens"]["hive"] = args.hive or settings["tokens"]["hive"]
         if args.quest_minutes:
             settings["quest_minutes"] = args.quest_minutes
@@ -105,6 +110,11 @@ def main(argv=None):
                 continue
             chosen = names_from(text, known)
             settings[key] = chosen if key == "auto_quests" else {d: d in chosen for d in known}
+        if args.memory_match is not None:
+            chosen = names_from(args.memory_match, st.MEMORY_GAMES)
+            settings["memory_match"]["games"] = {g: g in chosen for g in st.MEMORY_GAMES}
+        if args.memory_blacklist is not None:
+            settings["memory_match"]["blacklist"] = names_from(args.memory_blacklist, st.memory_items())
         if args.fields:
             fields_in_turn(settings, args.fields)
         elif args.field:

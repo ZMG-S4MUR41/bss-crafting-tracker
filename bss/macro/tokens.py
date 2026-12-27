@@ -23,8 +23,10 @@ from bss.macro.covered import pins_end
 
 KINDS = {"honey": "honey", "frog": "Summon Frog", "blue_bomb": "Blue Bomb", "blue_boost": "Blue Boost",
          "red_boost": "Red Boost", "link": "Token Link", "focus": "Focus", "blueberry": "blueberry"}
-# What a kind counts as for quests and for the colour of a hive; the others are a group of their own
-GROUP = {"frog": "blue", "blue_bomb": "blue", "blue_boost": "blue", "red_boost": "red", "focus": "white"}
+# Finer kinds -> the sort they belong to, for whoever only asks for that (a quest, course.py's fixed values)
+GROUP = {"frog": "blue", "blue_bomb": "blue", "blue_boost": "blue", "blue_pulse": "blue", "red_bomb": "red",
+         "red_boost": "red", "focus": "white", "melody": "white", "haste": "white", "baby_love": "white",
+         "honey_mark": "white", "pollen_mark": "white"}
 SURE = 0.5  # what find() is at least this sure of can be walked to
 
 # A token's middle hangs so many tiles above the flowers and is so many tiles across

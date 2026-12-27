@@ -117,7 +117,7 @@ class Real(unittest.TestCase):
 
     def test_only_the_kinds_it_names(self):
         self.assertEqual({look.kind for look in tokens.LOOKS} | {"link"}, set(KINDS))
-        self.assertLessEqual(set(GROUP), set(KINDS))
+        self.assertLessEqual({"frog", "blue_bomb", "blue_boost", "red_boost", "focus"}, set(GROUP) & set(KINDS))
 
 
 class Places(unittest.TestCase):

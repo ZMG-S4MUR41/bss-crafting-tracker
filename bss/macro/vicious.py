@@ -235,6 +235,7 @@ class HuntTask(Task):
         self.until = None      # the end of the fight at the latest
         self.done_at, self.vain = None, 0
         self.last = None       # the field searched last
+        self.moon = None       # moon(ctx): whether the Night Memory Match wants a night nobody hunts in (memory.py)
 
     def time_passed(self, seconds):
         for name in ("night", "done_at", "until"):
@@ -280,7 +281,7 @@ class HuntTask(Task):
         """Whether it ends a stay in a field. for_quest: that is one for a quest, which come first; another quest's
         Vicious Bees are as good a reason to be out."""
         if not (self.quest or self.during_quests or not for_quest) or not self.due(ctx, self.CALL_S, TRIP_S):
-            return False
+            return bool(self.moon and not for_quest and not self.due(ctx) and self.moon(ctx))
         self.called = self.night
         return True
 

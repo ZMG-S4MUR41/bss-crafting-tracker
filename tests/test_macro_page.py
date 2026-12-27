@@ -17,10 +17,11 @@ from bss.core.contracts import FakeClock
 from bss.macro import settings as macro_settings
 from bss.macro import bot, stopping
 from bss.macro.engine import load_fields
+from bss.macro.memory import GAMES, items_of
 from bss.macro.quests import Quest, rank
 from bss.macro.session import uptime
-from bss.ui.macro_page import (BEESMAS, DISPENSERS, FIXED_TIME, GIVERS, LEAVE_ALONE, LOG_LINES, LOOK_AFTER, NECTAR_OF, NEWS,
-                               OWN_TIME, PLANTERS, is_set_up, move_quest, newest_chart, summary, tidy)
+from bss.ui.macro_page import (BEESMAS, DISPENSERS, FIXED_TIME, GIVERS, LEAVE_ALONE, LOG_LINES, LOOK_AFTER, MEMORY, NECTAR_OF,
+                               NEWS, OWN_TIME, PLANTERS, is_set_up, move_quest, newest_chart, summary, tidy)
 from bss.ui.widgets import B, BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry, walk
 
 REAL_LOAD = macro_settings.load
@@ -34,6 +35,11 @@ def defaults(**changes):
 
 def hook(**changes):
     return {**defaults()["webhook"], **changes}
+
+
+def memory(*games, blacklist=()):
+    return {"memory_match": {"games": {**defaults()["memory_match"]["games"], **dict.fromkeys(games, True)},
+                             "blacklist": list(blacklist)}}
 
 
 def planters(*slots, **changes):
@@ -137,6 +143,11 @@ class Summary(unittest.TestCase):
         on = {**off, "quests": True}
         self.assertIn(" Works on the quests of Beesmas too.", self.says(mode="quests", beesmas=on))
         self.assertNotIn("Beesmas", self.says(beesmas=on))  # it doesn't work on quests
+
+    def test_memory_match(self):
+        self.assertNotIn("Memory", self.says())
+        self.assertTrue(self.says(**memory("normal", "mega")).endswith(" Pays for Memory Match and Mega Memory Match and plays."))
+        self.assertTrue(self.says(**memory(*GAMES)).endswith(" Pays for 5 Memory Matches and plays."))
 
     def test_planters(self):
         mine = ("Festive Planter", "Stump", True)
@@ -317,6 +328,7 @@ class Page(unittest.TestCase):
                     if w.cget("text") not in [name for _key, name, _text in NEWS]:  # they do nothing while it is off
                         on = w.cget("text") in ("Sprinkler in the middle of the field",  # they use nothing up
                                                 "Camera looks down on the field", "Go for tokens first",
+                                                "Choose by the buffs that are on",
                                                 "Convert the hive balloon too", "Add the chart to honey reports",
                                                 "Collect them when they are grown", "Pin quests to the screen",
                                                 ) or ", level " in w.cget("text")
@@ -499,11 +511,11 @@ class Page(unittest.TestCase):
             self.open(mode="quests", quests=order, auto_quests=["Bucko Bee"], only_listed=True)
             self.assertEqual([self.after(t, tk.Label).cget("text") for t in order], said, name)
 
-    def quests_tab(self, wide, build=None):
+    def quests_tab(self, wide, build=None, high=1400):
         """The Quests tab (or another), laid out as wide as it gets in a window that is 308 wider. Nothing of it is shown."""
         page = tk.Frame(self.root)
         self.addCleanup(page.destroy)
-        page.place(x=0, y=0, width=wide, height=1400)
+        page.place(x=0, y=0, width=wide, height=high)
         (build or self.app.macro_quests_tab)(page)
         for _ in range(3):
             for w in walk(page):
@@ -537,9 +549,39 @@ class Page(unittest.TestCase):
             for window in (1020, 1166, 1170, 1200, 1250, 1300, 1315, 1316, 1320, 1400):
                 self.assertEqual(self.cut(self.quests_tab(window - 308)), [], (window, givers))
 
+    def test_memory_match(self):
+        """Its switches, what they cost, and only what the chosen games can give to pick from for the blacklist."""
+        self.open()
+        said = " ".join(self.texts())
+        for words in ("Costs 25,000 Honey.", "Costs 500,000 Honey.", "Costs 5,000,000 Honey.", "Costs 25,000,000 Honey.",
+                      "Costs 100 Snowflakes.", "Every game costs what it says here, each time."):
+            self.assertIn(words, said)
+        self.assertNotIn("What not to match for", said)
+        self.assertEqual([key for key, *_ in MEMORY if key not in GAMES], [])
+        self.named("Normal", tk.Checkbutton)[0].invoke()
+        self.redrawn()
+        self.assertEqual(self.app.macro, defaults(**memory("normal")))
+        self.assertIn("What not to match for", self.texts())
+        self.assertEqual(len([w for w in self.widgets() if getattr(w, "macro_key", ("",))[0] == "leave"]),
+                         len(items_of("normal")))
+        intro = self.app.macro_intro_label.cget("text")
+        self.assertIn("so: 25,000 Honey for each Memory Match", intro)
+        self.assertNotIn("never spends honey", intro)
+        for name in ("Treats", "Tickets"):
+            self.named(name, tk.Checkbutton)[0].invoke()
+        self.assertEqual(self.app.macro["memory_match"], memory("normal", blacklist=["ticket", "treat"])["memory_match"])
+        self.assertEqual(self.saved.call_args.args[0]["memory_match"], self.app.macro["memory_match"])
+        self.named("Tickets", tk.Checkbutton)[0].invoke()
+        self.assertEqual(self.app.macro["memory_match"]["blacklist"], ["treat"])
+        self.assertFalse([t for t in self.texts() if "Nothing is left to match for" in t])
+        self.open(**memory("normal", blacklist=items_of("normal")))
+        self.assertTrue([t for t in self.texts() if "Nothing is left to match for in Memory Match," in t])
+        self.assertEqual(macro_settings.DEFAULTS["memory_match"]["blacklist"], [])
+
     def test_what_to_collect_fits_its_window(self):
+        self.app.macro.update(memory(*GAMES))
         for window in (1020, 1170, 1400):
-            self.assertEqual(self.cut(self.quests_tab(window - 308, self.app.macro_collect_tab)), [], window)
+            self.assertEqual(self.cut(self.quests_tab(window - 308, self.app.macro_collect_tab, 3000)), [], window)
 
     def test_planters_fit_their_window(self):
         self.app.macro["planters"] = planters(
@@ -946,12 +988,15 @@ class Page(unittest.TestCase):
         said = lambda words: any(words in t for t in self.texts())  # noqa: E731
         self.assertEqual(self.after("Your hive's colour", Choice).get(), "Blue")
         self.pick(self.after("Your hive's colour", Choice), "Mixed")
-        self.assertEqual(self.app.macro["tokens"], {"on": True, "hive": "mixed"})
-        self.assertEqual(self.saved.call_args.args[0]["tokens"], {"on": True, "hive": "mixed"})
+        self.assertEqual(self.app.macro["tokens"], {"on": True, "hive": "mixed", "buffs": True})
+        self.assertEqual(self.saved.call_args.args[0]["tokens"], {"on": True, "hive": "mixed", "buffs": True})
+        switch("Choose by the buffs that are on").invoke()
+        self.assertEqual(self.saved.call_args.args[0]["tokens"], {"on": True, "hive": "mixed", "buffs": False})
         switch("Go for tokens first").invoke()
         self.redrawn()
-        self.assertEqual(self.app.macro["tokens"], {"on": False, "hive": "mixed"})
+        self.assertEqual(self.app.macro["tokens"], {"on": False, "hive": "mixed", "buffs": False})
         self.assertNotIn("Your hive's colour", self.texts())
+        self.assertNotIn("Choose by the buffs that are on", self.texts())
         switch("Go for tokens first").invoke()
         self.redrawn()
         self.assertFalse(said("can't see tokens"))
@@ -962,8 +1007,8 @@ class Page(unittest.TestCase):
         self.assertNotIn("Go for tokens first", self.texts())
         switch("Camera looks down on the field").invoke()
         self.redrawn()
-        self.assertEqual(self.app.macro, defaults(tokens={"on": True, "hive": "mixed"}))  # kept for then
-        self.assertEqual(macro_settings.DEFAULTS["tokens"], {"on": True, "hive": "blue"})
+        self.assertEqual(self.app.macro, defaults(tokens={"on": True, "hive": "mixed", "buffs": False}))  # kept for then
+        self.assertEqual(macro_settings.DEFAULTS["tokens"], {"on": True, "hive": "blue", "buffs": True})
 
     def test_typing_counts_before_leaving_the_box(self):
         self.open()

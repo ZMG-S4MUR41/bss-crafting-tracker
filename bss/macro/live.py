@@ -42,6 +42,7 @@ from bss.macro.session import (DayTimes, HoneyMeter, Tally, Uptime, hunted, past
 from bss.macro.dryrun import route_names
 from bss.macro.engine import PAUSES, Engine, TaskFailed, in_short, let_go, load_fields, rest, why
 from bss.macro.facing import HiveSight
+from bss.macro.buffbar import BuffBar
 from bss.macro.buffs import HasteReader, LiveSpeed
 from bss.macro.lookout import Lookout
 from bss.macro.middle import FieldSight
@@ -51,9 +52,11 @@ from bss.macro.fieldcheck import blessing_in, current_field, feed_lines, feed_ro
 from bss.macro.rejoin import claim_hive, face_hives, natro_claim, prompt_box_text, prompt_text, rejoin
 from bss.macro.guard import ShopGuard, shop_open
 from bss.macro import bot, pausing, pinned
+from bss.macro.memory import night_eye
 from bss.macro.now import LiveState
 from bss.macro.pausing import MOVED, Hands, same_prompt
 from bss.macro.sprinkler import SprinklerSight, spin
+from bss.macro.wall import Wall
 from bss.macro.stopping import stoppable
 from bss.core.contracts import BrokenOff, StopRequested
 from bss.macro import quests as questlog
@@ -295,7 +298,7 @@ def bring_back(ctx, ocr, drv):
     failed = 0
     while True:
         try:
-            if ctx.state.get("question_open") or ctx.state.get("items_open"):
+            if any(ctx.state.get(k) for k in ("question_open", "items_open", "memory_open")):
                 from bss.macro import errands
                 errands.tidy(ctx)  # over the left of the picture, and a question over its middle
             way_back(ctx, ocr, drv, failed)
@@ -529,7 +532,7 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
         info = {**info, "length": round(2 * y, 1), "width": round(2 * x, 1), "estimated": True}
     chosen = settings["tokens"]
     if settings["overhead"] and chosen["on"]:  # with the camera level none are seen
-        extra["tokens"] = {"hive": chosen["hive"], "wish": wish}
+        extra["tokens"] = {"hive": chosen["hive"], "wish": wish, "buffs": chosen["buffs"]}
     return GatherTask(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
                       size=size or setup.size, reps=reps or setup.reps, until_pct=until_pct or setup.until_pct,
                       max_minutes=minutes or setup.minutes, sprinkler_key=settings["sprinkler_key"],
@@ -588,21 +591,24 @@ def aim(drv):
             drv.move(*to)
 
 
-def field_eyes(sight, haste):
+def field_eyes(sight, haste, bar=None):
     """lookout.Lookout's look() -> (places the character may stand in, its Haste, the tokens round it), or None without a
     picture. Made on its thread. sight: the run's SprinklerSight, which knows whether the quest menu is open and whether
-    the camera is straight above: only from there are tokens looked for."""
+    the camera is straight above: only from there are tokens looked for. bar: a buffbar.BuffBar; then the buffs that are
+    on come last, as long as tokens are looked for."""
     drv = ScreenDriver()
 
     def look():
         frame = drv.game_frame()
         if frame is None:
             return None
-        tokens = []
+        tokens, buffs = [], ()
         if sight.overhead:
             from bss.macro.tokens import find
             tokens = find(frame, sight.menu_open)
-        return sight.places(frame), haste.read(frame), tokens
+            with contextlib.suppress(Exception):  # where it stands and its Haste matter more
+                buffs = (bar.read(frame),) if bar else ()
+        return sight.places(frame), haste.read(frame), tokens, *buffs
     return look
 
 
@@ -743,6 +749,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         # Near the run's end the balloon, up to 10 minutes, would use up the time a stay was ended for
         convert.errand = lambda ctx: errands.time_left(ctx) < errands.TRIP_S + 30 and collecting.ready(ctx)
     hunt = ctx.hunt = hunt_task(ctx, settings, names)
+    if "memory:night" in wanted:  # looks for the night, too
+        ctx.hunt = night_eye(hunt)
     if hunt:
         tasks.append(hunt)
         other = convert.errand  # the night is shorter than the balloon takes; that is converted after the hunt
@@ -1043,7 +1051,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
         ctx.field_sight = FieldSight(drv.game_frame)
         ctx.hive_sight = HiveSight(drv.game_frame)
-        ctx.lookout = lambda: Lookout(lambda: field_eyes(ctx.sprinkler, HasteReader()),
+        ctx.lookout = lambda: Lookout(lambda: field_eyes(ctx.sprinkler, HasteReader(),
+                                                         BuffBar() if settings["tokens"]["buffs"] else None),
                                       lambda: field_reader(field_ocr, ctx.controller.clock, bool(ctx.hunt)),
                                       ctx.controller.clock.now).start()
         ctx.field_here = lambda: current_field(drv.game_frame(), ocr)
@@ -1055,6 +1064,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             return frame is not None and blessing_in(feed_lines(frame, ocr))
         ctx.blessed = blessed
         ctx.runner = RouteRunner(ctx.controller, ctx.walker, ctx.detect, hive_slot=hive_slot or 1)
+        ctx.runner.wall = lambda: Wall(drv.game_frame, ctx.controller.clock.now)
         ctx.state["slot_unknown"] = hive_slot is None
         ctx.rescan_slot = lambda: rescan_slot(ctx, ocr, drv)
 

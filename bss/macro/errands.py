@@ -9,6 +9,7 @@ read is logged as it was read, so the words can be put right after a first look 
 
 Nothing is ever bought: a prompt or dialog that asks for tickets, honey or Robux is left alone. Two things use
 up an item, each behind its own setting: the Glue Dispenser (one Gumdrop) and the Ant Challenge (one Ant Pass).
+A Memory Match costs honey or snowflakes; each is behind its own setting too, and has its own judge (memory.py).
 
 A trip starts on the hive pad with an empty bag and may end in a reset, which would empty the bag. Only the Honey
 Wreath wants a bag with something in it (WreathTask). ctx is the macro's (see live.py) with settings, errands,
@@ -272,8 +273,16 @@ def places():
     return data()["places"]
 
 
+def memory():
+    """memory.py, which builds on this file."""
+    from bss.macro import memory
+    return memory
+
+
 def spoken(name):
     """A dispenser's name in a sentence. The Wealth Clock and the machines of Beesmas aren't called dispensers."""
+    if name.startswith("memory:"):
+        return memory().spoken(name)
     return name.replace("_", " ") + (" dispenser" if name in DISPENSERS and name != "wealth_clock" else "")
 
 
@@ -282,13 +291,14 @@ def ready_text(name):
 
 
 def switched_on(settings):
-    """The dispensers and machines to collect from, in the order they go in when several are ready."""
+    """The dispensers and machines to collect from, in the order they go in when several are ready. The Memory Matches
+    last: they take the longest."""
     wanted, beesmas = settings.get("dispensers") or {}, settings.get("beesmas") or {}
     machines = [m for m in MACHINES if beesmas.get(m) is True
                 and (m != "gummy_beacon" or settings.get("move") == "cannon")]  # there is no way there on foot
     chosen = [d for d in DISPENSERS if wanted.get(d) is True]
     return chosen[:len({"wealth_clock", "ant_pass"} & set(chosen))] + machines \
-        + [d for d in chosen if d not in ("wealth_clock", "ant_pass")]
+        + [d for d in chosen if d not in ("wealth_clock", "ant_pass")] + memory().switched_on(settings)
 
 
 def usual_wait(name):
@@ -448,6 +458,8 @@ def judge(name, text):
     busy      another player is in the challenge  locked   a machine of Beesmas whose quest isn't done
     other     legible, but not this place        unread"""
     place = places()[name]
+    if place.get("memory"):
+        return memory().judge(name, text)
     sure, maybe = said(text)
     if len(re.sub(r"[^a-z]", "", (text or "").lower())) < 3:
         return "unread", None
@@ -659,7 +671,8 @@ def _longer(ctx, what):
     """RETRY_S, and twice as long each time in a row this is asked for the same thing."""
     misses = ctx.state.setdefault("errand_misses", {})
     misses[what] = misses.get(what, 0) + 1
-    most = MOST_RETRY_S if what.split("'")[0] in (*DISPENSERS, *MACHINES, "wreath") else QUEST_RETRY_S
+    collected = what.split("'")[0] in (*DISPENSERS, *MACHINES, "wreath") or what.startswith("memory:")
+    most = MOST_RETRY_S if collected else QUEST_RETRY_S
     return min(most, RETRY_S * 2 ** (misses[what] - 1))
 
 
@@ -771,6 +784,8 @@ def collect(ctx, name):
     """A dispenser or a machine of Beesmas, there and home: "collected", "cooldown", "full", "locked" or "missed"."""
     if places().get(name, {}).get("quest"):
         return _machine(ctx, name)
+    if places().get(name, {}).get("memory"):
+        return memory().collect(ctx, name)
     if name not in DISPENSERS:
         raise ValueError(f"no dispenser called {name!r}")
     if name == "glue":
@@ -843,13 +858,18 @@ def due(ctx, name):
         shut = ctx.state.get("shut", ())
         if shut is None or name in shut:
             return False
+    if places()[name].get("memory") and not memory().fits(ctx, name):
+        return False
     return ctx.errands.due(name, ctx.now())
 
 
 def calls_home(ctx, name):
     """Whether it ends a stay in a field. A machine of Beesmas waits for the next time home first: each stay that ends
-    for one costs the walk home and out again, and there are eight of them."""
-    return due(ctx, name) and (name not in MACHINES or ctx.errands.late(name, ctx.now()) >= PATIENCE_S)
+    for one costs the walk home and out again, and there are eight of them. So does a Memory Match."""
+    if name == "memory:night":  # only with next to nothing in the bag, or the night is over before it gets there: ctx.hunt.moon
+        return False
+    waits = name in MACHINES or name.startswith("memory:")
+    return due(ctx, name) and (not waits or ctx.errands.late(name, ctx.now()) >= PATIENCE_S)
 
 
 def boost(ctx, colour):
@@ -1158,6 +1178,12 @@ def decline(ctx, tries=6):
 def tidy(ctx):
     """Close what a task had open when it was broken off: by a death, or by the player during a pause."""
     state = ctx.state
+    if state.get("memory_open"):
+        try:
+            if ctx.detect("disconnected") is not True:
+                memory().finish(ctx)  # its board stays over the picture until it is played to the end
+        finally:
+            state["memory_open"] = None  # not again and again, should that fail
     if not (state.get("question_open") or state.get("items_open")):
         return
     if ctx.detect("disconnected") is True:  # the new server starts without

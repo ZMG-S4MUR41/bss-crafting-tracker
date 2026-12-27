@@ -11,10 +11,14 @@ steps fill, and no place is walked to twice in a row. A wrong one costs a few st
 
 Nobody can see how old a token is. Those of the bees' abilities stay for some 4 to 20 seconds, so what is near and what
 lies on the way comes first by its price, and nothing waits for later.
+
+What is worth most also depends on the buffs that are on (buffbar.py): a tenth Blue Boost that is fresh needs no more, one
+that is about to end does. CHANGES says by how much. Where nothing is known of a buff, its tokens have their fixed values.
 """
 
 import math
 
+from bss.macro.buffbar import LASTS, Buffs
 from bss.macro.tokens import GROUP
 
 # What a token is worth. TILES_EACH for every point is the most it may cost, in tiles walked more than the pattern alone
@@ -26,6 +30,28 @@ HIVES = {"blue": {"blue": 7, "blueberry": 5, "red": 1},
          "white": {"white": 7, "pineapple": 5, "sunflower_seed": 5, "blue": 2, "red": 2},
          "mixed": {"blue": 6, "red": 6, "white": 5}}
 WISH = 20  # more for what a quest needs: before everything else, however far
+
+# Token -> (the buff it gives, times its fixed value when that buff needs nothing, and when it needs it most; see need).
+# What the buffs do is from the game's wiki ("Buffs & Debuffs", "Ability Tokens", 2026-12-27); how much that is worth
+# in steps is our own opinion:
+#   Boost: 1.2 times the pollen of its colour for each of 10 stacks, for 15 s. Not nothing when it is full: every 30th
+#   Boost token calls a Pop Star, for those who have that. Focus: 3 % critical chance for each of 10, 20 s. Melody: twice
+#   the critical power, 30 s, only one. Haste: a tenth more speed for each of 10, 20 s. Baby Love: twice the pollen, 30 s
+CHANGES = {"blue_boost": ("blue_boost", 0.2, 1.35), "red_boost": ("red_boost", 0.2, 1.35),
+           "white_boost": ("white_boost", 0.2, 1.35), "focus": ("focus", 0.3, 1.8), "melody": ("melody", 0.3, 2.2),
+           "haste": ("haste", 0.3, 1.3), "baby_love": ("baby_love", 0.2, 3.0)}
+STACK = 0.75     # how much a buff with room for another stack needs one, with all of its time left; 1: more than anything
+# Bombs collect a quarter more for each stack of Bomb Combo, which ends 5 s after the last one: times the fixed value
+# without a combo, and with a full one
+BOMBS, COMBO = ("blue_bomb", "red_bomb", "bomb"), (0.9, 1.4)
+# A Token Link takes all other tokens of the bees' abilities, wherever they lie: so much by itself, this share of what the
+# others are worth, and at least and at most so much. Always less than what a quest needs
+LINK = 3.0, 0.5, (4.0, 16.0)
+# Percent of the bag, from where on pollen begins to be worth less and until where: then so many times the fixed value for
+# the tokens that bring pollen, and for those that bring or make honey
+FULL, POLLEN_THEN, HONEY_THEN = (75.0, 95.0), 0.6, 1.6
+PACE = 6.75      # tiles a second, about: a buff that ends before it gets there can't be kept up any more
+SAY_S = 120.0    # seconds between two lines in the log about a choice that the buffs changed
 
 ASIDE = 12.0     # tiles; the furthest from the pattern's own way that a detour leads
 PURSE = 24.0     # tiles; the most that may be saved up for detours, one there and back
@@ -41,11 +67,46 @@ AGAIN_S = 8.0    # so long a place is left alone after a visit, and AGAIN times 
 AGAIN, KEPT_S = 4, 60.0  # what still looks like a token there is a flower
 
 
-def worth(kind, hive, wish):
-    """What a token of that kind (tokens.KINDS) is worth to that hive, or else one of its group (tokens.GROUP); 0: not
-    walked to. wish: the kinds or groups a quest needs."""
+def need(buff, name):
+    """0 to 1: how much a buff (buffbar.Buff) needs another token of its kind now. One stack more is worth the same at any
+    count, but when it ends, all of them are lost."""
+    lasts, most = LASTS[name]
+    if not buff.stacks:
+        return 1.0 if most == 1 else STACK
+    ends = max(0.0, 1 - buff.left / lasts) if buff.left is not None else 0.0
+    return min(1.0, (STACK if buff.stacks < most else 0.0) + buff.stacks / most * ends)
+
+
+def worth(kind, hive, wish, buffs=None, around=None, bag=None):
+    """What a token of that kind (tokens.KINDS) is worth to that hive; 0: not walked to. wish: the kinds a quest needs.
+
+    buffs: {name: buffbar.Buff} as they are when it gets there; around: the kinds of the other tokens lying about; bag:
+    how full it is, in percent. None: not known. Without buffs only the fixed values count, and what a quest needs always
+    has its fixed value on top of WISH."""
     of, group = {**WORTH, **HIVES.get(hive, HIVES["mixed"])}, GROUP.get(kind, kind)
-    return of.get(kind, of.get(group, of["other"])) + (WISH if wish and (kind in wish or group in wish) else 0)
+    fixed = of.get(kind, of.get(group, of["other"]))
+    if wish and (kind in wish or group in wish):
+        return fixed + WISH
+    if not buffs:
+        return fixed
+    if kind == "link":
+        if around is None:
+            return fixed
+        alone, share, (least, most) = LINK
+        others = [k for k in around if k != "link" and GROUP.get(k, k) in ("blue", "red", "white")]
+        return min(most, max(least, alone + share * sum(worth(k, hive, wish, buffs, None, bag) for k in others)))
+    name, little, much = CHANGES.get(kind, (None, 1, 1))
+    if name in buffs:
+        fixed *= little + (much - little) * need(buffs[name], name)
+    elif kind in BOMBS and "bomb_combo" in buffs:
+        fixed *= COMBO[0] + (COMBO[1] - COMBO[0]) * buffs["bomb_combo"].stacks / LASTS["bomb_combo"][1]
+    if bag is not None:
+        full = min(1.0, max(0.0, (bag - FULL[0]) / (FULL[1] - FULL[0])))
+        if kind in ("honey", "honey_mark"):
+            fixed *= 1 + (HONEY_THEN - 1) * full
+        elif group in ("blue", "red", "white"):
+            fixed *= 1 + (POLLEN_THEN - 1) * full
+    return fixed
 
 
 def way(a, b):
@@ -69,6 +130,7 @@ class Spot:
         self.place, self.last = place, t
         self.votes, self.sure, self.times, self.missed = {}, 0.0, 0, 0
         self.counted = None  # the kind it was put down as in Course.counts
+        self.left_lying = False  # only its fixed value would have been worth the way
 
     def glimpse(self, kind, place, sure, t):
         """The newest place counts: it was seen from the nearest, and the count of steps may have changed."""
@@ -87,10 +149,15 @@ class Spot:
 
 
 class Course:
-    """hive: "blue" | "red" | "white" | "mixed". wish: the kinds a quest needs, or None. One for a stay in a field."""
+    """hive: "blue" | "red" | "white" | "mixed". wish: the kinds a quest needs, or None. One for a stay in a field.
+    buffs: whether the ones that are on count as well (buffed, bag)."""
 
-    def __init__(self, hive="blue", wish=None):
+    def __init__(self, hive="blue", wish=None, buffs=False):
         self.hive, self.wish = hive, wish
+        self.buffs, self.bag = Buffs() if buffs else None, None
+        self.instead, self.changed = None, [0, 0]  # what the fixed values say now; how often they said something else:
+        #                                            [gone to another one, one left lying]
+        self.news, self.say_next = None, 0.0  # for the log, see told
         self.spots, self.been = [], []  # been: [place, left alone until, visits, the last one]
         self.purse, self.tiles = PURSE, 0.0
         self.target = None
@@ -145,6 +212,11 @@ class Course:
             self.counts.setdefault(spot.counted, [0, 0, 0])[0] += 1
         self.counts[spot.counted][what] += bool(what)
 
+    def buffed(self, read, t):
+        """The buffs a picture of time t showed (buffbar.BuffBar.read)."""
+        if self.buffs:
+            self.buffs.saw(read, t)
+
     # -- while it walks
     def walked(self, tiles, here, now, detour):
         """So many tiles more, to `here`: takes what lay there off the list."""
@@ -166,7 +238,7 @@ class Course:
             """Tiles from there until the pattern is where it wants to be."""
             share, back = rejoin(place, base, ahead)
             return way(place, back) + (1 - share) * length
-        best, most, passed = None, 0.0, rejoin(here, base, ahead)[0]
+        passed, known, found = rejoin(here, base, ahead)[0], self.buffs and self.buffs.at(now), []
         for spot in self.spots:
             share, back = rejoin(spot.place, base, ahead)
             off = math.dist(spot.place, back)
@@ -177,12 +249,52 @@ class Course:
             more = way(here, spot.place) + left(spot.place) - left(here)
             if more > self.purse or more > STEP and not spot.known:
                 continue
-            gain = worth(spot.kind, self.hive, self.wish) * spot.sure - more / TILES_EACH
+            found.append((spot, more))
+        plain = self._best(found, lambda spot: worth(spot.kind, self.hive, self.wish))
+        if not known:
+            self.instead = plain
+            return plain
+
+        def now_worth(spot):
+            then = self.buffs.at(now, way(here, spot.place) / PACE)
+            around = [s.kind for s in self.spots if s is not spot and s.known and now - s.last <= FORGET_S]
+            return worth(spot.kind, self.hive, self.wish, then, around, self.bag)
+        best, self.instead = self._best(found, now_worth), plain
+        if plain and not best and not plain.left_lying:
+            plain.left_lying = True
+            self._changed(1, now, plain, None, known)
+        return best
+
+    @staticmethod
+    def _best(found, value):
+        """The one of [(spot, tiles more)] that is worth most for its way, or None if none is worth it."""
+        best, most = None, 0.0
+        for spot, more in found:
+            gain = value(spot) * spot.sure - more / TILES_EACH
             if gain > most:
                 best, most = spot, gain
         return best
 
+    def _changed(self, what, now, plain, best, known):
+        self.changed[what] += 1
+        if now >= self.say_next:
+            self.say_next = now + SAY_S
+            kinds = {spot.kind for spot in (plain, best) if spot}
+            names = {CHANGES[k][0] for k in kinds if k in CHANGES} | ({"bomb_combo"} if kinds & {*BOMBS} else set())
+            on = [(name, known[name]) for name in sorted(names) if name in known]
+            said = [f"{name} x{b.stacks}" + (f" {b.left:.0f} s" if b.left else "") for name, b in on]
+            self.news = {"goes_to": best.kind if best else "none", "instead_of": plain.kind if plain else "none",
+                         "buffs": ", ".join(said),
+                         "bag": None if self.bag is None else round(self.bag)}
+
+    def told(self):
+        """A line for the log about a choice that the buffs changed, seldom: a dict, or None."""
+        news, self.news = self.news, None
+        return news
+
     def set_out(self, spot):
+        if self.buffs and spot is not self.instead:
+            self._changed(0, spot.last, self.instead, spot, self.buffs.at(spot.last))
         self.target = spot
 
     def there(self):
@@ -202,5 +314,6 @@ class Course:
     def report(self):
         """For the log: known tokens seen, gone to and taken on the way, the tiles spent, and the same for each kind."""
         seen, gone, passed = (sum(c[i] for c in self.counts.values()) for i in range(3))
+        by_buffs = {"by_buffs": "{} others gone to, {} left".format(*self.changed)} if self.buffs else {}
         return {"seen": seen, "gone_to": gone, "on_the_way": passed, "tiles": round(self.tiles),
-                "kinds": {kind: f"{c[1] + c[2]} of {c[0]}" for kind, c in sorted(self.counts.items())}}
+                "kinds": {kind: f"{c[1] + c[2]} of {c[0]}" for kind, c in sorted(self.counts.items())}, **by_buffs}

@@ -76,7 +76,7 @@ class Filmed(World):
             tokens = self.tokens_seen()
             self.clock = real
             places = [(place[0] + film.beside, place[1])] if place else []
-            film.queue.append((t + self.rng.uniform(*film.delay), (t, places, (0, False), tokens)))
+            film.queue.append((t + self.rng.uniform(*film.delay), (t, places, (0, False), tokens, *self.buffs_seen(t))))
         super().advance()
 
     def filmed_place(self):
@@ -84,6 +84,9 @@ class Filmed(World):
 
     def tokens_seen(self):
         return []
+
+    def buffs_seen(self, _t):
+        return ()
 
 
 def filmed(settings, field, minutes, facts=None, delay=(0.08, 0.3), prepare=None, **kw):

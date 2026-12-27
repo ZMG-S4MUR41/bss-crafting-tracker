@@ -2,7 +2,7 @@
   "name": "wf_rose",
   "measured": false,
   "method": "walk",
-  "note": "natro/wf_rose.json (converted from Natro Macro, GPL-3.0, commit 094f9c7) up to where it comes down from the red platform beside the Sunflower Field, then our own way: 0 of 4 of Natro's got home. It goes back through the gap at the pad \"3\", between the white fence and the dark wall. A Beesmas present stands in the left half of that gap now: pictures of two walks (2026-12-26) show the character behind it for the whole 28 tiles back, then stopped by the fence, so everything after was walked on the wrong side of both. Here: left to the wall beside the field (that sets it left-right), 13.5 right, clear of the present and behind the fence, back into the fence (front-back), 9 left, to the present's side or without it still in the gap (about 10 tiles wide, of which the present leaves 6.5), 9 back through it, to the line leave_alcove walks along too, past the ramp's foot and the first two hives, and home_approach. Distances from those pictures. Not yet walked in game.",
+  "note": "natro/wf_rose.json (converted from Natro Macro, GPL-3.0, commit 094f9c7) up to where it comes down from the red platform beside the Sunflower Field, then our own way: 0 of 4 of Natro's got home. It goes back through the gap at the pad \"3\", between the white fence and the dark wall. A Beesmas present stands in the left half of that gap now: pictures of two walks (2026-12-26) show the character behind it for the whole 28 tiles back, then stopped by the fence, so everything after was walked on the wrong side of both. Here: left to the wall beside the field (that sets it left-right), 13.5 right, clear of the present and behind the fence, back into the fence (front-back), 9 left, to the present's side or without it still in the gap (about 10 tiles wide, of which the present leaves 6.5), 9 back through it, to the line leave_alcove walks along too, past the ramp's foot and the first two hives, back against the hives (11 tiles on 2026-12-27; with hive_from_ramp's first step it is 22) and hive_from_ramp. Until 2026-12-27 it ended with home_approach, whose 45 tiles back were 4 seconds of standing still; that way it got home 4 of 4 times. This end is not yet walked in game.",
   "lands": "hive",
   "facing": "away_from_hive",
   "params": ["hive_slot"],
@@ -20,6 +20,7 @@
     {"walk": {"tiles": 9, "keys": ["a"]}},
     {"walk": {"tiles": 9, "keys": ["s"]}},
     {"walk": {"tiles": 26, "keys": ["d"]}},
-    {"route": "home_approach"}
+    {"walk": {"tiles": 14, "keys": ["s"]}},
+    {"route": "hive_from_ramp"}
   ]
 }

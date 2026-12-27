@@ -21,6 +21,7 @@ TURN_S = 0.02
 # the other; pressed on, it stays at the end.
 TILT_UP, TILT_DOWN = 4, 6
 TILT_PAUSE_S = 0.15  # longer than a frame of the game, however slow it runs
+STOP_LOOK_S = 0.15  # a walk that ends within this isn't asked any more whether to stop: a picture takes a third of it
 MIN_WAIT_S = 1e-4  # smallest wait in a walk, so float rounding can't stall the clock
 
 # Buff multipliers used by the speed model and by from_entered_speed.
@@ -142,8 +143,8 @@ class Walker:
         self.turn_s = TURN_S
         self.late = None  # told of studs that were covered but only counted later (below 0: too many were), at once
 
-    def walk(self, tiles, *keys):
-        """Hold keys until tiles x 4 studs are covered. Returns the seconds held."""
+    def walk(self, tiles, *keys, stop=None):
+        """Hold keys until tiles x 4 studs are covered, or stop says so (see cover). Returns the seconds held."""
         if not keys:
             raise ValueError("walk needs at least one key")
         if tiles <= 0:
@@ -152,14 +153,16 @@ class Walker:
         self.refresh_speed()
         c.down(*keys)
         try:
-            return self.cover(tiles, look=True)
+            return self.cover(tiles, look=True, stop=stop)
         finally:
             c.up(*keys)
 
-    def cover(self, tiles, look=False):
+    def cover(self, tiles, look=False, stop=None):
         """Wait while whatever keys are already held carry the player tiles x 4 studs (for key
         sequences that press and release keys part way through a move). Returns the seconds. look: also
-        watch for a new speed on the way (LiveSpeed.on_the_way); not inside a jump or a flight."""
+        watch for a new speed on the way (LiveSpeed.on_the_way); not inside a jump or a flight. stop(tiles so far): asked
+        on the way, True ends it there. It may take a picture's time to answer; not asked any more near the end, where
+        that would make the walk longer."""
         if tiles <= 0:
             return 0.0
         c = self.controller
@@ -179,6 +182,8 @@ class Walker:
                 done += studs
                 if self.late:
                     self.late(studs)
+            if stop and target - done > STOP_LOOK_S * v and stop(done / STUDS_PER_TILE):
+                break
         return last - start
 
     def refresh_speed(self):

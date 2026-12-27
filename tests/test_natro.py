@@ -16,6 +16,7 @@ import natro_convert as nc  # noqa: E402
 FIELDS = list(nc.FIELDS.values())
 CANNON = ("gtq_brown", "gtq_bucko", "gtq_honey", "gtq_polar", "gtc_blueberry", "gtc_glue", "gtc_clock", "gtc_stockings",
           "gtc_feast", "gtc_snow_machine", "gtc_samovar", "gtc_lid_art",
+          "gtc_normal_mm", "gtc_mega_mm", "gtc_night_mm", "gtc_winter_mm",
           "gtb_blue", "gtb_red", "gtb_mountain")  # the other trips Natro has a way for "Cannon" for
 OTHERS = sorted([name for name, _lands in nc.OTHERS.values() if name != "gtc_gummy_beacon"]
                 + ["gtc_strawberry_short", "gtc_gummy_beacon_cannon"]  # there is no way on foot to the beacon
@@ -132,10 +133,30 @@ class Convert(unittest.TestCase):
             natro = next(k for k, v in nc.FIELDS.items() if v == f)
             gtf, heading = nc.convert(nc.SRC / f"gtf-{natro}.ahk", tight=True)
             wf, _ = nc.convert(nc.SRC / f"wf-{natro}.ahk", heading, tight=True)
-            for name, steps in ((f"gtf_{f}", gtf), (f"wf_{f}", wf + [{"route": nc.to_pad(wf)}])):
+            for name, steps in ((f"gtf_{f}", gtf), (f"wf_{f}", nc.home_end(natro, wf))):
                 shipped = json.loads((ROUTES_DIR / "natro" / f"{name}.json").read_text(encoding="utf-8"))
                 validate(shipped)
                 self.assertEqual(shipped["steps"], steps, f"{name}: rerun tools/natro_convert.py")
+
+    def test_the_ends_of_the_ways_home(self):
+        """All look for the own pad along the row, but Coconut's; what is before it is Natro's."""
+        for natro, f in nc.FIELDS.items():
+            _, heading = nc.convert(nc.SRC / f"gtf-{natro}.ahk", tight=True)
+            theirs, _ = nc.convert(nc.SRC / f"wf-{natro}.ahk", heading, tight=True)
+            ours = nc.home_end(natro, theirs)
+            if natro == "coconut":
+                self.assertEqual(ours, theirs + [{"route": "hive_from_ramp"}])
+                continue
+            self.assertEqual(ours[-2], {"walk": {"tiles": 3.2, "keys": ["w"]}}, f)  # from 4.5 the ramp can be climbed
+            self.assertEqual(ours[-3]["walk"]["keys"] if "walk" in ours[-3] else ours[-3]["keys"]["ops"][-1][1],
+                             ["s"] if "walk" in ours[-3] else "s", f)  # against the hives
+            self.assertEqual(ours[-1]["to_pad"]["fallback_route"], "hive_from_ramp")
+            left = [s["walk"].get("stop_at_wall") for s in ours[:-3] if "walk" in s]
+            plain = [{"walk": {k: v for k, v in s["walk"].items() if k != "stop_at_wall"}} if "walk" in s else s
+                     for s in ours[:-3]]
+            self.assertEqual(plain, theirs[:len(plain)], f)
+            for s, wall in zip([s for s in ours if "walk" in s], left):
+                self.assertTrue(wall is None or 0 < wall["least"] < s["walk"]["tiles"], f)
 
     def test_strawberrys_own_way_home(self):
         """Natro's, but for the way back along the platform beside the field: a walk that comes out shorter or longer
@@ -194,6 +215,18 @@ class OtherSyntax(unittest.TestCase):
                               'nm_Walk(5, RightKey)\nsend "{" FwdKey " up}"')
         self.assertEqual(steps, [{"keys": {"ops": [["down", "s"], ["down", "space"], ["ms", 300], ["up", "space"],
                                                    ["down", "a"], ["tiles", 5.0], ["up", "a"], ["up", "s"]]}}])
+
+    def test_the_jumps_to_the_moon(self):
+        """Natro's Jump() is one sequence, so nothing is looked at in the air, and lasts as long as one does."""
+        conv = nc.Converter(nc.START_HEADING)
+        conv.statement("Jump([3, FwdKey], [2, RightKey])")
+        ops, = [s["keys"]["ops"] for s in conv.steps]
+        self.assertEqual([o[0] for o in ops], ["down", "ms", "up", "down", "tiles", "up", "down", "tiles", "up", "ms"])
+        self.assertEqual((ops[0][1], [o[1] for o in ops if o[0] == "tiles"]), ("space", [3.0, 2.0]))
+        self.assertEqual(ops[-1][1], round((nc.AIR_S - 0.1 - 5 * 4 / nc.AIR_SPEED) * 1000))
+        self.assertRaises(nc.ConvertError, conv.jump, [])
+        jumps = [s for s in load_route("gtc_night_mm")["steps"] if ["down", "space"] in s.get("keys", {}).get("ops", ())]
+        self.assertEqual(len(jumps), 11)
 
     def test_walk_out_of_a_jump_stays_in_the_sequence(self):
         text = 'send "{space down}"\nHyperSleep(300)\nsend "{space up}"\nnm_Walk(6, FwdKey)\nnm_Walk(2, LeftKey)'
@@ -267,7 +300,8 @@ class Others(unittest.TestCase):
                     runner.run(name)
                     self.assertEqual((c.held, backend.held), (set(), set()))
                     self.assertGreater(len(backend.path), 1)
-                    self.assertLess(c.clock.now(), 120)  # Natro gives a path 120 s
+                    # Natro gives a path 120 s; to the Moon on foot isn't used (memory.switched_on)
+                self.assertLess(c.clock.now(), 125 if name == "gtc_night_mm" else 120)
 
     def test_e_only_to_fire_the_cannon_and_only_when_it_is_seen(self):
         for name in OTHERS + BY_HAND + AFTER:
@@ -293,6 +327,8 @@ class Others(unittest.TestCase):
                "gtc_feast_cannon": ([860, 3060], (100, 3060)), "gtc_snow_machine_cannon": ([1350, 6200], (100, 6200)),
                "gtc_samovar_cannon": ([2100, 7450], (100, 6800)), "gtc_lid_art_cannon": ([1500, 3250], (100, 2600)),
                "gtc_gummy_beacon_cannon": ([1170, 5570], (100, 3370)),
+               "gtc_normal_mm_cannon": ([], (2600, 7044)), "gtc_mega_mm_cannon": ([1025, 5325], (100, 5325)),
+               "gtc_night_mm_cannon": ([1500, 3250], (100, 2600)), "gtc_winter_mm_cannon": ([1250], (100, 6300)),
                "gtb_blue_cannon": ([800, 5250], (100, 5250)), "gtb_mountain_cannon": ([], (3100, 9100))}
 
     def test_flights_keep_natros_times(self):

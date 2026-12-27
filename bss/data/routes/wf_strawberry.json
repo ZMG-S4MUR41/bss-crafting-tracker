@@ -2,7 +2,7 @@
  "name": "wf_strawberry",
  "measured": false,
  "method": "walk",
- "note": "natro/wf_strawberry.json (converted from Natro Macro, GPL-3.0, commit 094f9c7) with 18 tiles back instead of 15 from the wall to past the platform beside the field, before the 6 to the right. Films of 5 walks (2026-12-23): after 15 the character stands less than a tile past the platform's plank, so a walk one Haste stack too short pushed against its side, came home 5 to 6 tiles too far left and ended at the white fence behind the Mushroom Field. Behind the platform about 8 tiles are free, then comes the big strawberry. Not yet walked in game.",
+ "note": "natro/wf_strawberry.json (converted from Natro Macro, GPL-3.0, commit 094f9c7) with 18 tiles back instead of 15 from the wall to past the platform beside the field, before the 6 to the right. Films of 5 walks (2026-12-23): after 15 the character stands less than a tile past the platform's plank, so a walk one Haste stack too short pushed against its side, came home 5 to 6 tiles too far left and ended at the white fence behind the Mushroom Field. Behind the platform about 8 tiles are free, then comes the big strawberry. Its end is the converted one's. Not yet walked in game.",
  "lands": "hive",
  "facing": "away_from_hive",
  "params": [
@@ -60,30 +60,17 @@
   },
   {
    "walk": {
-    "tiles": 1.5,
+    "tiles": 3.2,
     "keys": [
      "w"
     ]
    }
   },
   {
-   "walk": {
-    "tiles": 35.0,
-    "keys": [
-     "a"
-    ]
+   "to_pad": {
+    "from_ramp": 31,
+    "fallback_route": "hive_from_ramp"
    }
-  },
-  {
-   "walk": {
-    "tiles": 2.7,
-    "keys": [
-     "w"
-    ]
-   }
-  },
-  {
-   "route": "hive_at_ramp"
   }
  ]
 }

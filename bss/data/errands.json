@@ -7,6 +7,27 @@
  "neutral": ["the", "your", "you", "with", "from", "have", "has", "cannot", "can", "this", "that", "bear", "bee", "gifted", "field", "top", "fire", "enter", "start", "stop", "open", "leave", "claim", "honey", "spend", "inside", "enough", "ready", "next", "use", "dispenser", "check", "admire", "gander", "activate", "beesmas", "having", "into", "house", "light", "onett", "onetts", "gummy", "mother", "dapper"],
  "waiting": ["cooldown", "wait", "available", "later"],
  "places": {
+  "memory:normal": {
+   "route": "gtc_normal_mm", "memory": true, "expect": "Spend 25,000 Honey to Play Memory Match", "words": [["memory"], ["match"]],
+   "wait": 7200, "seen": false,
+   "sources": "The Memory Match machines; what the prompts must say, and the price, is in memory_match.json (memory.judge). This one and the winter one: pictures in the wiki. Waits: Natro and the wiki"
+  },
+  "memory:mega": {
+   "route": "gtc_mega_mm", "memory": true, "expect": "Spend 500,000 Honey to Play Mega Memory Match", "words": [["memory"], ["match"]],
+   "wait": 14400, "seen": false, "sources": "as memory:normal; the words are a guess"
+  },
+  "memory:extreme": {
+   "route": "gtc_extreme_mm", "memory": true, "expect": "Spend 25,000,000 Honey to Play Extreme Memory Match", "words": [["memory"], ["match"]],
+   "wait": 28800, "seen": false, "sources": "as memory:mega"
+  },
+  "memory:winter": {
+   "route": "gtc_winter_mm", "memory": true, "expect": "Spend 100 Snowflakes to Play Winter Memory Match", "words": [["memory"], ["match"]],
+   "wait": 14400, "seen": false, "sources": "as memory:normal. Before its quest: 'Looks like you need a membership of some sort to play Winter Memory Match...'; with too few: 'You need 100 Snowflakes to play Winter Memory Match'"
+  },
+  "memory:night": {
+   "route": "gtc_night_mm", "memory": true, "expect": "Spend 5,000,000 Honey to Play Night Memory Match", "words": [["memory"], ["match"]],
+   "wait": 28800, "seen": false, "sources": "as memory:mega"
+  },
   "giver:Black Bear": {
    "route": "gtq_black", "home": "leave_alcove", "expect": "Talk to Black Bear", "words": [["talk"], ["black"]],
    "wait": 3600, "seen": "Talk to Black Bear",

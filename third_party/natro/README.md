@@ -12,7 +12,8 @@ What comes from Natro:
   Riley Bee, unchanged.
 - `paths/gtc-*.ahk`: the way to the Ant Pass, Glue, Blueberry and Strawberry dispensers and to the
   Wealth Clock, and to the machines of Beesmas (Stockings, Honey Wreath, Beesmas Feast, Gingerbread House, Snow
-  Machine, Honeyday Candles, Samovar, Lid Art, Gummy Beacon), unchanged.
+  Machine, Honeyday Candles, Samovar, Lid Art, Gummy Beacon), and to the
+  machines of Memory Match (`gtc-normalmm`, `-megamm`, `-nightmm`, `-extrememm`, `-wintermm`), unchanged.
 - `paths/gtb-*.ahk`: the way to the blue, red and Mountain Top field boosters, unchanged.
 - `bss/data/routes/natro/`: those paths converted into this project's route files by
   `tools/natro_convert.py` (our camera faces away from the hives, so the directions are rewritten;
@@ -30,6 +31,10 @@ What comes from Natro:
 - In `bss/macro/vicious.py`: the fields of the Vicious Bee, the bees each wants, the lines walked through them
   (`nm_locateVB`, fitted into our field maps), the square walked in the fight (`nm_killVB`) and the ground's two colours
   at night, rewritten in Python.
+- In `bss/macro/memory.py`: where the tiles of a Memory Match are, the signs of a tile that is open or turning over and how
+  long it is waited for (`nm_MemoryMatch` and `nm_SolveMemoryMatch` by OfficerAC, v1.1.2), rewritten in Python; which tile is
+  next is our own. `bss/data/memory_pictures.json`: Natro's small pictures of the items and of the digits, read out of
+  its script by `tools/natro_memory.py`.
 - The idea of lining up on the Supreme Saturator (`nm_fieldDriftCompensation`); `bss/macro/sprinkler.py` is
   our own code.
 

@@ -18,15 +18,18 @@ It returns the slot it claimed, counted from the cannon end like the routes' hiv
 Both work through small seams (driver, ocr, sleep, launch) so they can be tested without the game.
 """
 
+import json
 import os
 import re
 import time
 
 from bss.core.contracts import Frame, StopRequested
+from bss.paths import HERE
 
 BSS_PLACE_ID = 1537690962
 JOIN_LINK = f"roblox://placeId={BSS_PLACE_ID}"
 
+MAKE_HONEY = HERE / "bss" / "data" / "icons" / "make_honey.json"
 DIALOG = (0.35, 0.33, 0.30, 0.34)  # where Roblox draws its disconnect dialog (fractions of the window)
 PROMPT = (0.35, 0.05, 0.30, 0.08)  # the E prompt band at the top
 HUD = (0.33, 0.015, 0.35, 0.045)   # honey and pollen counters
@@ -181,6 +184,38 @@ def prompt_signs(frame):
     key = share([(dx, y) for dx in (-174, -168, -164, -118) for y in (68, 78, 100, 112)],
                 lambda r, g, b: min(r, g, b) > 215 and max(r, g, b) - min(r, g, b) < 14)
     return red > 0.8, key > 0.8
+
+
+def view_hive_key(frame):
+    """Whether the R key of "View Hive" is shown, right of the own hive's prompt or banner (measured 2026-12-27 at
+    1920x1009: the key x 1145-1184, y 72-108, as white as the E key; the blue beside it lets through what is behind)."""
+    mid = frame.width // 2
+    if mid < 250 or frame.height < 130:
+        return False
+    key = [frame.pixel(mid + dx, y) for dx in (190, 195, 216, 220) for y in (77, 81, 104)]
+    beside = [frame.pixel(mid + dx, y) for dx in (230, 236) for y in (77, 104)]
+    return sum(min(p) > 215 and max(p) - min(p) < 20 for p in key) > 0.8 * len(key) and \
+        all(b - r > 40 for r, _g, b in beside)
+
+
+_LETTERS = None
+
+
+def make_honey(frame):
+    """Whether the E prompt says "Make Honey", by the shape of its letters, which are always at the same place. The number
+    over the hive's balloon shines through the prompt, and then it can't be read as a text: on the own pad, 3 of 10
+    places in the row (2026-12-27). There all of the letters' points are white, elsewhere at most a twelfth."""
+    global _LETTERS
+    if _LETTERS is None:
+        d = json.loads(MAKE_HONEY.read_text(encoding="utf-8"))
+        (x0, y0), step = d["from"], d["step"]
+        _LETTERS = {sign: [(x0 + step * c, y0 + step * r) for r, row in enumerate(d["rows"]) for c, s in enumerate(row)
+                           if s == sign] for sign in "#."}
+    mid = frame.width // 2
+    if mid < 250 or frame.height < 130:
+        return False
+    inside, beside = ([min(frame.pixel(mid + dx, y)) > 235 for dx, y in _LETTERS[sign]] for sign in "#.")
+    return sum(inside) > 0.95 * len(inside) and sum(beside) < 0.05 * len(beside)
 
 
 _TIME = re.compile(r"\(?\d{1,2}[:;.]\d\d(?:[:;.]\d\d)?\)?")

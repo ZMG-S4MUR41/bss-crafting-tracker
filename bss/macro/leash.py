@@ -473,7 +473,7 @@ class WalkingHands(LeashedHands):
         self.count()
         track, leash, changed = self.track, self.leash, False
         noted = getattr(self.walker.speed_fn, "noted", lambda stacks, t: None)
-        for t, places, stacks, tokens in self.lookout.news():
+        for t, places, stacks, tokens, *buffs in self.lookout.news():
             self.lookout.taken += 1
             change = noted(stacks, t)
             if change:
@@ -489,6 +489,7 @@ class WalkingHands(LeashedHands):
                 self.put_right(before, gone)
                 self.moved_tokens([a - b for a, b in zip(track.place, before)])
             self.note_tokens(tokens, t)
+            self.note_buffs(buffs, t)
         if track.turn_lost:  # maybe (Track.check_turns): turn more slowly from now on, as before 2026-12-23
             self.walker.turn_s = max(self.walker.turn_s, TAP_S)
             leash.say("turn_lost", presses=track.turn_lost)
@@ -510,6 +511,13 @@ class WalkingHands(LeashedHands):
         x, y = here = track.x - gone[0], track.y - gone[1]
         places = [(token, spin((token.x, token.y), turn)) for token in tokens]
         self.course.saw([(token.kind, (x + dx, y + dy), token.sure) for token, (dx, dy) in places], here, t)
+
+    def note_buffs(self, buffs, t):
+        """What a picture of time t says of the buffs (none, if they weren't read), and how full the bag is."""
+        if self.course and buffs:
+            self.course.buffed(buffs[0], t)
+            bag = self.lookout.fact("bag", within=10)
+            self.course.bag = bag[1] if bag else None
 
     def put_right(self, before, gone):
         """Tells the leash as things were when the picture was taken: what was walked since, maybe into a wall, says
@@ -583,12 +591,14 @@ class WalkingHands(LeashedHands):
         def spot():
             return course.next(self.c.clock.now(), track.place, base(), ahead, leash.holds)
         token = spot()
+        self.say_why()
         if not token:
             return False
         self.detour = True
         try:
             while token:
                 course.set_out(token)
+                self.say_why()
                 self.go(lambda: token.place if course.there() and leash.holds(token.place) else None)
                 course.arrived(self.c.clock.now())
                 token = spot()
@@ -599,6 +609,11 @@ class WalkingHands(LeashedHands):
             self.detour = False
         leash.watch("count")
         return True
+
+    def say_why(self):
+        news = self.course.told()
+        if news:
+            self.leash.say("tokens_by_buffs", **news)
 
     def go(self, goal):
         """Walks to goal(), a place seen from the sprinkler that every picture may change; None: not any more."""

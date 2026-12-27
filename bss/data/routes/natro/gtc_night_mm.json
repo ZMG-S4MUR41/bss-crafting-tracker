@@ -1,0 +1,718 @@
+{
+ "name": "gtc_night_mm",
+ "measured": false,
+ "method": "walk",
+ "note": "Converted from Natro Macro paths/gtc-nightmm.ahk (GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) by tools/natro_convert.py; directions turned into our camera's (facing away from the hives). Only at night. Natro calls it best at an ordinary speed without Haste: 11 jumps onto the Moon. Not yet checked in game.",
+ "lands": "memory_match",
+ "facing": "away_from_hive",
+ "params": [
+  "hive_slot"
+ ],
+ "steps": [
+  {
+   "route": "natro_ramp"
+  },
+  {
+   "walk": {
+    "tiles": 67.5,
+    "keys": [
+     "w",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 31.5,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 9.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 9.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 58.5,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 49.5,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.375,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 36.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 54.0,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 54.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 58.5,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 57.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 16.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.6,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 41.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "w"
+     ],
+     [
+      "tiles",
+      8.8
+     ],
+     [
+      "up",
+      "w"
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 25.6,
+    "keys": [
+     "d"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "d"
+     ],
+     [
+      "tiles",
+      5.0
+     ],
+     [
+      "up",
+      "d"
+     ],
+     [
+      "ms",
+      856
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "s",
+     "d"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "s+d"
+     ],
+     [
+      "tiles",
+      5.0
+     ],
+     [
+      "up",
+      "s+d"
+     ],
+     [
+      "ms",
+      856
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 1.5,
+    "keys": [
+     "s",
+     "d"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "s"
+     ],
+     [
+      "tiles",
+      2.5
+     ],
+     [
+      "up",
+      "s"
+     ],
+     [
+      "down",
+      "s+d"
+     ],
+     [
+      "tiles",
+      2.5
+     ],
+     [
+      "up",
+      "s+d"
+     ],
+     [
+      "ms",
+      856
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "s"
+     ],
+     [
+      "tiles",
+      5.0
+     ],
+     [
+      "up",
+      "s"
+     ],
+     [
+      "ms",
+      856
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "s"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "s+a"
+     ],
+     [
+      "tiles",
+      2.0
+     ],
+     [
+      "up",
+      "s+a"
+     ],
+     [
+      "down",
+      "s"
+     ],
+     [
+      "tiles",
+      3.0
+     ],
+     [
+      "up",
+      "s"
+     ],
+     [
+      "ms",
+      856
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "s",
+     "a"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "s"
+     ],
+     [
+      "tiles",
+      2.5
+     ],
+     [
+      "up",
+      "s"
+     ],
+     [
+      "down",
+      "s+a"
+     ],
+     [
+      "tiles",
+      2.0
+     ],
+     [
+      "up",
+      "s+a"
+     ],
+     [
+      "ms",
+      900
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "s",
+     "a"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "s+a"
+     ],
+     [
+      "tiles",
+      5.0
+     ],
+     [
+      "up",
+      "s+a"
+     ],
+     [
+      "ms",
+      856
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "s",
+     "a"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "s+a"
+     ],
+     [
+      "tiles",
+      4.0
+     ],
+     [
+      "up",
+      "s+a"
+     ],
+     [
+      "ms",
+      944
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 2.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "tiles",
+      8.0
+     ],
+     [
+      "up",
+      "a"
+     ],
+     [
+      "ms",
+      589
+     ]
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 4.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 8.0,
+    "keys": [
+     "s",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 7.0,
+    "keys": [
+     "w"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 3.0,
+    "keys": [
+     "w",
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 10.0,
+    "keys": [
+     "a"
+    ]
+   }
+  },
+  {
+   "walk": {
+    "tiles": 6.0,
+    "keys": [
+     "s",
+     "a"
+    ]
+   }
+  },
+  {
+   "keys": {
+    "ops": [
+     [
+      "down",
+      "space"
+     ],
+     [
+      "ms",
+      100
+     ],
+     [
+      "up",
+      "space"
+     ],
+     [
+      "down",
+      "s+a"
+     ],
+     [
+      "tiles",
+      3.0
+     ],
+     [
+      "up",
+      "s+a"
+     ],
+     [
+      "down",
+      "a"
+     ],
+     [
+      "tiles",
+      1.0
+     ],
+     [
+      "up",
+      "a"
+     ],
+     [
+      "ms",
+      944
+     ]
+    ]
+   }
+  },
+  {
+   "wait": 500
+  }
+ ]
+}

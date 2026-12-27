@@ -18,8 +18,8 @@ Choices made where a path branches:
                                  millisecond timings for the flight)
   if (HiveBees < 12 / < 25)   -> the walking branch (bee gates only set a minimum, so it's open)
   if (HiveBees > 25)           -> both: the else branch as <name>, the other as <name>_short
-  switch HiveSlot              -> the default branch (walk to the ramp), then our own hive_from_ramp
-                                 or, when it ends at the ramp's side already, hive_at_ramp
+  switch HiveSlot              -> what comes before it, up against the hives, then our own to_pad: along the row
+                                 until the own pad's prompt shows (see home_end); hive_from_ramp if it doesn't
   nm_gotoramp()                -> our natro_ramp route (Natro's own numbers)
   E on a portal                -> an interact step that presses E only if the portal's prompt is read, and before
                                  it a look for that prompt, tile by tile: the shop's begins right beside it
@@ -40,6 +40,10 @@ script (AFTER, below), and goes on from the camera heading the way there ended w
 
 ant_to_challenge, ant_stand and glue_inside in the same folder are written by hand, from nm_Ant and
 nm_GlueDis in Natro's submacros/natro_macro.ahk; this script doesn't touch them.
+
+The way to the Night Memory Match has a function of its own, Jump([tiles, keys], ...): Space for 100 ms, the walks in
+the air, and then a wait until 1.4 s after it began. How long the walks take depends on the player, so here the wait
+after them is the one of a fast player (AIR_SPEED): it can only be too long, and then the character stands a moment.
 """
 
 import json
@@ -71,6 +75,9 @@ OTHERS = {"gtq-black": ("gtq_black", "quest_giver"), "gtq-brown": ("gtq_brown", 
           "gtc-candles": ("gtc_candles", "beesmas"), "gtc-samovar": ("gtc_samovar", "beesmas"),
           "gtc-lidart": ("gtc_lid_art", "beesmas"), "gtc-gummybeacon": ("gtc_gummy_beacon", "beesmas"),
           "gtc-wreath": ("gtc_wreath", "beesmas"),
+          "gtc-normalmm": ("gtc_normal_mm", "memory_match"), "gtc-megamm": ("gtc_mega_mm", "memory_match"),
+          "gtc-extrememm": ("gtc_extreme_mm", "memory_match"), "gtc-nightmm": ("gtc_night_mm", "memory_match"),
+          "gtc-wintermm": ("gtc_winter_mm", "memory_match"),
           "gtb-blue": ("gtb_blue", "booster"), "gtb-red": ("gtb_red", "booster"),
           "gtb-mountain": ("gtb_mountain", "booster")}
 
@@ -151,6 +158,7 @@ KEY_OFFSET = {"FWD": 0, "RIGHT": 90, "BACK": 180, "LEFT": 270}
 # compass degrees (0 = away from the hives) -> our keys
 OURS = {0: "w", 45: "w+d", 90: "d", 135: "s+d", 180: "s", 225: "s+a", 270: "a", 315: "w+a"}
 START_HEADING = 180  # Natro's camera faces the hives
+AIR_S, AIR_SPEED = 1.4, 45  # Jump(): its whole time, and the studs a second it is worked out for
 VARS = {"fwdkey": "FWD", "backkey": "BACK", "leftkey": "LEFT", "rightkey": "RIGHT",
         "rotleft": "ROTL", "rotright": "ROTR", "sc_e": "e", "sc_space": "space"}
 
@@ -163,7 +171,8 @@ class ConvertError(ValueError):
 
 def tokens(text):
     out = []
-    for line in text.lstrip("\ufeff").splitlines():
+    text = re.sub(r"(?ms)^\w+\([^()\n]*\) *\{ *$.*?^\}", "", text.lstrip("\ufeff"))  # Jump's definition: see Converter.jump
+    for line in text.splitlines():
         line = re.sub(r"(^|\s);.*$", "", line).strip()
         if not line:
             continue
@@ -330,6 +339,14 @@ class Converter:
     def ours(self, natro_key):
         return OURS[(self.heading + KEY_OFFSET[natro_key]) % 360]
 
+    def way(self, natro_keys):
+        """Our keys for one or two of Natro's."""
+        dirs = sorted({(self.heading + KEY_OFFSET[k]) % 360 for k in natro_keys})
+        if len(dirs) == 2:  # two keys: the diagonal between them
+            a, b = dirs
+            return OURS[(a + b) // 2 if b - a == 90 else (a + b + 360) // 2 % 360]
+        return OURS[dirs[0]]
+
     def flush(self):
         if self.held or self.jumping:
             raise ConvertError(f"keys still held at the end of a sequence: {sorted(self.held) or 'space'}")
@@ -365,13 +382,8 @@ class Converter:
                         self.ops.append(["tiles", float(m.group(1))])
                 return
             self.flush()
-            dirs = sorted({(self.heading + KEY_OFFSET[VARS[k]]) % 360 for k in m.groups()[1:] if k})
-            if len(dirs) == 2:  # two keys: the diagonal between them
-                a, b = dirs
-                ang = (a + b) // 2 if b - a == 90 else (a + b + 360) // 2 % 360
-            else:
-                ang = dirs[0]
-            self.steps.append({"walk": {"tiles": float(m.group(1)), "keys": OURS[ang].split("+")}})
+            self.steps.append({"walk": {"tiles": float(m.group(1)),
+                                        "keys": self.way([VARS[k] for k in m.groups()[1:] if k]).split("+")}})
             return
         if low == "nm_gotoramp()":
             self.flush()
@@ -405,7 +417,24 @@ class Converter:
             for name, what in items:
                 self.send(name, what)
             return
+        m = re.match(r"jump\((.*)\)$", low)
+        if m:
+            self.jump(re.findall(r"\[\s*([\d.]+)\s*,([^\]]*)\]", m.group(1)))
+            return
         raise ConvertError(f"can't convert: {st}")
+
+    def jump(self, walks):
+        """Natro's Jump(), as one keys step: nothing may look at the screen in the air."""
+        if self.held or self.jumping or not walks:
+            raise ConvertError("Jump() with a key held, or without a walk")
+        self.flush()
+        self.ops += [["down", "space"], ["ms", 100], ["up", "space"]]
+        for tiles, keys in walks:
+            keys = self.way([VARS[k.strip()] for k in keys.split(",")])
+            self.ops += [["down", keys], ["tiles", float(tiles)], ["up", keys]]
+        rest = AIR_S - 0.1 - sum(float(tiles) for tiles, _keys in walks) * 4 / AIR_SPEED
+        self.ops.append(["ms", max(0, round(rest * 1000))])
+        self.flush()
 
     def send(self, name, what):
         if name in ("ROTL", "ROTR"):
@@ -495,6 +524,9 @@ NOTES = {  # what's special about some of the OTHERS
     "gtc_blueberry_cannon": CANNON_NOTE + ' At the end Natro sends "{FwdKey down}{space down}", with the variable\'s '
                             "name inside the quotes; AutoHotkey presses no key for that, so what's left is a jump on "
                             "the spot and the glider, as here.",
+    "gtc_night_mm": " Only at night. Natro calls it best at an ordinary speed without Haste: 11 jumps onto the Moon.",
+    "gtc_night_mm_cannon": CANNON_NOTE + " Only at night. Natro calls it best at an ordinary speed without Haste: 11 "
+                           "jumps onto the Moon.",
     "gtb_red_cannon": " What Natro does when set to Cannon, but it's all on foot: past the cannon without firing it."}
 
 
@@ -532,11 +564,38 @@ def convert_after(name):
                     "in game."}
 
 
-def to_pad(steps):
-    """Our own end of a way home. Most of Natro's push 35 tiles to the left at the end: they are at the ramp's side
-    already, and 40 more tiles against it were 6 seconds of standing still on every way home (seen 2026-12-23)."""
-    pushed = any(s.get("walk", {}).get("keys") == ["a"] and s["walk"]["tiles"] >= 35 for s in steps[-2:])
-    return "hive_at_ramp" if pushed else "hive_from_ramp"
+# Where a way home comes up against the hives, in tiles from the ramp's side. PAD_3 is Natro's: with slot 3 it only steps
+# out there ("center on hive pad 3"); 23 in the pictures of Clover's and Pine Tree's (2026-12-27). The others are from how
+# long the walk to the ramp moved: Pepper and Strawberry in the films of 2026-12-23, Sunflower twice on 2026-12-27 (5 and
+# at most 11). Out by 5 tiles they still do, see RouteRunner.SLACK. The way through the Blue HQ comes out beside the ramp.
+PAD_3 = 23.2
+FROM_RAMP = {"bamboo": 1, "blueflower": 1, "pepper": 35, "strawberry": 31, "sunflower": 7}
+
+# Walks against a wall that go on for seconds after it is reached, by field and place in the way home: the tiles after
+# which it surely stands there, starting from the field's leaving spot. Measured (2026-12-27; Pepper in the films of
+# 2026-12-23): Pine Tree 15 of 31 and 55 of 75, Sunflower 10 of 45, Pepper 13 of 42.
+AT_WALL = {("pinetree", 0): 20, ("pinetree", 1): 64, ("sunflower", 1): 15, ("pepper", 0): 20}
+
+
+def home_end(natro, steps):
+    """Our own end of a way home. Natro's goes left to the ramp's side, past the own pad, and is lined up there; from
+    the ramp we had to go back to the pad: over 60 tiles more than straight to it. The walk out of the hives and to the
+    ramp is left away for to_pad, which finds the pad on the way. Not Coconut's: nobody knows how far from the ramp it
+    comes up against the hives (nor Dandelion's and Rose's, but those went 35 tiles to the ramp, so the pad is passed)."""
+    steps = [dict(s) for s in steps]
+    for (name, n), least in AT_WALL.items():
+        if name == natro:
+            steps[n] = {"walk": {**steps[n]["walk"], "stop_at_wall": {"least": least}}}
+    end = [(s.get("walk", {}).get("tiles"), *s.get("walk", {}).get("keys", ())) for s in steps[-3:]]
+    to_ramp = end[0] == (1.5, "w") and end[1][1:] == ("a",) and end[2] == (2.7, "w")
+    if to_ramp and (end[1][0] == 35 or natro in FROM_RAMP):
+        steps = steps[:-3]
+    elif natro in ("bamboo", "blueflower") and end[1:] == [(5, "s"), (4, "w")]:
+        steps[-2:] = [{"walk": {"tiles": 12, "keys": ["s"]}}]  # as far back as before, 5 and 8 with 4 out between
+    else:
+        return steps + [{"route": "hive_from_ramp"}]
+    return steps + [{"walk": {"tiles": 3.2, "keys": ["w"]}},
+                    {"to_pad": {"from_ramp": FROM_RAMP.get(natro, PAD_3), "fallback_route": "hive_from_ramp"}}]
 
 
 def main():
@@ -546,10 +605,9 @@ def main():
         steps, heading = convert(SRC / f"gtf-{natro}.ahk", tight=True)
         gtf = route(f"gtf_{ours}", steps, f"gtf-{natro}.ahk", "field")
         back, _ = convert(SRC / f"wf-{natro}.ahk", heading, tight=True)
-        end = to_pad(back)
-        back.append({"route": end})
+        back = home_end(natro, back)
         wf = route(f"wf_{ours}", back, f"wf-{natro}.ahk", "hive",
-                   f" Ends with {end} (along the hive row until 'Make Honey' shows).")
+                   " Its end is our own (along the hive row until 'Make Honey' shows).")
         out = [gtf, wf]
         csteps, cheading = convert(SRC / f"gtf-{natro}.ahk", cannon=True)
         if csteps is not None:
