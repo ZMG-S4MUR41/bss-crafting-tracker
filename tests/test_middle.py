@@ -224,6 +224,14 @@ class WalkingThere(unittest.TestCase):
         self.walk((20, 0), self.right, self.right, counted=(0, 0))  # and so is a place it is sure of
         self.assertEqual(self.at, (0, 0))
 
+    def test_a_far_guess_ahead_is_not_believed_when_the_pictures_contradict_each_other(self):
+        """2026-12-27, Blue Flower: it walked 15 tiles on and gathered at the field's end."""
+        for apart, at in ((33, (0, 0)), (8, (0, 13))):
+            _off, _looks, why = self.walk((0, -2), lambda x, y: Found((0, 15), "more than one place fits", apart=apart),
+                                          lambda x, y: Found((0, 0), "more than one place fits"), counted=(0, 2))
+            self.assertEqual(self.at, at)
+            self.assertEqual("13 tiles ahead, so back to where the steps end" in why, apart == 33)
+
     def test_it_gives_up_after_a_few_tries(self):
         looks = [lambda x, y: Found((6.0, 0.0))] * 3
         self.assertEqual(self.walk((0, 0), *looks), ((18, 0), 3, "not there after 3 looks"))

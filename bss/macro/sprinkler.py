@@ -65,6 +65,8 @@ LAMP_BODY = ((-8, 25), (25, 130), (-205, -95))
 # (274 pictures of Pine Tree Forest, 2026-12-23 and 24. Two that stood there for a while came out 9.9 to 10.4 tiles
 # apart in every picture, two others 10.3 to 11)
 ABOVE_COLOURS = (0, 60), (105, 228), (250, 255)
+# In the haze of a Snow Storm, half a minute long, all of it is this instead
+ABOVE_HAZED = (94, 114), (214, 230), (250, 255)
 ABOVE_BODY, ABOVE_WIDE = 1.75, (1.0, 2.3)
 ABOVE_FLAT = 0.6   # share of its two commonest colours: water, petals and goo have many
 # Points it has at least, and its bigger end alone; the share of its box it fills (a Blue Clay planter's ring of dots
@@ -196,6 +198,7 @@ def _range_table(low, high):
 
 
 _ABOVE_TABLES = [_range_table(*r) for r in ABOVE_COLOURS]
+_HAZED_TABLES = [_range_table(*r) for r in ABOVE_HAZED]
 _LAMP_TABLES = [[_range_table(*r) for r in lamp[:3]] for lamp in LAMPS]
 
 
@@ -327,10 +330,14 @@ def find_overhead(frame, covered=None):
     """Bodies in a picture taken from straight above, as Blobs of their whole box, biggest first."""
     if covered:
         frame = blank(frame, covered)
+    return _bodies(frame, covered, _ABOVE_TABLES) or _bodies(frame, covered, _HAZED_TABLES)
+
+
+def _bodies(frame, covered, tables):
     out = []
-    for b in _patches(frame, _ABOVE_TABLES):
+    for b in _patches(frame, tables):
         tile = _tile(b.y, frame.height)
-        if covered and _cut_by(b, covered) or max(b.width, b.height) > WIDEST * tile or not _is_body(frame, b):
+        if covered and _cut_by(b, covered) or max(b.width, b.height) > WIDEST * tile or not _is_body(frame, b, tables):
             continue
         for i, other in enumerate(out):  # the two ends of one body, with the dial between them
             both = _join(b, other)
@@ -356,12 +363,12 @@ def _join(a, b):
     return Blob(a.points + b.points, (left + right) / 2, (top + bottom) / 2, int(right - left), int(bottom - top))
 
 
-def _is_body(frame, b):
+def _is_body(frame, b, tables):
     """Whether a patch is in the Saturator's own colour or, behind something see-through, in one or two flat colours
     with its yellow dial beside them. A Blue Clay planter, a goo tile and a blue bee aren't."""
     W, data, reach = frame.width, frame.bgra, _tile(b.y, frame.height) / 3
     left, right = max(0, int(b.x - b.width / 2 - reach)), min(W, int(b.x + b.width / 2 + reach))
-    red, green, blue = _ABOVE_TABLES
+    red, green, blue = tables
     seen, dial = Counter(), 0
     for y in range(max(0, int(b.y - b.height / 2 - reach)), min(frame.height, int(b.y + b.height / 2 + reach)), STEP):
         row = data[(y * W + left) * 4:(y * W + right) * 4]

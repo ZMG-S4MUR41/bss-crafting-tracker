@@ -16,9 +16,11 @@ GRASS = b"\x30\x60\x20\xff"
 AT = {"token_honey": (340, 338), "token_honey_edge": (857, 692), "token_honey_night": (326, 712),
       "token_blueberry": (1287, 200), "token_frog": (1068, 208), "token_blue_boost": (1143, 206),
       "token_red_boost": (351, 332), "token_number": (945, 283), "above_planter": (1091, 343),
-      "above_across": (693, 487), "above_turned": (1579, 241)}
+      "above_across": (693, 487), "above_turned": (1579, 241),
+      "token_bomb": (1150, 265), "token_bomb_night": (907, 131)}  # these two 2026-12-27, Rose and Bamboo
 SHOWS = {"token_honey": "honey", "token_honey_edge": "honey", "token_honey_night": "honey",
-         "token_blueberry": "blueberry", "token_frog": "blue", "token_blue_boost": "blue", "token_red_boost": "red"}
+         "token_blueberry": "blueberry", "token_frog": "blue", "token_blue_boost": "blue", "token_red_boost": "red",
+         "token_bomb": "blue", "token_bomb_night": "blue"}
 
 
 def picture(*names, at=None):
@@ -68,6 +70,9 @@ class Real(unittest.TestCase):
         for name in ("token_number", "above_planter", "above_across", "above_turned"):
             with self.subTest(name):
                 self.assertEqual([t for t in find(picture(name)) if t.sure >= SURE], [])
+
+    def test_the_messages_of_the_game_are_no_black_token(self):
+        self.assertEqual([t for t in find(picture("token_bomb", at=(1500, 180))) if t.sure >= SURE], [])
 
     def test_several_the_surest_first(self):
         names = "token_blueberry", "token_red_boost", "token_honey_edge"

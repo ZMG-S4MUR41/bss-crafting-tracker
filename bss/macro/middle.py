@@ -45,6 +45,7 @@ class Found:
     middle: tuple  # the field's middle from the character, (right, ahead)
     why: str = ""  # "" when sure, else why not
     points: list = field(default=None, repr=False, compare=False)  # how well each of outline.PLACES fits
+    apart: float = field(default=0.0, compare=False)  # tiles between the places the pictures were for, each by itself
 
     @property
     def sure(self):
@@ -67,12 +68,14 @@ class FieldSight:
         puts right what that walk was off. before: what is known of each place already (Found.points, moved)."""
         ground, expected = outline.field_map(field), (-counted[0], -counted[1])
         there = [k for k, place in enumerate(outline.PLACES) if math.dist(place, expected) <= NEAR]
+        tops = []  # each picture's own best place
         points, seen, found, at = None, [], None, 0  # seen: [(outline.Seen, which way that looks)]
 
         def judge(points):
             points = [a + b for a, b in zip(points, before)] if before else points
             flowers = [(view, picture.flowers) for picture, view in seen]
-            return replace(_judge(points, flowers, ground, expected), points=points)
+            return replace(_judge(points, flowers, ground, expected), points=points,
+                           apart=max((math.dist(a, b) for a in tops for b in tops), default=0.0))
         for way in WAYS:
             if way != at:
                 turn(way - at)
@@ -82,6 +85,7 @@ class FieldSight:
             if closer:
                 seen.append((outline.Seen(frame, closer), (turned + way) % 8))
                 fits = _held(outline.fits(seen[-1][0], ground, seen[-1][1]))
+                tops.append(outline.PLACES[fits.index(max(fits))])
                 points = [a + b for a, b in zip(points, fits)] if points else fits
             if points and (way == WAYS[1] and len(seen) == 2 or way == WAYS[-1]):
                 found = judge(points)
@@ -173,15 +177,19 @@ def walk_to_middle(look, step, counted, before=None):
     goes when no picture tells anything; when it isn't sure, to the likeliest place. before: what is known of each place
     already. Returns (how far that was in all, how many looks, "" or why it isn't sure to be the middle).
     A likeliest place more than ASIDE to the side isn't believed: it goes back to where the steps end. (2026-12-27, Pine
-    Tree: 12 to 18 tiles to the right, "other flowers", and each time it gathered beside Pumpkin or Cactus.)"""
+    Tree: 12 to 18 tiles to the right, "other flowers", and each time it gathered beside Pumpkin or Cactus.) Nor is one
+    so far ahead, when the pictures by themselves are for places twice as far from each other. (2026-12-27, Blue Flower:
+    20 tiles ahead by one, 13 back by the other, so it walked 15 on and gathered at the field's end.) Else it is: that
+    way in ends short now and then."""
     walked, again, left = (0.0, 0.0), False, counted  # left: how far to go when nothing is seen
-    by_steps = counted
+    by_steps, apart = counted, 0.0
     for looks in range(1, TRIES + 1):
         found = look(counted, again, before)
         x, y = found.middle if found else left
         why = found.why if found else "" if again else "no field seen"  # surely there, but now something is in the way
         far = math.hypot(x, y)
         before = found and found.points or before
+        apart = max(apart, found.apart if found else 0.0)
         if far >= 0.5:
             step(x, y)
             before = before and _moved(before, x, y)
@@ -192,7 +200,10 @@ def walk_to_middle(look, step, counted, before=None):
         counted, again, left = (counted[0] - x, counted[1] - y) if why else (0.0, 0.0), not why, (0.0, 0.0)
     else:
         why = why or f"not there after {TRIES} looks"
-    if why in ("other flowers", "more than one place fits") and abs(walked[0] - by_steps[0]) > ASIDE:
-        step(by_steps[0] - walked[0], by_steps[1] - walked[1])
-        why, walked = f"{why}, {walked[0] - by_steps[0]:.0f} tiles to the side, so back to where the steps end", by_steps
+    side, ahead = walked[0] - by_steps[0], walked[1] - by_steps[1]
+    if why in ("other flowers", "more than one place fits") and (
+            abs(side) > ASIDE or abs(ahead) > ASIDE and apart > 2 * ASIDE):
+        step(-side, -ahead)
+        off = f"{side:.0f} tiles to the side" if abs(side) > ASIDE else f"{ahead:.0f} tiles ahead"
+        why, walked = f"{why}, {off}, so back to where the steps end", by_steps
     return (round(walked[0], 1), round(walked[1], 1)), looks, why

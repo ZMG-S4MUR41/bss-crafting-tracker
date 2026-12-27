@@ -272,7 +272,7 @@ class FromAbove(unittest.TestCase):
 
     # Parts of real pictures (Pine Tree Forest, 2026-12-23 and 24), where they were in them
     AT = {"above_across": (693, 487), "above_whole": (979, 375), "above_blue": (749, 309), "above_turned": (1579, 241),
-          "above_planter": (1091, 343)}
+          "above_planter": (1091, 343), "above_hazed": (824, 755)}
 
     def setUp(self):
         self.sight = SprinklerSight(None, None)
@@ -326,6 +326,10 @@ class FromAbove(unittest.TestCase):
             with self.subTest(name):
                 self.near(self.sight.places(self.picture(name)), place, 0.4)
         self.assertEqual(len(self.sight.places(self.picture("above_turned"))), 1)
+
+    def test_in_a_snow_storm(self):
+        """2026-12-27, Sunflower: not seen for half a minute, and then the camera went level for three."""
+        self.near(self.sight.places(self.picture("above_hazed")), (1.3, 6.2), 0.4)
 
     def test_a_planter_is_none(self):
         self.assertEqual(find_overhead(self.picture("above_planter")), [])

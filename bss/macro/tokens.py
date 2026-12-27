@@ -58,6 +58,7 @@ _GOLD, _DARK_GOLD = ((160, 255), (130, 225), (0, 99)), ((92, 169), (72, 135), (0
 _BADGE = (184, 215), (200, 231), (56, 88)  # the ring of the round badges that pop up over the character
 _BERRY = ((6, 26), (20, 58), (34, 80)), ((22, 42), (46, 84), (62, 104))
 _PALE, _DARK_PALE = ((125, 195), (190, 255), (110, 184)), ((62, 91), (104, 133), (70, 99))
+_BLACK = (0, 24), (0, 26), (0, 30)
 _BLUE_FLOWER, _RED_FLOWER = ((38, 73), (66, 111), (92, 145)), ((92, 151), (32, 67), (32, 63))
 LOOKS = (
     _Look("honey", (_GOLD, _DARK_GOLD), (_GOLD,), (_DARK_GOLD,), (), (0.06, 0.07, 0),
@@ -70,6 +71,10 @@ LOOKS = (
     # Summon Frog
     _Look("blue", (((34, 65), (96, 149), (76, 121)),), (((62, 151), (165, 255), (132, 217)),),
           (((34, 65), (96, 149), (76, 121)),), (((20, 42), (50, 95), (30, 75)),), (0.14, 0.18, 0.1)),
+    # Blue Bomb: a black slab with a blue star on it, by day and at night. The last four keep out numbers, goo and bees
+    _Look("blue", (_BLACK,), (), (_BLACK,), (((40, 125), (90, 175), (150, 255)), ((22, 60), (48, 100), (95, 165))),
+          (0, 0.3, 0.08), (((120, 255), (0, 90), (0, 60)), ((0, 90), (130, 255), (0, 110)), ((200, 255), (150, 200), (0, 70)),
+                           ((225, 255), (225, 255), (225, 255)))),
     # Blue Boost and Red Boost: the same slab with another flower
     _Look("blue", (_BLUE_FLOWER,), (_PALE,), (_DARK_PALE,), (_BLUE_FLOWER,), (0.1, 0.07, 0.1)),
     _Look("red", (_RED_FLOWER,), (_PALE,), (_DARK_PALE,), (_RED_FLOWER,), (0.1, 0.07, 0.1)),
@@ -105,6 +110,11 @@ def covered(width, height, menu_open=False):
            (width // 2 - 270, height - 147, width // 2 + 400, height), (width - 360, height - 370, width, height),
            (0, height - 149, 690, height), (0, 170, 262, pins_end(440))]  # the last: quests that are pinned
     return out + [(0, 160, 330, height - 109)] if menu_open else out
+
+
+def _feed(width):
+    """Where the game's messages run by, over the field: their letters are black with blue icons between them."""
+    return width - 490, 100, width - 230, 360
 
 
 def _bits(row, tables, step):
@@ -310,6 +320,9 @@ def find(frame, menu_open=False):
             continue
         look, seen = max(((look, _close(frame, look, x, y)) for look in looks), key=lambda s: s[1][2] if s[1] else 0)
         if seen:
+            left, top, right, bottom = _feed(W)
+            if _BLACK in look.seeds and left < seen[0] < right and top < seen[1] < bottom:
+                continue
             near = 0.45 * _size(seen[1], H)  # half behind a button its middle is somewhere else
             if not any(l - near < seen[0] < r + near and t - near < seen[1] < b + near for l, t, r, b in areas):
                 found.append((look, *seen))
