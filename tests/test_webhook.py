@@ -222,10 +222,12 @@ class Said(unittest.TestCase):
         began = 1_800_000_000 // 3600 * 3600
         run = {"began": began, "marks": [[0.0, began]], "readings": [[0, 10 ** 12], [1800, 10 ** 12 + 10 ** 9]],
                "honey_gained": 10 ** 9, "honey_per_hour": 2 * 10 ** 9, "measured_seconds": 1800,
-               "events": {"handed_in": 2}}
+               "events": {"handed_in": 2, "vicious_defeated": 3}}
         d = chart.data(run, began + 1900)
-        for on, make, more, picture in ((True, lambda: d, ["1.00B", "2"], True), (False, lambda: d, ["1.00B", "2"], False),
-                                        (True, lambda: chart.data({"began": began}, began + 60), ["not yet", "0"], False),
+        for on, make, more, picture in ((True, lambda: d, ["1.00B", "2", "3"], True),
+                                        (False, lambda: d, ["1.00B", "2", "3"], False),
+                                        (True, lambda: chart.data({"began": began}, began + 60), ["not yet", "0", "0"],
+                                         False),
                                         (True, mock.Mock(side_effect=ValueError), [], False), (True, None, [], False)):
             n = self.notifier(every_minutes=30, groups=only("honey"), chart=on)
             n.chart = make

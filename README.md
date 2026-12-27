@@ -81,8 +81,8 @@ Windows doesn't go to sleep or turn the screen off by itself.
 The log says the total uptime of all your runs and then that of this session, at the start, every 10 minutes and at the
 end. The **Log** tab shows both above the log, and so do the Discord honey report and end message. Pauses don't count,
 neither here nor for the time limit. Each run has one file in `bss_macro_runs/`, saved after every honey count, every 5
-minutes and at the end. The **Honey** tab draws it: honey per hour, since the last full hour, in this session, and the
-quests turned in, with a bar for each hour of the last 24. A paler bar is an hour it didn't measure in full.
+minutes and at the end. The **Honey** tab draws it: honey per hour, since the last full hour, in this session, the
+quests turned in and the Vicious Bees defeated, with a bar for each hour of the last 24. A paler bar is an hour it didn't measure in full.
 
 Keys that work while the game is in front, with the tracker open (change them on the Macro page's **Keys** tab):
 

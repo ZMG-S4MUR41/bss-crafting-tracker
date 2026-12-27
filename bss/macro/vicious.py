@@ -304,6 +304,10 @@ class HuntTask(Task):
         self.hunted, self.called = True, None  # whatever comes: not again tonight
         self.vain += 1  # until it is known better: also when it breaks off with an error
         watch.begin()
+
+        def tell(result):
+            note(ctx, "vicious", result=result, field=field, searched=searched, seconds=round(clock.now() - began),
+                 gifted=watch.gifted, own_line=watch.own)
         try:
             ready_to_leave(ctx)  # a death costs what is in the bag
             while clock.now() - self.night < NIGHT_S and not watch.over:
@@ -324,11 +328,16 @@ class HuntTask(Task):
                     died, todo = True, [field, *todo]
                 elif result not in ("nothing", "elsewhere"):
                     break
+        except BaseException:  # stopped or disconnected on the way home: a bee that is defeated counts all the same
+            if self.outcome(watch, None) == "defeated":
+                self.vain = 0
+                tell("defeated")
+            raise
+        else:
             result = self.outcome(watch, result)
-            note(ctx, "vicious", result=result, field=field, searched=searched, seconds=round(clock.now() - began),
-                 gifted=watch.gifted, own_line=watch.own)
             if result == "defeated":
                 self.vain = 0
+            tell(result)
         finally:
             watch.end()
             self.done_at, self.until = clock.now(), None

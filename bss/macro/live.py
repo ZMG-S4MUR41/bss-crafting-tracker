@@ -917,7 +917,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     ctx.controller = make_controller(stop=stop, armed=True)
     start = ctx.controller.clock.now()
     meter = HoneyMeter()
-    times, turned_in = DayTimes(began), deque(maxlen=500)  # for the chart
+    times, turned_in, bees = DayTimes(began), deque(maxlen=500), deque(maxlen=500)  # for the chart
 
     def write(event, **info):
         t = round(ctx.controller.clock.now() - start, 1)
@@ -925,10 +925,13 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         times.look(t, time.time())
         if event == "handed_in":
             turned_in.append([round(time.time(), 1), str(info.get("giver")), str(info.get("quest"))])
+        elif event == "vicious" and info.get("result") == "defeated":
+            bees.append(round(time.time(), 1))
         put_out(print_fn, f"{t:9.1f}s  {event:<9} " + ", ".join(f"{k}={v}" for k, v in info.items()))
 
     def so_far():
-        return run_summary(ctx, meter, what, ctx.controller.clock.now() - start, began, times.marks, turned_in)
+        return run_summary(ctx, meter, what, ctx.controller.clock.now() - start, began, times.marks, turned_in,
+                           bees)
 
     def save(result=None):
         """What the run did so far, into its file. Returns where that is."""
@@ -1106,13 +1109,14 @@ def item_menu_only(settings, work, print_fn=print, stop=None):
             return 1
 
 
-def run_summary(ctx, meter, field, seconds, began=None, marks=None, turned_in=()):
+def run_summary(ctx, meter, field, seconds, began=None, marks=None, turned_in=(), bees=()):
     """What a run did, for bss_macro_runs/: honey per hour and how often each thing happened. seconds: how long it ran,
     pauses not counted; began: when it did, by the computer's clock; marks: DayTimes', by which chart.py knows the time
-    of day of each count; turned_in: [when, giver, quest] of each."""
+    of day of each count; turned_in: [when, giver, quest] of each; bees: when each Vicious Bee was defeated."""
     began = time.time() - seconds if began is None else began
     return {"field": field, "started": time.strftime("%Y-%m-%d %H:%M", time.localtime(began)),
             "began": began, "marks": list(marks or [[0.0, began]]), "handed_in": list(turned_in),
+            "vicious": list(bees),
             "minutes": round(seconds / 60, 1), "result": getattr(ctx, "result", "error"),
             "events": dict(ctx.events.counts), **meter.summary()}
 

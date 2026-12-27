@@ -371,8 +371,8 @@ class Notifier:
         try:
             d = self.chart() if self.chart else None
             if d:
-                _per_hour, this_hour, _session, quests = honey_chart.fields(d)  # the other two are in it already
-                fields += [this_hour, quests]
+                _per_hour, this_hour, _session, quests, bees = honey_chart.fields(d)  # the other two are in it already
+                fields += [this_hour, quests, bees]
                 if self.charts and d["session"] is not None:  # else there is nothing to see on it yet
                     picture = lambda: honey_chart.picture(d)  # noqa: E731  drawn on the thread that sends
         except Exception:  # the report goes without
