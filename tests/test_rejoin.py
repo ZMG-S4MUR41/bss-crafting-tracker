@@ -106,6 +106,22 @@ class PromptBox(unittest.TestCase):
             self.assertFalse(rj.view_hive_key(Frame.solid(1920, 1009, behind)))
         self.assertFalse(rj.view_hive_key(Frame.solid(100, 60, self.KEY)))
 
+    def test_make_honey_through_the_balloons_number(self):
+        """2026-12-27: home at the pad, "71,337,785" from over the balloon showed through, and it read neither."""
+        part = load_png(Path(__file__).parent / "pictures" / "make_honey_blessing.png")
+        buf = bytearray(Frame.solid(1920, 1009, (60, 90, 40)).bgra)
+        for row in range(part.height):
+            at = ((55 + row) * 1920 + 770) * 4
+            buf[at:at + part.width * 4] = part.bgra[row * part.width * 4:(row + 1) * part.width * 4]
+        shown = Frame(1920, 1009, bytes(buf))
+        self.assertTrue(rj.make_honey(shown) and rj.view_hive_key(shown))
+        profile = types.SimpleNamespace(detectors=dict.fromkeys(("hive_prompt", "hive_banner", "hive_converting"),
+                                                                types.SimpleNamespace(calibrated=True)))
+        detect = Detect(profile, lambda: shown, FakeClock())  # nothing has to be read for it
+        self.assertEqual([detect(n) for n in profile.detectors], [True, False, False])
+        for other in (self.shown(self.BLUE, key=True), Frame.solid(1920, 1009, (255, 255, 255)), Frame.solid(100, 60, self.KEY)):
+            self.assertFalse(rj.make_honey(other))
+
     def test_until_the_r_key_was_seen_once_any_prompt_may_be_the_own_hives(self):
         other = self.shown(self.BLUE, key=True)
         own = other.with_rect(960 + 185, 72, 40, 37, self.KEY).with_rect(960 + 225, 72, 170, 37, self.BLUE)

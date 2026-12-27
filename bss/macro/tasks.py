@@ -1664,7 +1664,8 @@ class QuestTask(Task):
 def at_hive(detect):
     """Whether the character stands on its own pad: "Make Honey", "Stop Making Honey", or with an empty bag
     the hive's banner. detect(name) -> True / False / None."""
-    return any(detect(name) is True for name in ("hive_prompt", "hive_banner", "hive_converting"))
+    return any(detect(name) is True for name in ("hive_prompt", "hive_banner", "hive_converting")) or \
+        getattr(detect, "own_hive_up", bool)() == "sure"  # none of them can be read, but its R key is there
 
 
 def on_pad(ctx, looks=3):
