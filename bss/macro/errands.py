@@ -23,6 +23,7 @@ import re
 import tempfile
 import time
 import zlib
+from collections import namedtuple
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
@@ -76,6 +77,7 @@ class ErrandState:
         self.path = Path(path or STATE_FILE)
         self.mine = {}  # name -> (done, next) as this process wrote it
         self.my_talks = {}  # giver -> (quest, when) of this process
+        self.my_planters = {}  # as this process wrote them
 
     def due(self, name, now):
         return self.wait_left(name, now) <= 0
@@ -126,6 +128,31 @@ class ErrandState:
         talks = data.get("talks")
         return {g: e for g, e in talks.items() if isinstance(e, dict) and isinstance(e.get("quest"), str)
                 and isinstance(e.get("t"), (int, float)) and math.isfinite(e["t"])} if isinstance(talks, dict) else {}
+
+    # -- what is known of the planters (planters.py)
+    def planter(self, key):
+        """The record kept under that key ("Candy Planter@Pine Tree"), or None: never seen."""
+        try:
+            saved = self._planters(self._load()).get(key)
+        except OSError:
+            saved = None
+        mine = self.my_planters.get(key)
+        return dict(max((r for r in (mine, saved) if r), key=lambda r: r["seen"])) if mine or saved else None
+
+    def keep_planter(self, key, record):
+        """False: it can't be written, so the next run won't know."""
+        self.my_planters[key] = dict(record)
+        return self._save(lambda data: {"planters": {**self._planters(data), key: dict(record)}})
+
+    @staticmethod
+    def _planters(data):
+        """The records that can be used: "is" says what is known, the others are times ("placed" and "grown" can be None)."""
+        def when(v):
+            return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+        kept = data.get("planters")
+        return {k: r for k, r in kept.items() if isinstance(r, dict) and r.get("is") in ("standing", "free", "doubt")
+                and when(r.get("seen")) and when(r.get("next")) and all(r.get(n) is None or when(r[n]) for n in
+                ("placed", "grown")) and isinstance(r.get("misses", 0), int)} if isinstance(kept, dict) else {}
 
     # -- the file
     def _entry(self, name, now):
@@ -937,15 +964,7 @@ def use_gumdrop(ctx, item="Gumdrops", pages=30):
     """Drag one Gumdrop from the item menu onto the screen's middle, where a click there would drop it. Dragged
     once, from a place that was just read twice as Gumdrops. "used", "none" (not there),
     or "closed" (the menu couldn't be opened or read)."""
-    rows = item_pictures(ctx)
-    for _ in range(3):
-        if rows is not None:
-            break
-        ctx.click(*INVENTORY_BUTTON)
-        ctx.controller.wait(1.2)
-        rows = item_pictures(ctx)
-    if rows is None:
-        note(ctx, "warn", message="item menu: couldn't open it")
+    if not open_items(ctx):
         return "closed"
     over = (LIST[2] // 2, 400)  # between two columns of the grid: over a cell its name would cover others
     ctx.wheel(*over, 100)
@@ -972,12 +991,32 @@ def use_gumdrop(ctx, item="Gumdrops", pages=30):
     if how == "none":
         note(ctx, "warn", message=f"item menu: no {item} found")
         ctx.wheel(*over, 100)  # it opens again where it was left
-    for _ in range(3):  # an open menu hides the left of the view
+    close_items(ctx)
+    return how
+
+
+def open_items(ctx):
+    """Open the item menu. False when it couldn't be opened or read. state["items_open"]: it may be open."""
+    for again in range(4):
+        if item_pictures(ctx) is not None:
+            ctx.state["items_open"] = True
+            return True
+        if again < 3:
+            ctx.state["items_open"] = True
+            ctx.click(*INVENTORY_BUTTON)
+            ctx.controller.wait(1.2)
+    note(ctx, "warn", message="item menu: couldn't open it")
+    return False
+
+
+def close_items(ctx):
+    """An open menu hides the left of the view."""
+    for _ in range(3):
         ctx.controller.wait(0.4)
         if item_pictures(ctx) is None:
             break
         ctx.click(*INVENTORY_BUTTON)
-    return how
+    ctx.state["items_open"] = False
 
 
 # ------------------------------------------------------------------ talking
@@ -1026,6 +1065,96 @@ def choice_open(frame, step=5, tol=3, wide=4):
         return sum(_near(b, (y * W + x) * 4, rgb, tol) and _near(b, (y * W + x + step) * 4, rgb, tol)
                    and _near(b, ((y + step) * W + x) * 4, rgb, tol) for x in range(left, right, step))
     return any(spots(y, KEEP_RED) >= wide and spots(y, REPLACE_GREEN) >= wide for y in range(0, H - step, step))
+
+
+Question = namedtuple("Question", "text yes no")  # where to click for Yes and for No; None: not seen
+QUESTION_BOX = 250, 220, 200  # pixels to each side of the window's middle, above it and below it
+
+
+def see_question(ctx):
+    """The box that is open in the window's middle and asks Yes or No, or None. A button counts only when its one word
+    was read exactly. Unread, the red one of the pair is No all the same (Keep of an amulet: as harmless); Yes is never
+    told by its colour."""
+    frame = ctx.frame()
+    if frame is None:
+        return None
+    wide, up, down = QUESTION_BOX
+    left, top = max(0, frame.width // 2 - wide), max(0, frame.height // 2 - up)
+    lines = _lines(ctx, frame, left, top, min(2 * wide, frame.width - left), min(up + down, frame.height - top))
+    text, buttons = [], {"yes": [], "no": []}
+    for line, words in lines:
+        names = [re.sub(r"[^a-z]", "", w[0].lower()) for w in words]
+        if names and all(n in ("", "yes", "no") for n in names):
+            for name, (_t, x, y, w, h) in zip(names, words):
+                if name:
+                    buttons[name].append((int(x + w / 2), int(y + h / 2)))
+        else:
+            text.append(line)
+    spots = {name: at[0] if len(at) == 1 else None for name, at in buttons.items()}
+    if spots["yes"] and spots["no"] and abs(spots["yes"][1] - spots["no"][1]) <= 20:
+        return Question(" ".join(text), spots["yes"], spots["no"])
+    return Question(" ".join(text), None, spots["no"] or red_button(frame)) if choice_open(frame) else None
+
+
+def red_button(frame, step=5, tol=3):
+    """The middle of the red button beside a green one (choice_open), or None."""
+    W, b, left = frame.width, frame.bgra, max(0, frame.width // 2 - 250)
+    red = [(x, y) for y in range(0, frame.height, step) for x in range(left, min(W, W // 2 + 250), step)
+           if _near(b, (y * W + x) * 4, KEEP_RED, tol)]
+    if not red:
+        return None
+    at = sorted(x for x, _y in red)[len(red) // 2], sorted(y for _x, y in red)[len(red) // 2]
+    return at if min(math.dist(at, p) for p in red) <= 2 * step else None
+
+
+def wait_for_question(ctx, seconds):
+    """The box, once two looks in a row show it in the same place and with the same words; None: none came. One that is
+    open but never read twice alike is returned without a Yes."""
+    clock, last = ctx.controller.clock, None
+    end = clock.now() + seconds
+    while True:
+        now = see_question(ctx)
+        if now and last and now.text == last.text and all(
+                (a is None) == (b is None) and (a is None or math.dist(a, b) <= 6) for a, b in zip(now[1:], last[1:])):
+            return now
+        last = now
+        if clock.now() >= end:
+            return now and now._replace(yes=None)
+        ctx.controller.wait(0.3)
+
+
+def decline(ctx, tries=6):
+    """Click No until nothing is asked any more. False: it couldn't; the box stays for the player (state["needs_you"])."""
+    gone = 0
+    ctx.state["question_open"] = True
+    for _ in range(tries):
+        asks = see_question(ctx)
+        if asks is None:
+            gone += 1
+            if gone == 2:
+                ctx.state["question_open"] = False
+                return True
+        elif asks.no:
+            gone = 0
+            ctx.click(*asks.no)
+        ctx.controller.wait(0.5)
+    ctx.state["needs_you"] = ("The game asks something about a planter and I couldn't answer No. "
+                              "Answer it yourself, then start the macro again.")
+    note(ctx, "warn", message=ctx.state["needs_you"])
+    return False
+
+
+def tidy(ctx):
+    """Close what a task had open when it was broken off: by a death, or by the player during a pause."""
+    state = ctx.state
+    if not (state.get("question_open") or state.get("items_open")):
+        return
+    if ctx.detect("disconnected") is True:  # the new server starts without
+        state.update(question_open=False, items_open=False)
+    if state.get("question_open"):
+        decline(ctx)
+    if state.get("items_open"):
+        close_items(ctx)
 
 
 def _ocr(ctx, frame):

@@ -7,6 +7,7 @@ Standard library only. Works on Frames, so also on saved screenshots.
 
 import re
 from functools import lru_cache
+from pathlib import Path
 
 from bss.core.png import load_png
 from bss.paths import ICON_DIR
@@ -24,6 +25,8 @@ SHIFTS = [(dx / 2, dy / 2) for dx in (-2, -1, 0, 1, 2) for dy in (-2, -1, 0, 1, 
 # below 14 (a rainbow vial, for a Satisfying Vial). Further off only with a clear lead: partly covered, as by a red OFF
 SURE, LEAD = 11.0, 1.5
 COVERED, COVERED_LEAD = 20.0, 2.0
+PLANTERS = Path(__file__).resolve().parent.parent / "data" / "planters"  # cells cut out of our own picture of the grid
+DARK = 52  # the box with a name is black, and lets a fifth of what is behind it through: 0.2 x 255 at most
 
 
 # ------------------------------------------------------------------ the cells
@@ -169,6 +172,68 @@ def item_in(frame, box):
     if best <= SURE and second >= best * LEAD or best <= COVERED and second >= best * COVERED_LEAD:
         return item
     return None
+
+
+def look_of(frame, box):
+    """What a cell looks like, the count aside, for alike()."""
+    return _averages(frame, box)
+
+
+def alike(look, other, most=4.0):
+    return _off(look, other) <= most
+
+
+@lru_cache(maxsize=None)
+def _planters():
+    """{planter: its cell} of those there is a picture of."""
+    out = {}
+    for path in sorted(PLANTERS.glob("*.png")):
+        cell = load_png(path)
+        out[path.stem.replace("_", " ")] = _averages(cell, (0, 0, cell.width, cell.height))
+    return out
+
+
+def planter_in(frame, box):
+    """The planter this cell looks like, or None. Only a help to look there first: which one it is, its name tells. In
+    the picture of 2026-12-25 everything else is 28 or more off."""
+    cell = _averages(frame, box)
+    off, planter = min(((_off(cell, own), name) for name, own in _planters().items()), default=(99.0, None))
+    return planter if off <= SURE else None
+
+
+def name_boxes(frame, at, reach=130):
+    """[(x, y, w, h)] of the dark boxes in which the game may show the name of what the pointer rests on, the nearest to
+    the pointer (at) first. It has a dark line of the same length above the name and below it, and dark ends."""
+    x0, y0 = max(0, at[0] - 2 * reach), max(0, at[1] - reach)
+    crop = frame.crop(x0, y0, 4 * reach, 2 * reach)
+    table, dark = bytes(v <= DARK for v in range(256)), None
+    for channel in range(3):
+        got = int.from_bytes(crop.bgra[channel::4].translate(table), "little")
+        dark = got if dark is None else dark & got
+    dark, run = dark.to_bytes(crop.width * crop.height, "little"), re.compile(rb"\x01{30,}")
+    lines, out = {}, []  # lines: left edge -> [(y, right edge)]
+    for y in range(crop.height):
+        for m in run.finditer(dark, y * crop.width, (y + 1) * crop.width):
+            lines.setdefault(m.start() - y * crop.width, []).append((y, m.end() - y * crop.width))
+    for x, found in lines.items():
+        ys = [y for y, _right in found]
+        near = [(y, right) for left, others in lines.items() if abs(left - x) <= 2 for y, right in others]
+        top = min(ys)
+        for bottom, right in sorted(near, reverse=True):
+            tall = bottom - top + 1
+            if 14 <= tall <= 40 and all(dark[y * crop.width + x + 3] for y in range(top, bottom + 1)):
+                wide = min(right, max(r for y, r in found if y == top)) - x
+                out.append((x0 + x, y0 + top, wide, tall))
+                break
+
+    def away(box):
+        x, y, w, h = box
+        return max(x - at[0], at[0] - x - w, 0) + max(y - at[1], at[1] - y - h, 0)
+    whole = []  # its round corners make one box several, each a line shorter and narrower
+    for x, y, w, h in sorted(out, key=lambda b: -b[2] * b[3]):
+        if not any(a <= x + w // 2 <= a + c and b <= y + h // 2 <= b + d for a, b, c, d in whole):
+            whole.append((x, y, w, h))
+    return sorted((b for b in whole if away(b) <= reach), key=away)
 
 
 def count_spot(box):

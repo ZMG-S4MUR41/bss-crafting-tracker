@@ -295,6 +295,9 @@ def bring_back(ctx, ocr, drv):
     failed = 0
     while True:
         try:
+            if ctx.state.get("question_open") or ctx.state.get("items_open"):
+                from bss.macro import errands
+                errands.tidy(ctx)  # over the left of the picture, and a question over its middle
             way_back(ctx, ocr, drv, failed)
             break
         except BrokenOff as e:  # the player moved it during a pause: from the start, from where it is now
@@ -682,6 +685,28 @@ class SpareOcr:
             self.ocr.close()
 
 
+def planter_ways(settings, names):
+    """{field: the way there} of the fields with a way there and one home."""
+    ways = {f: field_route(f, settings["move"], names) for f in load_fields()}
+    return {f: way for f, way in ways.items() if way in names and f"wf_{f.lower().replace(' ', '_')}" in names}
+
+
+def planter_task(ctx, settings, names, gather_in):
+    """The planters, if they are switched on and a slot is the macro's to work on, else None."""
+    from bss.macro import planters
+    chosen = settings["planters"]
+    if not chosen["on"]:
+        return None
+    ways = planter_ways(settings, names)
+    slots, leave, wrong = planters.sort_out(settings, ways)
+    for why in wrong:
+        ctx.log("warn", message=f"planters: {why}")
+    if not slots:
+        return None
+    return planters.PlanterTask(slots, leave, ways, lambda f, minutes: gather_in(f, minutes=minutes, stay=False),
+                                chosen["collect"], chosen["gather_minutes"])
+
+
 def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, make_watch=None):
     """The tasks for these settings: always converting, then what was chosen on the Macro page. gather is the
     task for settings["field"]; read_quests(only=None) reads the quest menu; make_watch: see QuestTask."""
@@ -713,11 +738,20 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
             ctx.log("warn", message=f"{field}: {e}. Until then it is the built-in {instead.pattern} there")
             return instead
 
+    planters = planter_task(ctx, settings, names, gather_in)
+    if planters:
+        tasks.append(planters)
+
     def dispenser_ready(ctx):
         if errands.time_left(ctx) < 2 * errands.TRIP_S:  # the way home, and then DispenserTask wants TRIP_S
             return None
         ready = [name for name in wanted if errands.calls_home(ctx, name)]
         return errands.ready_text(ready[0]) if ready else None
+
+    def calls(ctx):
+        """Why to end a stay in a field for something that is waiting, or None."""
+        return dispenser_ready(ctx) or (planters.calls_home(ctx) if planters else None)
+    waiting = bool(wanted or planters)
 
     def plan(quests, ctx, ask=questlog.choose):
         left = errands.time_left(ctx)  # near the run's end no trip is started that would go on past it
@@ -744,7 +778,7 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
             make_gather=lambda f, mins, check: gather_in(f, minutes=mins, check=check),
             fallback=settings["field"], minutes=settings["quest_minutes"], trips=trips_for(ctx),
             auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings),
-            make_watch=make_watch, errand=dispenser_ready if wanted else None, meanwhile=stand_in(settings),
+            make_watch=make_watch, errand=calls if waiting else None, meanwhile=stand_in(settings),
             waits=lambda quests, ctx: plan(quests, ctx, questlog.waiting),
             hands_in=lambda quest: questlog.takes_it_in(quest, settings)))
         return tasks
@@ -752,11 +786,11 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
     if len(turns) > 1:
         tasks.append(RotationTask([gather_task(settings, f, names, fields, click=click, stay=False) for f in turns]))
         return tasks
-    if wanted:  # one field for the whole run, but home when a dispenser is ready
-        gather.check, gather.stay, gather.check_s = dispenser_ready, True, 600
+    if waiting:  # one field for the whole run, but home when a dispenser is ready
+        gather.check, gather.stay, gather.check_s = calls, True, 600
     if settings["field"] == CRABS_FIELD:
         def back(ctx):
-            return (dispenser_ready(ctx) if wanted else None) or (
+            return (calls(ctx) if waiting else None) or (
                 None if left_alone(ctx) else f"back to {CRABS_FIELD}")
         instead = gather_in(stand_in(settings), check=back, stay=True)
         instead.check_s = gather.check_s  # sooner than that DispenserTask may not collect the next one yet
@@ -784,7 +818,16 @@ def wire_errands(ctx, settings, drv, ocr):
         return prompt_box_text(ocr, frame) if frame is not None else ""
     ctx.prompt, ctx.frame, ctx.ocr, ctx.now = prompt, drv.game_frame, ocr, time.time
     ctx.click = lambda x, y: drv.click(*at(x, y))
-    ctx.drag = lambda x1, y1, x2, y2: drv.drag(*at(x1, y1), *at(x2, y2))
+    ctx.point = lambda x, y: drv.move(*at(x, y))
+
+    def drag(x1, y1, x2, y2, sure=None):
+        """sure(): asked last, when no pause can come any more. False: then nothing was dragged."""
+        ends = *at(x1, y1), *at(x2, y2)
+        if sure and not sure():
+            return False
+        drv.drag(*ends)
+        return True
+    ctx.drag = drag
     ctx.wheel = lambda x, y, notches: drv.wheel(*(int(v) for v in at(x, y)), notches)
 
 
@@ -849,9 +892,10 @@ def close_menu(ctx, menu):
 
 @stoppable
 def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gather_minutes=None, click=True,
-        print_fn=print, stop=None):
+        print_fn=print, stop=None, trial=None):
     """Run with the given settings (see settings.py; default: the saved ones) until it is stopped, or until the time is
-    up if they have a limit. The run's time is its controller's clock."""
+    up if they have a limit. The run's time is its controller's clock. trial(ctx, settings, ways, make_gather): a task to
+    do once instead of all others, see planters.py's commands."""
     settings = {**macro_settings.DEFAULTS, **(settings or macro_settings.load())}
     field, hive_slot = settings["field"], settings["hive_slot"]
     speed, minutes = settings["speed"], settings["minutes"]
@@ -861,6 +905,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             raise ValueError(f"unknown field {f!r}; choose from {', '.join(fields)}")
     names = route_names()
     gather = gather_task(settings, field, names, fields, pattern, size, reps, gather_minutes, until_pct, click)
+    if trial:
+        trial(None, settings, planter_ways(settings, names), None)  # what speaks against it is said before anything moves
     drv = ScreenDriver()
     if not focus_game(drv):
         raise RuntimeError("Roblox isn't open")
@@ -971,8 +1017,19 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             watch = questlog.QuestWatch(menu, lambda: quest_eyes(spare_ocr), title, objective, log=write)
             watch.paused = paused
             return watch
-        engine = Engine(ctx, make_tasks(ctx, settings, gather, names, fields, quest_reader(ctx, menu), click,
-                                        make_watch),
+        if trial:
+            ctx.hunt = None
+            once = trial(ctx, settings, planter_ways(settings, names),
+                         lambda f, m: gather_task(settings, f, names, fields, minutes=m, click=click, stay=False))
+            tasks, work, tried = [ConvertTask(), once], once.run, []
+
+            def one_try(ctx):
+                tried.append(1)
+                work(ctx)
+            once.run = one_try
+        else:
+            tasks = make_tasks(ctx, settings, gather, names, fields, quest_reader(ctx, menu), click, make_watch)
+        engine = Engine(ctx, tasks,
                         recover=lambda ctx: bring_back(ctx, ocr, drv), log=log)
         if pause:
             wire_pause(ctx, pause, drv, ocr, engine)
@@ -983,6 +1040,9 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         def pick():  # out of time: end the run instead of idling
             if ctx.state.get("needs_you"):  # something only the player can answer is open on the screen
                 log("needs_you", message=ctx.state["needs_you"])
+                stop.set()
+                return None
+            if trial and tried:
                 stop.set()
                 return None
             if ctx.deadline is not None and ctx.controller.clock.now() >= ctx.deadline:
@@ -1024,6 +1084,26 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             if ctx.state.get("needs_you"):
                 print_fn(ctx.state["needs_you"])
     return ctx
+
+
+@stoppable
+def item_menu_only(settings, work, print_fn=print, stop=None):
+    """work(ctx) with what errands.py has of the real game, for a look at the item menu. No task, and no key is pressed."""
+    drv = ScreenDriver()
+    if not focus_game(drv):
+        print_fn("Roblox isn't open")
+        return 1
+    ctx = types.SimpleNamespace(state={})
+    ctx.log = lambda event, **info: put_out(print_fn, f"{event:<9} " + ", ".join(f"{k}={v}" for k, v in info.items()))
+    ctx.controller = make_controller(stop=stop, armed=True)
+    with OcrService() as ocr, high_resolution_timer():
+        ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
+        wire_errands(ctx, settings, drv, ocr)
+        try:
+            return work(ctx)
+        except StopRequested:
+            print_fn("stopped")
+            return 1
 
 
 def run_summary(ctx, meter, field, seconds, began=None, marks=None, turned_in=()):
