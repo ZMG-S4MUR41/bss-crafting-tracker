@@ -57,6 +57,10 @@ DEFAULTS = {
                               # collect when ready; glue also uses up one Gumdrop from the inventory
     "beesmas": {"quests": False, **dict.fromkeys(BEESMAS, False)},
                               # quests: work on the event's quests too; the machines: collect when ready
+    "planters": {             # placed near the sprinkler and collected when they are grown, see planters.py
+        "on": False, "collect": True, "gather_minutes": 1.5,  # so long it gathers for what a planter dropped
+        # Up to three stand at once. leave: that one is the player's own, never collected and never placed
+        "slots": [{"planter": "", "field": "", "leave": False} for _ in range(3)]},
     "ant_quests": False,      # quests that need ants: use an Ant Pass for the Ant Challenge
     "hive_bees": 25,          # Natro has a shorter way to some places with more than 25 bees
     "vicious": {              # hunt the Vicious Bee at night, see vicious.py
@@ -138,6 +142,12 @@ def load(path=None):
                 if isinstance(fields, dict):
                     s[k]["fields"].update({f: on for f, on in fields.items()
                                            if f in s[k]["fields"] and isinstance(on, bool)})
+            elif k == "planters":
+                slots = v.pop("slots", None)
+                s[k].update({name: x for name, x in v.items() if name in s[k] and _fits(x, s[k][name], name)})
+                for mine, slot in zip(s[k]["slots"], slots if isinstance(slots, list) else ()):
+                    if isinstance(slot, dict):
+                        mine.update({n: x for n, x in slot.items() if n in mine and _fits(x, mine[n], n)})
             elif k == "bot":
                 s[k].update({name: x for name, x in v.items() if name in s[k] and _fits(x, s[k][name], name)})
             elif k == "webhook":
@@ -164,6 +174,8 @@ def _fits(value, default, key):
         return value is None or isinstance(value, int if key == "hive_slot" else str)
     if key == "click_ms":
         return isinstance(value, (int, float)) and not isinstance(value, bool) and CLICK_MS[0] <= value <= CLICK_MS[1]
+    if key == "gather_minutes":
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 30
     if key == "every_minutes":
         return isinstance(value, (int, float)) and not isinstance(value, bool) and 5 <= value <= 1440
     if isinstance(default, bool) or isinstance(value, bool):

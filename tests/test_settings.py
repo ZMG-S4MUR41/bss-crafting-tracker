@@ -257,6 +257,23 @@ class Saved(Folder):
         self.assertEqual(st.load(f)["bot"], plain)
         self.assertEqual(st.DEFAULTS["bot"], plain)
 
+    def test_planters(self):
+        f = self.root / "s.json"
+        s = st.load(f)
+        empty = {"planter": "", "field": "", "leave": False}
+        plain = {"on": False, "collect": True, "gather_minutes": 1.5, "slots": [empty] * 3}
+        self.assertEqual(s["planters"], plain)
+        s["planters"].update(on=True, gather_minutes=2)
+        s["planters"]["slots"][1].update(planter="Festive Planter", field="Stump", leave=True)
+        st.save(s, f)
+        self.assertEqual(st.load(f), s)
+        for bad in ('[]', '{"on": 1, "gather_minutes": 99, "slots": 3, "x": 1}', '{"slots": [5, {"planter": 1}]}'):
+            f.write_text(f'{{"planters": {bad}}}')
+            self.assertEqual(st.load(f)["planters"], plain, bad)
+        f.write_text('{"mode": "quests"}')  # from before there were any
+        self.assertEqual(st.load(f)["planters"], plain)
+        self.assertEqual(st.DEFAULTS["planters"], plain)
+
     def test_a_failed_save_leaves_no_copy_behind(self):
         f = self.root / "s.json"
         f.mkdir()  # can't be replaced

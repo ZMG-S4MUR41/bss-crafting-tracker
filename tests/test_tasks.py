@@ -1,8 +1,10 @@
 """The gather/convert loop, the detector adapter and the dry run, all on the simulator."""
 import json
+import tempfile
 import threading
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend, StopRequested
@@ -12,6 +14,7 @@ from bss.macro import settings as st
 from bss.macro.detect import Detect
 from bss.macro.died import DeathWatch, Died
 from bss.macro.engine import Engine, TaskFailed
+from bss.macro.errands import ErrandState
 from bss.macro.routes import RouteFailed
 from bss.macro.tasks import ConvertTask, GatherTask, OneFieldTask, RotationTask, orient_at_hive, walk_home
 
@@ -38,12 +41,11 @@ class DryRun(unittest.TestCase):
         self.assertTrue(all(g["reason"] == "bag full" for g in gathered))
 
     def test_with_a_balloon_over_the_hive(self):
-        ctx = dryrun.run(minutes=12, field="Sunflower", balloon_pct_s=1.0)
-        balloons = [i for _t, e, i in ctx.events if e == "balloon"]
-        self.assertGreaterEqual(len(balloons), 2)
-        for b in balloons:  # as much as in the bag: 95 at 4 a second
-            self.assertEqual((b["how"], b["used_up"]), ("banner", True))
-            self.assertAlmostEqual(b["seconds"], 24, delta=3)
+        ctx = dryrun.run(minutes=60, field="Sunflower", balloon_pct_s=1.0)
+        balloons = [(t, i) for t, e, i in ctx.events if e == "balloon"]
+        self.assertEqual([(i["how"], i["used_up"]) for _t, i in balloons], [("banner", True)] * 2)
+        self.assertAlmostEqual(balloons[0][1]["seconds"], 24, delta=3)  # as much as in the bag: 95 at 4 a second
+        self.assertGreaterEqual(balloons[1][0] - balloons[1][1]["seconds"] - balloons[0][0], 2400)
         self.assertNotIn("fail", [e for _t, e, _i in ctx.events])
         self.assertEqual((ctx.result, ctx.controller.held), ("stopped", set()))
 
@@ -346,6 +348,35 @@ class Balloon(unittest.TestCase):
         self.assertLess(pad.clock.now(), 4)
         self.assertNotIn("balloon_at", pad.ctx.state)
 
+    def test_no_second_stay_within_40_minutes(self):
+        pad = HivePad(balloon=30)
+        self.assertEqual(pad.convert()["how"], "banner")
+        first = pad.ctx.state["balloon_at"]
+        for minutes, stays in ((20, False), (19, False), (3, True)):
+            pad.clock.sleep(minutes * 60)
+            pad.bag, pad.balloon, pad.making, pad.said[:], pad.ctx.state["need_convert"] = 2.0, 30.0, False, [], True
+            self.assertIs(pad.convert() is not None, stays, minutes)
+            self.assertFalse(pad.ctx.state["need_convert"])
+            if not stays:  # home for it 45 minutes after the last one, not after this
+                self.assertEqual(pad.ctx.state["balloon_at"], first)
+
+    def test_the_next_run_waits_too(self):
+        with tempfile.TemporaryDirectory() as d:
+            now, runs = [5e5], []
+            for later in (0, 1800, 700):
+                now[0] += later
+                pad = HivePad(balloon=30)
+                pad.ctx.errands, pad.ctx.now = ErrandState(Path(d) / "state.json"), lambda: now[0]
+                runs.append(pad.convert() is not None)
+        self.assertEqual(runs, [True, False, True])
+
+    def test_one_left_for_an_errand_is_no_blessing(self):
+        pad = HivePad(balloon=30)
+        ConvertTask(balloon=True, errand=lambda ctx: True).run(pad.ctx)
+        self.assertEqual(dict(pad.said)["balloon"]["how"], "errand")
+        pad.bag, pad.said[:], pad.ctx.state["need_convert"] = 2.0, [], True
+        self.assertTrue(pad.convert()["used_up"])
+
     def test_nothing_in_the_balloon(self):
         for bag in (0, 3):
             pad = HivePad(bag=bag, balloon=0)
@@ -445,7 +476,9 @@ class Balloon(unittest.TestCase):
             pad = HivePad(balloon=5000)
             settings = {**st.DEFAULTS, "balloon": True, "dispensers": {**st.DEFAULTS["dispensers"], "blueberry": on}}
             pad.ctx.settings, pad.ctx.deadline, pad.ctx.now = settings, left, pad.clock.now
-            pad.ctx.errands = types.SimpleNamespace(due=lambda name, now: due and name == "blueberry")
+            pad.ctx.errands = types.SimpleNamespace(
+                due=lambda name, now: due and name == "blueberry", wait_left=lambda name, now: 0.0,
+                mark=lambda name, now, wait=None: None)
             engine = Engine(pad.ctx, live.make_tasks(pad.ctx, settings, types.SimpleNamespace(
                 name="gather", ready=lambda ctx: False, priority=0), (), {}, None))
             with mock.patch.object(errands, "collect", side_effect=lambda ctx, name: "collected") as collect:

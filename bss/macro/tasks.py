@@ -25,6 +25,7 @@ from bss.macro.sprinkler import LOST_S, Track, spin
 AT_HIVE = "back at the hive"  # why a round is broken off, see GatherTask.told
 NIGHT = "night: looking for a Vicious Bee"  # and a stay, see GatherTask.dark
 BALLOON_AGAIN_S = 2700  # the Balloon Blessing runs out after about an hour: home for one after 45 minutes
+BALLOON_REST_S = 2400   # and no stay for one sooner than 40 minutes after the last, whatever else goes home
 
 
 def note(ctx, event, **info):
@@ -1589,6 +1590,16 @@ def balloon_waits(ctx):
     return at is not None and ctx.controller.clock.now() - at >= BALLOON_AGAIN_S
 
 
+def balloon_rests(ctx):
+    """Whether the balloon was converted less than BALLOON_REST_S ago. Kept beside the errands' times, so a run that
+    begins soon after the last one waits too."""
+    errands = getattr(ctx, "errands", None)
+    if errands is not None:
+        return errands.wait_left("balloon", ctx.now()) > 0
+    at = ctx.state.get("balloon_got")
+    return at is not None and ctx.controller.clock.now() - at < BALLOON_REST_S
+
+
 class ConvertTask(Task):
     """At the hive: press E on "Make Honey" and wait until the bag is empty.
 
@@ -1700,8 +1711,18 @@ class ConvertTask(Task):
         note(ctx, "converted", seconds=round(c.clock.now() - start, 1), how=how)
         ctx.state["need_convert"] = False
         if self.balloon and how != "banner":  # that one says the balloon is used up too
-            self.convert_balloon(ctx)
+            if balloon_rests(ctx):
+                return  # balloon_at stays: home for it 45 minutes after the last one
+            if self.convert_balloon(ctx) not in ("errand", "run time"):  # those left it for the next time home
+                self.balloon_got(ctx)
         self.balloon_done(ctx)
+
+    @staticmethod
+    def balloon_got(ctx):
+        """The next stay for the balloon is BALLOON_REST_S from now at the soonest."""
+        ctx.state["balloon_got"] = ctx.controller.clock.now()
+        if getattr(ctx, "errands", None) is not None:
+            ctx.errands.mark("balloon", ctx.now(), BALLOON_REST_S)
 
     def balloon_done(self, ctx):
         """Used up or only tried: the next time is 45 minutes from now, see GatherTask.rounds."""
@@ -1710,7 +1731,8 @@ class ConvertTask(Task):
 
     def convert_balloon(self, ctx):
         """The bag is empty, and the game goes on by itself with the pollen in the balloon over the hive. Only when that
-        is used up too does it give the Balloon Blessing. What is left when this gives up stays in the balloon."""
+        is used up too does it give the Balloon Blessing. What is left when this gives up stays in the balloon.
+        Returns what ended it."""
         c, value = ctx.controller, ctx.detect.value
         blessed = getattr(ctx, "blessed", None) or (lambda: False)
         deadline = getattr(ctx, "deadline", None)
@@ -1774,6 +1796,7 @@ class ConvertTask(Task):
         finally:
             ctx.state["converting"] = False
         note(ctx, "balloon", seconds=round(c.clock.now() - start, 1), how=how, used_up=done)
+        return how
 
 
 TURNED_S = 0.35  # from turning the camera until the picture shows it

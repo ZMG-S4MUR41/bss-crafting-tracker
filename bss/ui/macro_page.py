@@ -587,8 +587,8 @@ class MacroPage:
         self.macro_switch(self.macro_row(wrap), "Convert the hive balloon too", self.macro["balloon"],
                           lambda on: self.macro_set("balloon", on)).pack(side="left")
         one_field = self.macro["mode"] == "field" and len(self.macro_fields()) == 1
-        self.macro_text(wrap, "It stays at the hive up to 10 minutes longer, until the balloon is used up. That brings "
-                              "the Balloon Blessing." + (" When the last time was over 45 minutes ago, it comes home with "
+        self.macro_text(wrap, "At most every 40 minutes it stays at the hive up to 10 minutes longer, until the "
+                              "balloon is used up. That brings the Balloon Blessing." + (" When the last time was over 45 minutes ago, it comes home with "
                                                          "an almost empty bag too." if one_field else ""), 0,
                         padx=(54, 0))
 

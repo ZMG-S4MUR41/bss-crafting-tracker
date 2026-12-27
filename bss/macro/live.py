@@ -408,6 +408,8 @@ def time_passed(ctx, engine, seconds):
         visits[mob] -= seconds
     if state.get("balloon_at") is not None:
         state["balloon_at"] -= seconds
+    if state.get("balloon_got") is not None:
+        state["balloon_got"] -= seconds
     ctx.crabs.until -= seconds
     engine.time_passed(seconds)
 
