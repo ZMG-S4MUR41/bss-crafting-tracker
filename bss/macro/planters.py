@@ -693,8 +693,7 @@ class PlanterTask(Task):
         ctx.walker.late = steps.late
         got = False
         try:
-            ctx.walker.level()
-            ctx.walker.zoom_out()
+            ctx.walker.level_out()
             self.find_middle(ctx, field)
             result = self.tend(ctx, slot, kept, beside(field, spot))
             got = result.startswith(GOT)

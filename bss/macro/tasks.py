@@ -262,8 +262,7 @@ class GatherTask(Task):
             pass
         self.stop_looking(ctx)
         self.clear_menu(ctx, getattr(ctx, "hide_menu", None))  # the check of a quest may have been reading it
-        ctx.walker.level()  # a pattern may have tilted the camera, or zoomed in
-        ctx.walker.zoom_out()
+        ctx.walker.level_out()  # a pattern may have tilted the camera, or zoomed in
         walk_home(ctx, done=JUMP + 1)
         ctx.state["need_convert"] = True
 
@@ -1239,8 +1238,7 @@ class GatherTask(Task):
     def built_in_start(self, ctx):
         """A built-in pattern in a field of known size: the sprinkler goes in the field's middle, and the rounds go
         round it."""
-        ctx.walker.level()  # as in natro_start
-        ctx.walker.zoom_out()
+        ctx.walker.level_out()  # as in natro_start
         if not self.find_middle(ctx, -self.view):
             self.step(ctx, 0, self.field_middle[1])
             self.step(ctx, self.field_middle[0], 0)

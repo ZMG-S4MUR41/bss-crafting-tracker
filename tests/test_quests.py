@@ -167,7 +167,7 @@ class Slips(unittest.TestCase):
             "Feed 25 Blueberries to your Bees.": ("other", None, None, None)})
 
     def test_which_tokens_an_objective_needs(self):
-        abilities = {"blue", "red", "white", "link"}
+        abilities = {"blue", "red", "white", "link", "balloon"}
         for text, want in {
                 "Collect 1,355 Blue Ability Tokens. 12/1,355": {"blue"}, "Collect 500 Red Abiiity Tokens.": {"red"},
                 "Collect 1.150 Biue Boosl Tokens. 3/1.150": {"blue"}, "Collect 650 Red Boost Tokens.": {"red"},
