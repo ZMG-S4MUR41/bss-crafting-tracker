@@ -316,6 +316,7 @@ class Page(unittest.TestCase):
                 if isinstance(w, tk.Checkbutton):
                     if w.cget("text") not in [name for _key, name, _text in NEWS]:  # they do nothing while it is off
                         on = w.cget("text") in ("Sprinkler in the middle of the field",  # they use nothing up
+                                                "Camera looks down on the field", "Go for tokens first",
                                                 "Convert the hive balloon too", "Add the chart to honey reports",
                                                 "Collect them when they are grown",
                                                 ) or ", level " in w.cget("text")
@@ -932,6 +933,31 @@ class Page(unittest.TestCase):
         self.redrawn()
         self.assertNotIn("Distance (0-10)", self.texts())
         self.assertEqual(self.app.macro["fields"]["Rose"], own)  # kept for when it is switched off again
+
+    def test_camera_and_tokens(self):
+        self.open()
+        switch = lambda text: self.named(text, tk.Checkbutton)[0]  # noqa: E731
+        said = lambda words: any(words in t for t in self.texts())  # noqa: E731
+        self.assertEqual(self.after("Your hive's colour", Choice).get(), "Blue")
+        self.pick(self.after("Your hive's colour", Choice), "Mixed")
+        self.assertEqual(self.app.macro["tokens"], {"on": True, "hive": "mixed"})
+        self.assertEqual(self.saved.call_args.args[0]["tokens"], {"on": True, "hive": "mixed"})
+        switch("Go for tokens first").invoke()
+        self.redrawn()
+        self.assertEqual(self.app.macro["tokens"], {"on": False, "hive": "mixed"})
+        self.assertNotIn("Your hive's colour", self.texts())
+        switch("Go for tokens first").invoke()
+        self.redrawn()
+        self.assertFalse(said("can't see tokens"))
+        switch("Camera looks down on the field").invoke()
+        self.redrawn()
+        self.assertIs(self.app.macro["overhead"], False)
+        self.assertTrue(said("can't see tokens"))
+        self.assertNotIn("Go for tokens first", self.texts())
+        switch("Camera looks down on the field").invoke()
+        self.redrawn()
+        self.assertEqual(self.app.macro, defaults(tokens={"on": True, "hive": "mixed"}))  # kept for then
+        self.assertEqual(macro_settings.DEFAULTS["tokens"], {"on": True, "hive": "blue"})
 
     def test_typing_counts_before_leaving_the_box(self):
         self.open()

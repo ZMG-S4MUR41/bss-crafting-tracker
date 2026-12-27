@@ -244,8 +244,8 @@ class MacroPage:
                   "Honey": "macro_honey_tab", "Log": "macro_log_tab"}
     MACRO_PARTS = {"Hive balloon": "What to do", "Time limit": "What to do", "Which quests first": "Quests",
                    "Quest givers": "Quests", "Ants": "Quests", "Import patterns": "Gather patterns",
-                   "Autoclicker": "Keys", "Beesmas": "Collect", "Vicious Bee": "Collect",
-                   "Commands from Discord": "Discord"}
+                   "Camera and tokens": "Gather patterns", "Autoclicker": "Keys", "Beesmas": "Collect",
+                   "Vicious Bee": "Collect", "Commands from Discord": "Discord"}
 
     macro_asked = macro_asking = None  # the event with which the Discord bot asks for a start, and who listens to it
 
@@ -995,6 +995,7 @@ class MacroPage:
                           [f"{n:+d}" for n in range(-4, 5)], lambda v: change("turns", int(v)), 5)
         self.macro_text(main, "After each round the macro checks where your sprinkler is and walks back if the pattern "
                               "drifted. That needs a Supreme Saturator.", 16)
+        self.macro_tokens_block(main)
 
         head = self.section(side, "Your own patterns", first=True)
         self.anchor("Macro", "Import patterns", head)
@@ -1003,6 +1004,31 @@ class MacroPage:
         Btn(side, "Import patterns\u2026", self.macro_import).pack(anchor="w", pady=(12, 0))
         Btn(side, "Import everything from Natro\u2026", self.macro_import_natro,
             tip="All its patterns, and how each field is set up.").pack(anchor="w", pady=(8, 0))
+
+    def macro_tokens_block(self, wrap):
+        """How it looks at the field while it gathers, and what it picks up there."""
+        above, tokens = self.macro["overhead"], self.macro["tokens"]
+
+        def change(**changes):
+            self.macro_set("tokens", {**self.macro["tokens"], **changes}, redraw="on" in changes)
+        self.anchor("Macro", "Camera and tokens", self.section(wrap, "Camera and tokens"))
+        self.macro_switch(self.macro_row(wrap), "Camera looks down on the field", above,
+                          lambda on: self.macro_set("overhead", on, redraw=True)).pack(side="left")
+        self.macro_text(wrap, "In every field. It then sees the field from above, like a map." if above else
+                        "The camera stays level. The macro can't see tokens that way, so it doesn't go for them.", 0,
+                        padx=(54, 0))
+        if not above:
+            return
+        self.macro_switch(self.macro_row(wrap), "Go for tokens first", tokens["on"],
+                          lambda on: change(on=on)).pack(side="left")
+        self.macro_text(wrap, "It walks to the most useful token it sees, then goes on with the pattern."
+                        if tokens["on"] else "It stays with the pattern and gets only the tokens on its way.", 0,
+                        padx=(54, 0))
+        if tokens["on"]:
+            self.macro_choice(self.macro_row(wrap), "Your hive's colour", tokens["hive"].capitalize(),
+                              [hive.capitalize() for hive in macro_settings.HIVES],
+                              lambda v: change(hive=v.lower()), 8)
+            self.macro_text(wrap, "Decides which tokens are the most useful. Those a quest needs come before them.", 0)
 
     # ---- tab: keys
 

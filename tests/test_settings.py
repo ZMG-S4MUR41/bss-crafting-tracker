@@ -240,6 +240,22 @@ class Saved(Folder):
             self.assertEqual(st.load(f)["webhook"], plain, bad)
         self.assertEqual(st.DEFAULTS["webhook"]["url"], "")
 
+    def test_the_view_from_above_and_tokens(self):
+        f = self.root / "s.json"
+        f.write_text("{}")  # a file from before there was either
+        s = st.load(f)
+        self.assertEqual((s["overhead"], s["tokens"]), (True, {"on": True, "hive": "blue"}))
+        s["overhead"], s["tokens"] = False, {"on": False, "hive": "mixed"}
+        st.save(s, f)
+        again = st.load(f)
+        self.assertEqual((again["overhead"], again["tokens"]), (False, s["tokens"]))
+        for bad in ("true", "[]", '{"on": 1, "hive": "green"}', '{"on": null, "hive": ["red"]}', '{"hive": 5, "x": 1}'):
+            f.write_text(f'{{"overhead": "yes", "tokens": {bad}}}')
+            again = st.load(f)
+            self.assertEqual((again["overhead"], again["tokens"]), (True, st.DEFAULTS["tokens"]), bad)
+        f.write_text('{"tokens": {"on": "x", "hive": "red"}}')  # what is good of it counts
+        self.assertEqual(st.load(f)["tokens"], {"on": True, "hive": "red"})
+
     def test_bot(self):
         f = self.root / "s.json"
         s = st.load(f)
@@ -317,6 +333,20 @@ class Travel(unittest.TestCase):
         x, y = st.field_middle("Strawberry")  # 3 to the right for Natro, who arrives looking left: ahead of us
         self.assertAlmostEqual(math.dist(task.field_middle, (-y, x)), 0)
         self.assertEqual(task.leave_from, (-task.field_middle[0], -task.field_middle[1]))  # where the path ended
+
+    def test_the_view_from_above_and_tokens(self):
+        s, wish = st.load(Path("nowhere.json")), {"blueberry"}
+
+        def made(**kw):
+            task = gather_task(s, "Rose", route_names(), load_fields(), **kw)
+            return task.overhead, task.tokens
+        self.assertEqual(made(), (True, {"hive": "blue", "wish": None}))
+        s["tokens"]["hive"] = "red"
+        self.assertEqual(made(wish=wish), (True, {"hive": "red", "wish": wish}))
+        s["tokens"]["on"] = False
+        self.assertEqual(made(wish=wish), (True, None))
+        s["tokens"]["on"], s["overhead"] = True, False  # with the camera level none are seen
+        self.assertEqual(made(wish=wish), (False, None))
 
     def test_built_in_pattern_without_a_setup(self):
         s = st.load(Path("nowhere.json"))

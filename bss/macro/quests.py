@@ -95,6 +95,19 @@ GATHER_TOKENS = ("ability", "boost", "honey", "bomb", "focus", "haste", "mark", 
                  "pulse", "morph", "snowflake")
 FOOD = {"blueberr": ("blue", None), "strawberr": (None, "Strawberry"),  # "Blueberry Tokens", "Blueberries Tokens"
         "sunflower seed": (None, "Sunflower"), "treat": (None, "Clover")}
+# The kinds of tokens.py that hold the tokens an objective names, seen from above: the first name in it counts, so what
+# is told apart by more than its colour comes first. Most abilities look alike from there and are "white".
+TOKEN_KINDS = frozenset(("honey", "blue", "red", "white", "link", "blueberry", "strawberry", "sunflower_seed",
+                         "pineapple", "treat", "gumdrop", "ticket", "morph", "other"))
+NAMED_TOKENS = (("blueberr", {"blueberry"}), ("strawberr", {"strawberry"}), ("sunflower seed", {"sunflower_seed"}),
+                ("pineapple", {"pineapple"}), ("treat", {"treat"}), ("token link", {"link"}), ("link token", {"link"}),
+                ("morph token", {"morph"}), ("honey token", {"honey"}), ("snowflake", {"other"}),
+                ("inspire", {"white"}), *((f"{name} token", {"white"}) for name in (
+                    "focus", "haste", "mark", "melody", "love")),
+                ("ability token", {"blue", "red", "white", "link"}), ("pulse token", {"blue", "red"}),
+                ("boost token", {"blue", "red", "white"}), ("bomb token", {"blue", "red", "white"}))
+# Objectives no field is chosen for, though their tokens lie about in one: "Collect 40 Pineapple Tokens."
+_BY_THE_WAY = re.compile(r"collect(plneapples?(tokens?)?|tokenllnks?(tokens?)?)")
 ALONG = ("make honey", "collect snowflakes", "collect stacks of inspire")  # these come in any field, too
 # Not done by gathering, though there is "Goo", "Pollen" or "Honey Tokens" in it: 'Complete 10 "Collect Goo" quests in
 # Robo Bear's Challenge', "Discover the Goo Unit Hive Combo", "Collect 400,000 Pollen with the Pulsar" (a tool)
@@ -1357,6 +1370,34 @@ def fields_for(o, settings, data):
     if o.kind in ("pollen", "goo", "tokens"):
         return [best]
     return []
+
+
+def token_wish(o):
+    """The kinds of tokens (tokens.KINDS) an objective is served by, a set, or None when it makes no difference which
+    are picked up. The ability tokens of a colour are what brings the most pollen of that colour."""
+    if o.kind == "pollen":
+        return {o.colour} if o.colour else None
+    if o.mob == ANY_MOB:  # it asks for Rage tokens; whether one looks red or white from above isn't known
+        return {"red", "white"}
+    shape = _shape(_task(o.text))
+    if o.kind != "tokens" and not _BY_THE_WAY.fullmatch(shape):
+        return None
+    shape = shape.partition("lnthe")[0]  # "Collect 25 Tokens in the Strawberry Field." is about any kind
+    kinds = next((kinds for name, kinds in NAMED_TOKENS if _has(name, shape, len(name) // 6)), None)
+    if kinds is None:
+        return set(TOKEN_KINDS) if _has("token", shape, 1) else None  # "Make 1,000 Honey.": none
+    return {o.colour} if o.colour and len(kinds) > 1 else set(kinds)
+
+
+def stay_wish(plan):
+    """token_wish for a stay in the plan's field: of its objective, and of what else its quest asks for that gets on
+    there too."""
+    wish = token_wish(plan.objective) or set()
+    for o in plan.quest.objectives:
+        here = o.field == plan.field or not o.field and o.kind in ("tokens", "other")
+        if here and not o.done:
+            wish |= token_wish(o) or set()
+    return wish or None
 
 
 def lacks_quest(quests, giver):

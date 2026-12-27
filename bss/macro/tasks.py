@@ -18,7 +18,7 @@ from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Pac
 from bss.macro.middle import beside, walk_to_middle
 from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
-from bss.macro.quests import UNSURE, Quest, handed_in, held_back, in_words, load_data, of_beesmas
+from bss.macro.quests import UNSURE, Quest, handed_in, held_back, in_words, load_data, of_beesmas, stay_wish
 from bss.macro.routes import RouteError, RouteFailed
 from bss.macro.sprinkler import LOST_S, Track, spin
 
@@ -1306,8 +1306,8 @@ class QuestTask(Task):
 
     With nothing to do for a quest (all done, or their mobs aren't back yet) it gathers in the chosen field
     for a while. read(ctx, only=None) gives the quests (None: couldn't read; only: stop after that title),
-    plan(quests, ctx) the next quests.Plan or None, make_gather(field, minutes, check) a GatherTask (minutes
-    None: the field's own gather time).
+    plan(quests, ctx) the next quests.Plan or None, make_gather(field, minutes, check, wish) a GatherTask (minutes
+    None: the field's own gather time; wish: the kinds of tokens the quest needs, or None).
 
     trips: {"turn_in" | "ant" | "booster": trip(ctx, plan) -> True if it worked}, for plans that aren't
     gathering (errands.py). Without them those plans don't come up. auto: the givers whose finished quests
@@ -1622,7 +1622,7 @@ class QuestTask(Task):
                 plan.objective.kind, plan.objective.field, plan.objective.colour, plan.objective.mob)] if quest else []
             return "quest objective done" if same and all(o.done for o in same) else None
         try:
-            gather = self.make_gather(field, minutes, check)
+            gather = self.make_gather(field, minutes, check, stay_wish(plan) if plan else None)
             gather.for_quest = plan is not None
             key = self._key(plan.quest, plan.objective) if plan else None
             watched = plan and self.make_watch and key not in self.doubted

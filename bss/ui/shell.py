@@ -95,7 +95,8 @@ class Shell:
         "Scan": ("Scan key", "Last scan", "Scan history", "Item pictures"),
         "Macro": ("What to do", "Hive balloon", "Time limit", "Which quests first", "Quest givers", "Ants",
                   "Collect", "Beesmas", "Vicious Bee", "Planters", "Gather patterns", "Import patterns",
-                  "Getting around", "Keys", "Autoclicker", "Discord", "Commands from Discord", "Honey", "Log"),
+                  "Camera and tokens", "Getting around", "Keys", "Autoclicker", "Discord", "Commands from Discord",
+                  "Honey", "Log"),
     }
 
     def shell_init(self):

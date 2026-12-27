@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from bss.macro import dryrun  # noqa: E402
 from bss.macro.patterns import PATTERNS, SIZES  # noqa: E402
+from bss.macro.settings import HIVES  # noqa: E402
 
 
 def main(argv=None):
@@ -64,6 +65,10 @@ def main(argv=None):
     r.add_argument("--until", type=float, help="go and convert when the bag is this full (%%)")
     r.add_argument("--gather-minutes", type=float)
     r.add_argument("--sprinkler", choices=("1", "off"), help="place the sprinkler from hotbar slot 1 (default), or not")
+    r.add_argument("--level-camera", action="store_true", help="don't look down on the field from above; the macro "
+                                                                "sees no tokens then")
+    r.add_argument("--no-tokens", action="store_true", help="stay with the pattern, don't walk to tokens")
+    r.add_argument("--hive", choices=HIVES, help="your hive's colour: which tokens are worth the most")
     r.add_argument("--no-click", action="store_true", help="don't hold the mouse button to swing the tool")
     q = sub.add_parser("quests", help="open the quest menu, read it and show the plan (nothing else is done)")
     q.add_argument("--quests", help="as for run")
@@ -86,6 +91,9 @@ def main(argv=None):
         settings["only_listed"] = args.only_listed or settings["only_listed"]
         settings["ant_quests"] = args.ant_quests or settings["ant_quests"]
         settings["vicious"]["on"] = args.vicious or settings["vicious"]["on"]
+        settings["overhead"] = settings["overhead"] and not args.level_camera
+        settings["tokens"]["on"] = settings["tokens"]["on"] and not args.no_tokens
+        settings["tokens"]["hive"] = args.hive or settings["tokens"]["hive"]
         if args.quest_minutes:
             settings["quest_minutes"] = args.quest_minutes
         for key, text, known in (("auto_quests", args.auto_quests, st.GIVERS),

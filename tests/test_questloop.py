@@ -102,7 +102,7 @@ class Trips(unittest.TestCase):
                 raise worked
             return worked
         return QuestTask(lambda ctx, only=None: next(looks), lambda quests, ctx: plan,
-                         lambda f, m, c: types.SimpleNamespace(run=lambda ctx: self.gathered.append((f, m))),
+                         lambda f, m, *_: types.SimpleNamespace(run=lambda ctx: self.gathered.append((f, m))),
                          "Sunflower", minutes=None, trips=dict.fromkeys(("turn_in", "ant", "booster"), trip),
                          auto=auto, stuck=stuck)
 
@@ -242,7 +242,7 @@ class HandedIn(unittest.TestCase):
         plans = [plan or Plan(None, "", GOO, action="turn_in", giver="Bucko Bee")]
         task = QuestTask(lambda ctx, only=None: looks.pop(0) if len(looks) > 1 else looks[0],
                          lambda quests, ctx: plans.pop() if plans else None,
-                         lambda f, m, c: types.SimpleNamespace(run=lambda ctx: None), "Sunflower",
+                         lambda f, m, *_: types.SimpleNamespace(run=lambda ctx: None), "Sunflower",
                          trips={"turn_in": turn_in}, auto=("Bucko Bee",))
         task.plans = plans
         return task, ctx
@@ -415,7 +415,7 @@ class LooksAgain(unittest.TestCase):
             reads.append(only)
             return list(read) if read is not None else None
 
-        def gather(field, _minutes, check):
+        def gather(field, _minutes, check, _wish):
             stay = types.SimpleNamespace(field=field, watch=None)
 
             def run(ctx):
@@ -449,7 +449,7 @@ class LooksAgain(unittest.TestCase):
         """Each try ends the stay in the chosen field: every 10 minutes home and off again (simulated 2026-12-23)."""
         rose, tries = Plan("Rose", "Rose", OTHER, OTHER.objectives[0]), []
 
-        def gather(field, minutes, check):
+        def gather(field, minutes, check, _wish):
             def run(ctx):
                 began = clock.now()
                 if field == "Rose":
@@ -473,7 +473,7 @@ class LooksAgain(unittest.TestCase):
         """The engine leaves the dispensers out after five failures, and they stay ready."""
         clock, stays, ready = FakeClock(), [], ["glue"]
 
-        def gather(field, minutes, check):
+        def gather(field, minutes, check, _wish):
             def run(ctx):
                 began, why = clock.now(), None
                 while clock.now() - began < 45 * 60 and not why:
@@ -492,7 +492,7 @@ class LooksAgain(unittest.TestCase):
         """The clock got ready on the way home and was collected first: the glue isn't one that nobody does."""
         clock, stays, collected = FakeClock(), [], ["wealth_clock", None, "glue"]
 
-        def gather(field, minutes, check):
+        def gather(field, minutes, check, _wish):
             def run(ctx):
                 began, why = clock.now(), None
                 while clock.now() - began < 45 * 60 and not why:
@@ -536,7 +536,7 @@ class LooksAgain(unittest.TestCase):
             clock, went = FakeClock(), []
             ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=clock, wait=clock.sleep))
             QuestTask(lambda ctx, only=None: looks.pop(0), lambda quests, ctx: rose if quests else None,
-                      lambda f, m, c: types.SimpleNamespace(run=lambda ctx: went.append(f)), "Pine Tree").run(ctx)
+                      lambda f, m, *_: types.SimpleNamespace(run=lambda ctx: went.append(f)), "Pine Tree").run(ctx)
             self.assertEqual((went, looks, clock.now()), (["Rose"], [], 4 * bad))
 
     def test_a_stay_that_you_broke_off_in_a_pause_is_none(self):
@@ -547,7 +547,7 @@ class LooksAgain(unittest.TestCase):
         def run(ctx):
             raise BrokenOff("you moved")
         task = QuestTask(lambda ctx, only=None: [OTHER], lambda quests, ctx: rose,
-                         lambda f, m, c: types.SimpleNamespace(run=run), "Pine Tree")
+                         lambda f, m, *_: types.SimpleNamespace(run=run), "Pine Tree")
         for _ in range(4):
             self.assertRaises(BrokenOff, task.run, ctx)
         self.assertEqual((task.stays, task.field_failures), ({}, {}))
@@ -568,7 +568,7 @@ class LooksAgain(unittest.TestCase):
             watch.done, watch.called = watch.call(), True
         ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=FakeClock()))
         task = QuestTask(lambda ctx, only=None: [OTHER], lambda quests, ctx: rose,
-                         lambda f, m, c: types.SimpleNamespace(run=run), "Pine Tree", errand=lambda ctx: "glue",
+                         lambda f, m, *_: types.SimpleNamespace(run=run), "Pine Tree", errand=lambda ctx: "glue",
                          make_watch=lambda title, objective: watch)
         task.run(ctx)
         self.assertEqual((self.asked, watch.done, task.doubted), (None, "glue", set()))
@@ -589,7 +589,7 @@ class Stalled(unittest.TestCase):
                                                q.parse_objective("Collect 5 Pollen from the Clover Field. Complete!")]),
                     Quest("Polar Bear", "Mix", [q.parse_objective("Collect 90 Pollen from the Bamboo Field.")])]
 
-        def gather(field, minutes, check):
+        def gather(field, minutes, check, _wish):
             def run(ctx):
                 n[0] += 1
                 clock.sleep(600)
@@ -649,9 +649,11 @@ class Night(unittest.TestCase):
             state={}, log=lambda e, **i: self.events.append((self.clock.now(), e, i)), now=lambda: 1e6 + self.clock.now(),
             controller=Controller(RecordingBackend(self.clock), self.clock),
             errands=ErrandState(Path(folder.name) / "state.json"))
-        self.menu, self.fails, self.fought = nights_menu(), set(), {}
+        self.menu, self.fails, self.fought, self.wishes = nights_menu(), set(), {}, []
 
-    def gather_task(self, settings, field, _names, _fields, minutes=None, check=None, **_kw):
+    def gather_task(self, settings, field, _names, _fields, minutes=None, check=None, wish=None, **_kw):
+        self.wishes.append((field, wish))
+
         def run(ctx):
             if field in self.fails:
                 self.clock.sleep(60)
@@ -712,6 +714,14 @@ class Night(unittest.TestCase):
             self.assertEqual(field, "Pine Tree")
             self.assertRegex(why, r" in \d+ min")
             self.assertIn("Spirit Bear: The Sky Over The Stump: not on your list", why)
+
+    def test_the_tokens_the_quest_needs(self):
+        """Only a stay for a quest has a wish, not the one in between or one for a planter."""
+        self.menu = self.menu[1:]
+        self.menu[0].objectives[0] = parse_objective("Collect 900 Red Pollen from the Rose Field. 5/900")
+        self.play(1, auto_quests=["Polar Bear"])
+        self.assertIn(("Rose", {"red"}), self.wishes)
+        self.assertEqual({str(wish) for field, wish in self.wishes if field == "Pine Tree"}, {"None"})
 
     def test_the_stay_ends_when_the_mob_is_back(self):
         self.menu = self.menu[1:]
@@ -894,6 +904,12 @@ class CommandLine(unittest.TestCase):
         self.assertFalse(any(self.run_with()["beesmas"].values()))
         with self.assertRaises(SystemExit):
             self.run_with("--beesmas", "wind shrine")
+
+    def test_camera_and_tokens(self):
+        s = self.run_with()
+        self.assertEqual((s["overhead"], s["tokens"]), (True, {"on": True, "hive": "blue"}))
+        s = self.run_with("--level-camera", "--no-tokens", "--hive", "red")
+        self.assertEqual((s["overhead"], s["tokens"]), (False, {"on": False, "hive": "red"}))
 
     def test_a_misspelled_name_stops_it(self):
         with self.assertRaises(SystemExit):
