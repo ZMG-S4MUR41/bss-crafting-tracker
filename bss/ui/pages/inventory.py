@@ -13,7 +13,7 @@ from bss.tracker.planning import USED_IN, fmt, item_groups, parse_number, plan
 from bss.ui.theme import measure, round_points, shapes
 from bss.ui.widgets import (
     B, BERRY, BG, Btn, CREAM, EDGE, Entry, FAINT, FIELD, HONEY_DIM, LEAF, LINE, MUTED, PAGE_PAD, POLLEN, S,
-    Segments, Words, draw_badge, later, mix, round_rect,
+    Segments, Words, draw_badge, later, mix, round_rect, tip_for,
 )
 
 INSET = 8           # rows reach this much past their text on both sides, for the colour behind them
@@ -220,7 +220,7 @@ class ItemGrid(tk.Canvas):
             edge = BERRY if bad else LINE if over == "box" else mix(EDGE, LINE, 0.5)
             self.create_image(right, mid, anchor="e", tags=tags,
                               image=round_rect(self, *self.BOX, 7, FIELD, edge, 2 if bad else 1, behind))
-            text = self.wrong[item][0] if bad else f"{self.app.inv.get(item, 0):,}"
+            text = self.wrong[item][0] if bad else fmt(item, self.app.inv.get(item, 0))
             self.create_text(right - 10, mid, anchor="e", tags=tags, font=B(11), fill=CREAM,
                              text=cut(self, text, B(11), self.BOX[0] - 20))
 
@@ -277,7 +277,8 @@ class ItemGrid(tk.Canvas):
         e.focus_set()
 
     def take(self, item):
-        """The real text box in the place of the drawn one."""
+        """The real text box in the place of the drawn one. It has the number in full, honey too: leaving it as it is
+        changes nothing."""
         e = self.editor
         self.close()
         self.editing, self.before = item, self.app.inv.get(item, 0)
@@ -322,10 +323,20 @@ class ItemGrid(tk.Canvas):
         if (what, item) != self.over:
             before, self.over = self.over[1], (what, item)
             self.configure(cursor={"link": "hand2", "box": "xterm"}.get(what, ""))
+            tip = tip_for(self)
+            tip.hide()
+            if what == "box" and self.in_full(item):
+                tip.wait(self, lambda: self.in_full(item))
             for i in {before, item} - {None}:
                 self.draw(i)
 
+    def in_full(self, item):
+        """The number, if its box shows it short."""
+        text = f"{self.app.inv.get(item, 0):,}"
+        return "" if item == self.editing or item in self.wrong or text == fmt(item, self.app.inv.get(item, 0)) else text
+
     def press(self, event):
+        tip_for(self).hide()
         what, item = self.under(event.x, event.y)
         if what == "link":
             self.open(item)

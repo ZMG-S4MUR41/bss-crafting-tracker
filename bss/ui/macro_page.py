@@ -58,6 +58,18 @@ BEESMAS = (("stockings", "Stockings", "Brown Bear", "Every hour", "A Beequip and
            ("gummy_beacon", "Gummy Beacon", "Gummy Mask", "Every 8 hours", "Gumdrops on five fields. The server is told your name."))
 VICIOUS_LEVELS = {"Clover": "1-3", "Spider": "2-4", "Cactus": "4-7", "Rose": "5-7", "Mountain Top": "6-8",
                   "Pepper": "9-12"}
+# As the game names them; the last three are used up by planting, the others come back when they are collected
+PLANTERS = (*(f"{kind} Planter" for kind in ("Plastic", "Candy", "Red Clay", "Blue Clay", "Tacky", "Pesticide",
+                                             "Heat-Treated", "Hydroponic", "Petal")),
+            "The Planter of Plenty", "Paper Planter", "Ticket Planter", "Festive Planter")
+PLANTED_ONCE = PLANTERS[-3:]
+NECTARS = {"Comforting": ("Dandelion", "Bamboo", "Pine Tree"), "Refreshing": ("Coconut", "Strawberry", "Blue Flower"),
+           "Satisfying": ("Pineapple", "Sunflower", "Pumpkin"),
+           "Motivating": ("Stump", "Spider", "Mushroom", "Rose"),
+           "Invigorating": ("Pepper", "Mountain Top", "Clover", "Cactus")}
+NECTAR_OF = {field: nectar for nectar, some in NECTARS.items() for field in some}
+NO_PLANTER, NO_FIELD = "None", "Choose a field"
+LOOK_AFTER, LEAVE_ALONE = "The macro looks after it", "Leave this one alone"
 OWN_TIME, FIXED_TIME = "The field's own time", "A fixed time"
 QUEST_MINUTES = 10  # what a fixed time starts at
 LIMIT_MINUTES = 60  # and a time limit
@@ -99,6 +111,9 @@ def tidy(s, fields):
         if s[key] not in known:
             s[key] = defaults[key]
     s["auto_quests"] = [g for g in GIVERS if g in s["auto_quests"]]
+    for slot in s["planters"]["slots"]:
+        slot["planter"] = slot["planter"] if slot["planter"] in PLANTERS else ""
+        slot["field"] = slot["field"] if slot["field"] in fields else ""
     if s["webhook"]["on"] and hook_problem(s["webhook"]["url"]):
         s["webhook"]["on"] = False  # the address stays, so that the Discord tab can say what is wrong with it
     if s["bot"]["on"] and token_problem(s["bot"]["token"]):
@@ -150,6 +165,12 @@ def words(names):
     return " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
 
 
+def planted(s):
+    """The planters the macro places with these settings, not those that are left alone."""
+    return [slot["planter"] for slot in s["planters"]["slots"]
+            if s["planters"]["on"] and slot["planter"] and slot["field"] and not slot["leave"]]
+
+
 def lasts(minutes):
     return f"{minutes:g} minute{'' if minutes == 1 else 's'}"
 
@@ -190,9 +211,13 @@ def summary(s):
     machines = [f"the {name}" for key, name, *_ in BEESMAS if beesmas[key]]
     if machines:
         collects.append(words(machines) if len(machines) == 1 else f"from {len(machines)} Beesmas machines")
+    planters = len(planted(s))
     return (out + (["Works on the quests of Beesmas too."] if s["mode"] == "quests" and beesmas["quests"] else [])
             + ([f"Collects {words(collects)} on the way."] if collects else [])
             + (["Hunts the Vicious Bee at night."] if s["vicious"]["on"] else [])
+            + ([f"Places {counted(planters, 'planter')}" + (
+                f", and collects {'it when it is' if planters == 1 else 'them when they are'} grown."
+                if s["planters"]["collect"] else ".")] if planters else [])
             + (["Sends messages to your Discord channel."] if s["webhook"]["on"] else []))
 
 
@@ -213,12 +238,13 @@ class MacroPage:
     """Mixed into App. Uses its label, section, page_area, anchor, events, set_status and touch."""
 
     # The tabs and what builds each. The names are also what navigate("Macro", ...) opens; PARTS are further down one
-    MACRO_TABS = {"What to do": "macro_do_tab", "Quests": "macro_quests_tab", "Collect on the way": "macro_collect_tab",
-                  "Gather patterns": "macro_pattern_tab", "Getting around": "macro_travel_tab", "Keys": "macro_keys_tab",
-                  "Discord": "macro_discord_tab", "Honey": "macro_honey_tab", "Log": "macro_log_tab"}
+    MACRO_TABS = {"What to do": "macro_do_tab", "Quests": "macro_quests_tab", "Collect": "macro_collect_tab",
+                  "Planters": "macro_planters_tab", "Gather patterns": "macro_pattern_tab",
+                  "Getting around": "macro_travel_tab", "Keys": "macro_keys_tab", "Discord": "macro_discord_tab",
+                  "Honey": "macro_honey_tab", "Log": "macro_log_tab"}
     MACRO_PARTS = {"Hive balloon": "What to do", "Time limit": "What to do", "Which quests first": "Quests",
                    "Quest givers": "Quests", "Ants": "Quests", "Import patterns": "Gather patterns",
-                   "Autoclicker": "Keys", "Beesmas": "Collect on the way", "Vicious Bee": "Collect on the way",
+                   "Autoclicker": "Keys", "Beesmas": "Collect", "Vicious Bee": "Collect",
                    "Commands from Discord": "Discord"}
 
     macro_asked = macro_asking = None  # the event with which the Discord bot asks for a start, and who listens to it
@@ -327,20 +353,22 @@ class MacroPage:
         quests = self.macro["mode"] == "quests"
         givers = self.macro["auto_quests"] if quests else []
         glue, ants = self.macro["dispensers"]["glue"], quests and self.macro["ant_quests"]
+        once = [f"a {p}" for p in dict.fromkeys(planted(self.macro)) if p in PLANTED_ONCE]
         beesmas = quests and self.macro["beesmas"]["quests"]
         hands_in = " It also hands in finished Beesmas quests, but none that costs you something." if beesmas else ""
         text = "It never spends anything"
-        if glue or ants:
+        if glue or ants or once:
             text = ("It never spends honey or tickets, and uses up items only where a switch below says so: "
                     + words([w for w, on in (("one Gumdrop each time it gets glue", glue),
-                                             ("one Ant Pass each time it fights ants", ants)) if on]))
+                                             ("one Ant Pass each time it fights ants", ants)) if on]
+                            + [f"{p} each time it places one" for p in once]))
         if givers:
             return (text + ". It turns in and accepts quests only for the "
                     + (f"quest givers you switched on: {words(givers)}." if len(givers) < 4 else
                        f"{len(givers)} quest givers you switched on.") + hands_in)
         if beesmas:
             return text + "." + hands_in
-        return text + (". It never accepts or turns in quests." if glue or ants else
+        return text + (". It never accepts or turns in quests." if glue or ants or once else
                        ", and never accepts or turns in quests.")
 
     def macro_fields(self):
@@ -414,7 +442,7 @@ class MacroPage:
                 self.macro_segments.destroy()
             self.macro_segments = Segments(self.macro_tab_row, [(t, t) for t in tabs], self.macro_tab,
                                            self.macro_pick_tab)
-            for button in self.macro_segments.buttons.values():  # closer together: all nine fit in the smallest window
+            for button in self.macro_segments.buttons.values():  # closer together: all ten fit in the smallest window
                 button.pads = 6, button.pads[1]
                 button._render()
             self.macro_segments.pack(side="left")
@@ -845,6 +873,78 @@ class MacroPage:
             self.label(row, every, B(10), MUTED, width=16, anchor="w").pack(side="left")
         if note:
             self.label(row, note, B(10), fg).pack(side="left")
+
+    def macro_planters_tab(self, wrap):
+        """Up to three planters: which, where, and whose they are (planters.py)."""
+        def change(**changes):
+            self.macro_set("planters", {**self.macro["planters"], **changes})
+
+        def set_slot(i, **changes):
+            slots = self.macro["planters"]["slots"]
+            change(slots=[{**slot, **changes} if k == i else slot for k, slot in enumerate(slots)])
+        p, fields = self.macro["planters"], list(load_fields())
+        self.macro_text(wrap, "The macro takes a planter out of your items and places it near the sprinkler, where it "
+                              "builds nectar while it grows.", 0)
+        self.macro_text(wrap, "It reads the planter's name twice before it drags it out of the items. It never touches "
+                              "a planter that is set to be left alone.", 4, CREAM, pady=(0, 8))
+        self.macro_switch(self.macro_row(wrap), "Place planters by itself", p["on"], lambda on: change(on=on),
+                          S(11)).pack(side="left")
+        self.macro_switch(self.macro_row(wrap), "Collect them when they are grown", p["collect"],
+                          lambda on: change(collect=on)).pack(side="left")
+        self.macro_number(self.macro_row(wrap), "Gather there for", p["gather_minutes"],
+                          lambda v: change(gather_minutes=v), "minutes afterwards to pick up the drops", high=30)
+        self.macro_follow(self.macro_text(wrap, "", 0), self.macro_planters_off)
+
+        self.section(wrap, "Your planters", "Up to three can stand at once")
+        for i, slot in enumerate(p["slots"]):
+            row = self.macro_row(wrap, line=i > 0)
+            self.label(row, str(i + 1), H(11), HONEY, width=2, anchor="w").pack(side="left", padx=(0, 8))
+            for key, value, values, take, width in (
+                    ("planter", slot["planter"] or NO_PLANTER, [NO_PLANTER, *PLANTERS],
+                     lambda v, i=i: set_slot(i, planter="" if v == NO_PLANTER else v), 20),
+                    ("field", slot["field"] or NO_FIELD, fields, lambda v, i=i: set_slot(i, field=v), 14),
+                    ("leave", LEAVE_ALONE if slot["leave"] else LOOK_AFTER, [LOOK_AFTER, LEAVE_ALONE],
+                     lambda v, i=i: set_slot(i, leave=v == LEAVE_ALONE), 22)):
+                self.macro_choice(row, None, value, values, take, width, ("planters", i, key)).pack(padx=(0, 12))
+            self.macro_follow(self.macro_text(wrap, "", 0, padx=(30, 0), pady=(0, 6)),
+                              lambda i=i: self.macro_planter_note(i))
+        self.macro_follow(self.macro_text(wrap, "", 8, HONEY), self.macro_planters_twice)
+
+        self.macro_text(wrap, "Paper, Ticket and Festive Planters are used up by planting. The others come back when "
+                              "they are collected.", 8)
+
+        self.section(wrap, "Which nectar a field gives")
+        for nectar, some in NECTARS.items():
+            row = self.macro_row(wrap, pad=2)
+            self.label(row, nectar, S(10), CREAM, width=14, anchor="w").pack(side="left")
+            self.label(row, ", ".join(some), B(10)).pack(side="left")
+
+    def macro_planters_off(self):
+        """Why no planter is placed, if that needs saying."""
+        p = self.macro["planters"]
+        mine = any(slot["planter"] and slot["field"] and not slot["leave"] for slot in p["slots"])
+        return {"text": "Choose a planter and a field below, or there is nothing to place." if p["on"] and not mine else
+                "The first switch is off, so the macro leaves every planter alone." if mine and not p["on"] else ""}
+
+    def macro_planter_note(self, i):
+        """What there is to know about one of the three: what its field gives, and what becomes of it."""
+        slot = self.macro["planters"]["slots"][i]
+        if not slot["planter"]:
+            return {"text": "Not used.", "fg": FAINT}
+        if not slot["field"]:
+            return {"text": "Choose the field it stands in, so that the macro knows which one to leave alone."
+                    if slot["leave"] else "Choose a field, or it isn't placed.", "fg": BERRY}
+        nectar = f"Gives {NECTAR_OF[slot['field']]} Nectar." if slot["field"] in NECTAR_OF else ""
+        more = ("Yours: the macro never collects it, and places nothing for it." if slot["leave"] else
+                "Used up by planting: it doesn't come back." if slot["planter"] in PLANTED_ONCE else "")
+        return {"text": f"{nectar} {more}".strip(), "fg": MUTED if slot["leave"] or not more else CREAM}
+
+    def macro_planters_twice(self):
+        """A gentle word when two of them share a field."""
+        fields = [slot["field"] for slot in self.macro["planters"]["slots"] if slot["planter"] and slot["field"]]
+        twice = [f for f in dict.fromkeys(fields) if fields.count(f) > 1]
+        return {"text": f"{twice[0]} is chosen more than once. The game allows one planter per field, so choose another "
+                        "field for one of them." if twice else ""}
 
     def macro_travel_tab(self, wrap):
         self.macro_choice(self.macro_row(wrap), "Travel", MOVES[self.macro["move"]], list(MOVES.values()),

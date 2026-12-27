@@ -111,9 +111,9 @@ you choose another pace. It never moves the pointer. It switches itself off when
 pointer isn't over the game, and it stays off while the macro runs, but for pauses.
 
 The macro only presses keys while Roblox is in front. Close or pause Natro first. It never spends honey or tickets. It
-uses up items only if you switch that on (a Gumdrop for the Glue Dispenser, an Ant Pass for ant quests), and turns in and
-accepts quests only for the givers you switch on. It never presses an item's hotbar slot (only slot 1, the sprinkler),
-and presses E only on a prompt it has just read.
+uses up items only if you switch that on (a Gumdrop for the Glue Dispenser, an Ant Pass for ant quests, a Paper, Ticket
+or Festive Planter you let it place), and turns in and accepts quests only for the givers you switch on. It never
+presses an item's hotbar slot (only slot 1, the sprinkler), and presses E only on a prompt it has just read.
 
 - **Travel** is Natro Macro's: its walking paths, and its cannon and parachute flights where it has them
   (`--move walk` to walk). After a disconnect it rejoins and claims a hive Natro's way;
@@ -158,7 +158,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   and gummy_beacon (only by cannon). `quests` in that list works on the Beesmas quests too: for half of the time in the
   fields, so that they get their turn beside those of the givers you switched on. Finished ones are handed in to Bee Bear and
   to the six givers above, unless that costs you something; the others you hand in yourself. All are off until you switch them on,
-  here or on the Macro page under **Collect on the way**. A machine works only once the quest it is named after is done; until
+  here or on the Macro page under **Collect**. A machine works only once the quest it is named after is done; until
   then the macro leaves it alone for 2 hours at a time. It never presses E on one that asks for anything. The machines wait for
   the next time home, and end a stay in a field only when they have been ready for 30 minutes. The Honey Wreath is visited
   just before the honey is made, with a bag that is at least half full. The Snow Machine and the Gummy Beacon tell the
@@ -188,7 +188,10 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   that this isn't in a field, it looks round once more, knowing that, before it tries other places near by.
 - **Coconut Crab**: when it comes, the macro runs out of the Coconut field by the way home at once, and for the next 2
   hours it gathers in other fields: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).
-- **Vicious Bee** (off until you switch it on, on the Macro page, Collect on the way): when it gets dark, the macro
+- **Planters** (off until you switch it on, on the Macro page, Planters): up to three, each with its field. The macro
+  places them near the sprinkler, collects them when they are grown if you like, and then gathers there for 1.5 minutes
+  for the drops. One of your own that stands somewhere already: set it to **Leave this one alone**.
+- **Vicious Bee** (off until you switch it on, on the Macro page, Collect): when it gets dark, the macro
   empties the bag, looks through up to six fields one after the other until the bee comes out, and fights it. Once an
   hour, or every night while a quest asks for it. The character can die in the fight; that costs only time and
   the pollen in the bag (`bss/macro/vicious.py`). Not yet tried in the game.

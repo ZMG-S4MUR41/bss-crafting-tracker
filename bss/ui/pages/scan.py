@@ -47,6 +47,7 @@ from bss.ui.widgets import (
     Words,
     counted,
     draw_badge,
+    hint,
     mix,
     round_rect,
     set_bg,
@@ -611,7 +612,7 @@ class Found:
         self.var = self.line = None  # in the review: its tick, and its FoundLine once that is on screen
 
     def text(self):
-        return self.line.entry.get() if self.line is not None else f"{self.value:,}"
+        return self.line.text() if self.line is not None else f"{self.value:,}"
 
     def number(self):
         """What is in the box, as a number; None if it isn't one."""
@@ -638,6 +639,7 @@ class FoundLine(tk.Canvas):
         self.box = Check(self, "", found.var, review.count)
         self.entry = Entry(self, 16, "right", B(10))
         self.entry.insert(0, f"{found.value:,}")
+        self.rested = None  # the short text in the box, and the number it stands for
         self.create_window(self.PAD, self.TALL / 2, window=self.box, anchor="w")
         self.create_window(0, self.TALL / 2, window=self.entry, anchor="e", tags="entry")
         self.bind("<Configure>", lambda e: self.draw())
@@ -647,6 +649,11 @@ class FoundLine(tk.Canvas):
         self.bind("<Leave>", lambda e: self.show(over=False))
         for w in (self.box, self.entry):
             w.bind("<FocusIn>", lambda e: review.choose(found), add="+")
+        if fmt(found.item, found.value) != f"{found.value:,}" or fmt(found.item, found.now) != f"{found.now:,}":
+            self.entry.bind("<FocusIn>", lambda e: self.in_full(), add="+")
+            self.entry.bind("<FocusOut>", lambda e: self.rest(), add="+")
+            hint(self, lambda: f"Now: {found.now:,}\nFrom the scan: {found.text()}")
+            self.rest()
         self.entry.bind("<KeyRelease>", lambda e: (self.typed(), review.count()))
         for key, d in (("<Return>", 1), ("<Down>", 1), ("<Up>", -1)):
             self.entry.bind(key, lambda e, d=d: review.step(found, d) or "break")
@@ -655,6 +662,27 @@ class FoundLine(tk.Canvas):
         if any(getattr(self, k) != v for k, v in change.items()):
             self.__dict__.update(change)
             self.draw()
+
+    def text(self):
+        """What is in the box, with a number that is shown short written out."""
+        text = self.entry.get()
+        return f"{self.rested[1]:,}" if self.rested and text == self.rested[0] else text
+
+    def rest(self):
+        """Nobody types in it: honey is short."""
+        number = self.found.number()
+        if number is not None and self.entry.get().strip():
+            self.rested = fmt(self.found.item, number), number
+            self.entry.delete(0, "end")
+            self.entry.insert(0, self.rested[0])
+
+    def in_full(self):
+        """Every digit, to compare with the screenshot and to put right."""
+        text, self.rested = self.text(), None
+        if text != self.entry.get():
+            self.entry.delete(0, "end")
+            self.entry.insert(0, text)
+            self.entry.select_range(0, "end")
 
     def typed(self):
         """Say it at once if this isn't a number, or if it won't be kept."""
@@ -693,7 +721,7 @@ class FoundLine(tk.Canvas):
         x, y = x + 36, mid - (9 if note else 0)
         self.create_text(x, y, text=found.item, font=S(10), fill=MUTED if found.value == found.now else CREAM,
                          anchor="w", tags="paint")
-        self.create_text(w - self.BOX, y, text=f"{found.now:,}", font=B(10), fill=MUTED, anchor="e", tags="paint")
+        self.create_text(w - self.BOX, y, text=fmt(found.item, found.now), font=B(10), fill=MUTED, anchor="e", tags="paint")
         self.create_text(x, mid + 10, text=note, font=B(9), fill=tone, anchor="w", tags="paint")
         self.coords("entry", w - self.PAD, mid)
 

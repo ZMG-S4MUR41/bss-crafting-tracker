@@ -18,6 +18,7 @@ from bss.tracker.planning import (
     plan,
     shopping,
     short_days,
+    short_honey,
     short_number,
     time_to_goal,
 )
@@ -567,7 +568,7 @@ class CraftPlanPage:
         rows, total = shopping(p.short, tickets, self.rj_price, self.ticket_price)
         if rows:
             price = [counted(total["tickets_needed"], "ticket")] if total["tickets_needed"] else []
-            price += [f"{short_number(total['honey'])} honey"] if total["honey"] else []
+            price += [f"{short_honey(total['honey'])} honey"] if total["honey"] else []
             sold = {r["item"] for r in rows} | {"Honey"}
             rest = [i for i, _n in sorted(p.short.items(), key=lambda kv: -kv[1]) if i not in sold]
             self.answer(box, in_words(price), "This is the cheapest way." + (
