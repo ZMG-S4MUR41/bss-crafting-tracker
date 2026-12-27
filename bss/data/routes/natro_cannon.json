@@ -1,66 +1,13 @@
 {
   "name": "natro_cannon",
-  "measured": false,
+  "measured": true,
   "method": "walk",
-  "note": "Natro Macro's nm_gotoCannon (submacros/natro_macro.ahk, GPL-3.0, NatroTeam/NatroMacro commit 094f9c7) in our keys: from where natro_ramp stops (pressed into the hive wall, against the ramp's side), jump onto the ramp holding toward the cannon end, 2 tiles, add 1.5 tiles toward the hives, then keep on toward the cannon end until 'Fire the Red Cannon' shows; if it's gone after stopping, step back 1.5 tiles. When it works the prompt shows within 2 s; after 4 cannon_again goes on from there (until 2026-12-27 it pushed for 10 s and went home by a reset). Never presses E.",
+  "note": "The way up to the cannon after Natro Macro's nm_gotoCannon (submacros/natro_macro.ahk, GPL-3.0, NatroTeam/NatroMacro commit 094f9c7), from where natro_ramp stops (pressed into the hive wall, against the ramp's side). Natro jumps right there, where the ramp's side is highest: on 2026-12-27 the character fell back to the ground beside it in most tries, 20 trips in an hour and a half. So first 2 tiles out from the wall, where the side is lower (1.5 and 2.5 got up as well), then the jump onto the ramp, and 8 tiles up it with the cannon's side still held (7 and 9 were enough too; 1.5 further than the start was not: it stood against the edge of the cannon's platform). Then on until 'Fire the Red Cannon' shows; if it's gone after stopping, step back 1.5 tiles. Never presses E.",
   "lands": "cannon",
   "facing": "away_from_hive",
   "steps": [
-    {
-      "keys": {
-        "ops": [
-          [
-            "down",
-            "space"
-          ],
-          [
-            "down",
-            "a"
-          ],
-          [
-            "ms",
-            100
-          ],
-          [
-            "up",
-            "space"
-          ],
-          [
-            "tiles",
-            2
-          ],
-          [
-            "down",
-            "s"
-          ],
-          [
-            "tiles",
-            1.5
-          ],
-          [
-            "up",
-            "s"
-          ],
-          [
-            "up",
-            "a"
-          ]
-        ]
-      }
-    },
-    {
-      "strafe_until": {
-        "keys": [
-          "a"
-        ],
-        "detector": "cannon_prompt",
-        "max_s": 4,
-        "settle_ms": 500,
-        "overshoot_back_tiles": 1.5,
-        "back_tries": 9,
-        "fallback_route": "cannon_again",
-        "on_fail": "reset"
-      }
-    }
+    {"walk": {"tiles": 2, "keys": ["w"]}},
+    {"keys": {"ops": [["down", "space"], ["down", "a"], ["ms", 100], ["up", "space"], ["tiles", 2], ["down", "s"], ["tiles", 8], ["up", "s"], ["up", "a"]]}},
+    {"strafe_until": {"keys": ["a"], "detector": "cannon_prompt", "max_s": 3, "settle_ms": 500, "overshoot_back_tiles": 1.5, "back_tries": 9, "fallback_route": "cannon_again", "on_fail": "reset"}}
   ]
 }

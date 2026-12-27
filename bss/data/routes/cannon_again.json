@@ -2,13 +2,15 @@
   "name": "cannon_again",
   "measured": false,
   "method": "walk",
-  "note": "Where natro_cannon goes on when the prompt doesn't show. With a big hive in slot 1 its front stands further out, so the jump begins about 2 tiles further from the wall. The ramp rises toward the hives, and up there it is still too low: the character stands on it, pushing against the side of the cannon's platform (pictures of 2026-12-27 02:03). So up the ramp, left onto the platform, back out by as much as the pad needs, and on to the left. Did the jump fall short and the character still stands on the ground beside the ramp (01:56), none of this moves it far, and cannon_jump_again comes next. Never presses E.",
+  "note": "The second try, when natro_cannon didn't find the cannon's prompt, for a jump that fell back to the ground beside the ramp: back into the hives, left against the ramp's side, back again (as natro_ramp ends), then as natro_cannon. Without the prompt after that the trip fails. Never presses E.",
   "lands": "cannon",
   "facing": "away_from_hive",
   "steps": [
-    {"walk": {"tiles": 2.5, "keys": ["s"]}},
-    {"walk": {"tiles": 2, "keys": ["a"]}},
+    {"walk": {"tiles": 8, "keys": ["s"]}},
+    {"walk": {"tiles": 3, "keys": ["a"]}},
+    {"walk": {"tiles": 5, "keys": ["s"]}},
     {"walk": {"tiles": 2, "keys": ["w"]}},
-    {"strafe_until": {"keys": ["a"], "detector": "cannon_prompt", "max_s": 2.5, "settle_ms": 500, "overshoot_back_tiles": 1.5, "back_tries": 9, "fallback_route": "cannon_jump_again", "on_fail": "reset"}}
+    {"keys": {"ops": [["down", "space"], ["down", "a"], ["ms", 100], ["up", "space"], ["tiles", 2], ["down", "s"], ["tiles", 8], ["up", "s"], ["up", "a"]]}},
+    {"strafe_until": {"keys": ["a"], "detector": "cannon_prompt", "max_s": 3, "settle_ms": 500, "overshoot_back_tiles": 1.5, "back_tries": 9, "on_fail": "reset"}}
   ]
 }

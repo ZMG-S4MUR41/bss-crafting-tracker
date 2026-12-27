@@ -28,7 +28,7 @@ def route(*steps, name="t", params=None):
     return r
 
 
-MEASURED_ROUTES = {"gtc_blueberry_cannon", "reset_to_hive", "respawn", "hive_to_ramp", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "wf_dandelion", "orient_at_hive", "gtf_pumpkin", "leave_alcove", "gtq_bee"}  # checked in the game
+MEASURED_ROUTES = {"natro_cannon", "gtc_blueberry_cannon", "reset_to_hive", "respawn", "hive_to_ramp", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "wf_dandelion", "orient_at_hive", "gtf_pumpkin", "leave_alcove", "gtq_bee"}  # checked in the game
 
 
 class Detector:
@@ -590,17 +590,18 @@ class HomeFromRose(unittest.TestCase):
 
 
 class RampAndCannon(Ground):
-    """The ramp's side at x 0, it rises toward the hives (y 0) and beyond; at x -5 begins the cannon's platform, as high as
-    the ramp is up there. hive: how far the first hive stands out from the wall. short: so many jumps fall short."""
+    """As measured on 2026-12-27. The ramp's side at x 0, its foot 4.5 tiles from the hives' wall (y 0). It rises toward the
+    wall and on beyond it: a jump gets up its side only 1.5 tiles out from the wall or more, and it is as high as the
+    cannon's platform, which begins at x -2, from y -2.5. short: so many jumps fall short all the same."""
 
-    def __init__(self, hive=0.0, short=0):
+    def __init__(self, short=0):
         super().__init__(3.0, 4.0, [])
-        self.hive, self.short, self.jumped, self.jumps = hive, short, -9.0, 0
+        self.short, self.jumped, self.jumps = short, -9.0, 0
 
     def key_down(self, key):
         if key == "space" and self.x > 0:
             self.jumps += 1
-            if self.jumps > self.short:
+            if self.jumps > self.short and self.y >= 1.4:
                 self.jumped = self.clock.now()
         if key == "e":
             raise AssertionError("E")
@@ -608,8 +609,8 @@ class RampAndCannon(Ground):
 
     def blocked(self, x, y):
         if self.x >= 0.5:  # on the ground: the hives behind, the ramp's side to the left but for a jump
-            return y < 0.5 + self.hive or x < 0.5 and self.clock.now() - self.jumped > 0.5
-        return x < -4.5 and self.x >= -4.5 and y > 0.5  # on the ramp, below the platform's edge
+            return y < 0 or x < 0.5 and self.clock.now() - self.jumped > 0.5
+        return x < -2 <= self.x and y > -2.5  # on the ramp, below the platform's edge
 
     def go_on(self, s):
         super().go_on(s)
@@ -617,7 +618,7 @@ class RampAndCannon(Ground):
             self.x = -0.5  # up
 
     def sees(self, name):
-        return self.x < -4.5 and math.hypot(self.x + 7, self.y + 0.5) < 2.5
+        return self.x < -2 and math.hypot(self.x + 7, self.y + 5) < 3.5
 
 
 class ToTheCannon(unittest.TestCase):
@@ -626,31 +627,30 @@ class ToTheCannon(unittest.TestCase):
         ground.runner.run("natro_ramp")
         ground.runner.run("natro_cannon")
         self.assertTrue(ground.sees("cannon_prompt"))
-        return [n[6:] for n in ground.runner.log if n.startswith("route cannon")], ground
+        return ground.runner.log.count("route cannon_again"), ground
 
     def test_the_first_try_is_enough_as_a_rule(self):
-        self.assertEqual(self.go()[0], [])
+        self.assertEqual(self.go()[0], 0)
 
-    def test_a_big_hive_beside_the_ramp(self):
-        """2026-12-27: 15 failures in 70 minutes. In the two with pictures the character held "a" for 10 s on the ramp
-        against the platform's side, and on the ground beside the ramp."""
-        for hive in (1.5, 2.0, 2.5):
-            self.assertEqual(self.go(hive=hive)[0], ["cannon_again"], hive)
+    def test_natros_jump_at_the_wall_falls_back(self):
+        """2026-12-27: 20 trips in an hour and a half ended beside the ramp."""
+        ground = RampAndCannon()
+        ground.runner.run("natro_ramp")
+        ground.runner.run("natro_cannon", 1)  # without the steps out from the wall
+        self.assertEqual((ground.runner.log.count("route cannon_again"), ground.jumps), (1, 2))
 
     def test_a_jump_that_fell_short(self):
-        for hive in (0.0, 2.0):
-            tries, ground = self.go(hive=hive, short=1)
-            self.assertEqual((tries, ground.jumps), (["cannon_again", "cannon_jump_again"], 2))
-            self.assertLess(ground.clock.now(), 25)
+        again, ground = self.go(short=1)
+        self.assertEqual((again, ground.jumps), (1, 2))
+        self.assertLess(ground.clock.now(), 25)
 
     def test_it_gives_up(self):
         with self.assertRaises(RouteFailed) as failed:
             self.go(short=9)
-        self.assertEqual((failed.exception.on_fail, failed.exception.route), ("reset", "cannon_jump_again"))
+        self.assertEqual((failed.exception.on_fail, failed.exception.route), ("reset", "cannon_again"))
 
     def test_the_second_jump_is_the_first_ones(self):
-        first, second = load_route("natro_cannon")["steps"][0], load_route("cannon_jump_again")["steps"]
-        self.assertIn(first, second)
+        self.assertEqual(load_route("natro_cannon")["steps"][:2], load_route("cannon_again")["steps"][3:5])
 
 
 class Fly(unittest.TestCase):
