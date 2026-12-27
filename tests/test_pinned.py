@@ -368,6 +368,14 @@ class Watch(unittest.TestCase):
         self.assertEqual((w.progress, w.done), ((4, 50), None))
         self.assertEqual(self.opened, [])
 
+    def test_progress_never_goes_back(self):
+        w = self.watch(quests_of(NOW)[1])
+        w.open()
+        for text, want in (("14/50", (14, 50)), ("4/50", (14, 50)), ("15/50", (15, 50))):
+            w.saw(q.Quest("Bucko Bee", "Petals", [
+                q.parse_objective(f"Catch 50 Blue Bloom Petals in the Clover Field. {text}")], 1))
+            self.assertEqual(w.progress, want)
+
     def test_its_bar_gone_means_done_when_the_others_are_there(self):
         w = self.watch(quests_of(NOW)[1])
         w.open()

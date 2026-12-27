@@ -1300,7 +1300,9 @@ class QuestWatch:
             known = [o for o in left if o.have is not None and o.need]
             if known:
                 worst = min(known, key=lambda o: o.have / o.need)
-                self.progress = worst.have, worst.need
+                before = self.progress if self.pinned and len(known) == 1 else None
+                if not (before and before[1] == worst.need and worst.have < before[0]):  # "4/50" of 14: it never falls
+                    self.progress = worst.have, worst.need
             if left and not quest.done:
                 self._finished = 0
                 return
