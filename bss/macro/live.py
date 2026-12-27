@@ -51,6 +51,7 @@ from bss.macro.fieldcheck import blessing_in, current_field, feed_lines, feed_ro
 from bss.macro.rejoin import claim_hive, face_hives, natro_claim, prompt_box_text, prompt_text, rejoin
 from bss.macro.guard import ShopGuard, shop_open
 from bss.macro import bot, pausing, pinned
+from bss.macro.memory import night_eye
 from bss.macro.now import LiveState
 from bss.macro.pausing import MOVED, Hands, same_prompt
 from bss.macro.sprinkler import SprinklerSight, spin
@@ -295,7 +296,7 @@ def bring_back(ctx, ocr, drv):
     failed = 0
     while True:
         try:
-            if ctx.state.get("question_open") or ctx.state.get("items_open"):
+            if any(ctx.state.get(k) for k in ("question_open", "items_open", "memory_open")):
                 from bss.macro import errands
                 errands.tidy(ctx)  # over the left of the picture, and a question over its middle
             way_back(ctx, ocr, drv, failed)
@@ -743,6 +744,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         # Near the run's end the balloon, up to 10 minutes, would use up the time a stay was ended for
         convert.errand = lambda ctx: errands.time_left(ctx) < errands.TRIP_S + 30 and collecting.ready(ctx)
     hunt = ctx.hunt = hunt_task(ctx, settings, names)
+    if "memory:night" in wanted:  # looks for the night, too
+        ctx.hunt = night_eye(hunt)
     if hunt:
         tasks.append(hunt)
         other = convert.errand  # the night is shorter than the balloon takes; that is converted after the hunt

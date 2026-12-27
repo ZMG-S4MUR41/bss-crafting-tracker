@@ -40,6 +40,10 @@ script (AFTER, below), and goes on from the camera heading the way there ended w
 
 ant_to_challenge, ant_stand and glue_inside in the same folder are written by hand, from nm_Ant and
 nm_GlueDis in Natro's submacros/natro_macro.ahk; this script doesn't touch them.
+
+The way to the Night Memory Match has a function of its own, Jump([tiles, keys], ...): Space for 100 ms, the walks in
+the air, and then a wait until 1.4 s after it began. How long the walks take depends on the player, so here the wait
+after them is the one of a fast player (AIR_SPEED): it can only be too long, and then the character stands a moment.
 """
 
 import json
@@ -71,6 +75,9 @@ OTHERS = {"gtq-black": ("gtq_black", "quest_giver"), "gtq-brown": ("gtq_brown", 
           "gtc-candles": ("gtc_candles", "beesmas"), "gtc-samovar": ("gtc_samovar", "beesmas"),
           "gtc-lidart": ("gtc_lid_art", "beesmas"), "gtc-gummybeacon": ("gtc_gummy_beacon", "beesmas"),
           "gtc-wreath": ("gtc_wreath", "beesmas"),
+          "gtc-normalmm": ("gtc_normal_mm", "memory_match"), "gtc-megamm": ("gtc_mega_mm", "memory_match"),
+          "gtc-extrememm": ("gtc_extreme_mm", "memory_match"), "gtc-nightmm": ("gtc_night_mm", "memory_match"),
+          "gtc-wintermm": ("gtc_winter_mm", "memory_match"),
           "gtb-blue": ("gtb_blue", "booster"), "gtb-red": ("gtb_red", "booster"),
           "gtb-mountain": ("gtb_mountain", "booster")}
 
@@ -151,6 +158,7 @@ KEY_OFFSET = {"FWD": 0, "RIGHT": 90, "BACK": 180, "LEFT": 270}
 # compass degrees (0 = away from the hives) -> our keys
 OURS = {0: "w", 45: "w+d", 90: "d", 135: "s+d", 180: "s", 225: "s+a", 270: "a", 315: "w+a"}
 START_HEADING = 180  # Natro's camera faces the hives
+AIR_S, AIR_SPEED = 1.4, 45  # Jump(): its whole time, and the studs a second it is worked out for
 VARS = {"fwdkey": "FWD", "backkey": "BACK", "leftkey": "LEFT", "rightkey": "RIGHT",
         "rotleft": "ROTL", "rotright": "ROTR", "sc_e": "e", "sc_space": "space"}
 
@@ -163,7 +171,8 @@ class ConvertError(ValueError):
 
 def tokens(text):
     out = []
-    for line in text.lstrip("\ufeff").splitlines():
+    text = re.sub(r"(?ms)^\w+\([^()\n]*\) *\{ *$.*?^\}", "", text.lstrip("\ufeff"))  # Jump's definition: see Converter.jump
+    for line in text.splitlines():
         line = re.sub(r"(^|\s);.*$", "", line).strip()
         if not line:
             continue
@@ -330,6 +339,14 @@ class Converter:
     def ours(self, natro_key):
         return OURS[(self.heading + KEY_OFFSET[natro_key]) % 360]
 
+    def way(self, natro_keys):
+        """Our keys for one or two of Natro's."""
+        dirs = sorted({(self.heading + KEY_OFFSET[k]) % 360 for k in natro_keys})
+        if len(dirs) == 2:  # two keys: the diagonal between them
+            a, b = dirs
+            return OURS[(a + b) // 2 if b - a == 90 else (a + b + 360) // 2 % 360]
+        return OURS[dirs[0]]
+
     def flush(self):
         if self.held or self.jumping:
             raise ConvertError(f"keys still held at the end of a sequence: {sorted(self.held) or 'space'}")
@@ -365,13 +382,8 @@ class Converter:
                         self.ops.append(["tiles", float(m.group(1))])
                 return
             self.flush()
-            dirs = sorted({(self.heading + KEY_OFFSET[VARS[k]]) % 360 for k in m.groups()[1:] if k})
-            if len(dirs) == 2:  # two keys: the diagonal between them
-                a, b = dirs
-                ang = (a + b) // 2 if b - a == 90 else (a + b + 360) // 2 % 360
-            else:
-                ang = dirs[0]
-            self.steps.append({"walk": {"tiles": float(m.group(1)), "keys": OURS[ang].split("+")}})
+            self.steps.append({"walk": {"tiles": float(m.group(1)),
+                                        "keys": self.way([VARS[k] for k in m.groups()[1:] if k]).split("+")}})
             return
         if low == "nm_gotoramp()":
             self.flush()
@@ -405,7 +417,24 @@ class Converter:
             for name, what in items:
                 self.send(name, what)
             return
+        m = re.match(r"jump\((.*)\)$", low)
+        if m:
+            self.jump(re.findall(r"\[\s*([\d.]+)\s*,([^\]]*)\]", m.group(1)))
+            return
         raise ConvertError(f"can't convert: {st}")
+
+    def jump(self, walks):
+        """Natro's Jump(), as one keys step: nothing may look at the screen in the air."""
+        if self.held or self.jumping or not walks:
+            raise ConvertError("Jump() with a key held, or without a walk")
+        self.flush()
+        self.ops += [["down", "space"], ["ms", 100], ["up", "space"]]
+        for tiles, keys in walks:
+            keys = self.way([VARS[k.strip()] for k in keys.split(",")])
+            self.ops += [["down", keys], ["tiles", float(tiles)], ["up", keys]]
+        rest = AIR_S - 0.1 - sum(float(tiles) for tiles, _keys in walks) * 4 / AIR_SPEED
+        self.ops.append(["ms", max(0, round(rest * 1000))])
+        self.flush()
 
     def send(self, name, what):
         if name in ("ROTL", "ROTR"):
@@ -495,6 +524,9 @@ NOTES = {  # what's special about some of the OTHERS
     "gtc_blueberry_cannon": CANNON_NOTE + ' At the end Natro sends "{FwdKey down}{space down}", with the variable\'s '
                             "name inside the quotes; AutoHotkey presses no key for that, so what's left is a jump on "
                             "the spot and the glider, as here.",
+    "gtc_night_mm": " Only at night. Natro calls it best at an ordinary speed without Haste: 11 jumps onto the Moon.",
+    "gtc_night_mm_cannon": CANNON_NOTE + " Only at night. Natro calls it best at an ordinary speed without Haste: 11 "
+                           "jumps onto the Moon.",
     "gtb_red_cannon": " What Natro does when set to Cannon, but it's all on foot: past the cannon without firing it."}
 
 

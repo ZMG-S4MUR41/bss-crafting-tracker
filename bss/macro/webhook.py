@@ -232,6 +232,9 @@ def about(settings):
                 if on and name != "quests"]
     if collects:
         out.append(f"Collects from these when they are ready: {', '.join(collects)}.")
+    memory = [name for name, on in settings["memory_match"]["games"].items() if on]
+    if memory:
+        out.append(f"Plays Memory Match, and pays for it: {', '.join(memory)}.")
     if settings["vicious"]["on"]:
         out.append("Hunts the Vicious Bee at night.")
     if settings["mode"] == "quests" and settings["auto_quests"]:
@@ -441,6 +444,16 @@ class Notifier:
         else:
             title, text = f"{name}: not counted", "The game's messages about what was picked up couldn't be read."
         self._problem(("picked", info.get("what")), title, text, HONEY)
+
+    def _on_memory(self, info):
+        """Never info["feed"]: another player's name could be in it."""
+        chances = info.get("chances")
+        text = f"Matched {plain(info['won'])}" if info.get("won") else "No pair this time"
+        if not info.get("over"):
+            self._problem(("memory", info.get("game")), f"{plain(info.get('title'))}: not played to the end",
+                          f"{text}. Its board may still be open.", HONEY)
+        elif "collected" in self.groups:
+            self._put(embed(plain(info.get("title")), f"{text}, with {chances} chance{'' if chances == 1 else 's'}.", GREEN))
 
     @staticmethod
     def _reason(info):

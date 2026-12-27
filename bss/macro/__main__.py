@@ -47,6 +47,9 @@ def main(argv=None):
     r.add_argument("--beesmas", help="collect from these machines of the event when ready, once their quests are done: "
                                       "stockings, wreath, feast, gingerbread, snow_machine, candles, samovar, lid_art, "
                                       "gummy_beacon; quests: work on its quests too")
+    r.add_argument("--memory-match", help="play these when ready: normal (25,000 honey a game), mega (500,000), night "
+                                           "(5 million), extreme (25 million), winter (100 snowflakes)")
+    r.add_argument("--memory-blacklist", help='what not to match for there, e.g. "treat, sunflower_seed"')
     r.add_argument("--ant-quests", action="store_true", help="use an Ant Pass for quests that need ants")
     r.add_argument("--vicious", action="store_true", help="hunt the Vicious Bee at night (the character can die)")
     r.add_argument("--quest-minutes", type=float, help="longest stay in a field for a quest (default: the field's own)")
@@ -105,6 +108,11 @@ def main(argv=None):
                 continue
             chosen = names_from(text, known)
             settings[key] = chosen if key == "auto_quests" else {d: d in chosen for d in known}
+        if args.memory_match is not None:
+            chosen = names_from(args.memory_match, st.MEMORY_GAMES)
+            settings["memory_match"]["games"] = {g: g in chosen for g in st.MEMORY_GAMES}
+        if args.memory_blacklist is not None:
+            settings["memory_match"]["blacklist"] = names_from(args.memory_blacklist, st.memory_items())
         if args.fields:
             fields_in_turn(settings, args.fields)
         elif args.field:
