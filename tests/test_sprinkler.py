@@ -421,6 +421,7 @@ class Rounds(unittest.TestCase):
             controller=types.SimpleNamespace(tap=lambda k, s: self.taps.append(k), wait=lambda s: None,
                                              clock=FakeClock()),
             walker=types.SimpleNamespace(walk=walk, rotate=lambda n: None, level=lambda: None,
+                                         level_out=lambda: self.zooms.append("out"),
                                          zoom_out=lambda: self.zooms.append("out")),
             sprinkler=types.SimpleNamespace(look=look, once=lambda expected, drift: next(once, None)))
         t = GatherTask("Mushroom", "gtf_mushroom", setup=FieldSetup(pattern="x"), ahk=AhkPattern(text))

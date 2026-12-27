@@ -82,7 +82,8 @@ class Placing(unittest.TestCase):
             controller=types.SimpleNamespace(tap=lambda k, s: (tap(k, s), setattr(self, "when", clock.now())),
                                              wait=clock.sleep, clock=clock,
                                              down=lambda k: self.held.update({k: clock.now()}), up=self.held.pop),
-            walker=types.SimpleNamespace(walk=walk, rotate=lambda n: None, level=lambda: None, zoom_out=lambda: None),
+            walker=types.SimpleNamespace(walk=walk, rotate=lambda n: None, level=lambda: None, zoom_out=lambda: None,
+                                         level_out=lambda: None),
             sprinkler=mock.Mock())  # a look of the Saturator's sight would be a tuple out of nothing
         self.when = -99
         self.task = GatherTask("Mushroom", "gtf_mushroom", setup=setup or FieldSetup(pattern="x"),
