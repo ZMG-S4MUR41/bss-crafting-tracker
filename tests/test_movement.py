@@ -2,7 +2,7 @@ import math
 import unittest
 
 from bss.core.contracts import Controller, FakeClock, RecordingBackend, StopRequested
-from bss.macro.camera import TILT
+from bss.macro.camera import OVERHEAD, TILT
 from bss.macro.movement import Directions, SpeedModel, Walker
 from bss.macro.sim import SimBackend
 
@@ -157,6 +157,17 @@ class Camera(unittest.TestCase):
             for key in [k for _t, k, e in backend.events if e == "down"]:
                 looks_down = max(-80, min(80, looks_down + {"pageup": 15, "pagedown": -15}[key]))
             self.assertEqual(looks_down, TILT)
+
+    def test_overhead_from_anywhere(self):
+        """And level() is the way back."""
+        for looks_down in (22.9, 20.0, -80, 80, 3, TILT):
+            c, backend, walker = recording()
+            for look, there in ((walker.overhead, OVERHEAD), (walker.level, TILT)):
+                backend.events.clear()
+                look()
+                for key in [k for _t, k, e in backend.events if e == "down"]:
+                    looks_down = max(-80, min(80, looks_down + {"pageup": 15, "pagedown": -15}[key]))
+                self.assertEqual(looks_down, there)
 
     def test_level_however_slow_the_game_runs(self):
         """It adds up the presses of a frame before it holds the camera at the end of its way."""

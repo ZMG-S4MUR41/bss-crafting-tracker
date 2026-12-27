@@ -19,11 +19,11 @@ away from the camera.
 """
 
 import math
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass
 
 from bss.core.contracts import Frame
-from bss.macro.camera import view
+from bss.macro.camera import OVERHEAD, view
 
 COLOUR = (0, 216, 255)
 TOLERANCE = 12  # flat colour; blue bubbles, balloons and bees in Pine Tree stay outside this (68 frames)
@@ -38,6 +38,7 @@ TOP, BOTTOM = 0.10, 0.85
 # wide (75 pictures of 2026-12-23 against the tiles in them). Lengths are shares of the height.
 BODY_UP, BODY_WIDE, BODY_SIDE = 0.62, 1.65, 0.65
 HORIZON, DROP, SCALE, DEPTH = view(BODY_UP)
+ABOVE = view(BODY_UP, OVERHEAD)
 # Nothing else makes a body look wider, only narrower (bees in front). So where one is too wide for its place,
 # something behind the camera (a wall, a hedge) has pushed it closer, by as much as the body is too wide. The middle of
 # the body is as high as the point the camera looks at, so all distances shrink alike. (2026-12-23: in a third of the
@@ -56,6 +57,19 @@ MENU_RIGHT, MENU_TOP, MENU_ABOVE = 328, 160, 109
 LAMP_MOST = 60  # lamp-green patches looked at in one screenshot, biggest first
 # Lamp minus body, for each of red, green, blue: hardly changed by a see-through colour in front of both
 LAMP_BODY = ((-8, 25), (25, 130), (-205, -95))
+# From straight above (camera.OVERHEAD) the body is a bar with the yellow dial on top of its middle, which can cut it in
+# two. The dial's lamp is out of sight. Behind a balloon or bubble it stays one flat colour, only less green: (red,
+# green, blue) ranges for all of them. Its box is some ABOVE_BODY tiles across whichever way it is turned. Less than the
+# smaller of ABOVE_WIDE and most of it is hidden; more than the larger and the camera is closer than it should be.
+# (274 pictures of Pine Tree Forest, 2026-12-23 and 24. Two that stood there for a while came out 9.9 to 10.4 tiles
+# apart in every picture, two others 10.3 to 11)
+ABOVE_COLOURS = (0, 60), (105, 228), (250, 255)
+ABOVE_BODY, ABOVE_WIDE = 1.75, (1.0, 2.3)
+ABOVE_FLAT = 0.6   # share of its two commonest colours: water, petals and goo have many
+# Points it has at least, and its bigger end alone; the share of its box it fills (a Blue Clay planter's ring of dots
+# fills less)
+ABOVE_POINTS, ABOVE_END, ABOVE_FULL = 45, 24, 0.17
+DIAL_SHARE = 0.15  # points of the dial for each of the body
 BODY_SHARE = 0.055  # share of the body's box in one flat colour; bees and numbers stay under it
 # Seen from the side the lamp sticks out past the body, which then lies to one side of it and fills little of
 # the box: its place says nothing then (Pumpkin and Mushroom, camera turned: up to 1.2 tiles wrong)
@@ -138,8 +152,13 @@ def _same_body(b, body):
 
 def _plain(frame, colour=COLOUR, tol=TOLERANCE, step=STEP):
     """Patches of the Saturator's colour, biggest first."""
+    return _patches(frame, [_range_table(c - tol, c + tol) for c in colour], step)
+
+
+def _patches(frame, colours, step=STEP):
+    """Patches of what fits the tables for red, green and blue, biggest first."""
     W, H, data = frame.width, frame.height, frame.bgra
-    tables = [bytes(abs(v - c) <= tol for v in range(256)) for c in reversed(colour)]
+    tables = colours[::-1]
     cols = (W + step - 1) // step
     out, open_ = [], []  # a patch: [points, left, right, top, bottom, its runs in the last two rows]
     for y in range(int(H * TOP), int(H * BOTTOM), step):
@@ -175,6 +194,7 @@ def _range_table(low, high):
     return bytes(low <= v <= high for v in range(256))
 
 
+_ABOVE_TABLES = [_range_table(*r) for r in ABOVE_COLOURS]
 _LAMP_TABLES = [[_range_table(*r) for r in lamp[:3]] for lamp in LAMPS]
 
 
@@ -302,6 +322,70 @@ def position(blob, width, height):
     return closer * (width / 2 - blob.x) * away / (SCALE * height), closer * (DEPTH - away)
 
 
+def find_overhead(frame, covered=None):
+    """Bodies in a picture taken from straight above, as Blobs of their whole box, biggest first."""
+    if covered:
+        frame = blank(frame, covered)
+    out = []
+    for b in _patches(frame, _ABOVE_TABLES):
+        tile = _tile(b.y, frame.height)
+        if covered and _cut_by(b, covered) or max(b.width, b.height) > WIDEST * tile or not _is_body(frame, b):
+            continue
+        for i, other in enumerate(out):  # the two ends of one body, with the dial between them
+            both = _join(b, other)
+            if max(both.width, both.height) <= ABOVE_WIDE[1] * tile:
+                out[i] = both
+                break
+        else:
+            if b.points >= ABOVE_END:
+                out.append(b)
+    return sorted((b for b in out if b.points >= ABOVE_POINTS
+                   and b.points * STEP ** 2 >= ABOVE_FULL * b.width * b.height), key=lambda b: -b.points)
+
+
+def _tile(y, height):
+    """How many pixels wide a tile is in that row, from straight above."""
+    horizon, drop, scale, _here = ABOVE
+    return scale * height * (y / height - horizon) / drop
+
+
+def _join(a, b):
+    left, right = min(a.x - a.width / 2, b.x - b.width / 2), max(a.x + a.width / 2, b.x + b.width / 2)
+    top, bottom = min(a.y - a.height / 2, b.y - b.height / 2), max(a.y + a.height / 2, b.y + b.height / 2)
+    return Blob(a.points + b.points, (left + right) / 2, (top + bottom) / 2, int(right - left), int(bottom - top))
+
+
+def _is_body(frame, b):
+    """Whether a patch is in the Saturator's own colour or, behind something see-through, in one or two flat colours
+    with its yellow dial beside them. A Blue Clay planter, a goo tile and a blue bee aren't."""
+    W, data, reach = frame.width, frame.bgra, _tile(b.y, frame.height) / 3
+    left, right = max(0, int(b.x - b.width / 2 - reach)), min(W, int(b.x + b.width / 2 + reach))
+    red, green, blue = _ABOVE_TABLES
+    seen, dial = Counter(), 0
+    for y in range(max(0, int(b.y - b.height / 2 - reach)), min(frame.height, int(b.y + b.height / 2 + reach)), STEP):
+        row = data[(y * W + left) * 4:(y * W + right) * 4]
+        for blueness, g, r in zip(row[0::4 * STEP], row[1::4 * STEP], row[2::4 * STEP]):
+            if blue[blueness] and green[g] and red[r]:
+                seen[r >> 2, g >> 2] += 1
+            elif r > blueness + 35 and abs(r - g) < 40:
+                dial += 1
+    two = seen.most_common(2)
+    if any(n >= MIN_POINTS and r << 2 <= TOLERANCE and abs((g << 2) - COLOUR[1]) <= TOLERANCE for (r, g), n in two):
+        return True
+    return sum(n for _colour, n in two) >= ABOVE_FLAT * seen.total() and dial >= DIAL_SHARE * seen.total()
+
+
+def position_overhead(blob, width, height):
+    """Where the character stands seen from this sprinkler, in a picture taken from straight above, or None."""
+    horizon, drop, scale, here = ABOVE
+    size = max(blob.width, blob.height) / _tile(blob.y, height)
+    if size < ABOVE_WIDE[0]:
+        return None
+    away = drop / (blob.y / height - horizon)
+    closer = ABOVE_BODY / size if size > ABOVE_WIDE[1] else 1.0
+    return closer * (width / 2 - blob.x) * away / (scale * height), closer * (here - away)
+
+
 def pick(places, expected, max_drift=MAX_DRIFT, clear_by=CLEAR_BY):
     """The place closest to the expected one; None if all are too far off or two fit about as well."""
     ranked = sorted((math.dist(p, expected), p) for p in places)
@@ -318,12 +402,13 @@ class SprinklerSight:
     """look(expected) -> the character's place from your sprinkler, or None. Bees and effects hide it for
     moments, so it takes several screenshots and answers with the middle of the ones that show it.
 
-    menu_open: set by whoever opens the quest menu over the field and clears it again (tasks.GatherTask)."""
+    menu_open: set by whoever opens the quest menu over the field and clears it again (tasks.GatherTask).
+    overhead: whether the camera looks straight down (Walker.overhead), so that places() reads its pictures that way."""
 
     def __init__(self, frame_source, wait, looks=6, gap=0.2, enough=3):
         self.frame_source, self.wait = frame_source, wait
         self.looks, self.gap, self.enough = looks, gap, enough
-        self.menu_open = False
+        self.menu_open = self.overhead = False
 
     def look(self, expected, max_drift=MAX_DRIFT):
         found = []
@@ -347,8 +432,10 @@ class SprinklerSight:
 
     def places(self, frame):
         """Where the character may stand, seen from everything on the frame that looks like a sprinkler."""
-        blobs = find_blobs(frame, covered=behind_menu(frame) if self.menu_open else None)
-        return [p for p in (position(b, frame.width, frame.height) for b in blobs) if p]
+        covered = behind_menu(frame) if self.menu_open else None
+        blobs, position_ = ((find_overhead(frame, covered), position_overhead) if self.overhead
+                            else (find_blobs(frame, covered=covered), position))
+        return [p for p in (position_(b, frame.width, frame.height) for b in blobs) if p]
 
 
 AXES = {"w": (0, 1), "s": (0, -1), "a": (-1, 0), "d": (1, 0)}
