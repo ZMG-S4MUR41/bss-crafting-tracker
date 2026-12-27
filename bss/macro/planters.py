@@ -144,9 +144,10 @@ def judge(text, slot, leave=(), ours=False):
     """What the prompt means for this slot:
     ready     E collects this planter         growing  this one, and the prompt itself says that it isn't grown
     leave     the player's own, or may be     another  another planter than the slot's
-    unnamed   some planter, and nobody knows whose: only one that the macro has placed here itself (ours) is taken for it
-    other     legible, but nothing to collect or with a word that isn't known        unread"""
-    text = str(text or "")
+    unnamed   some planter, and nobody knows whose: only one that the macro has placed here itself (ours) is taken for it.
+              Or one with a word that isn't known
+    other     legible, but about no planter        unread"""
+    text = re.sub(r"\s\|(?=\s)", " ", str(text or ""))  # between two lines: "Harvest the Blue Clay | Planter"
     shape = _letters(text)
     if len(shape) < 3:
         return "unread"
@@ -172,7 +173,7 @@ def judge(text, slot, leave=(), ours=False):
         return not w or w in _PLAIN or named and w in own or _slips("planter", w) <= 1 \
             or any(len(v) > 4 and _slips(_letters(v), w) <= 1 for v in _VERBS)
     if near and not named or not verb or not all(known(w) for w in words):
-        return "other"
+        return "unnamed"
     if not named and not ours:
         return "unnamed"
     share = percent_in(text)
@@ -719,7 +720,7 @@ class PlanterTask(Task):
         if state in ("leave", "another", "unnamed"):
             note(ctx, "warn", message=f"{slot.field}: the prompt there isn't surely that of the {slot.planter}, so it is left "
                                       f"alone", text=text)
-            self.keep(ctx, slot, LONG_S, **({} if ours else {"is": "standing"}))
+            self.keep(ctx, slot, LEAST_S * 3 if state == "unnamed" else LONG_S, **({} if ours else {"is": "standing"}))
             return state
         collected = False
         if state in ("ready", "growing"):

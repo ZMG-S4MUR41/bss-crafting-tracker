@@ -1073,14 +1073,28 @@ QUESTION_BOX = 250, 220, 200  # pixels to each side of the window's middle, abov
 
 def see_question(ctx):
     """The box that is open in the window's middle and asks Yes or No, or None. A button counts only when its one word
-    was read exactly. Unread, the red one of the pair is No all the same (Keep of an amulet: as harmless); Yes is never
-    told by its colour."""
+    was read exactly, if need be from the picture at twice its size. Unread, the red one of the pair is No all the same
+    (Keep of an amulet: as harmless); Yes is never told by its colour."""
     frame = ctx.frame()
     if frame is None:
         return None
     wide, up, down = QUESTION_BOX
     left, top = max(0, frame.width // 2 - wide), max(0, frame.height // 2 - up)
-    lines = _lines(ctx, frame, left, top, min(2 * wide, frame.width - left), min(up + down, frame.height - top))
+    box = left, top, min(2 * wide, frame.width - left), min(up + down, frame.height - top)
+    text, yes, no = _question_in(_lines(ctx, frame, *box))
+    if yes and no and abs(yes[1] - no[1]) <= 20:
+        return Question(text, yes, no)
+    if not choice_open(frame):
+        return None
+    # 2026-12-27, "Place Blue Clay Planter?": the question was read, the two small words below it weren't
+    again, yes, small_no = _question_in(_lines(ctx, frame, *box, twice=True))
+    no, red = no or small_no, red_button(frame)
+    near_red = red and yes and abs(yes[1] - red[1]) <= 20 and 20 < red[0] - yes[0] < 250
+    return Question(text or again, yes if near_red else None, no or red)
+
+
+def _question_in(lines):
+    """(the words of a box, where its Yes stands, where its No), of what was read; None: not once and exactly."""
     text, buttons = [], {"yes": [], "no": []}
     for line, words in lines:
         names = [re.sub(r"[^a-z]", "", w[0].lower()) for w in words]
@@ -1090,10 +1104,7 @@ def see_question(ctx):
                     buttons[name].append((int(x + w / 2), int(y + h / 2)))
         else:
             text.append(line)
-    spots = {name: at[0] if len(at) == 1 else None for name, at in buttons.items()}
-    if spots["yes"] and spots["no"] and abs(spots["yes"][1] - spots["no"][1]) <= 20:
-        return Question(" ".join(text), spots["yes"], spots["no"])
-    return Question(" ".join(text), None, spots["no"] or red_button(frame)) if choice_open(frame) else None
+    return " ".join(text), *(at[0] if len(at) == 1 else None for at in buttons.values())
 
 
 def red_button(frame, step=5, tol=3):
@@ -1167,10 +1178,11 @@ def _ocr(ctx, frame):
     return result if isinstance(result, dict) else {}
 
 
-def _lines(ctx, frame, x, y, w, h):
-    """[(text, [(word, left, top, width, height)])] read in a part of the frame, in the frame's own pixels."""
+def _lines(ctx, frame, x, y, w, h, twice=False):
+    """[(text, [(word, left, top, width, height)])] read in a part of the frame, in the frame's own pixels. twice: from
+    that part at twice its size."""
     crop = frame.crop(x, y, w, h)
-    result = _ocr(ctx, crop)
+    result = _ocr(ctx, crop.doubled() if twice else crop)
     k = crop.width / (result.get("width") or crop.width or 1)
     return [(line.get("text", ""), [(i.get("t", ""), x + i["x"] * k, y + i["y"] * k, i["w"] * k, i["h"] * k)
                                     for i in line.get("words", [])]) for line in result.get("lines", [])]

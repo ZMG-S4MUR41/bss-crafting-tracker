@@ -212,6 +212,18 @@ class WalkingThere(unittest.TestCase):
             self.walk((3, -16), self.right, second)
             self.assertEqual(self.at, (0, 0))
 
+    def test_a_far_guess_to_the_side_is_not_believed(self):
+        """2026-12-27 03:00, Pine Tree: it walked (18.3, -8.0) and gathered on the path beside Pumpkin."""
+        def wrong(x, y):
+            return Found((20, -6), "other flowers")
+        off, _looks, why = self.walk((2, 2), wrong, lambda x, y: Found((0, 0), "other flowers"))
+        self.assertEqual((self.at, off), ((0, 0), (-2, -2)))
+        self.assertIn("back to where the steps end", why)
+        self.walk((0, -20), self.doubt, self.doubt, counted=(1, 0))  # ahead is another matter: Blue Flower's way ends short
+        self.assertEqual(self.at, (0, 0))
+        self.walk((20, 0), self.right, self.right, counted=(0, 0))  # and so is a place it is sure of
+        self.assertEqual(self.at, (0, 0))
+
     def test_it_gives_up_after_a_few_tries(self):
         looks = [lambda x, y: Found((6.0, 0.0))] * 3
         self.assertEqual(self.walk((0, 0), *looks), ((18, 0), 3, "not there after 3 looks"))
@@ -297,7 +309,7 @@ class AWholeStart(unittest.TestCase):
         """2026-12-24, Pine Tree: three looks that weren't sure led onto the grass beside the field. The sprinkler was
         refused there, and by single steps it came to stand just inside the edge."""
         def look(x, y):
-            return Found((x, y) if self.known else (x + 15, y - 2), "more than one place fits")
+            return Found((x, y) if self.known else (x + 2, y - 20), "more than one place fits")
         for s in (None, test_leash.Gathering.settings(self, "Pine Tree", test_leash.CORNER, turns=4),
                   test_leash.Gathering.settings(self, "Pine Tree", test_leash.CORNER, turns=1)):
             if s:
@@ -310,7 +322,7 @@ class AWholeStart(unittest.TestCase):
                 self.assertEqual(self.known[0], beside("Pine Tree"))
 
     def test_refused_again_it_searches_by_steps(self):
-        w = self.gather("Pine Tree", (2.0, 1.0), lambda x, y: Found((x + 15, y - 2), "more than one place fits"))
+        w = self.gather("Pine Tree", (2.0, 1.0), lambda x, y: Found((x + 2, y - 20), "more than one place fits"))
         self.assertIsNone(w.failed)
         self.assertGreater(w.presses, 2)
         self.assertLess(max(abs(v) - h for v, h in zip(w.sprinkler, w.half)), 0)

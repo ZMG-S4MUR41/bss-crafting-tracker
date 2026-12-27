@@ -1201,5 +1201,38 @@ class TheTask(Case):
         self.assertGreaterEqual(DispenserTask.cooldown_s, 300)
 
 
+class SmallWords(unittest.TestCase):
+    """2026-12-27 03:07, "Place Blue Clay Planter?": the question was read, Yes and No below it weren't."""
+    YES, NO = (780, 535, 160, 40), (980, 535, 160, 40)
+
+    def ask(self, *small, red=True):
+        frame = Frame.solid(1920, 1008, (40, 60, 40)).with_rect(*self.YES, errands.REPLACE_GREEN)
+        frame = frame.with_rect(*self.NO, errands.KEEP_RED) if red else frame
+        self.widths = []
+
+        def ocr(crop):
+            self.widths.append(crop.width)
+            k = crop.width // 500
+            words = [(t, (x - 710) * k, (y - 284) * k) for t, x, y in small] if k == 2 else []
+            return {"width": crop.width, "lines": [
+                {"text": "Place Blue Clay Planter?", "words": [{"t": "Place", "x": 5, "y": 5, "w": 60, "h": 20}]},
+                *({"text": t, "words": [{"t": t, "x": x, "y": y, "w": 30 * k, "h": 16 * k}]} for t, x, y in words)]}
+        return errands.see_question(types.SimpleNamespace(frame=lambda: frame, ocr=ocr))
+
+    def test_read_at_twice_the_size(self):
+        self.assertEqual(self.ask(("Yes", 845, 547), ("No", 1050, 547)), ("Place Blue Clay Planter?", (860, 555), (1065, 555)))
+        self.assertEqual(self.widths, [500, 1000])
+        asks = self.ask(("Yes", 845, 547))  # No by its colour, as ever
+        self.assertEqual(asks.yes, (860, 555))
+        self.assertAlmostEqual(asks.no[0], 1060, delta=10)
+
+    def test_yes_is_never_told_by_its_colour(self):
+        self.assertIsNone(self.ask().yes)
+        self.assertIsNone(self.ask(("Ves", 845, 547), ("No", 1050, 547)).yes)
+        self.assertIsNone(self.ask(("Yes", 845, 420)).yes)  # nor when it stands elsewhere
+        self.assertIsNone(self.ask(("Yes", 1050, 547)).yes)  # on the red one
+        self.assertIsNone(self.ask(("Yes", 845, 547), red=False))
+
+
 if __name__ == "__main__":
     unittest.main()

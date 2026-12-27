@@ -290,6 +290,16 @@ class Frame:
         rows = [self.bgra[(r * self.width + x0) * 4:(r * self.width + x1) * 4] for r in range(y0, y1)]
         return Frame(max(0, x1 - x0), max(0, y1 - y0), b"".join(rows))
 
+    def doubled(self):
+        """Twice as wide and high, for words too small to be read."""
+        b, w = self.bgra, self.width * 4
+        rows = []
+        for y in range(self.height):
+            row = b[y * w:(y + 1) * w]
+            wide = b"".join(row[i:i + 4] * 2 for i in range(0, w, 4))
+            rows += (wide, wide)
+        return Frame(self.width * 2, self.height * 2, b"".join(rows))
+
     def with_rect(self, x, y, w, h, rgb):
         """A copy with a filled rectangle: for building test frames."""
         r, g, b = rgb

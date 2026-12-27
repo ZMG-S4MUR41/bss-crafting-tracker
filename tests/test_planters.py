@@ -327,14 +327,23 @@ class Prompts(unittest.TestCase):
         self.check("growing", "Harvest Candy Planter (45%)", "Harvest Candy Planter (1:20:00)", "Candy Planter growing, harvest in 45m",
                    "Harvest Candy Planter (not grown)")
 
+    def test_as_the_game_words_it(self):
+        """Pine Tree, 2026-12-27 02:51: two lines."""
+        text = "Harvest the Blue Clay | Planter"
+        self.check("ready", text, slot=Slot("Blue Clay Planter", PINE))
+        self.check("another", text)
+        self.check("leave", text, leave=[Slot("Blue Clay Planter", PINE)])
+        self.check("leave", "Harvest the | Festive Planter")
+
     def test_anything_else(self):
         self.check("another", "Harvest Plastic Planter", "Harvest Tacky Planter", "Harvest Plast1c Planter", "Harvest Blue Clay Planter")
         self.check("another", "Harvest Blue Clay Planter", "Harvest Blu Clay Planter", slot=Slot("Red Clay Planter", ROSE))
         self.check("unnamed", "Harvest Planter", "Harvest your planter")
         self.check("ready", "Harvest Planter", ours=True)
-        self.check("other", "Harvest C ndy P anter", "Harvest Cundy Planter", "Harvest Some1's Candy Planter", "Buy Candy Planter",
-                   "Candy Planter", "Trade Candy Planter", "Harvest Candy Planter for 5 Tickets", "Make Honey", "Talk to Black Bear",
-                   "Harvest Xyz Planter", "Send Trade Request to CandyPlanter", "Open Shop", "Harvest Candy Planter Robux", ours=True)
+        self.check("unnamed", "Harvest C ndy P anter", "Harvest Cundy Planter", "Harvest Some1's Candy Planter", "Buy Candy Planter",
+                   "Candy Planter", "Trade Candy Planter", "Harvest Candy Planter for 5 Tickets", "Harvest Xyz Planter",
+                   "Send Trade Request to CandyPlanter", "Harvest Candy Planter Robux", ours=True)
+        self.check("other", "Make Honey", "Talk to Black Bear", "Open Shop", ours=True)
         self.check("unread", "", None, " | ", "a", ours=True)
 
     def test_the_players_own(self):

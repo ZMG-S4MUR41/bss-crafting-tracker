@@ -37,6 +37,7 @@ NEAR = 2.0         # tiles; a step no longer than that needs no second look
 WORST = 250        # no one picture counts more points than that against a place: it may be the one that misleads
 MIX_OFF, ENOUGH = 0.22, 100  # how far the flowers' colours may be from the field's own, told from so many points
 TRIES = 3
+ASIDE = 9.0        # tiles to the side of where the steps of the way in end: further only when it is sure
 
 
 @dataclass(frozen=True)
@@ -170,8 +171,11 @@ def walk_to_middle(look, step, counted, before=None):
     """Walk to the field's middle: look(counted, again, before), as FieldSight.look has them, step(right, ahead), and
     after more than a small step look again. counted: the middle from here by the steps of the way in. That is where it
     goes when no picture tells anything; when it isn't sure, to the likeliest place. before: what is known of each place
-    already. Returns (how far that was in all, how many looks, "" or why it isn't sure to be the middle)."""
+    already. Returns (how far that was in all, how many looks, "" or why it isn't sure to be the middle).
+    A likeliest place more than ASIDE to the side isn't believed: it goes back to where the steps end. (2026-12-27, Pine
+    Tree: 12 to 18 tiles to the right, "other flowers", and each time it gathered beside Pumpkin or Cactus.)"""
     walked, again, left = (0.0, 0.0), False, counted  # left: how far to go when nothing is seen
+    by_steps = counted
     for looks in range(1, TRIES + 1):
         found = look(counted, again, before)
         x, y = found.middle if found else left
@@ -188,4 +192,7 @@ def walk_to_middle(look, step, counted, before=None):
         counted, again, left = (counted[0] - x, counted[1] - y) if why else (0.0, 0.0), not why, (0.0, 0.0)
     else:
         why = why or f"not there after {TRIES} looks"
+    if why in ("other flowers", "more than one place fits") and abs(walked[0] - by_steps[0]) > ASIDE:
+        step(by_steps[0] - walked[0], by_steps[1] - walked[1])
+        why, walked = f"{why}, {walked[0] - by_steps[0]:.0f} tiles to the side, so back to where the steps end", by_steps
     return (round(walked[0], 1), round(walked[1], 1)), looks, why
