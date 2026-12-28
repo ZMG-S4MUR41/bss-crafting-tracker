@@ -230,7 +230,8 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   there when it can be in time and stays until the circle is gone, so until it has landed: that turns pollen from your bag into honey and gives Haste.
   Only a token that a quest needs comes first. The switch is "Catch falling coconuts" beside the tokens, in a terminal
   `--no-coconuts` (`bss/macro/coconuts.py`). In 1,271 recorded pictures it found 33 circles and, looking down, nothing that
-  was none; in the game it stood under 6 and Coconut Haste came on 5 times.
+  was none; in 8 minutes in Pineapple it stood under
+  5 of 11, each until after the hit, and Coconut Haste came on with 4 of them.
 - **Coconut Crab**: when it comes, the macro runs out of the Coconut field by the way home at once, and for the next 2
   hours it gathers in other fields: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).
 - **Planters** (off until you switch it on, on the Macro page, Planters): up to three, each with its field. The macro
