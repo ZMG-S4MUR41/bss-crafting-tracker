@@ -1149,6 +1149,7 @@ class QuestWatch:
         self._shown_at, self._shorts = None, 0
         self._turn = 0           # goes up with every scroll: a look begun before it doesn't count
         self._missed = self._finished = self._failed = self._not_there = 0  # each in a row
+        self._others = []        # pinned: the lines that stood beside the objective when it was last read surely
         self._places = Counter()  # which boxes the objective was in, and how often
         self._other = None       # what beside() said at the last look
 
@@ -1162,6 +1163,7 @@ class QuestWatch:
             self.called, self.over, self._other = False, None, None
             self._missed = self._finished = self._failed = self._not_there = 0
             self._places.clear()
+            self._others = []
         self._shown_at, self._shorts = None, 0
         self._most = 0
         if self._pinned_now():
@@ -1354,8 +1356,13 @@ class QuestWatch:
             return o.kind, o.field, o.colour, o.mob
         like = [o for o in quest.objectives if asks(o) == asks(self.objective)] or \
             [o for o in quest.objectives if _same(o.text, self.objective.text) and _shape(_task(o.text))]
-        if self.pinned and not like:  # it is read over the field there: more words come out wrong
-            like = [o for o in quest.objectives if may_be(o, self.objective)]
+        if like:
+            self._others = [o.text for o in quest.objectives if not any(o is x for x in like)]
+        elif self.pinned:  # it is read over the field there: more words come out wrong
+            # But not one that was beside it: 2026-12-28, "Catch 999 Yellow Bloom Petals" was done and gone from the
+            # list, and "Collect 999 Honey Gift Lobs. 0/999" was taken for it, 8 minutes long
+            like = [o for o in quest.objectives if may_be(o, self.objective)
+                    and not any(_same(o.text, t) for t in self._others)]
         self._places.update(o.place for o in like if o.place is not None)
         often = max(self._places.values(), default=0)
         return [o for o in quest.objectives if any(o is x for x in like) or 2 * self._places[o.place] >= often > 0]

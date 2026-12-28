@@ -497,6 +497,25 @@ class Watch(unittest.TestCase):
         w._thread.join(5)
         self.assertEqual((w.done, w.progress, len(looks)), ("Polar Bear: Spiced Kebab is finished", (4, 50), 2))
 
+    def test_another_line_that_asks_for_as_much_is_not_the_finished_one(self):
+        """2026-12-28: the petals were done and gone from the list, and the next 999 was taken for them for 8 minutes."""
+        petals, *others = [q.parse_objective(t) for t in (
+            "Catch 999 Yellow Bloom Petals. 997/999", "Collect 999 Honey Tokens in the Hub Field. 0/999",
+            "Collect 999 Honey Gift Lobs. 0/999", 'Discover "The Handsome" Hive Combo. 0/1')]
+        misread = q.parse_objective("Cxtqh 999 Yelqxw Blxxm Pxtajs. 998/999")
+
+        def wreath(*lines):
+            return q.Quest("", "Honey Bee's Honey Wreath?", list(lines), len(lines))
+        w = self.watch(wreath(petals, *others))
+        w.title, w.objective = "Honey Bee's Honey Wreath?", petals
+        w.open()
+        w.saw(wreath(misread, *others))  # over a field some letters come out wrong: still the one
+        self.assertEqual((w.progress, w.done), ((998, 999), None))
+        for _ in range(3):
+            self.assertIsNone(w.done)
+            w.saw(wreath(*others))
+        self.assertEqual((w.progress, w.done), ((999, 999), "quest objective done"))
+
     def test_progress_never_goes_back(self):
         w = self.watch(quests_of(NOW)[1])
         w.open()
