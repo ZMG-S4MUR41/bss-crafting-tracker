@@ -758,7 +758,8 @@ LOOKS = 4  # at the feed; with fewer nobody can say what was picked up
 
 def pick_up(ctx, name, place, watch):
     """Walk over what it dropped. watch: a drops.FeedWatch that counts it, or None. Where the number is known
-    (errands.json, drops) and fewer were seen, the same way once more, but never a third time, and no E for it."""
+    (errands.json, drops) and fewer were seen, the same way once more, but never a third time, and no E for it. Where
+    nobody knows it, "walks" says how many times at most: always a second time, and on while the last one brought more."""
     def walk(**kw):
         try:
             ctx.runner.run(place["after"], **kw)
@@ -769,14 +770,16 @@ def pick_up(ctx, name, place, watch):
     walked, walks = walk(), 1
     if watch is None:
         return
-    drops, of = watch.drops, place["drops"].get("count")
+    drops, of, had = watch.drops, place["drops"].get("count"), None
+    most = 2 if of else place["drops"].get("walks", 1)
     watch.settled(of or math.inf, ctx.controller.wait)
-    if of and walked and drops.count() < of:
+    while walked and walks < most and (drops.count() < of if of else drops.items() != had):
+        had = drops.items()
         for tiles, key in place["drops"].get("again", ()):  # back to where that way began
             ctx.walker.walk(tiles, key)
-        walk(first=1)  # without its wait for the things to fall
-        walks = 2
-        watch.settled(of, ctx.controller.wait)
+        walked = walk(first=1)  # without its wait for the things to fall
+        walks += 1
+        watch.settled(of or math.inf, ctx.controller.wait)
     count, items = drops.count(), ", ".join(f"{item} x{n}" if n > 1 else item for item, n in drops.items())
     info = {"what": name, "count": count, "of": of, "items": items, "walks": walks}
     feed = {"feed": list(drops.new_rows)}

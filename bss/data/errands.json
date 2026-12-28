@@ -92,7 +92,7 @@
   },
   "feast": {
    "route": "gtc_feast", "after": "gtc_feast_after", "quest": "Polar Bear's Beesmas Feast",
-   "drops": {"from": ["feast"]},
+   "drops": {"from": ["feast"], "walks": 3, "again": [[4.1, "w"]]},
    "expect": "Dig Into the Beesmas Feast; on cooldown with (1:12:10) behind it",
    "words": [["feast"]], "also": ["polar"], "wait": 5400, "seen": false,
    "sources": "as stockings: 'Dig into Polar Bear's Beesmas Feast'. Before the quest: 'An empty plate... where's the Beesmas Feast, Polar Bear?'. Wait: Natro and the wiki, 90 min"

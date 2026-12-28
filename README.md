@@ -191,7 +191,9 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   just before the honey is made, with a bag that is at least half full. The Snow Machine and the Gummy Beacon tell the
   whole server who used them. After the Stockings (3 items) and the Honeyday Candles (3 waxes) the macro reads the game's
   messages while it picks up, and walks round once more when it saw fewer than 3. The log says `3 of 3` with the names, or
-  `2 of 3` as a warning, which also goes to Discord. For the Feast, the Samovar and the Lid Art it only logs what it saw. This
+  `2 of 3` as a warning, which also goes to Discord. Nobody has written down how
+  much the Feast drops, so there it walks over the place twice, and a third time when the second walk still brought something
+  (**not yet tried in the game**). For the Samovar and the Lid Art it only logs what it saw. This
   counting is not yet tried in the game.
 - **Memory Match** (off until you switch it on, on the Macro page, Collect; the normal one was played in the game on
   2026-12-28, the others are **not yet tried**, nor are the ways to their machines): `--memory-match "normal, mega"` plays these when they are ready. Every game costs something, each time:

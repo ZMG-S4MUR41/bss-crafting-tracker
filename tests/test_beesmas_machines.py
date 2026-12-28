@@ -2,6 +2,7 @@
 much of a run they take (against tests/test_errands.Rig, which fails the test when E goes down on anything but the
 prompt it has just read)."""
 
+import math
 import types
 import unittest
 
@@ -276,15 +277,42 @@ class PickedUp(Case):
         self.assertEqual(rig.said("picked_up")[0]["message"], "candles: 3 of 3: Soft Wax x3")
 
     def test_where_nobody_knows_how_many(self):
-        rig = self.visit("feast", ["+26 Treat (from Beesmas Feast)", "+3 Bitterberry (from Beesmas Feast)"])
+        rig = self.visit("samovar", ["+26 Treat (from Samovar)", "+3 Bitterberry (from Samovar)"])
         said, = rig.said("picked_up")
         self.assertEqual((rig.first, said["of"], said["message"]),
-                         ([0], None, "feast: picked up Treat x26, Bitterberry x3"))
+                         ([0], None, "samovar: picked up Treat x26, Bitterberry x3"))
         rig = self.visit("lid_art", [], looks=5)
         self.assertEqual(rig.said("picked_up")[0]["message"], "lid art: saw nothing being picked up")
         rig = self.visit("samovar", [], looks=1)
         self.assertIn("not counted", rig.said("picked_up")[0]["message"])
         self.assertEqual((rig.first, rig.said("picked_short")), ([0], []))
+
+    def test_the_feast_until_nothing_more_comes(self):
+        treat, berry, seed = (f"+{n} {what} (from Beesmas Feast)" for n, what in (
+            (26, "Treat"), (3, "Bitterberry"), (5, "Sunflower Seed")))
+        for walks, first, items in (
+                (([treat, berry], [treat, berry]), [0, 1], "Treat x26, Bitterberry x3"),  # nothing new on the second
+                (([treat], [berry], [seed]), [0, 1, 1], "Treat x26, Bitterberry x3, Sunflower Seed x5"),
+                (([], [treat], []), [0, 1, 1], "Treat x26")):
+            rig = self.visit("feast", *walks)
+            said, = rig.said("picked_up")
+            self.assertEqual((rig.first, said["walks"], said["message"]), (first, len(first), f"feast: picked up {items}"))
+            self.assertIn("w", rig.over)  # back to where that way began
+        rig = self.visit("feast", [], [])
+        self.assertEqual((rig.first, rig.said("picked_up")[0]["message"]), ([0, 1], "feast: saw nothing being picked up"))
+        rig = self.visit("feast", [treat], fail=("gtc_feast_after",))
+        self.assertEqual((rig.first, len(rig.said("warn"))), ([0], 1))  # not from who knows where
+
+    def test_the_feasts_walk_ends_where_the_way_back_begins(self):
+        """What "again" says is what the walk itself leaves over."""
+        x = y = 0.0
+        for walk in (s["walk"] for s in load_route("gtc_feast_after")["steps"] if "walk" in s):
+            part = walk["tiles"] / math.sqrt(len(walk["keys"]))
+            x += part * (("d" in walk["keys"]) - ("a" in walk["keys"]))
+            y += part * (("w" in walk["keys"]) - ("s" in walk["keys"]))
+        (tiles, key), = errands.places()["feast"]["drops"]["again"]
+        self.assertEqual(key, "w")
+        self.assertLess(math.hypot(x, y + tiles), 0.1)
 
     def test_stop_and_death_end_the_watch(self):
         for error in (StopRequested("stop"), Died("died")):
