@@ -498,9 +498,9 @@ def field_route(field, move, names):
 
 
 def gather_task(settings, field, names, fields, pattern=None, size=None, reps=None, minutes=None, until_pct=None,
-                click=True, check=None, stay=None, wish=None):
+                click=True, check=None, stay=None, wish=None, kind=GatherTask):
     """A GatherTask for a field from the settings: its own setup, or the built-in pattern. wish: the kinds of tokens a
-    quest needs (quests.stay_wish), which come before those that are good for the hive."""
+    quest needs (quests.stay_wish), which come before those that are good for the hive. kind: or a fight.FightTask."""
     key = field.lower().replace(" ", "_")
     route_to = field_route(field, settings["move"], names)
     if route_to not in names:
@@ -538,12 +538,12 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
     elif settings["overhead"] and chosen["on"]:  # with the camera level none are seen
         extra["tokens"] = {"hive": chosen["hive"], "wish": wish, "buffs": chosen["buffs"],
                            "coconuts": chosen["coconuts"]}
-    return GatherTask(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
-                      size=size or setup.size, reps=reps or setup.reps,
-                      until_pct=until_pct or (FULL_BAG if settings["full_bag"] else setup.until_pct),
-                      max_minutes=minutes or setup.minutes, sprinkler_key=sprinkler_key, sprinkler_type=sprinkler_type,
-                      field_info=info, click=click, check=check, stay=stay, overhead=settings["overhead"],
-                      **extra)
+    return kind(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
+                size=size or setup.size, reps=reps or setup.reps,
+                until_pct=until_pct or (FULL_BAG if settings["full_bag"] else setup.until_pct),
+                max_minutes=minutes or setup.minutes, sprinkler_key=sprinkler_key, sprinkler_type=sprinkler_type,
+                field_info=info, click=click, check=check, stay=stay, overhead=settings["overhead"],
+                **extra)
 
 
 def trips_for(ctx):
@@ -751,7 +751,7 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
     """The tasks for these settings: always converting, then what was chosen on the Macro page. gather is the
     task for settings["field"]; read_quests(only=None) reads the quest menu; make_watch: see QuestTask.
     pins: a pinned.Tracker, which opens the menu only when the pinned quests don't tell enough."""
-    from bss.macro import easiest, errands
+    from bss.macro import easiest, errands, fight
     convert = ConvertTask(balloon=settings["balloon"])
     tasks = [convert]
     # In DispenserTask's order: QuestTask takes one that is still ready after a stay ended for it for one nobody does
@@ -862,6 +862,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         quests = QuestTask(
             read=read_menu, plan=lambda quests, ctx: plan(quests, ctx, beesmas_first=beesmas_turn(ctx)),
             make_gather=lambda f, mins, check, wish: gather_in(f, minutes=mins, check=check, wish=wish),
+            make_fight=lambda f, check: gather_in(f, check=check, kind=fight.FightTask),
+            parts=lambda quests, ctx: plan(quests, ctx, questlog.upcoming),
             fallback=settings["field"], minutes=settings["quest_minutes"], trips={k: then_look(t) for k, t in trips_for(ctx).items()},
             auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings),
             make_watch=make_watch, errand=calls if waiting else None, meanwhile=stand_in(settings),

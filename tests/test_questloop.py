@@ -12,6 +12,7 @@ from bss.core.contracts import BrokenOff, Controller, FakeClock, RecordingBacken
 from bss.macro import errands, live
 from bss.macro.engine import Engine, TaskFailed, load_fields
 from bss.macro.errands import ErrandState
+from bss.macro.fight import FightTask
 
 from bss.macro.quests import NAME_LOST, Objective, Plan, Quest, load_data, parse_objective
 from bss.macro.settings import DEFAULTS
@@ -738,7 +739,7 @@ class Night(unittest.TestCase):
         self.menu, self.fails, self.fought, self.wishes = nights_menu(), set(), {}, []
         self.rates = {}  # kind -> what three minutes bring, where it isn't 300
 
-    def gather_task(self, settings, field, _names, _fields, minutes=None, check=None, wish=None, **_kw):
+    def gather_task(self, settings, field, _names, _fields, minutes=None, check=None, wish=None, kind=None, **_kw):
         self.wishes.append((field, wish))
 
         def run(ctx):
@@ -746,7 +747,11 @@ class Night(unittest.TestCase):
                 self.clock.sleep(60)
                 raise TaskFailed(f"no way to {field}")
             began, why = self.clock.now(), None
-            while self.clock.now() - began < (minutes or 45) * 60 and why is None:
+            if kind is FightTask:
+                self.clock.sleep(45)
+                self.gathered(field)
+                why = "time"
+            while kind is not FightTask and self.clock.now() - began < (minutes or 45) * 60 and why is None:
                 self.clock.sleep(180)
                 self.gathered(field)
                 why = check(ctx)
@@ -813,11 +818,11 @@ class Night(unittest.TestCase):
     def test_the_stay_ends_when_the_mob_is_back(self):
         self.menu = self.menu[1:]
         self.play(0.5, auto_quests=["Polar Bear"], quest_order="easiest")
-        self.assertEqual([field for field, *_rest in self.stays][:4], ["Rose", "Rose", "Pine Tree", "Rose"])
+        self.assertEqual([field for field, *_rest in self.stays][:3], ["Rose", "Pine Tree", "Rose"])
         self.assertIn("Polar Bear: Scorpion Salad: Scorpion back in ", self.idle()[0][1])
-        (_f, _began, fought, _why), _pollen, (_f, _began, ended, why), *_rest = self.stays
+        (_f, fought, _ended, _why), (_f, _began, ended, why), *_rest = self.stays  # beaten along with the pollen
         self.assertIn("back to the quests: Polar Bear: Scorpion Salad - Defeat 4 Scorpions", why)
-        self.assertLess(ended - fought, 1200 + 180)  # until it is back, and a look every 3 minutes
+        self.assertLessEqual(ended - fought, 1200 + 45 + 180)  # until it is back, and a look every 3 minutes
 
     def test_goo_that_never_comes(self):
         """Two stays, one more as there is nothing else, and then one an hour."""
@@ -906,8 +911,8 @@ class Night(unittest.TestCase):
         self.menu = [menu_quest("Polar Bear", "X", "Collect 9,000 Pollen from the Rose Field. 5/9,000",
                                 "Defeat 400 Scorpions. 0/400")]
         stays = self.beaten(1.2, quest_order="easiest")
-        self.assertEqual([s[2] for s in stays[:2]], [1, 2])
-        self.assertTrue(stays[2][1].startswith("Collect"), stays)
+        self.assertEqual([s[2] for s in stays[:2]], [3, 3])
+        self.assertTrue(all(s[1].startswith("Collect") for s in stays[:2]), stays)  # never there only for them
 
     def test_what_gets_no_further_waits_while_a_mob_is_away(self):
         self.menu = [menu_quest("Polar Bear", "X", "Defeat 6 Mantises. 0/6", "Collect 900 Pollen from the Rose Field. 5/900")]
@@ -918,8 +923,8 @@ class Night(unittest.TestCase):
         self.assertIn("Mantis back in", self.idle()[0][1])
 
     def test_the_quests_side_by_side(self):
-        """Asked for on 2026-12-28: pollen, then the mobs each time they are back, and petals and goo in between. (There is
-        always a ladybug somewhere; the scorpions of Polar Bear's next quest are away for 20 minutes at a time.)"""
+        """Asked for on 2026-12-28: pollen, then the mobs each time they are back, and petals and goo in between. (Ladybugs
+        are away for 5 minutes at a time, the scorpions of Polar Bear's next quest for 20.)"""
         self.rates = {"pollen": 60000, "petals": 40}
         self.menu = [
             menu_quest("Bucko Bee", "Petals", "Catch 5,000 Blue Bloom Petals in the Clover Field. 46/5,000",
@@ -938,7 +943,7 @@ class Night(unittest.TestCase):
         title, when, (field, _began, last, _why) = ended[0]
         self.assertEqual((title, when), ("Polar Bear: Ladybug Poppers", last))  # not one stay later
         poppers = self.stays.index(ended[0][2]) + 1
-        self.assertTrue({s[0] for s in self.stays[1:poppers]} <= set(load_data()["mobs"]["ladybug"]["fields"]))
+        self.assertTrue({s[0] for s in self.stays[1:poppers]} <= {*load_data()["mobs"]["ladybug"]["fields"], "Bamboo"})
         self.assertEqual(self.stays[poppers][0], "Rose")  # its pollen, at once
         between = [s for s in self.stays[poppers:] if s[0] != "Rose"]
         self.assertEqual({s[0] for s in between}, {"Clover", "Bamboo"})

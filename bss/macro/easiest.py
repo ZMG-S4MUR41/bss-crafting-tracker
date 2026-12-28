@@ -22,7 +22,7 @@ TOGETHER, TOGETHER_LEFT = 0.5, 0.25  # what a minute is worth that brings anothe
                                      # to the player in the end counts for less
 
 # Minutes. The ways: 38 s there, 57 s home and to make honey (the middle of 69 stays in the log up to 2026-12-27)
-WAY_MIN, FIGHT_MIN = 1.6, 3
+WAY_MIN, FIGHT_MIN = 1.6, 0.75
 ANT_MIN, PASS_MIN = 3, 120  # 171 s in 8 trips; a free Ant Pass every 2 hours, and nobody knows how many are left
 BOOST_MIN, BOOSTER_MIN = 2, 45  # a guess; its cooldown
 BEE_MIN = 160  # for each Vicious Bee: a night every 19 minutes (34 in the log), and 2 hunts of 17 found it

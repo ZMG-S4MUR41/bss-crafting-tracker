@@ -21,7 +21,7 @@ from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Pac
 from bss.macro.middle import beside, walk_to_middle
 from bss.macro.movement import Directions
 from bss.macro.patterns import bounding_box, fits_field, get_pattern, run_pattern
-from bss.macro.quests import UNSURE, Quest, handed_in, held_back, in_words, load_data, of_beesmas, stay_wish
+from bss.macro.quests import ANY_MOB, UNSURE, Quest, handed_in, held_back, in_words, load_data, of_beesmas, stay_wish
 from bss.macro.routes import RouteError, RouteFailed
 from bss.macro.sprinkler import LOST_S, Track, spin
 from bss.macro.sprinkler_types import HOLD_LEAST_S, SEEN, STEPS, TRIES, Jump, group, middle_for
@@ -1509,7 +1509,11 @@ class QuestTask(Task):
     is a part of its own: it ends when something of a lower Plan.stage can be done, as mobs that are back.
 
     to_hand_in(quests, ctx): the finished ones of them that a talk can hand in right now. One that gets finished during
-    a stay for another ends it, and at the hive that goes before the dispensers and the planters (ready)."""
+    a stay for another ends it, and at the hive that goes before the dispensers and the planters (ready).
+
+    make_fight(field, check): a fight.FightTask, for a visit only for mobs. parts(quests, ctx): quests.upcoming for them,
+    whatever the order: with another part to be done in the mob's field it gathers there for that one instead, and the
+    mobs are beaten on the way. Without make_fight it gathers for mob_minutes."""
 
     name = "quests"
     priority = AFTER_ALL = 1
@@ -1525,13 +1529,17 @@ class QuestTask(Task):
     LAST_S = 300   # before the run's end: no use in going anywhere else any more
     LEAST_S = 120  # so long at least, with the way there, before a stay ends for a part that comes first
     NO_USE_S = 900  # for one that it ended for and that then wasn't done, it doesn't end again; nor goes such a talk first
+    FIGHT_S = 45   # so long in a field and its mobs are beaten (fight.py)
+    AGAIN_S = 600  # a mob that a visit didn't beat, or that wasn't back yet: once this soon, then after its usual time
     TELL_S = 900   # a talk in an earlier run: by then the player may have handed the quest in, and counted it
 
     def __init__(self, read, plan, make_gather, fallback, minutes=10, mob_minutes=3, trips=None, auto=(),
                  stuck=None, make_watch=None, errand=None, meanwhile=None, waits=None, hands_in=None, pin=None,
-                 order=None, paces=None, upcoming=None, to_hand_in=None):
+                 order=None, paces=None, upcoming=None, to_hand_in=None, make_fight=None, parts=None):
         self.order, self.paces, self.told_order = order, paces, None
         self.upcoming = upcoming
+        self.make_fight, self.parts = make_fight, parts or (lambda quests, ctx: [])
+        self.unbeaten = set()  # (mob, field) of visits that brought nothing
         self.to_hand_in = to_hand_in or (lambda quests, ctx: [q for q in quests if q.done and self.hands_in(q)])
         # What the last stay ended for before its time: (key of a part, the stage of the stay's plan), or (title of a
         # finished quest, None)
@@ -1813,6 +1821,38 @@ class QuestTask(Task):
             note(ctx, "quest", message=f"quest order: {easiest.in_words(lefts)}")
         return next((easiest.about(x.minutes) for x in lefts if quest and x.quest.title == quest.title), None)
 
+    def fights(self, plan):
+        """Whether this is a visit only for mobs. Rage tokens have to be picked up: those take an ordinary stay."""
+        return bool(self.make_fight and plan and plan.objective and plan.objective.kind == "mob"
+                    and plan.objective.mob != ANY_MOB)
+
+    def gathers_here(self, ctx, plan):
+        """Instead of a visit for mobs: the plan for another part of the quests that is done in that field anyway."""
+        if not self.fights(plan):
+            return None
+        for p in self.parts(self.without_stalled(ctx.controller.clock.now()), ctx):
+            if p.field == plan.field and p.objective.kind != "mob" and not self.getting_nowhere(ctx, p):
+                return p
+        return None
+
+    def guards(self, mob, field):
+        """How many of a mob a visit finds in a field; None when it isn't only about those, as another one that a quest
+        asks for guards it too."""
+        from bss.macro import easiest
+        mobs = load_data()["mobs"]
+        if any(o.mob in mobs and o.mob not in (mob, ANY_MOB) and not o.done and field in mobs[o.mob]["fields"]
+               for q in self.quests for o in q.objectives):
+            return None
+        return easiest.GUARDS.get((mob, field), 1)
+
+    def sooner(self, mob, field, more):
+        """How many seconds before its usual time a mob is to be looked for again. more: how many a visit brought."""
+        if more != 0 or (mob, field) in self.unbeaten:
+            self.unbeaten.discard((mob, field))
+            return 0
+        self.unbeaten.add((mob, field))
+        return max(0, load_data()["mobs"][mob]["respawn"] * 60 - self.AGAIN_S)
+
     def called_away(self, ctx, since):
         """Why to end a stay in a field that began at `since` for something that isn't gathering, or None."""
         long_enough = ctx.controller.clock.now() - since >= self.STAY_S
@@ -1828,9 +1868,10 @@ class QuestTask(Task):
         It takes as long as a stay for it, from when it is back. Returns the ones beaten since the last call.
         over: the stay is. One that came back near its end counts too, but not if the whole stay was that short."""
         now, visits, beaten = ctx.controller.clock.now(), ctx.state.setdefault("mob_visits", {}), set()
+        fight = self.FIGHT_S if self.make_fight else self.mob_minutes * 60
         for mob, info in load_data()["mobs"].items():
             if field in info["fields"]:
-                last, respawn, fight = visits.get((mob, field)), info["respawn"] * 60, self.mob_minutes * 60
+                last, respawn = visits.get((mob, field)), info["respawn"] * 60
                 least = 0 if over and now - since >= fight else fight
                 back = since if last is None else max(since, last + respawn)
                 while back + least <= now:
@@ -1903,6 +1944,7 @@ class QuestTask(Task):
             waits = self.waits(self.quests, ctx)
             if all(left is None for _quest, _what, left in waits):
                 plan = self.set_aside_longest(ctx)
+        plan = self.gathers_here(ctx, plan) or plan
         left = self.time_left(ctx, plan and plan.quest)
         if plan is not None and plan.objective:  # not for a talk
             ctx.state["quest_now"] = plan.quest.title
@@ -1947,7 +1989,11 @@ class QuestTask(Task):
             return self.comes_first(ctx, now, plan, field)
         over, self.left_for = [], None
         try:
-            gather = self.make_gather(field, minutes, check, stay_wish(plan) if plan else None)
+            fights = self.fights(plan)
+            gather = self.make_fight(field, check) if fights else \
+                self.make_gather(field, minutes, check, stay_wish(plan) if plan else None)
+            if fights:
+                gather.enough = plan.objective.have, self.guards(plan.objective.mob, field)
             gather.for_quest = plan is not None
             gather.goes_on = plan is not None and plan.objective.kind != "mob"
             key = self._key(plan.quest, plan.objective) if plan else None
@@ -1963,7 +2009,9 @@ class QuestTask(Task):
             gather.run(ctx)
             if getattr(gather.watch, "done", None) and not getattr(gather.watch, "called", False):
                 self.doubted.add(key)
-            if self.paces:
+            if self.paces and fights:
+                self.paces.drop()  # without tool and tokens it tells nothing about how fast things come in
+            elif self.paces:
                 done = plan and getattr(gather, "left_for", None) == "quest objective done"
                 self.paces.end(field, (getattr(gather, "stayed", None) or ctx.controller.clock.now() - now) / 60,
                                plan.objective if done else None)
@@ -1993,7 +2041,8 @@ class QuestTask(Task):
             self.stays.pop(key, None)
             self.met(ctx, field, now, over=True)
         elif plan is not None and plan.objective.kind == "mob":  # fought: not back there before it respawns
-            ctx.state.setdefault("mob_visits", {})[(plan.objective.mob, field)] = ctx.controller.clock.now()
+            ctx.state.setdefault("mob_visits", {})[(plan.objective.mob, field)] = \
+                ctx.controller.clock.now() - self.sooner(plan.objective.mob, field, getattr(gather, "counted_up", None))
         else:
             self.met(ctx, field, now, over=True)
 

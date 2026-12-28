@@ -202,7 +202,10 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   has a picture of. When something isn't as expected it stops clicking and says so in the log. The night one is the
   riskiest: only by cannon, only in the first 80 seconds of a night, over 11 jumps to the Moon.
 - **Mobs and blooms**: a mob quest goes to a field that mob guards, then to its other fields or another quest
-  until it respawns. Petals of one colour go to the field where blooms have that colour most often (wiki). There
+  until it respawns. Such a visit lasts 45 seconds at most (**not yet tried in the game**): no sprinkler, no tool, no
+  pattern, only small steps in the field's middle while the bees fight. It leaves sooner when all the mobs there are
+  beaten. When none was, it looks once more after ten minutes. If another part of your quests needs that same field
+  (pollen, petals, tokens, goo), it gathers there for that one and the mobs are beaten on the way. Petals of one colour go to the field where blooms have that colour most often (wiki). There
   are no published spawn rates per field, so "any petals" goes to `--bloom-field`. With **Easiest first**
   and **By my list**, the mobs of a quest that are back come before its gathering. When the best field for a colour can't be reached, or the Coconut Crab is there, it takes
   another field of that colour.

@@ -126,13 +126,13 @@ class Order(unittest.TestCase):
     def test_waits_count_but_not_on_top_of_the_work(self):
         spider = quest("Polar Bear", "Spiders", "Defeat 2 Spiders. 0/2")
         (left,) = easiest.order([spider], settings())
-        self.assertAlmostEqual(left.minutes, 30 + 2 * 4.6)  # one now, and one when it is back
+        self.assertAlmostEqual(left.minutes, 30 + 2 * 2.35)  # one now, and one when it is back
         (left,) = easiest.order([quest("Polar Bear", "Spiders", "Defeat 2 Spiders. 1/2")], settings(), now=600,
                                 visited={("spider", "Spider"): 0.0})
-        self.assertAlmostEqual(left.minutes, 20 + 4.6)
+        self.assertAlmostEqual(left.minutes, 20 + 2.35)
         gather = "Collect 1,000 Bomb Tokens. 620/1,000"
         (left,) = easiest.order([quest("Polar Bear", "Spiders", "Defeat 2 Spiders. 0/2", gather)], settings())
-        self.assertAlmostEqual(left.minutes, 39.2)  # the 21.6 for the tokens go by meanwhile
+        self.assertAlmostEqual(left.minutes, 34.7)  # the 21.6 for the tokens go by meanwhile
         ants = quest("Bucko Bee", "Ants", "Defeat 10 Ants. 0/10")
         (left,) = easiest.order([ants], settings(ant_quests=True), errands=errands(ant_challenge=2400), wall=0.0)
         self.assertAlmostEqual(left.minutes, 43)

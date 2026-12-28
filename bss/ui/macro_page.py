@@ -760,7 +760,8 @@ class MacroPage:
             b.macro_key = ("quest order", v)
         if by_task:
             self.macro_text(wrap, "It works on all your quests side by side: first the pollen for the givers you switched "
-                                  "on, then the mobs, and petals, tokens and goo while it waits for mobs to come back. "
+                                  "on, then the mobs, 45 seconds in a field at most, and petals, tokens and goo while "
+                                  "it waits for mobs to come back. "
                                   "As soon as a quest is done, it is turned in, if you switched its giver on.", 0, pady=(0, 12))
             if order:
                 self.macro_text(wrap, ("Only what is on your list counts now, not its order." if self.macro["only_listed"]

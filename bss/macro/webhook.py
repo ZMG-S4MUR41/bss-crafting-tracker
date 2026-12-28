@@ -328,7 +328,7 @@ class Notifier:
         tell = getattr(self, f"_on_{event}", None)
         if tell:
             tell(info)
-        if self.going and event in ("round", "gathering"):  # after the look at which field it is (tasks.GatherTask)
+        if self.going and event in ("round", "gathering", "fighting"):  # after the look at which field it is (tasks.GatherTask)
             self._there(self.going)
 
     def _there(self, field):
@@ -355,6 +355,8 @@ class Notifier:
             why = {"time": "its time is up", "run time": "the run is almost over"}.get(
                 info.get("reason"), info.get("reason"))
             self._put(embed(f"Left {plain(field)}", f"After {lasted(info.get('seconds') or 0)}: {plain(why)}.", BLUE))
+
+    _on_fought = _on_gathered
 
     def _on_honey(self, info):
         if "gained" in info and info.get("kept", True):  # not kept: the counter couldn't be read, these are the last
