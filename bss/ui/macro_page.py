@@ -891,7 +891,7 @@ class MacroPage:
         for i, item in enumerate(sorted({item for key in games for item in items_of(key)}, key=lambda i: items[i]["name"])):
             cell = tk.Frame(grid, bg=BG)
             cell.grid(row=i // 3, column=i % 3, sticky="w", padx=(0, 10), pady=2)
-            self.icon(cell, items[item]["icon"] or items[item]["name"], 28).pack(side="left", padx=(0, 4))
+            self.icon(cell, items[item]["icon"] or items[item]["shown_as"], 28).pack(side="left", padx=(0, 4))
             switch = self.macro_switch(cell, items[item]["name"], item in chosen["blacklist"], lambda on, i=item: change(
                 blacklist=[k for k in items if (on if k == i else k in self.macro["memory_match"]["blacklist"])]))
             switch.pack(side="left")
