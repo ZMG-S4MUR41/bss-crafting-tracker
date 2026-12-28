@@ -42,7 +42,7 @@ END = 10 ** 6  # further down than any tab goes
 MOVES = {"cannon": "Cannon and parachute", "walk": "Walking"}
 GIVERS = macro_settings.GIVERS
 DISPENSERS = (("blueberry", "Blueberries", "Every 4 hours"), ("strawberry", "Strawberries", "Every 4 hours"),
-              ("glue", "Glue", "Every 22 hours"), ("ant_pass", "Ant Pass", "Every 2 hours"),
+              ("glue", "Glue", "Every 22 hours"), ("ant_pass", "Ant Pass", "Every 2 hours, with fewer than 10"),
               ("wealth_clock", "Wealth Clock", "Every hour"))
 USES_UP = {"glue": "Uses up one Gumdrop from your inventory each time."}
 PICTURES = {"blueberry": "Blueberry", "strawberry": "Strawberry", "glue": "Glue", "ant_pass": "Ant Pass",

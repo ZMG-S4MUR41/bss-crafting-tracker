@@ -178,7 +178,8 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   Quests that need feeding, crafting or planters stay for you, and it says so.
 - **Dispensers** (blueberry, strawberry and ant pass checked in the game; glue only the way there; the way to
   the Wealth Clock and its prompt too, but not yet collected): `--dispensers "blueberry, strawberry, ant pass, wealth clock"` collects them when they are ready. The
-  Wealth Clock gives tickets every hour, for free. `glue` uses up a Gumdrop each time. `--ant-quests` uses an Ant Pass for quests that need ants, and always
+  Wealth Clock gives tickets every hour, for free. `glue` uses up a Gumdrop each time. With 10 Ant Passes the macro doesn't go for another one
+  until it has used one itself; once a day it looks all the same, as you may have used one by hand. `--ant-quests` uses an Ant Pass for quests that need ants, and always
   keeps your amulet.
 - **Beesmas** (every machine's way walked and its prompt read in the game on 2026-12-25; collected from so far: the Honey Wreath, the Stockings and the Feast): `--beesmas "stockings, feast"` collects from
   the machines of the event when they are ready: stockings, wreath, feast, gingerbread, snow_machine, candles, samovar, lid_art

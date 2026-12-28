@@ -54,6 +54,7 @@ STATE_FILE = HERE / "bss_macro_state.json"
 RETRY_S = 600         # after a trip that didn't work out
 MOST_RETRY_S = 4 * 3600  # it doubles with every trip in a row that didn't, up to this
 QUEST_RETRY_S = 3600  # the same for a giver, a booster or the ants: a quest stands still meanwhile
+FULL_S = 24 * 3600    # as many Ant Passes as it gives: so long, unless the macro uses one before
 NO_GUMDROP_S = 3600   # none in the inventory: no need to look again soon
 MAX_WAIT_S = 24 * 3600  # no errand waits longer than 22 h
 SHORT_WAY_BEES = 25   # Natro's HiveBees > 25 ways
@@ -747,8 +748,8 @@ def settle(ctx, name, state, wait, watch=None):
             ctx.state.get("errand_misses", {}).pop(f"{name}'s time", None)
         ctx.errands.mark(name, ctx.now(), wait=wait)
         return "cooldown"
-    if state == "full":
-        ctx.errands.mark(name, ctx.now())
+    if state == "full":  # 10 Ant Passes: no more until one is used (ant_challenge), or by hand, which nothing tells
+        ctx.errands.mark(name, ctx.now(), wait=FULL_S)
         return "full"
     return None
 
@@ -1356,7 +1357,8 @@ def ant_challenge(ctx):
     here = places()["ant_challenge"]
 
     def act():
-        if settle(ctx, "ant_pass", *find(ctx, "ant_pass")) is None:
+        passes = settle(ctx, "ant_pass", *find(ctx, "ant_pass"))
+        if passes is None:
             return None  # not at the dispenser, so the next steps would lead anywhere
         ctx.runner.run(here["onward"])
         state, _wait = find(ctx, "ant_challenge")
@@ -1376,6 +1378,8 @@ def ant_challenge(ctx):
         if state != "ready":
             return None
         press_e(ctx, "ant_challenge")  # once: a second press could use a second pass
+        if passes == "full":  # one less now, and the free one beside it is ready
+            ctx.errands.mark("ant_pass", ctx.now(), wait=0)
         # Defeated or no result: a while until the next one, or it goes through all passes in a row
         won = fight(ctx, here["stand"]) == "amulet"
         ctx.errands.mark("ant_challenge", ctx.now(), wait=None if won else RETRY_S)

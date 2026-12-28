@@ -588,7 +588,9 @@ class Dispensers(Case):
         self.assertEqual(collect(rig.ctx, "ant_pass"), "full")
         self.assertEqual(rig.presses, [])
         self.assertEqual(rig.trips.count("gtc_ant_pass"), 1)
-        self.assertFalse(rig.errands.due("ant_pass", rig.ctx.now()))
+        for hours in (0, 2, 8, 23):  # not every 2 hours to be told the same (2026-12-28), nor in the next run
+            self.assertFalse(ErrandState(rig.errands.path).due("ant_pass", rig.ctx.now() + hours * 3600), hours)
+        self.assertTrue(rig.errands.due("ant_pass", rig.ctx.now() + 24 * 3600))  # one may have been used by hand
 
     def test_never_buys_a_pass(self):
         rig = self.rig({"gtc_ant_pass": "Spend 10 Tickets to Use the Ant Pass Dispenser"})
@@ -989,6 +991,18 @@ class Ants(Case):
         self.assertEqual({k for _t, k, _w in rig.keys.events}, {"e", "1", "lmb"})
         self.assertNotIn("needs_you", rig.ctx.state)
         self.assertAlmostEqual(self.left(rig, "ant_pass"), 7198 - rig.clock.now(), delta=10)
+
+    def test_full_of_passes_until_one_is_used(self):
+        full = {"gtc_ant_pass": "You Already Have 10 or More Ant Passes"}
+        rig = self.rig({**self.READY, **full}, **self.ON)
+        self.choice(rig)
+        self.assertTrue(ant_challenge(rig.ctx))
+        self.assertEqual(rig.presses, [READY["ant_challenge"]])
+        self.assertTrue(rig.errands.due("ant_pass", rig.ctx.now()))
+        for text in ("A challenge is in progress", "You need an Ant Pass to Play the Ant Challenge"):  # none used
+            rig = self.rig({**full, "ant_to_challenge": text}, **self.ON)
+            self.assertFalse(ant_challenge(rig.ctx))
+            self.assertFalse(rig.errands.due("ant_pass", rig.ctx.now() + 7300), text)
 
     def test_read_anew_before_every_click(self):
         """Once the buttons can't be read any more nothing is clicked, however often it worked before."""
