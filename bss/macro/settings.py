@@ -30,7 +30,7 @@ BEESMAS = ("stockings", "wreath", "feast", "gingerbread", "snow_machine", "candl
 MEMORY_GAMES = ("normal", "mega", "night", "extreme", "winter")  # the Memory Match machines, see memory.py
 MEMORY_FILE = NATRO_FIELDS.with_name("memory_match.json")
 GIVERS = ("Black Bear", "Brown Bear", "Bucko Bee", "Honey Bee", "Polar Bear", "Riley Bee")  # quests without end
-QUEST_ORDERS = ("easiest", "list")
+QUEST_ORDERS = ("tasks", "easiest", "list")
 STEP_GIVERS = (*GIVERS, "Beesmas", "Every giver")                              # for quest_steps
 STEP_KINDS = ("pollen", "mobs", "petals", "tokens", "ants", "everything")
 HIVES = ("blue", "red", "white", "mixed")  # the colour most of its bees have
@@ -41,7 +41,8 @@ MS_TO_TILES = 18 / 4 / 1000  # Natro's sprinkler distances are walking times at 
 DEFAULTS = {
     "mode": "field",          # field | quests
     "field": "Sunflower",
-    "quest_order": "easiest",  # easiest: the quest that is done soonest first, see easiest.py; list: by "quests"
+    "quest_order": "tasks",   # tasks: pollen of all quests, then mobs, then the rest (quests._weigh_by_task); easiest: the
+                              # quest that is done soonest first, see easiest.py; list: by "quests"
     "quests": [],             # which quests first: givers ("Brown Bear") or quests ("Riley Bee: Extraction"); [] = all
     "quest_steps": [],        # [giver, kind] (STEP_GIVERS, STEP_KINDS), in turn: what they ask for comes before all else,
                               # as Bucko Bee's pollen, then Polar Bear's pollen. The rest follows by quest_order

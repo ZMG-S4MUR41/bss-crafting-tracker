@@ -8,7 +8,7 @@ This file only reads and plans: choose() can say "go to Bucko Bee", but only for
 settings["auto_quests"], and the going and talking is errands.py. Other finished quests are left to you.
 Beesmas quests are worked on after those givers' quests, if settings["beesmas"]["quests"] is on.
 That, and the order of rank(), is for settings["quest_order"] "list". With "easiest" they all come by the time they still
-take, see easiest.py.
+take, see easiest.py. With "tasks", the default, the quests are worked on side by side, see _weigh_by_task.
 """
 
 import json
@@ -1133,6 +1133,10 @@ class QuestWatch:
         self.done = None         # why to leave
         self.call = None         # call(): another reason to leave, or None. Asked in the thread, every CALL_S
         self.called = False      # that was the reason
+        # beside([Quest]): the title of another pinned quest that is finished now and to be handed in, or None. In the
+        # thread, at every look at the pinned list
+        self.beside = None
+        self.over = None         # the title of the whole quest that was seen to be finished
         self.paused = lambda: False  # the run is: what the menu shows now is the player's doing
         self.lost = False        # call again() between two rounds
         self.gave_up = False
@@ -1146,6 +1150,7 @@ class QuestWatch:
         self._turn = 0           # goes up with every scroll: a look begun before it doesn't count
         self._missed = self._finished = self._failed = self._not_there = 0  # each in a row
         self._places = Counter()  # which boxes the objective was in, and how often
+        self._other = None       # what beside() said at the last look
 
     # -- main thread
 
@@ -1154,7 +1159,7 @@ class QuestWatch:
         self._halt(3.0)
         with self._lock:
             self.done, self.lost, self.gave_up, self.progress, self.error = None, False, False, None, None
-            self.called = False
+            self.called, self.over, self._other = False, None, None
             self._missed = self._finished = self._failed = self._not_there = 0
             self._places.clear()
         self._shown_at, self._shorts = None, 0
@@ -1271,7 +1276,7 @@ class QuestWatch:
             if self.paused():
                 stop.wait(0.2)
                 continue
-            began, turn, quest = self.now(), self._turn, None
+            began, turn, quest, listed = self.now(), self._turn, None, None
             try:
                 if self.call and began >= ask_at:
                     ask_at = began + self.CALL_S
@@ -1282,12 +1287,31 @@ class QuestWatch:
                                 self.done, self.called = why, True
                         return
                 menu = menu or self.glance_menu()
-                quest = menu.glance_pinned(self.title) if self.pinned else menu.glance(self.title)
+                if self.pinned and hasattr(menu, "pinned_list"):
+                    from bss.macro import pinned
+                    listed = menu.pinned_list()
+                    quest = pinned.named(listed, self.title)
+                else:
+                    quest = menu.glance_pinned(self.title) if self.pinned else menu.glance(self.title)
             except Exception as e:
                 self.error = f"{type(e).__name__}: {e}"
             self.saw(quest, turn)
-            every = self.CONFIRM if self._finished else self.every
+            self.saw_beside(listed, turn)
+            every = self.CONFIRM if self._finished or self._other else self.every
             stop.wait(max(0.2, every - (self.now() - began)))
+
+    def saw_beside(self, listed, turn=None):
+        """Take in the whole pinned list: another quest that two looks in a row say is finished ends the stay, too."""
+        try:
+            title = self.beside(listed) if self.beside and listed and not self.done else None
+        except Exception as e:
+            self.error, title = f"{type(e).__name__}: {e}", None
+        with self._lock:
+            if turn is not None and turn != self._turn or self.done:
+                return
+            if title and title == self._other:
+                self.done, self.called, self.over = f"{title} is finished", True, title
+            self._other = title
 
     def saw(self, quest, turn=None):
         """Take in one look: a Quest or None. turn: what _turn was when it began."""
@@ -1320,6 +1344,7 @@ class QuestWatch:
             if self._finished >= (3 if gone else 2):
                 need = self.progress[1] if self.progress else self.objective.need
                 self.progress = (need, need) if need else self.progress
+                self.over = self.title if quest.done else None
                 self.done = "quest objective done"
 
     def _mine(self, quest):
@@ -1345,6 +1370,7 @@ class Plan:
     action: str = "gather"  # gather | turn_in (and take the next one) | ant | booster
     giver: str = None       # turn_in: whom to talk to
     colour: str = None      # booster: blue, red or mountain
+    stage: int = 2          # by task: what comes first has the lower one, see _weigh_by_task
 
 
 def whose(entry):
@@ -1391,6 +1417,11 @@ def by_time(settings):
     return settings.get("quest_order") == "easiest"
 
 
+def by_task(settings):
+    """Whether what a quest asks for counts first, and not whose quest it is: pollen, then mobs, then the rest."""
+    return settings.get("quest_order") == "tasks"
+
+
 def _hunting(settings):
     return bool((settings.get("vicious") or {}).get("on"))
 
@@ -1413,7 +1444,7 @@ def shared(settings):
     """Whether the time is shared between the givers' quests and those of Beesmas: with both switched on the givers
     always have something left to do, and the others would never get their turn. Not with the easiest first: there is one
     order for all of them, and what counts is that quests get finished."""
-    return not by_time(settings) and _beesmas_on(settings) and bool(_switched_on(settings) or settings["quests"])
+    return not (by_time(settings) or by_task(settings)) and _beesmas_on(settings) and bool(_switched_on(settings) or settings["quests"])
 
 
 def pollen_left(q):
@@ -1446,11 +1477,11 @@ def rank(quests, wanted, only_listed=False, auto=(), beesmas=False):
 
 
 def _counting(quests, settings):
-    """The quests the settings want worked on, in the list's order. By time those of Beesmas would come among the others,
-    so there they count only if they are switched on or on the list."""
+    """The quests the settings want worked on, in the list's order. By time and by task those of Beesmas would come among
+    the others, so there they count only if they are switched on or on the list."""
     auto, beesmas = _switched_on(settings), _beesmas_on(settings)
     count = rank(quests, settings["quests"], settings["only_listed"], auto, beesmas)
-    if by_time(settings) and not beesmas:
+    if (by_time(settings) or by_task(settings)) and not beesmas:
         listed = rank(quests, settings["quests"], True, auto)
         count = [q for q in count if not of_beesmas(q) or any(q is x for x in listed)]
     return count
@@ -1577,6 +1608,13 @@ def handed_in(quests, giver, name):
     return True
 
 
+def ready_to_hand_in(quests, settings):
+    """The finished quests that the macro hands in itself, in the order it does."""
+    auto, held = _switched_on(settings), held_back(quests)
+    return [q for q in rank(quests, settings["quests"], auto=auto) if q.done and q.turn_in_to and q.turn_in_to not in held
+            and (q.turn_in_to in auto or of_beesmas(q) and takes_it_in(q, settings))]
+
+
 class Wait(NamedTuple):
     """Something that can't be done for a quest now. errand (see errands.ErrandState) or seconds: when it can be again;
     neither: that isn't a matter of time."""
@@ -1588,6 +1626,7 @@ class Wait(NamedTuple):
 
 UNSURE = "no quest of his could be read"
 TOO_LATE = "too close to the end of the run"
+HAND_IN = -100  # Plan.stage
 
 
 def _to_giver(quests, settings, errands, wall):
@@ -1597,19 +1636,17 @@ def _to_giver(quests, settings, errands, wall):
         if giver in auto:
             auto.remove(giver)
             yield Wait(giver, f"not going: {title} may cost you something, turn it in yourself first")
-    for q in rank(quests, settings["quests"], auto=auto):
-        if q.done and q.turn_in_to not in held and \
-                (q.turn_in_to in auto or q.turn_in_to and of_beesmas(q) and takes_it_in(q, settings)):
-            due = errands.due(f"giver:{q.turn_in_to}", wall)
-            yield Plan(None, f"{q.title} - finished", q, action="turn_in", giver=q.turn_in_to) if due else \
-                Wait(q.title, f"finished, back to {q.turn_in_to}", f"giver:{q.turn_in_to}")
+    for q in ready_to_hand_in(quests, settings):
+        due = errands.due(f"giver:{q.turn_in_to}", wall)
+        yield Plan(None, f"{q.title} - finished", q, action="turn_in", giver=q.turn_in_to, stage=HAND_IN) if due else \
+            Wait(q.title, f"finished, back to {q.turn_in_to}", f"giver:{q.turn_in_to}")
     for giver in auto:
         if any(q.turn_in_to == giver and not of_beesmas(q) for q in quests):
             continue
         if not lacks_quest(quests, giver):
             yield Wait(giver, UNSURE)
         elif errands.due(f"giver:{giver}", wall):
-            yield Plan(None, f"{giver} has no quest running", action="turn_in", giver=giver)
+            yield Plan(None, f"{giver} has no quest running", action="turn_in", giver=giver, stage=HAND_IN)
         else:
             yield Wait(giver, "no quest running, back to him", f"giver:{giver}")
 
@@ -1665,8 +1702,14 @@ def _weigh(quests, settings, *more, **named):
     found = _in_order(quests, settings, *more, **named)
     if not settings.get("quest_steps"):
         return found
-    return sorted(found, key=lambda x: step_of(x.quest, x.objective, settings)
-                  if isinstance(x, Plan) and x.objective else -1)
+    steps, out = len(settings["quest_steps"]), []
+    for x in found:
+        if isinstance(x, Plan) and x.objective:
+            place = step_of(x.quest, x.objective, settings)
+            out.append((place, replace(x, stage=place - steps) if place < steps else x))
+        else:
+            out.append((-1, x))
+    return [x for _place, x in sorted(out, key=lambda x: x[0])]
 
 
 def _in_order(quests, settings, now, visited, data, blocked, errands, wall, beesmas_first=False, paces=None,
@@ -1677,6 +1720,9 @@ def _in_order(quests, settings, now, visited, data, blocked, errands, wall, bees
     if errands is not None:
         wall = time.time() if wall is None else wall
         yield from _to_giver(quests, settings, errands, wall)
+    if by_task(settings):
+        yield from _weigh_by_task(quests, settings, now, visited, data, blocked, errands, wall, paces)
+        return
     if by_time(settings):
         yield from _weigh_by_time(quests, settings, now, visited, data, blocked, errands, wall, paces, current)
         return
@@ -1746,6 +1792,49 @@ def _weigh_by_time(quests, settings, now, visited, data, blocked, errands, wall,
             yield Wait(q.title, "needs you: an objective that couldn't be read")
     for q, o in later:
         yield _step(q, o, settings, now, visited, data, blocked, errands, wall)
+
+
+def _weigh_by_task(quests, settings, now, visited, data, blocked, errands, wall, paces):
+    """_weigh by what is asked for, whosever quest it is (asked for on 2026-12-28), so that all of them get on side by side:
+    stage 0  the pollen of the givers' quests and those on the list
+    stage 1  the mobs that are there; ants and boosters
+    stage 2  what fills the time until the mobs are back: petals, tokens, goo. And the pollen of the other quests: with
+             7,000,000,000 of one of Beesmas first, no mob would be beaten for hours
+    In each the field where a part is done soonest comes first (easiest.by_field)."""
+    from bss.macro import easiest
+    count = _counting(quests, settings)
+    first = rank(quests, settings["quests"], True, _switched_on(settings))
+    stages, later = ([], [], []), []
+    for q in count:
+        if q.done:
+            yield from _finished(q, settings, errands)
+            continue
+        todo = _todo(q, errands)
+        if any(not o.done and not any(o is x for x in todo) for o in q.objectives):
+            yield Wait(q.title, TOO_LATE)
+        if q.unread:
+            yield Wait(q.title, "needs you: an objective that couldn't be read")
+        for o in todo:
+            if easiest.comes_along(q, o):
+                later.append((q, o))
+            elif o.kind == "mob" or o.kind in TRIPS:
+                stages[1].append((q, o))
+            else:
+                stages[0 if o.kind == "pollen" and any(q is x for x in first) else 2].append((q, o))
+    how = settings, now, visited, data, blocked, errands, wall
+    for stage, parts in enumerate(stages):
+        for q, o, field in easiest.by_field(parts, *how, paces):
+            step = _step(q, o, *how, field)
+            yield replace(step, stage=stage) if isinstance(step, Plan) else step
+    for q, o in later:
+        yield _step(q, o, *how)
+
+
+def upcoming(quests, settings, now=0.0, visited=None, data=None, blocked=(), errands=None, wall=None,
+             beesmas_first=False, paces=None, current=None):
+    """All that could be done now, as choose() would take it: [Plan]."""
+    return [x for x in _weigh(quests, settings, now, visited, data, blocked, errands, wall, beesmas_first, paces, current)
+            if isinstance(x, Plan)]
 
 
 def choose(quests, settings, now=0.0, visited=None, data=None, blocked=(), errands=None, wall=None,

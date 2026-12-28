@@ -385,7 +385,8 @@ class ForAQuest(unittest.TestCase):
     def test_with_an_objective(self):
         o = Objective("Collect 5 Pollen from the Rose Field.", "pollen", "Rose")
         plan = Plan("Rose", "", Quest("Bucko Bee", "Goo", [o]), o)
-        self.assertEqual(self.go(plan, lambda title, objective: (title, objective)), ("Bucko Bee: Goo", o))
+        watch = self.go(plan, lambda title, objective: types.SimpleNamespace(done=None, of=(title, objective)))
+        self.assertEqual(watch.of, ("Bucko Bee: Goo", o))
         self.assertIsNone(self.go(plan, None))
 
     def test_not_there_and_back_for_ever(self):

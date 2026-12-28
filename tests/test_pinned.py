@@ -282,12 +282,28 @@ class Tracking(unittest.TestCase):
     def test_that_something_is_done_the_menu_confirms_once(self):
         t = self.tracker(quests_of(NOW))
         t.look()
-        self.shown[0] = quests_of(lines("#Polar Bear: Spiced Kebab", "Complete! Talk to Polar Bear."))[0]
+        left = self.shown[1]
+        self.shown[1] = q.Quest(left.giver, left.name, left.objectives[1:], 1)
         self.assertTrue(t.look()[1])
-        self.list = p.update(menu(), self.shown[:1])
+        self.list = p.update(menu(), self.shown[1:2])
         self.assertTrue(t.look()[1])
         quests, opened = t.look()
-        self.assertEqual((opened, quests[1].done), (False, True))
+        self.assertEqual((opened, [o.done for o in quests[2].objectives[-2:]]), (False, [True, False]))
+
+    def test_a_quest_that_says_it_is_finished_needs_no_menu(self):
+        """Two pictures in a row have to say so: 24 s sooner on the way to its giver."""
+        t, over = self.tracker(quests_of(NOW)), quests_of(lines("#Polar Bear: Spiced Kebab", "Complete! Talk to Polar Bear."))[0]
+        t.look()
+        polar, self.shown[0] = self.shown[0], over
+        quests, opened = t.look()
+        self.assertEqual((opened, quests[1].done, t.look()[1]), (False, True, False))
+        t = self.tracker(quests_of(NOW))
+        t.look()
+        now, then = [over, *self.shown[1:]], [polar, *self.shown[1:]]
+        pictures = [now, then]
+        t.looks = lambda: pictures.pop(0)
+        quests, opened = t.look()
+        self.assertEqual((opened, quests[1].done), (False, False))
 
     def test_a_look_that_went_wrong_is_taken_again_before_the_menu_is_opened(self):
         t = self.tracker(quests_of(NOW))
@@ -452,6 +468,34 @@ class Watch(unittest.TestCase):
         w.saw(quests_of(NOW)[1])
         self.assertEqual((w.progress, w.done), ((4, 50), None))
         self.assertEqual(self.opened, [])
+
+    def test_another_pinned_quest_is_finished(self):
+        """The bamboo for one served the other as well. Two looks in a row, and only what may be handed in."""
+        w, listed = self.watch(quests_of(NOW)[1]), quests_of(NOW)
+        listed[0] = quests_of(lines("#Polar Bear: Spiced Kebab", "Complete! Talk to Polar Bear."))[0]
+        w.beside = lambda seen: next((x.title for x in seen if x.done), None)
+        w.open()
+        for seen in (listed, quests_of(NOW), listed, None, listed):
+            w.saw_beside(seen)
+            self.assertIsNone(w.done)
+        w.saw_beside(listed, turn=-1)  # begun before the menu was opened
+        self.assertIsNone(w.done)
+        w.saw_beside(listed)
+        self.assertEqual((w.done, w.called, w.over),
+                         ("Polar Bear: Spiced Kebab is finished", True, "Polar Bear: Spiced Kebab"))
+        w.open()
+        w.beside = lambda seen: 1 / 0
+        w.saw_beside(listed)
+        self.assertEqual((w.done, w.over, w.error), (None, None, "ZeroDivisionError: division by zero"))
+
+    def test_the_thread_reads_the_list_once_for_both(self):
+        looks, listed = [], quests_of(lines("#Polar Bear: Spiced Kebab", "Complete! Talk to Polar Bear.")) + quests_of(NOW)[1:]
+        eyes = types.SimpleNamespace(pinned_list=lambda: looks.append(1) or listed)
+        w = q.QuestWatch(None, lambda: eyes, "Bucko Bee: Petals", menu()[2].objectives[1], pins=lambda t: quests_of(NOW)[1])
+        w.CONFIRM, w.beside = 0.01, lambda seen: next((x.title for x in seen if x.done), None)
+        w.open()
+        w._thread.join(5)
+        self.assertEqual((w.done, w.progress, len(looks)), ("Polar Bear: Spiced Kebab is finished", (4, 50), 2))
 
     def test_progress_never_goes_back(self):
         w = self.watch(quests_of(NOW)[1])

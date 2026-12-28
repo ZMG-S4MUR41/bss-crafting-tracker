@@ -4,11 +4,13 @@ A task only talks to ctx: ctx.controller (keys and time), ctx.walker, ctx.runner
 ctx.detect (screen questions), ctx.state (shared notes such as where the player is) and ctx.log.
 """
 
+import copy
 import math
 import re
 from dataclasses import replace
 
 from bss.core.contracts import BrokenOff, StopRequested
+from bss.macro import pinned
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
 from bss.macro.course import Course
 from bss.macro.petals import Petals
@@ -95,6 +97,7 @@ class GatherTask(Task):
     above, course = False, None  # whether the camera is straight above; what is known of the tokens, during a stay
     goes_on = False    # state["full_only"]: whether a stay for a quest goes on past its time while it brings something
     ON_S = 1800        # but not for longer than that: then another look at all the quests
+    still_best = None  # still_best(ctx): whether that would be the next stay as well; else it doesn't go on
     REACH = 6.0    # tiles a round should have on every side; closer to the edge it goes round a point further in
 
     def __init__(self, field, route_to, route_back=None, pattern="snake", size="M", reps=3,
@@ -360,6 +363,7 @@ class GatherTask(Task):
                 if not stay and full_only and self.goes_on and clock.now() - since + self.max_s <= self.ON_S:
                     progress = self.progress()
                     stay, had = bool(progress and had and progress != had), progress
+                    stay = stay and (not self.still_best or self.still_best(ctx))
                 if stay and balloon_waits(ctx):
                     reason = "time to convert the hive balloon"
                 elif stay:
@@ -1466,6 +1470,14 @@ def beesmas_turn(ctx):
     return times[True] < times[False]
 
 
+def part_in_words(plan):
+    """"Polar Bear: Ladybug Poppers: Defeat 30 Ladybugs in Strawberry"."""
+    if not plan.objective:
+        return f"to {plan.giver}" + (f" with {plan.quest.title}" if plan.quest else " for a quest")
+    what = re.split(r"\s+[\d.,]+\s*/", plan.objective.text)[0].rstrip(". ")
+    return f"{plan.quest.title}: {what}" + (f" in {plan.field}" if plan.field else "")
+
+
 class QuestTask(Task):
     """Work on quests: read the menu at the hive, go to the best field for the next one, and look again.
 
@@ -1490,25 +1502,42 @@ class QuestTask(Task):
 
     pin(quests, plan): before a stay for plan, pins that quest and the givers' to the screen (pinned.Tracker).
 
-    order(quests, ctx): easiest.order for them, when the easiest is to be done first, else []. For the log: plan() goes by
-    it anyway. paces: the easiest.Paces that learns from the stays."""
+    order(quests, ctx): easiest.order for them, or []. For the log: plan() goes by it anyway. paces: the easiest.Paces
+    that learns from the stays.
+
+    upcoming(quests, ctx): quests.upcoming for them, with the quests side by side (quest_order "tasks"). Then every stay
+    is a part of its own: it ends when something of a lower Plan.stage can be done, as mobs that are back.
+
+    to_hand_in(quests, ctx): the finished ones of them that a talk can hand in right now. One that gets finished during
+    a stay for another ends it, and at the hive that goes before the dispensers and the planters (ready)."""
 
     name = "quests"
-    priority = 1
+    priority = AFTER_ALL = 1
+    HAND_IN_FIRST = 5.5  # after the honey and the hunt at night, before the dispensers (errands.py) and the planters
     max_failures = 12  # one field's trouble shouldn't end quest work; the field itself is left out after 2
     rest_s = 600       # nor should trouble everywhere: left out for good, it stood on the pad for the rest of the run
     FORGIVE_S = 600
     MOST_S = 3600  # what keeps failing (a field, a talk) is tried less and less, but at least this often
     LOOKS = 3      # at a quest menu that can't be read, LOOK_GAP_S apart
     LOOK_GAP_S = 4
+    TOLD = 4       # parts of the quests that the log names as the next ones
     STAY_S = 600   # so long in a field at least, before an errand or a menu that couldn't be read ends the stay
     LAST_S = 300   # before the run's end: no use in going anywhere else any more
+    LEAST_S = 120  # so long at least, with the way there, before a stay ends for a part that comes first
+    NO_USE_S = 900  # for one that it ended for and that then wasn't done, it doesn't end again; nor goes such a talk first
     TELL_S = 900   # a talk in an earlier run: by then the player may have handed the quest in, and counted it
 
     def __init__(self, read, plan, make_gather, fallback, minutes=10, mob_minutes=3, trips=None, auto=(),
                  stuck=None, make_watch=None, errand=None, meanwhile=None, waits=None, hands_in=None, pin=None,
-                 order=None, paces=None):
+                 order=None, paces=None, upcoming=None, to_hand_in=None):
         self.order, self.paces, self.told_order = order, paces, None
+        self.upcoming = upcoming
+        self.to_hand_in = to_hand_in or (lambda quests, ctx: [q for q in quests if q.done and self.hands_in(q)])
+        # What the last stay ended for before its time: (key of a part, the stage of the stay's plan), or (title of a
+        # finished quest, None)
+        self.left_for = None
+        self.no_use = {}       # such a one that wasn't done then -> until when no stay ends for it
+        self.not_first = 0.0   # until then no talk goes before the dispensers: the last one that did failed
         self.pin = pin or (lambda quests, plan: None)
         self.hands_in = hands_in or (lambda quest: quest.turn_in_to in self.auto)
         self.read, self.plan, self.make_gather, self.make_watch = read, plan, make_gather, make_watch
@@ -1527,9 +1556,18 @@ class QuestTask(Task):
         self.called = self.undone = None  # the errand a stay last ended for; one that nobody did after that
 
     def ready(self, ctx):
-        return not ctx.state.get("need_convert")
+        if ctx.state.get("need_convert"):
+            return False
+        self.priority = self.HAND_IN_FIRST if self.hand_in_waits(ctx) else self.AFTER_ALL
+        return True
+
+    def hand_in_waits(self, ctx):
+        """Whether a quest is known to be finished that a talk can hand in now."""
+        return ctx.controller.clock.now() >= self.not_first and bool(self.quests and self.to_hand_in(self.quests, ctx))
 
     def time_passed(self, seconds):
+        self.not_first -= seconds
+        self.no_use = {what: until - seconds for what, until in self.no_use.items()}
         for stay in self.stays.values():
             stay[2] -= seconds
         for failure in self.field_failures.values():
@@ -1651,11 +1689,11 @@ class QuestTask(Task):
             self.stays[key][2] = until  # not in the menu any more, or its field is to be left alone
         return None
 
-    def without_stalled(self, now):
+    def without_stalled(self, now, quests=None):
         """The quests, less the objectives set aside. aside says how many: a quest that lacks one isn't finished, but
         it was read."""
         out = []
-        for q in self.quests:
+        for q in self.quests if quests is None else quests:
             left = [o for o in q.objectives if now >= self.stays.get(self._key(q, o), (0, 0, 0.0))[2]]
             out.append(q if len(left) == len(q.objectives) else
                        replace(q, objectives=left, boxes=max(q.boxes or 0, len(q.objectives)),
@@ -1670,6 +1708,7 @@ class QuestTask(Task):
         note(ctx, "trip", action=plan.action, giver=plan.giver, colour=plan.colour, worked=bool(worked))
         if plan.action != "turn_in" or not worked:
             return
+        self.not_first = 0.0
         if plan.quest:  # it can come round again, and starting at 0 once more is no standing still
             for key in [k for k in self.stays if k[0] == plan.quest.title]:
                 del self.stays[key]
@@ -1695,24 +1734,81 @@ class QuestTask(Task):
         self.in_vain[plan.giver] = times = self.in_vain.get(plan.giver, 0) + 1
         ctx.errands.mark(f"giver:{plan.giver}", ctx.now(), wait=min(self.MOST_S, 600 * 2 ** (times - 1)))
 
-    def next_plan(self, ctx):
+    def ahead(self, ctx, field):
+        """ctx as next_plan wants it to tell, during a stay in this field, what would come next: changing it changes
+        nothing of the run's, so the watch's thread can ask as well. A mob of this field is fought right here."""
+        now, ahead = ctx.controller.clock.now(), copy.copy(ctx)
+        ahead.state = {**ctx.state, "mob_visits": {**(ctx.state.get("mob_visits") or {}),
+                                                   **{(mob, field): now for mob in load_data()["mobs"]}}}
+        return ahead
+
+    def key_of(self, plan):
+        return self._key(plan.quest, plan.objective) if plan.objective else (plan.action, plan.giver)
+
+    def comes_first(self, ctx, since, plan, field):
+        """Why to end the stay for this plan that began at `since`: a part of a lower stage can be done now, or None."""
+        now = ctx.controller.clock.now()
+        if not self.upcoming or now - since < self.LEAST_S:
+            return None
+        found = self.next_plan(self.ahead(ctx, field))
+        if found is None or found.stage >= plan.stage or self.no_use.get(self.key_of(found), 0.0) > now:
+            return None
+        self.left_for = self.key_of(found), plan.stage
+        return f"back to the quests: {found.why}"
+
+    def still_best(self, ctx, plan, field, watch):
+        """Whether the stay for this plan, whose time is up, would be the next one again."""
+        got, quests = getattr(watch, "progress", None), self.quests
+        if got and got[0] is not None:
+            better = [replace(o, have=got[0]) if o is plan.objective else o for o in plan.quest.objectives]
+            quests = [replace(q, objectives=better) if q.title == plan.quest.title else q for q in quests]
+        found = self.next_plan(self.ahead(ctx, field), quests)
+        return found is not None and (self.key_of(found), found.field) == (self.key_of(plan), field)
+
+    def finished_beside(self, ctx, plan, listed):
+        """The title of a quest that the pinned list (or the menu) says is finished, other than the plan's, and that can
+        be handed in now, or None. Changes nothing, as ahead."""
+        now = ctx.controller.clock.now()
+        for p in listed:
+            if not p.done or p.title == plan.quest.title:
+                continue
+            after = self.with_finished(p)
+            for q in self.to_hand_in(after, ctx) if after else ():
+                if pinned.named([q], p.title) and self.no_use.get(q.title, 0.0) <= now:
+                    return q.title
+        return None
+
+    def with_finished(self, seen):
+        """The quests as known, with this one as it was just seen: finished. None if that can't be told."""
+        old = pinned.named(self.quests, seen.title)
+        new = pinned.update([old], [seen]) if old else None
+        return new and [new[0] if q is old else q for q in self.quests]
+
+    def next_plan(self, ctx, quests=None):
         """What to do now for a quest, going by the last look at the menu and by the time."""
         now = ctx.controller.clock.now()
         # Longer each time: every try of a field that can't be reached ends the stay in the chosen field
         ctx.state["quest_blocked"] = left_alone(ctx) | {
             f for f, (n, t) in self.field_failures.items()
             if n >= 2 and now - t < min(self.MOST_S, self.FORGIVE_S * 2 ** (n - 2))}
-        return self.plan(self.without_stalled(now), ctx)
+        return self.plan(self.without_stalled(now, quests), ctx)
 
     def time_left(self, ctx, quest=None):
-        """Log the quests' order when it is another than the last time, and return how long this one still takes: "about
-        12 min", or None when the time isn't what they go by."""
+        """Log the quests' order, or that of their parts, when it is another than the last time, and return how long
+        this one still takes: "about 12 min", or None when the time isn't what they go by."""
+        quests = self.without_stalled(ctx.controller.clock.now())
+        if self.upcoming:
+            plans = self.upcoming(quests, ctx)[:self.TOLD]
+            keys = [self.key_of(p) for p in plans]
+            if keys and keys != self.told_order:
+                self.told_order = keys
+                note(ctx, "quest", message="next: " + ", then ".join(map(part_in_words, plans)))
         if not self.order:
             return None
         from bss.macro import easiest
-        lefts = self.order(self.without_stalled(ctx.controller.clock.now()), ctx)
+        lefts = self.order(quests, ctx)
         titles = [x.quest.title for x in lefts if x.doable]
-        if titles and titles != self.told_order:
+        if titles and titles != self.told_order and not self.upcoming:
             self.told_order = titles
             note(ctx, "quest", message=f"quest order: {easiest.in_words(lefts)}")
         return next((easiest.about(x.minutes) for x in lefts if quest and x.quest.title == quest.title), None)
@@ -1766,6 +1862,26 @@ class QuestTask(Task):
             return f"back to the quests: {plan.why}"
         return None if read or now - since < self.STAY_S else "another look at the quest menu"
 
+    def is_over(self, title, plan):
+        """This quest was seen to be finished during the stay (None: none was). At the hive it is handed in first."""
+        quest = title and next((q for q in self.quests if q.title == title), None)
+        if quest and not quest.done:
+            done = replace(quest, objectives=[replace(o, done=True, have=o.need) for o in quest.objectives],
+                           boxes=len(quest.objectives), aside=0)
+            self.quests = [done if q is quest else q for q in self.quests]
+            if plan is None or title != plan.quest.title:
+                self.left_for = title, None
+
+    def was_it_so(self, plan, now):
+        """The last stay ended for something that comes first: is that done now? If not, no other ends for it soon."""
+        (what, stage), self.left_for = self.left_for or (None, None), None
+        if what is None:
+            return
+        in_vain = plan is None or self.key_of(plan) != what and plan.stage >= stage if stage is not None else \
+            any(q.title == what and not q.done for q in self.quests)
+        if in_vain:
+            self.no_use[what] = now + self.NO_USE_S
+
     def run(self, ctx):
         # Errands come before this task. One that is still open after a stay ended for it isn't being done (the engine
         # lets a task rest after 5 failures): not home for it again after every 10 minutes. Unless another one was done
@@ -1773,11 +1889,14 @@ class QuestTask(Task):
         if ctx.state.pop("dispenser_done", False) or self.called and self.errand(ctx) != self.called:
             self.called = None
         self.undone = self.called
+        if self.hand_in_waits(ctx):
+            self.not_first = ctx.controller.clock.now() + self.NO_USE_S  # if that talk fails; trip takes it back
         read = self.look(ctx)
         if self.paces and read:
             self.paces.read(self.quests)
         now = ctx.controller.clock.now()
         plan = self.next_plan(ctx)
+        self.was_it_so(plan, now)
         while plan is not None and getattr(plan, "action", "gather") == "gather" and self.getting_nowhere(ctx, plan):
             plan = self.next_plan(ctx)
         if plan is None:
@@ -1806,14 +1925,27 @@ class QuestTask(Task):
             minutes = self.mob_minutes if plan.objective.kind == "mob" else self.minutes
         self.pin(self.quests, plan)
 
+        def ends():
+            """Asked by the watch's thread."""
+            return self.errand and self.called_away(ctx, now) or self.comes_first(ctx, now, plan, field)
+
         def check(ctx):
             why = self.called_away(ctx, now)
             if why or plan is None:
                 return why or self.something_to_do(ctx, now, read, field)
-            quest = next((q for q in self.read(ctx, plan.quest.title) or [] if q.title == plan.quest.title), None)
+            quests = self.read(ctx, plan.quest.title) or []
+            quest = next((q for q in quests if q.title == plan.quest.title), None)
             same = [o for o in quest.objectives if (o.kind, o.field, o.colour, o.mob) == (
                 plan.objective.kind, plan.objective.field, plan.objective.colour, plan.objective.mob)] if quest else []
-            return "quest objective done" if same and all(o.done for o in same) else None
+            if same and all(o.done for o in same):
+                over.append(plan.quest.title) if quest.done else None
+                return "quest objective done"
+            beside = self.finished_beside(ctx, plan, quests)
+            if beside:
+                over.append(beside)
+                return f"{beside} is finished"
+            return self.comes_first(ctx, now, plan, field)
+        over, self.left_for = [], None
         try:
             gather = self.make_gather(field, minutes, check, stay_wish(plan) if plan else None)
             gather.for_quest = plan is not None
@@ -1821,8 +1953,11 @@ class QuestTask(Task):
             key = self._key(plan.quest, plan.objective) if plan else None
             watched = plan and self.make_watch and key not in self.doubted
             gather.watch = self.make_watch(plan.quest.title, plan.objective) if watched else None
-            if watched and self.errand:
-                gather.watch.call = lambda: self.called_away(ctx, now)
+            if watched:
+                gather.watch.call = ends
+                gather.watch.beside = lambda listed: self.finished_beside(ctx, plan, listed)
+            if self.upcoming and gather.goes_on:
+                gather.still_best = lambda ctx: self.still_best(ctx, plan, field, gather.watch)
             if self.paces:
                 self.paces.begin(self.quests)
             gather.run(ctx)
@@ -1849,6 +1984,9 @@ class QuestTask(Task):
                 self.stays.pop(self._key(plan.quest, plan.objective), None)  # that was no stay
             raise
         self.field_failures.pop(field, None)
+        self.is_over(over[0] if over else getattr(gather.watch, "over", None), plan)
+        if self.left_for and key in self.stays and ctx.controller.clock.now() - now < self.STAY_S / 2:
+            self.stays[key][1] -= 1  # cut short: whether it brought anything says little
         if field in left_alone(ctx):  # it had to run from there: that was no stay
             self.stays.pop(key, None)
         elif getattr(gather, "left_for", None) == NIGHT:  # cut short: that was none either, nor surely a fight

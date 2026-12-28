@@ -20,7 +20,7 @@ def quest(giver, name, *texts):
 
 def settings(**changes):
     s = {**json.loads(json.dumps(st.DEFAULTS)), "auto_quests": ["Black Bear", "Bucko Bee", "Polar Bear"],
-         "field": "Pine Tree"}
+         "field": "Pine Tree", "quest_order": "easiest"}
     s["beesmas"]["quests"] = True
     return {**s, **changes}
 
@@ -315,16 +315,16 @@ class Night(test_questloop.Night):
 
 class SettingsAndCommands(unittest.TestCase):
     def test_the_setting(self):
-        self.assertEqual(st.DEFAULTS["quest_order"], "easiest")
+        self.assertEqual(st.DEFAULTS["quest_order"], "tasks")
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "s.json"
-            for saved, loaded in (("list", "list"), ("easiest", "easiest"), ("other", "easiest"), (5, "easiest")):
+            for saved, loaded in (("list", "list"), ("easiest", "easiest"), ("other", "tasks"), (5, "tasks")):
                 path.write_text(json.dumps({"quest_order": saved}), encoding="utf-8")
                 self.assertEqual(st.load(path)["quest_order"], loaded)
 
     def test_the_switch(self):
         run_with = test_questloop.CommandLine.run_with
-        for args, order in (((), "easiest"), (("--quest-order", "list"), "list"), (("--quests", "Brown Bear"), "list"),
+        for args, order in (((), "tasks"), (("--quest-order", "list"), "list"), (("--quests", "Brown Bear"), "list"),
                             (("--quests", "Brown Bear", "--quest-order", "easiest"), "easiest")):
             self.assertEqual(run_with(self, *args)["quest_order"], order, args)
 

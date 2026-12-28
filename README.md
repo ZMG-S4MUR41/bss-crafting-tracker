@@ -136,23 +136,29 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   The second takes every pattern plus each field's setup (pattern, size, camera turns, sprinkler spot).
 - **Quests or a field**: `--mode field --field Rose` stays in one field. `--mode quests` reads the game's quest
   menu and goes where the next unfinished objective can be done; `--quests "Brown Bear, Riley Bee: Extraction"`
-  puts those first and `--only-listed` leaves the rest alone. Without `--quests` it does the quest first that takes the
-  least time, see the next point. Quests from the
+  puts those first and `--only-listed` leaves the rest alone. Without `--quests` it works on all of
+  them side by side, see the next point. Quests from the
   givers you switch on (`--auto-quests`) always count, whatever they are called: the next one takes the place of the one
   on your list. It gathers in `--field` only while there is nothing to do for any quest, for example until a mob is back,
   and the log says what it waits for.
-- **Easiest first** (`--quest-order easiest`, the default; **not yet tried in the game**): before each stay the macro
+- **Pollen first** (`--quest-order tasks`, the default; **not yet tried in the game**): the macro works on all your quests
+  side by side, part by part. First comes the pollen for the givers you switched on and the quests on your
+  list, then the mobs that are there, for any quest, with ants and field boosters. While the mobs are on cooldown it does
+  the rest, what takes the least time first: petals, ability tokens, goo, and the pollen of Beesmas quests and all others.
+  It goes back to the mobs as soon as they are there again. So it may do a part for Polar Bear, then one for Bucko Bee, then Polar Bear
+  again. A quest that is complete is turned in at once, before any dispenser or planter, if its giver is switched on;
+  finished quests from other givers wait for you.
+- **Easiest first** (`--quest-order easiest`; **not yet tried in the game**): before each stay the macro
   works out how many minutes every quest still takes, and does the shortest first. It goes by what is left and how fast
   that came in there in earlier stays, which it keeps in `bss_macro_state.json`; until it has seen a field it uses set
   values, some of them guesses. A field that helps two quests is worth more, waiting for a mob or an ant pass runs beside
   the gathering, and it changes to another quest only when that takes less than two thirds of the time. Quests with parts
   that only you can do come last. Beesmas quests, if switched on, are in the same order. The log says it: `quest order:
-  Black Bear: Pepper Patrol about 5 min, ...`. `--quest-order list`, or **By my list** on the Macro page under **What to
-  do**, goes by your list instead.
-- **What to do first**: under **Quests** on the Macro page you can put giver and task in your own order, such as `Bucko
-  Bee: pollen`, `Polar Bear: pollen`, `Every giver: mobs`, `Bucko Bee: petals`. It does the first one that can be done
-  now, whatever the order above says; everything else follows. Turning quests in and taking new ones stays the first of
-  all.
+  Black Bear: Pepper Patrol about 5 min, ...`. `--quest-order list` goes by your list instead. All
+  three are on the Macro page under **Quests**: **Pollen first**, **Easiest first**, **By my list**.
+- **What to do first**: for exceptions to that order, on the same page. Put giver and task in it, such as `Bucko Bee:
+  petals` and then `Polar Bear: mobs`: it does the first one that can be done now, before everything else. It can stay
+  empty. Turning quests in and taking new ones stays the first of all.
 - **Petals**: for a quest that asks for petals the macro leaves the tokens alone. It walks to a bloom of the right
   colour, stays beside it until it bursts, and runs for the petals, which are gone after about two seconds. A petal
   counts only when its colour is one the quest asks for. With no bloom in sight it walks its pattern. This needs the
@@ -197,12 +203,12 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   riskiest: only by cannon, only in the first 80 seconds of a night, over 11 jumps to the Moon.
 - **Mobs and blooms**: a mob quest goes to a field that mob guards, then to its other fields or another quest
   until it respawns. Petals of one colour go to the field where blooms have that colour most often (wiki). There
-  are no published spawn rates per field, so "any petals" goes to `--bloom-field`. Within a quest, mobs that are back come
-  first, then the gathering. When the best field for a colour can't be reached, or the Coconut Crab is there, it takes
+  are no published spawn rates per field, so "any petals" goes to `--bloom-field`. With **Easiest first**
+  and **By my list**, the mobs of a quest that are back come before its gathering. When the best field for a colour can't be reached, or the Coconut Crab is there, it takes
   another field of that colour.
 - **Full backpack**: honey is made at the hive only when the backpack is full. Until then the macro stays out: at the end
-  of a field's time it goes on there as long as the quest moves on, for up to half an hour. When it is at the hive for something
-  else, it goes on with what is in the bag. That pollen is lost if the character dies or has to reset. With the switch
+  of a field's time it goes on there as long as the quest moves on, for up to half an hour. Two readings in a row have to say that
+  it is full. When it is at the hive for something else, it goes on with what is in the bag. That pollen is lost if the character dies or has to reset. With the switch
   "Make honey only with a full backpack" off, it makes honey after every stay (`tasks.FULL_BAG`).
 - **Hive balloon**: when the bag is empty after making honey the macro stays at the hive until the balloon over it is used up too, because
   only then does the game give the Balloon Blessing. That takes up to 10 minutes longer; what is left after that stays in

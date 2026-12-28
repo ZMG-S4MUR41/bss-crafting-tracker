@@ -583,8 +583,10 @@ def quest_eyes(ocr):
     """The quest menu for the thread that looks at it while the character gathers. Made on that thread, as ScreenDriver
     wants it, and with nothing in it that could click or scroll."""
     drv = ScreenDriver()
-    return questlog.QuestMenu(types.SimpleNamespace(game_frame=drv.game_frame, game_window=drv.game_window), ocr,
+    eyes = questlog.QuestMenu(types.SimpleNamespace(game_frame=drv.game_frame, game_window=drv.game_window), ocr,
                               time.sleep)
+    eyes.pinned_list = lambda: pinned.read(drv.game_frame(), ocr)
+    return eyes
 
 
 def aim(drv):
@@ -844,9 +846,20 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
                 if pins:
                     pins.stale()
         return go
+
+    def to_hand_in(quests, ctx):
+        """The finished quests that a talk can hand in right now."""
+        now = ctx.now()
+        if errands.time_left(ctx) <= errands.TRIP_S:
+            return []
+        return [q for q in questlog.ready_to_hand_in(quests, settings)
+                if ctx.errands.due(f"giver:{q.turn_in_to}", now)]
+
     if settings["mode"] == "quests":
         ctx.state["shut"] = None  # which machines of Beesmas aren't unlocked: the quest menu tells
-        tasks.append(QuestTask(
+        by_task = questlog.by_task(settings)
+        timed = by_task or questlog.by_time(settings)
+        quests = QuestTask(
             read=read_menu, plan=lambda quests, ctx: plan(quests, ctx, beesmas_first=beesmas_turn(ctx)),
             make_gather=lambda f, mins, check, wish: gather_in(f, minutes=mins, check=check, wish=wish),
             fallback=settings["field"], minutes=settings["quest_minutes"], trips={k: then_look(t) for k, t in trips_for(ctx).items()},
@@ -854,7 +867,12 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
             make_watch=make_watch, errand=calls if waiting else None, meanwhile=stand_in(settings),
             waits=lambda quests, ctx: plan(quests, ctx, questlog.waiting),
             hands_in=lambda quest: questlog.takes_it_in(quest, settings), pin=pin, paces=paces,
-            order=(lambda quests, ctx: plan(quests, ctx, easiest.order)) if questlog.by_time(settings) else None))
+            order=(lambda quests, ctx: plan(quests, ctx, easiest.order)) if timed else None,
+            upcoming=(lambda quests, ctx: plan(quests, ctx, questlog.upcoming)) if by_task else None,
+            to_hand_in=to_hand_in)
+        tasks.append(quests)
+        first = convert.errand  # the balloon can wait, a finished quest shouldn't
+        convert.errand = lambda ctx: quests.hand_in_waits(ctx) or bool(first and first(ctx))
         return tasks
     turns = [f for f in settings["rotation"] if f in fields]
     if len(turns) > 1:

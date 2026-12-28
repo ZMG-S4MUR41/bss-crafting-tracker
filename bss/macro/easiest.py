@@ -273,6 +273,31 @@ class _Reckoner:
         return max(saved, default=0)
 
 
+def by_field(parts, settings, now, visited, data, blocked, errands, wall, paces=None):
+    """parts: [(quest, objective)] of any quests -> [(quest, objective, field)] in the order to do them. A field counts by
+    its minutes for each part that gets on there, the way included, the fewest first. In a field the longest part first:
+    the stay goes on until that one is done, and the others are done on the way. What names no field goes where another
+    one takes it anyway, if that is no longer. Mobs and trips: mobs first, by the time to beat them."""
+    r = _Reckoner(settings, now, visited, data, blocked, errands, wall, paces)
+    fields, where, others = {}, {}, []
+    gather = [i for i, (_q, o) in enumerate(parts) if o.kind in ("pollen", "goo", "petals", "tokens")]
+    for i in sorted(gather, key=lambda i: not parts[i][1].field):
+        o = parts[i][1]
+        there = r.there(o)[:1] + [f for f in fields if f not in r.blocked and serves(o, f, r.data)]
+
+        def longer(f, o=o):
+            return max(0, r.minutes(o, f) - fields.get(f, 0)) + (0 if f in fields else WAY_MIN)
+        where[i] = f = min(there, key=longer)
+        fields[f] = max(fields.get(f, 0), r.minutes(o, f))
+    many = Counter(where.values())
+    for i, (q, o) in enumerate(parts):
+        if i not in where:
+            work = r.fights(o)[1] if o.kind == "mob" else r.trips(o)[1] if o.kind in ("ant", "booster") else 0
+            others.append((o.kind != "mob", work, i))
+    out = sorted(((fields[f] + WAY_MIN) / many[f], f, -r.minutes(parts[i][1], f), i) for i, f in where.items())
+    return [(*parts[i], where[i]) for *_, i in out] + [(*parts[i], None) for *_, i in sorted(others)]
+
+
 def comes_along(q, o):
     """The 1,000 snowflakes of a Beesmas quest: they take days, and come in whatever field it is in."""
     return o.kind == "tokens" and not (o.field or o.colour) and of_beesmas(q)

@@ -197,16 +197,15 @@ def summary(s):
         only = [listed[0] if len(listed) == 1 else f"the {len(listed)} quests on your list"] if listed else []
         if givers:
             only.append(f"the quests from {words(givers) if len(givers) < 4 else f'the {len(givers)} givers you switched on'}")
-        easiest = s["quest_order"] == "easiest"
+        order = {"tasks": ", pollen first, then mobs, then the rest", "easiest": ", the easiest first"}.get(s["quest_order"])
         steps = s["quest_steps"]
-        first = f", {steps[0][0]}: {steps[0][1]} before the rest" if steps else ""
+        first = f", {steps[0][0]}: {steps[0][1]} before everything else" if steps else ""
         if not s["only_listed"]:
-            text = "Works on your quests" + (
-                ", the easiest first" if easiest else ", the ones on your list first" if listed else "")
+            text = "Works on your quests" + (order or (", the ones on your list first" if listed else ""))
         elif not only:
             text = "Works on no quests, because your list is empty and no quest giver is switched on"
         else:
-            text = f"Works only on {words(only)}" + (", the easiest first" if easiest and (givers or listed[1:]) else "")
+            text = f"Works only on {words(only)}" + (order if order and (givers or listed[1:]) else "")
         out = [f"{text}{first}, and gathers in {s['field']}{' in between' if only or not s['only_listed'] else ''}."]
     elif len(turns) > 4:
         out = [f"Gathers in {len(turns)} fields in turn, in each for its own time."]
@@ -753,13 +752,21 @@ class MacroPage:
                    tip="Brings the game to the front and looks through your quest menu.")
         read.pack(side="right")
         read.enable(not self.macro_busy)
-        by_list = self.macro["quest_order"] == "list"
-        which = Segments(wrap, (("easiest", "Easiest first"), ("list", "By my list")), self.macro["quest_order"],
+        by_list, by_task = (self.macro["quest_order"] == x for x in ("list", "tasks"))
+        which = Segments(wrap, (("tasks", "Pollen first"), ("easiest", "Easiest first"), ("list", "By my list")), self.macro["quest_order"],
                          lambda v: self.macro_set("quest_order", v, True))
         which.pack(anchor="w", pady=(0, 8))
         for v, b in which.buttons.items():
             b.macro_key = ("quest order", v)
-        if not by_list:
+        if by_task:
+            self.macro_text(wrap, "It works on all your quests side by side: first the pollen for the givers you switched "
+                                  "on, then the mobs, and petals, tokens and goo while it waits for mobs to come back. "
+                                  "As soon as a quest is done, it is turned in, if you switched its giver on.", 0, pady=(0, 12))
+            if order:
+                self.macro_text(wrap, ("Only what is on your list counts now, not its order." if self.macro["only_listed"]
+                                       else "Pollen for the quests on your list comes first, too. Their order doesn't "
+                                            "count now."), 0, pady=(0, 4))
+        elif not by_list:
             self.macro_text(wrap, "It works out how long each quest still takes, from how fast things came in so far, and "
                                   "does the shortest first. Quests with parts that only you can do come last.", 0,
                             pady=(0, 12))
@@ -784,7 +791,7 @@ class MacroPage:
             self.label(row, str(i), H(11), HONEY if by_list else FAINT, width=2, anchor="w").pack(side="left", padx=(0, 8))
             self.macro_movers(row, title, i == 1, i == len(order), lambda step, t=title: self.macro_set(
                 "quests", move_quest(self.macro["quests"], t, step), True), lambda t=title: self.macro_toggle_quest(t))
-            self.macro_quest_name(row, title, S(11), lambda t=title: state(t), CREAM if by_list else FAINT)
+            self.macro_quest_name(row, title, S(11), lambda t=title: state(t), CREAM if by_list or by_task else FAINT)
         rest = [t for t in known if t not in order]
         if rest:
             self.label(wrap, "Click a quest to put it on the list", B(9), FAINT).pack(
@@ -817,8 +824,9 @@ class MacroPage:
         """The player's own order of work: a giver and a kind of task each (quests.step_of)."""
         self.anchor("Macro", "What to do first", self.section(wrap, "What to do first"))
         steps = self.macro["quest_steps"]
-        self.macro_text(wrap, "Put giver and task in your own order, such as Bucko Bee's pollen and then Polar Bear's "
-                              "pollen. It does the first one that can be done now. Everything else comes after them.", 0,
+        self.macro_text(wrap, "Only for exceptions: what you put here comes before everything else, such as Bucko Bee's "
+                              "petals and then Polar Bear's mobs. It does the first one that can be done now. Leave it "
+                              "empty to go by the order above.", 0,
                         pady=(0, 8))
 
         def put(new):
@@ -864,7 +872,8 @@ class MacroPage:
         def give(giver, on):
             self.macro_set("auto_quests", [g for g in GIVERS if (on if g == giver else g in self.macro["auto_quests"])])
         self.macro_text(wrap, "When a quest from a giver you switch on is done, it walks there, turns it in and takes "
-                              "the next one. Quests that need feeding or crafting stay for you.", 0)
+                              "the next one. Finished quests from the others wait until you turn them in yourself or "
+                              "switch their giver on. Quests that need feeding or crafting stay for you.", 0)
         self.macro_text(wrap, "Taking a quest can't be undone in the game.", 4, CREAM)
         grid = tk.Frame(wrap, bg=BG)
         grid.pack(anchor="w", pady=(8, 0))

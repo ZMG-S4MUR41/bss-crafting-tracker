@@ -552,6 +552,7 @@ class Time(Case):
     def test_what_goes_by_real_time_has_come_nearer(self):
         quest = QuestTask.__new__(QuestTask)
         quest.name, quest.stays, quest.field_failures = "quests", {"a": [None, 0, 3600.0]}, {"Rose": [2, 100.0]}
+        quest.not_first, quest.no_use = 900.0, {"Polar Bear: Poppers": 700.0}
         other = Task()
         ctx = types.SimpleNamespace(state={"mob_visits": {("Ladybug", "Clover"): 50.0}, "balloon_at": 20.0},
                                     crabs=types.SimpleNamespace(until=7200.0), controller=self.c)
@@ -560,6 +561,7 @@ class Time(Case):
         live.time_passed(ctx, e, 600)
         self.assertEqual((ctx.state["mob_visits"], ctx.state["balloon_at"]), ({("Ladybug", "Clover"): -550.0}, -580.0))
         self.assertEqual((quest.stays["a"][2], quest.field_failures["Rose"][1]), (3000.0, -500.0))
+        self.assertEqual((quest.not_first, quest.no_use), (300.0, {"Polar Bear: Poppers": 100.0}))
         self.assertEqual((ctx.crabs.until, e.next_ready["task"]), (6600.0, 300.0))
 
     def test_haste_is_looked_at_again(self):

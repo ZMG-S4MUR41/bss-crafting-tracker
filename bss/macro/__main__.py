@@ -55,7 +55,8 @@ def main(argv=None):
     r.add_argument("--quest-minutes", type=float, help="longest stay in a field for a quest (default: the field's own)")
     r.add_argument("--quests", help='work on these first, e.g. "Brown Bear, Riley Bee: Extraction" (with '
                                      '--only-listed: on no others). Goes by this list unless --quest-order says otherwise')
-    r.add_argument("--quest-order", choices=QUEST_ORDERS, help="easiest: the quest that is done soonest first; list: by "
+    r.add_argument("--quest-order", choices=QUEST_ORDERS, help="tasks: pollen for the givers' quests first, then mobs, "
+                                                               "then petals and tokens; easiest: the quest that is done soonest first; list: by "
                                                                "--quests or the list on the Macro page")
     r.add_argument("--only-listed", action="store_true", help="leave quests not named in --quests alone, but for those "
                                                                  "of the --auto-quests givers")
@@ -236,6 +237,12 @@ def show_quests(settings):
             where = "done" if o.done else trip or "/".join(quests.fields_for(o, settings, quests.load_data())) \
                 or "not something it can do"
             print(f"    {o.text}  -> {where}")
+    if settings["quest_order"] == "tasks":
+        kinds = ("pollen", "mobs", "the rest")
+        parts = [x for x in quests.upcoming(found, settings, **when) if x.objective]
+        print("In this order:" if parts else "")
+        for i, x in enumerate(parts, 1):
+            print(f"    {i}. {kinds[x.stage]}: {x.why}  -> {x.field or x.action}")
     plan = quests.choose(found, settings, **when)
     what = plan and (plan.field or f"{plan.action.replace('_', ' ')} {plan.giver or plan.colour or ''}".strip())
     print("Next:", f"{what} ({plan.why})" if plan else f"no quest to work on; gathering in {settings['field']} "

@@ -267,13 +267,16 @@ class Tracker:
             if self.gone(seen):  # you handed it in, or unpinned it
                 self.stale()
         self.shown = [x.title for x in seen] if seen is not None else self.shown
+        over = None
         for more in range(self.LOOKS if self.quests is not None and self.now() - self.at < self.OFTEN_S else 0):
             if more:  # a word that came out wrong may be read right in the next picture
                 self.wait(0.7)
                 seen = self.looks()
             new = update(self.quests, seen) if seen else None
-            # Something is done: by a bar that isn't there any more, or that was passed over. The menu tells, this once
-            if new is not None and _done(new) == _done(self.quests) and (
+            # Something is done: by a bar that isn't there any more, or that was passed over. The menu tells, this once.
+            # Not for "Complete! Talk to Polar Bear." in two pictures in a row: nothing that is passed over says that
+            before, over = over, _finished(self.quests, new, seen) if new is not None else None
+            if new is not None and (_done(new) == _done(self.quests) or over and over == before) and (
                     only is None and (not self.working or named(seen, self.working))
                     or only is not None and named(seen, only)):
                 self.quests = new
@@ -309,6 +312,15 @@ class Tracker:
             if new:
                 self.log("pinned " + ", ".join(new))
         return [x.title for x in shown]
+
+
+def _finished(quests, new, pinned):
+    """The titles of the quests that got finished, if the list says so in words of each of them and nothing else is
+    done; else None."""
+    change = [x.title for x, old, now in zip(new, _done(quests), _done(new)) if old != now]
+    said = [named(pinned, title) for title in change]
+    return change if change and all(
+        p and any(q._talk_to(o.text) is not None for o in p.objectives) for p in said) else None
 
 
 def _done(quests):

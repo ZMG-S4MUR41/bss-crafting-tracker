@@ -111,8 +111,15 @@ class Summary(unittest.TestCase):
                          "Gathers in Sunflower for 15 minutes at a time.")
 
     def test_the_easiest_quests_first(self):
-        first, only = "the easiest first,", dict(mode="quests", only_listed=True)
-        self.assertEqual(self.says(mode="quests", quests=["Brown Bear"]),
+        for order, first in (("tasks", "pollen first, then mobs, then the rest,"), ("easiest", "the easiest first,")):
+            with self.subTest(order):
+                self.its_order(order, first)
+        self.assertIn("then the rest, Bucko Bee: petals before everything else, and gathers in",
+                      self.says(mode="quests", quest_order="tasks", quest_steps=[["Bucko Bee", "petals"]]))
+
+    def its_order(self, order, first):
+        only = dict(mode="quests", only_listed=True, quest_order=order)
+        self.assertEqual(self.says(mode="quests", quest_order=order, quests=["Brown Bear"]),
                          f"Works on your quests, {first} and gathers in Sunflower in between.")
         self.assertIn(f"only on the 2 quests on your list, {first}", self.says(**only, quests=["a", "b"]))
         self.assertIn(f"only on the quests from Bucko Bee, {first}", self.says(**only, auto_quests=["Bucko Bee"]))
@@ -514,9 +521,23 @@ class Page(unittest.TestCase):
                       "Taking a quest can't be undone", "feeding or crafting stay for you"):
             self.assertIn(words, said)
 
+    def test_pollen_first(self):
+        title = "Brown Bear: Solo"
+        self.open(mode="quests", quests=[title], quest_order="easiest")
+        self.named("Pollen first")[0].invoke()
+        self.redrawn()
+        self.assertEqual((self.app.macro["quest_order"], self.app.macro["quests"]), ("tasks", [title]))
+        said = " ".join(self.texts())
+        for words in ("first the pollen for the givers you switched on, then the mobs", "Pollen for the quests on your list comes first, too",
+                      "Leave it empty to go by the order above", "wait until you turn them in yourself or switch their giver on"):
+            self.assertIn(words, said)
+        self.assertNotIn("Your list doesn't count now", said)
+        self.open(only_listed=True)
+        self.assertIn("Only what is on your list counts now, not its order.", self.texts())
+
     def test_easiest_first_or_by_the_list(self):
         title, note = "Brown Bear: Solo", "Your list doesn't count now. It is kept for when you go by it again."
-        self.open(mode="quests", quests=[title])
+        self.open(mode="quests", quests=[title], quest_order="easiest")
         self.assertIn(note, self.texts())
         dimmed = self.named(title, tk.Label)[0].cget("fg")
         self.named("By my list")[0].invoke()

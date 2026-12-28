@@ -12,6 +12,7 @@ from bss.core.contracts import BrokenOff, Controller, FakeClock, RecordingBacken
 from bss.macro import errands, live
 from bss.macro.engine import Engine, TaskFailed, load_fields
 from bss.macro.errands import ErrandState
+
 from bss.macro.quests import NAME_LOST, Objective, Plan, Quest, load_data, parse_objective
 from bss.macro.settings import DEFAULTS
 from bss.macro.tasks import ConvertTask, GatherTask, QuestTask, RotationTask, beesmas_turn, took_its_turn
@@ -574,6 +575,91 @@ class LooksAgain(unittest.TestCase):
         self.assertEqual((self.asked, watch.done, task.doubted), (None, "glue", set()))
 
 
+class PartByPart(unittest.TestCase):
+    """The new order: a stay ends when something that comes first can be done."""
+
+    PETALS = Quest("Bucko Bee", "Petals", [parse_objective("Catch 50 Blue Bloom Petals in the Clover Field. 4/50")], 1)
+    POLAR = Quest("Polar Bear", "Poppers", [parse_objective("Defeat 30 Ladybugs. 18/30")], 1)
+
+    def setUp(self):
+        self.clock, self.stays, self.back = FakeClock(), [], lambda ctx: False
+        self.ctx = types.SimpleNamespace(state={}, log=None, controller=types.SimpleNamespace(clock=self.clock))
+        self.petals = Plan("Clover", "petals", self.PETALS, self.PETALS.objectives[0], stage=2)
+        self.mob = Plan("Strawberry", "ladybugs", self.POLAR, self.POLAR.objectives[0], stage=1)
+
+        def gather(field, minutes, check, _wish):
+            def run(ctx):
+                began, stay.left_for = self.clock.now(), None
+                while self.clock.now() - began < (minutes or 45) * 60 and not stay.left_for:
+                    self.clock.sleep(30)
+                    stay.left_for = stay.watch.call()
+                stay.watch.called = bool(stay.left_for)
+                self.stays.append((field, self.clock.now() - began))
+            stay = types.SimpleNamespace(field=field, run=run, watch=None)
+            return stay
+        self.task = QuestTask(lambda ctx, only=None: [self.PETALS, self.POLAR],
+                              lambda quests, ctx: self.mob if self.back(ctx) else self.petals, gather, "Pine Tree",
+                              minutes=None, upcoming=lambda quests, ctx: [self.petals],
+                              make_watch=lambda title, objective: types.SimpleNamespace(done=None, called=False, progress=None))
+
+    def test_a_mob_is_back(self):
+        self.back = lambda ctx: self.clock.now() > 1000 and not ctx.state.get("mob_visits", {}).get(("ladybug", "Strawberry"))
+        for _ in range(3):
+            self.task.run(self.ctx)
+        self.assertEqual(self.stays, [("Clover", 1020), ("Strawberry", 180), ("Clover", 2700)])
+        self.assertEqual(self.task.no_use, {})
+
+    def test_what_never_comes_up_at_the_hive_ends_one_stay_only(self):
+        """No home and out again for ever: once for it, and not again for a quarter of an hour."""
+        self.back = lambda ctx: ctx is not self.ctx
+        for _ in range(3):
+            self.task.run(self.ctx)
+        self.assertEqual(self.stays, [("Clover", 120), ("Clover", 900), ("Clover", 900)])
+        self.task.time_passed(100)
+        self.assertEqual(list(self.task.no_use.values()), [self.clock.now() - 900 + 900 - 100])
+
+    def test_looking_ahead_changes_nothing(self):
+        self.ctx.state.update(mob_visits={("ladybug", "Strawberry"): 5.0})
+        before = dict(self.ctx.state)
+        self.back = lambda ctx: ctx.state["mob_visits"][("ladybug", "Clover")] == 200  # that guards this field: fought here
+        self.clock.sleep(200)
+        self.assertEqual(self.task.comes_first(self.ctx, 0, self.petals, "Clover"), "back to the quests: ladybugs")
+        self.assertEqual(self.ctx.state, before)
+        self.assertIsNone(self.task.comes_first(self.ctx, 100, self.petals, "Clover"))  # just there
+        self.assertIsNone(self.task.comes_first(self.ctx, 0, self.mob, "Clover"))
+        self.task.upcoming = None  # another order
+        self.assertIsNone(self.task.comes_first(self.ctx, 0, self.petals, "Clover"))
+
+    def test_it_goes_on_only_for_what_would_come_next_again(self):
+        watch, asked = types.SimpleNamespace(progress=(30, 50)), []
+        self.task.quests = [self.PETALS, self.POLAR]
+        self.task.plan = lambda quests, ctx: asked.append(quests[0].objectives[0].have) or self.petals
+        self.assertTrue(self.task.still_best(self.ctx, self.petals, "Clover", watch))
+        self.assertEqual((asked, self.PETALS.objectives[0].have), ([30], 4))
+        self.task.plan = lambda quests, ctx: self.mob
+        self.assertFalse(self.task.still_best(self.ctx, self.petals, "Clover", watch))
+
+    def test_another_quest_is_finished(self):
+        over = Quest("Polar Bear", "Poppers", [parse_objective("Complete! Talk to Polar Bear.")], 1)
+        self.task.quests, self.task.auto = [self.PETALS, self.POLAR], {"Polar Bear"}
+        self.assertEqual(self.task.finished_beside(self.ctx, self.petals, [self.PETALS, over]), "Polar Bear: Poppers")
+        self.assertIsNone(self.task.finished_beside(self.ctx, self.petals, [self.PETALS, self.POLAR]))
+        self.assertIsNone(self.task.finished_beside(self.ctx, self.mob, [over]))  # the watch tells that of its own
+        self.assertFalse(self.POLAR.done or self.task.hand_in_waits(self.ctx))
+        self.task.is_over("Polar Bear: Poppers", self.petals)
+        self.assertTrue(self.task.hand_in_waits(self.ctx))
+        self.task.was_it_so(self.petals, self.clock.now())  # the menu says it isn't: that ends no other stay for now
+        self.task.quests = [self.PETALS, self.POLAR]
+        self.assertEqual(self.task.no_use, {})
+        self.task.is_over("Polar Bear: Poppers", self.petals)
+        self.task.quests = [self.PETALS, self.POLAR]
+        self.task.was_it_so(self.petals, self.clock.now())
+        self.assertIsNone(self.task.finished_beside(self.ctx, self.petals, [over]))
+        self.task.auto = set()
+        self.task.no_use.clear()
+        self.assertIsNone(self.task.finished_beside(self.ctx, self.petals, [over]))  # yours to hand in
+
+
 class Stalled(unittest.TestCase):
     """An objective that gets nowhere mustn't keep the others waiting for ever."""
 
@@ -650,6 +736,7 @@ class Night(unittest.TestCase):
             controller=Controller(RecordingBackend(self.clock), self.clock),
             errands=ErrandState(Path(folder.name) / "state.json"))
         self.menu, self.fails, self.fought, self.wishes = nights_menu(), set(), {}, []
+        self.rates = {}  # kind -> what three minutes bring, where it isn't 300
 
     def gather_task(self, settings, field, _names, _fields, minutes=None, check=None, wish=None, **_kw):
         self.wishes.append((field, wish))
@@ -675,7 +762,7 @@ class Night(unittest.TestCase):
             for i, o in enumerate(q.objectives):
                 hit = o.mob in there if o.mob else o.field == field or o.colour == "blue" and field == "Pine Tree"
                 if hit and not o.done:
-                    have = min(o.need, o.have + (2 if o.mob else 300))
+                    have = min(o.need, o.have + (2 if o.mob else self.rates.get(o.kind, 300)))
                     q.objectives[i] = parse_objective(o.text.rpartition(" ")[0] + (
                         " Complete!" if have >= o.need else f" {have}/{o.need}"))
 
@@ -725,7 +812,7 @@ class Night(unittest.TestCase):
 
     def test_the_stay_ends_when_the_mob_is_back(self):
         self.menu = self.menu[1:]
-        self.play(0.5, auto_quests=["Polar Bear"])
+        self.play(0.5, auto_quests=["Polar Bear"], quest_order="easiest")
         self.assertEqual([field for field, *_rest in self.stays][:4], ["Rose", "Rose", "Pine Tree", "Rose"])
         self.assertIn("Polar Bear: Scorpion Salad: Scorpion back in ", self.idle()[0][1])
         (_f, _began, fought, _why), _pollen, (_f, _began, ended, why), *_rest = self.stays
@@ -818,17 +905,99 @@ class Night(unittest.TestCase):
     def test_a_mob_beaten_during_another_objective(self):
         self.menu = [menu_quest("Polar Bear", "X", "Collect 9,000 Pollen from the Rose Field. 5/9,000",
                                 "Defeat 400 Scorpions. 0/400")]
-        stays = self.beaten(1.2)
+        stays = self.beaten(1.2, quest_order="easiest")
         self.assertEqual([s[2] for s in stays[:2]], [1, 2])
         self.assertTrue(stays[2][1].startswith("Collect"), stays)
 
     def test_what_gets_no_further_waits_while_a_mob_is_away(self):
         self.menu = [menu_quest("Polar Bear", "X", "Defeat 6 Mantises. 0/6", "Collect 900 Pollen from the Rose Field. 5/900")]
         with mock.patch.object(self, "gathered"):
-            self.play(2.6, auto_quests=["Polar Bear"])
+            self.play(2.6, auto_quests=["Polar Bear"], quest_order="easiest")
         self.assertEqual([f for f, *_rest in self.stays][:5], ["Pine Tree", "Pineapple", "Rose", "Pine Tree", "Pineapple"])
         self.assertLessEqual([f for f, *_rest in self.stays].count("Rose"), 3)
         self.assertIn("Mantis back in", self.idle()[0][1])
+
+    def test_the_quests_side_by_side(self):
+        """Asked for on 2026-12-28: pollen, then the mobs each time they are back, and petals and goo in between. (There is
+        always a ladybug somewhere; the scorpions of Polar Bear's next quest are away for 20 minutes at a time.)"""
+        self.rates = {"pollen": 60000, "petals": 40}
+        self.menu = [
+            menu_quest("Bucko Bee", "Petals", "Catch 5,000 Blue Bloom Petals in the Clover Field. 46/5,000",
+                       "Collect 1,500 Goo from the Bamboo Field. 0/1,500"),
+            menu_quest("Polar Bear", "Ladybug Poppers", "Collect 220,000 Pollen from the Blue Flower Field. 0/220,000",
+                       "Defeat 30 Ladybugs. 18/30")]
+        ended = []
+
+        def turn_in(ctx, plan):
+            ended.append((plan.quest.title, self.clock.now(), self.stays[-1]))
+            return Night.turn_in(self, ctx, plan)
+        with mock.patch.object(self, "turn_in", turn_in):
+            self.play(4, quest_order="tasks")
+        self.assertEqual(self.stays[0][0], "Blue Flower")
+        self.assertEqual(self.stays[0][3], "quest objective done")
+        title, when, (field, _began, last, _why) = ended[0]
+        self.assertEqual((title, when), ("Polar Bear: Ladybug Poppers", last))  # not one stay later
+        poppers = self.stays.index(ended[0][2]) + 1
+        self.assertTrue({s[0] for s in self.stays[1:poppers]} <= set(load_data()["mobs"]["ladybug"]["fields"]))
+        self.assertEqual(self.stays[poppers][0], "Rose")  # its pollen, at once
+        between = [s for s in self.stays[poppers:] if s[0] != "Rose"]
+        self.assertEqual({s[0] for s in between}, {"Clover", "Bamboo"})
+        cut = [s for s in between if s[3] and "back to the quests: Polar Bear: Tour - Defeat 4 Scorpions" in s[3]]
+        self.assertGreater(len(cut), 6)
+        for (_f, _began, back, _why), after in zip(cut, (self.stays[self.stays.index(s) + 1] for s in cut)):
+            self.assertEqual(after[:2], ("Rose", back))  # straight there, and not home and out again for nothing
+        self.assertGreater(min(s[2] - s[1] for s in cut), 300)
+        for title, when, stay in ended:
+            self.assertEqual(when, stay[2], title)
+        self.assertEqual(self.idle(), [])
+        self.assertEqual([i for _t, e, i in self.events if e == "fail"], [])
+        said = [i["message"] for _t, e, i in self.events if str(i.get("message")).startswith("next: ")]
+        self.assertTrue(said[0].startswith("next: Polar Bear: Ladybug Poppers: Collect 220,000 Pollen from the Blue Flower "
+                                           "Field in Blue Flower, then Polar Bear: Ladybug Poppers: Defeat 30 Ladybugs in "), said)
+
+    def test_one_that_another_stay_finishes_is_handed_in_at_once(self):
+        """Both want pollen from Rose. The longer one's stay ends when the other quest is finished."""
+        for order in ("tasks", "easiest", "list"):
+            with self.subTest(order):
+                del self.stays[:], self.handed[:]
+                self.ctx.errands.mark("giver:Bucko Bee", self.ctx.now(), wait=0)
+                self.menu = [menu_quest("Bucko Bee", "A", "Collect 9,000 Pollen from the Rose Field. 0/9,000"),
+                             menu_quest("Polar Bear", "B", "Collect 900 Pollen from the Rose Field. 0/900")]
+                self.play(self.clock.now() / 3600 + 0.25, quest_order=order, quests=["Bucko Bee: A"])
+                self.assertEqual((self.stays[0][0], self.stays[0][2] - self.stays[0][1]), ("Rose", 540))
+                self.assertEqual(self.handed[0], "Polar Bear: B")
+
+    def test_a_finished_quest_goes_before_the_dispensers(self):
+        """And before the balloon, but a talk that fails lets them have their turn."""
+        went, works = [], [False, True]
+
+        def turn_in(ctx, plan):
+            went.append("talk")
+            if not works.pop(0):
+                raise TaskFailed("no way to him")
+            return Night.turn_in(self, ctx, plan)
+
+        def collect(ctx, name):
+            went.append(name)
+            ctx.errands.mark(name, ctx.now(), wait=9e4)
+            return "collected"
+        self.menu = [menu_quest("Polar Bear", "B", "Collect 900 Pollen from the Rose Field. 0/900")]
+        self.rates = {"pollen": 900}
+        self.ctx.errands.mark("ant_pass", self.ctx.now(), wait=100)  # ready while it gathers
+        self.ctx.state["where"] = "hive"
+        self.ctx.settings = {**DEFAULTS, "dispensers": {**DEFAULTS["dispensers"], "ant_pass": True}}
+        with mock.patch.object(self, "turn_in", turn_in), mock.patch.object(errands, "collect", collect):
+            self.play(0.6, auto_quests=["Polar Bear"], quest_order="tasks",
+                      dispensers=self.ctx.settings["dispensers"])
+        self.assertEqual(went[:3], ["talk", "ant_pass", "talk"])
+        quests = self.engine.tasks[-1]
+        convert = next(t for t in self.engine.tasks if t.name == "convert")
+        quests.quests, quests.not_first = [quest("Polar Bear", "C", done=True)], 0.0
+        self.ctx.errands.mark("giver:Polar Bear", self.ctx.now(), wait=600)
+        self.assertFalse(convert.errand(self.ctx))  # he was just talked to
+        self.ctx.errands.mark("giver:Polar Bear", self.ctx.now(), wait=0)
+        self.assertTrue(convert.errand(self.ctx))
+        self.assertTrue(quests.ready(self.ctx) and quests.priority > errands.DispenserTask.priority)
 
     def test_the_chosen_field_cannot_be_reached(self):
         self.menu, self.fails = [], {"Pine Tree"}
