@@ -1959,11 +1959,13 @@ class ConvertTask(Task):
             walk_home(ctx)
         # E also answers other prompts (a trade request on someone else's pad): press it only on a prompt
         # just read as "Make Honey"; not being able to read it is a no.
+        there = False
         for _ in range(3):  # just after a respawn or a walk the prompt can take a moment to show
-            if at_hive(ctx.detect.value):
+            there = at_hive(ctx.detect.value)
+            if there:
                 break
             c.wait(0.7)
-        if self.leaves_it(ctx):
+        if self.leaves_it(ctx, there):
             return
         if ctx.detect.value("hive_converting") is True:
             pass  # making honey already: E would stop it
@@ -2020,14 +2022,23 @@ class ConvertTask(Task):
                 self.balloon_got(ctx)
         self.balloon_done(ctx)
 
-    def leaves_it(self, ctx):
-        """On the pad: whether the bag isn't full, and only a full one counts. Then there is nothing to do here."""
+    def leaves_it(self, ctx, there):
+        """On the pad (there): whether the bag isn't full, and only a full one counts. Then there is nothing to do here.
+        One reading alone may be wrong, and so may one look at the pad (2026-12-28: honey made three times of a bag that
+        was 13 to 33 % full when it left the field): full is what two readings say, and without the pad E isn't pressed."""
         full = ctx.state.pop("bag_full", False)
-        if full or not ctx.state.get("full_only") or not at_hive(ctx.detect.value):
+        if full or not ctx.state.get("full_only"):
             return False
+        if not there:
+            raise TaskFailed("not on the hive pad; E not pressed")
         bag = read_bag(ctx)
         if bag is not None and bag >= FULL_BAG:
-            return False
+            ctx.controller.wait(0.3)
+            again = read_bag(ctx)
+            if again is not None and again >= FULL_BAG:
+                note(ctx, "full", bag=bag, again=again)
+                return False
+            bag = again
         ctx.state["need_convert"] = False
         note(ctx, "kept", bag=bag, message="the backpack isn't full, so no honey is made yet")
         return True

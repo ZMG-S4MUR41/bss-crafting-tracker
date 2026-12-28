@@ -584,6 +584,24 @@ class FullBagOnly(unittest.TestCase):
             self.assertEqual([e for e, _i in pad.said], ["kept"])
             self.assertLess(pad.clock.now(), 2)
 
+    def test_one_wrong_reading_makes_no_honey(self):
+        """2026-12-28: three times honey of a bag that was 13 to 33 % full."""
+        reads = iter([131.2])
+        pad = self.pad(lambda: next(reads, 13.12))
+        self.assertIsNone(pad.convert())
+        self.assertEqual((pad.presses, [e for e, _i in pad.said]), ([], ["kept"]))
+
+    def test_a_look_that_misses_the_pad_doesnt_skip_the_check(self):
+        for missed in range(1, 6):
+            pad, looks = self.pad(13), []
+
+            def prompt():
+                looks.append(1)
+                return len(looks) != missed
+            pad.answers.update(hive_prompt=prompt, hive_banner=False, hive_converting=False)
+            pad.convert()
+            self.assertEqual(pad.presses, [], missed)
+
     def test_full_with_the_balloon(self):
         for percent, state in ((100, {}), (99, {}), (594, {}), (80, {"bag_full": True}), (None, {"bag_full": True})):
             pad = self.pad(percent, **state)
