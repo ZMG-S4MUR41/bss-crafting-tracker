@@ -64,7 +64,7 @@ from bss.macro import settings as macro_settings
 from bss.macro.vicious import FIELDS as VICIOUS_FIELDS, HuntTask, ViciousWatch, night_in
 from bss.macro.webhook import Notifier
 from bss.tracker import handed_in
-from bss.macro.tasks import (ConvertTask, GatherTask, OneFieldTask, QuestTask, RotationTask, at_hive, beesmas_turn,
+from bss.macro.tasks import (FULL_BAG, ConvertTask, GatherTask, OneFieldTask, QuestTask, RotationTask, at_hive, beesmas_turn,
                              on_pad, orient_at_hive, read_bag, recover, reset_to_hive, walk_home)
 
 
@@ -532,11 +532,15 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
         x, y = (y, x) if view % 4 == 2 else (x, y)
         info = {**info, "length": round(2 * y, 1), "width": round(2 * x, 1), "estimated": True}
     chosen = settings["tokens"]
-    if settings["overhead"] and chosen["on"]:  # with the camera level none are seen
+    petals = {kind.partition(":")[2] for kind in wish or () if kind.startswith("petal:")}
+    if settings["overhead"] and petals:  # what the quest asks for, whether or not it goes for tokens at other times
+        extra["tokens"] = {"petals": petals - {"any"}}
+    elif settings["overhead"] and chosen["on"]:  # with the camera level none are seen
         extra["tokens"] = {"hive": chosen["hive"], "wish": wish, "buffs": chosen["buffs"],
                            "coconuts": chosen["coconuts"]}
     return GatherTask(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
-                      size=size or setup.size, reps=reps or setup.reps, until_pct=until_pct or setup.until_pct,
+                      size=size or setup.size, reps=reps or setup.reps,
+                      until_pct=until_pct or (FULL_BAG if settings["full_bag"] else setup.until_pct),
                       max_minutes=minutes or setup.minutes, sprinkler_key=sprinkler_key, sprinkler_type=sprinkler_type,
                       field_info=info, click=click, check=check, stay=stay, overhead=settings["overhead"],
                       **extra)
@@ -605,7 +609,10 @@ def field_eyes(sight, haste, bar=None, coconuts=False):
         if frame is None:
             return None
         tokens, buffs = [], ()
-        if sight.overhead:
+        if sight.overhead and getattr(sight, "petals", None) is not None:  # a quest asks for petals of these colours: nothing else counts
+            from bss.macro.petals import blooms, petals
+            tokens = [*blooms(frame, sight.menu_open), *petals(frame, sight.petals, sight.menu_open)]
+        elif sight.overhead:
             from bss.macro.tokens import find
             tokens = find(frame, sight.menu_open)
             if coconuts:
@@ -980,7 +987,8 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     stop = stop or threading.Event()
     before, saved_as, began = past_runs()[0], run_name(), time.time()  # before: read while this run has no file yet
     # Until the first orient or reset the camera may face any way: no blind walking (see walk_home)
-    ctx = types.SimpleNamespace(state={"where": "unknown", "facing_unknown": True}, events=Tally())
+    ctx = types.SimpleNamespace(state={"where": "unknown", "facing_unknown": True, "full_only": settings["full_bag"]},
+                                events=Tally())
     ctx.controller = make_controller(stop=stop, armed=True)
     start = ctx.controller.clock.now()
     meter = HoneyMeter()

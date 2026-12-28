@@ -11,6 +11,7 @@ from dataclasses import replace
 from bss.core.contracts import BrokenOff, StopRequested
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
 from bss.macro.course import Course
+from bss.macro.petals import Petals
 from bss.macro.crab import FIELD as CRABS_FIELD, JUMP, WAY_HOME, Crab, Steps, left_alone, way_out
 from bss.macro.died import Died, expected, has_died
 from bss.macro.engine import Task, TaskFailed, let_go
@@ -58,6 +59,9 @@ nm_Walk(1.5, FwdKey)
 nm_Walk(4.5, BackKey, RightKey)"""
 
 
+FULL_BAG = 99  # percent; of what the bag holds, which goes on filling past it for a moment
+
+
 class GatherTask(Task):
     """Travel to a field, place the sprinkler, run pattern cycles until the bag is full or time is up,
     then walk back (walk_home: never a reset unless lost).
@@ -89,6 +93,8 @@ class GatherTask(Task):
     stayed = None      # and how many seconds it was in the field, without the ways
     ASTRAY_S = 12  # seconds the feed has to name only other fields: near an edge it does so for a moment
     above, course = False, None  # whether the camera is straight above; what is known of the tokens, during a stay
+    goes_on = False    # state["full_only"]: whether a stay for a quest goes on past its time while it brings something
+    ON_S = 1800        # but not for longer than that: then another look at all the quests
     REACH = 6.0    # tiles a round should have on every side; closer to the edge it goes round a point further in
 
     def __init__(self, field, route_to, route_back=None, pattern="snake", size="M", reps=3,
@@ -217,12 +223,23 @@ class GatherTask(Task):
             self.clear_menu(ctx)
             raise
         self.stop_looking(ctx)
-        if reason == "run time" and bag is not None and bag < self.home_min_pct:
+        if reason == "bag full":
+            ctx.state["bag_full"] = True  # the tool may make some honey of it on the way home
+        if reason == "run time" and bag is not None and bag < self.worth_going(ctx):
             note(ctx, "home", how="stayed in the field", bag=bag, why="run over, bag nearly empty")
             turn_back(ctx)
             return
         self.go_home(ctx, bag)
         ctx.state["need_convert"] = True
+
+    def progress(self):
+        """(have, of) of the quest's objective as the watch read it last, or None."""
+        read = self.watch.progress if self.watch else None
+        return read if read and None not in read else None
+
+    def worth_going(self, ctx):
+        """How full the bag has to be for a way home only for it."""
+        return self.until_pct if ctx.state.get("full_only") else self.home_min_pct
 
     # -- the Coconut Crab (crab.py)
     def watch_for_crab(self, ctx):
@@ -271,7 +288,7 @@ class GatherTask(Task):
         clock = ctx.controller.clock
         deadline = getattr(ctx, "deadline", None)  # the run's end, on the controller's clock, if it has one
         period = aligned = checked = clock.now()
-        cycles, reason = 0, "time"
+        cycles, reason, had, since = 0, "time", None, clock.now()  # had: the quest's progress when the period began
         self.elsewhere = 0
         while True:
             if not self.knows("disconnected") and ctx.detect("disconnected") is True:
@@ -332,15 +349,22 @@ class GatherTask(Task):
             if (self.realign_route or getattr(ctx, "sprinkler", None)) and clock.now() - aligned >= self.realign_s:
                 self.realign(ctx)
                 aligned = clock.now()
+            had = had or self.progress()
             if clock.now() - period >= self.max_s:
                 # A tool that makes honey as it gathers keeps the bag near empty: a walk home would
                 # convert almost nothing (2026-12-21: 0-5% after 15 minutes). Stay while the run goes on.
                 # Its deadline is None when it has no end; without one at all this is no run, only this one stay.
-                stay = self.stay and hasattr(ctx, "deadline") and bag is not None and bag < self.home_min_pct
+                full_only = ctx.state.get("full_only")
+                stay = self.stay and hasattr(ctx, "deadline") and (
+                    full_only if bag is None else bag < self.worth_going(ctx))
+                if not stay and full_only and self.goes_on and clock.now() - since + self.max_s <= self.ON_S:
+                    progress = self.progress()
+                    stay, had = bool(progress and had and progress != had), progress
                 if stay and balloon_waits(ctx):
                     reason = "time to convert the hive balloon"
                 elif stay:
-                    note(ctx, "gathering", task=self.name, message=f"bag only {bag:g}%: staying out", cycles=cycles)
+                    note(ctx, "gathering", task=self.name, message=(
+                        "bag not read" if bag is None else f"bag only {bag:g}%") + ": staying out", cycles=cycles)
                     period = clock.now()
                     self.check_field(ctx)  # still in the right field after the drift of a long stay?
                     continue
@@ -354,7 +378,12 @@ class GatherTask(Task):
         make = getattr(ctx, "lookout", None)
         self.lookout = make() if make and self.leash else None
         self.above_from, self.level_s = 0.0, LEVEL_S
-        self.course = Course(**self.tokens) if self.tokens and self.overhead and self.lookout else None
+        self.course = None
+        if self.tokens and self.overhead and self.lookout:
+            petals = self.tokens.get("petals")
+            self.course = Course(**self.tokens) if petals is None else Petals(petals)
+        if hasattr(ctx, "sprinkler"):  # what its pictures are looked through for
+            ctx.sprinkler.petals = getattr(self.course, "colours", None)
 
     def stop_looking(self, ctx):
         if self.above:  # left without a key: whoever walks next from here levels it (face_by_hives, natro_start)
@@ -364,7 +393,7 @@ class GatherTask(Task):
         if not out:
             return
         if course:
-            note(ctx, "tokens", **course.report())
+            note(ctx, "petals" if isinstance(course, Petals) else "tokens", **course.report())
         out.stop()
         note(ctx, "looks", pictures=out.taken, seen=out.seen, late_ms=out.late)
         if out.error:
@@ -1788,6 +1817,7 @@ class QuestTask(Task):
         try:
             gather = self.make_gather(field, minutes, check, stay_wish(plan) if plan else None)
             gather.for_quest = plan is not None
+            gather.goes_on = plan is not None and plan.objective.kind != "mob"
             key = self._key(plan.quest, plan.objective) if plan else None
             watched = plan and self.make_watch and key not in self.doubted
             gather.watch = self.make_watch(plan.quest.title, plan.objective) if watched else None
@@ -1848,8 +1878,9 @@ def on_pad(ctx, looks=3):
 
 
 def balloon_waits(ctx):
-    """Whether the hive's balloon was last converted long ago (state["balloon_at"]; not kept when that is off)."""
-    at = ctx.state.get("balloon_at")
+    """Whether the hive's balloon was last converted long ago (state["balloon_at"]; not kept when that is off). With
+    honey made only of a full bag that is no reason to go home."""
+    at = None if ctx.state.get("full_only") else ctx.state.get("balloon_at")
     return at is not None and ctx.controller.clock.now() - at >= BALLOON_AGAIN_S
 
 
@@ -1874,6 +1905,9 @@ class ConvertTask(Task):
 
     balloon: then stay for the hive's balloon too, see convert_balloon. errand(ctx): whether something else has to be
     done now, or it is too late for it; the balloon then waits for the next time.
+
+    state["full_only"]: honey is made only when the bag is full: it says so now, or it did when the character left the
+    field (state["bag_full"]). Else what is in it stays there, before a reset as well, and the balloon waits too.
 
     state["bag_first"]: so many tries for what was in the bag when the run began (live.bag_first). When they all fail
     the run begins without: before it has done anything, it needn't stand on the pad for that.
@@ -1929,6 +1963,8 @@ class ConvertTask(Task):
             if at_hive(ctx.detect.value):
                 break
             c.wait(0.7)
+        if self.leaves_it(ctx):
+            return
         if ctx.detect.value("hive_converting") is True:
             pass  # making honey already: E would stop it
         elif ctx.detect.value("hive_prompt") is True:
@@ -1983,6 +2019,18 @@ class ConvertTask(Task):
             if self.convert_balloon(ctx) not in ("errand", "run time"):  # those left it for the next time home
                 self.balloon_got(ctx)
         self.balloon_done(ctx)
+
+    def leaves_it(self, ctx):
+        """On the pad: whether the bag isn't full, and only a full one counts. Then there is nothing to do here."""
+        full = ctx.state.pop("bag_full", False)
+        if full or not ctx.state.get("full_only") or not at_hive(ctx.detect.value):
+            return False
+        bag = read_bag(ctx)
+        if bag is not None and bag >= FULL_BAG:
+            return False
+        ctx.state["need_convert"] = False
+        note(ctx, "kept", bag=bag, message="the backpack isn't full, so no honey is made yet")
+        return True
 
     def carried(self, ctx):
         """The bag shows 0 as soon as the bees have taken the last of it; the first honey of that comes 2 to 3 seconds

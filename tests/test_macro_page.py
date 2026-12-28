@@ -270,6 +270,9 @@ class Page(unittest.TestCase):
         self.assertTrue(found, f"nothing says {text!r}")
         return found
 
+    def keyed(self, key):
+        return next(w for w in self.widgets() if getattr(w, "macro_key", None) == key)
+
     def after(self, text, kind, nth=0):
         """The box right after the label with this text."""
         label = self.named(text, tk.Label)[nth]
@@ -338,6 +341,7 @@ class Page(unittest.TestCase):
                     if w.cget("text") not in [name for _key, name, _text in NEWS]:  # they do nothing while it is off
                         on = w.cget("text") in ("Sprinkler in the middle of the field",  # they use nothing up
                                                 "Camera looks down on the field", "Go for tokens first",
+                                                "Make honey only with a full backpack",
                                                 "Choose by the buffs that are on", "Catch falling coconuts",
                                                 "Convert the hive balloon too", "Add the chart to honey reports",
                                                 "Collect them when they are grown", "Pin quests to the screen",
@@ -446,7 +450,8 @@ class Page(unittest.TestCase):
         self.assertEqual(len(PLANTERS), 13)
 
     def test_the_hive_balloon(self):
-        for changes, comes_home in (({"mode": "field"}, True), ({"rotation": ["Sunflower", "Rose"]}, False),
+        for changes, comes_home in (({"mode": "field"}, False), ({"mode": "field", "full_bag": False}, True),
+                                    ({"rotation": ["Sunflower", "Rose"]}, False),
                                     ({"mode": "quests", "rotation": []}, False)):
             self.open(**changes)
             box, = self.named("Convert the hive balloon too", tk.Checkbutton)
@@ -460,6 +465,25 @@ class Page(unittest.TestCase):
             self.assertIs(self.app.macro["balloon"], True)
         self.assertEqual({*self.app.MACRO_TABS, *self.app.MACRO_PARTS} - set(self.app.SECTIONS["Macro"]),
                          {"Quests"})  # so the search finds them; a page has that name already
+
+    def test_the_players_own_order_of_work(self):
+        self.open(mode="quests", quest_steps=[["Bucko Bee", "pollen"], ["Polar Bear", "mobs"]])
+        self.assertTrue({"Bucko Bee: pollen", "Polar Bear: mobs"} <= {*self.texts()})
+        self.pick(self.keyed(("step", "giver")), "Polar Bear")
+        self.pick(self.keyed(("step", "kind")), "petals")
+        self.press("Add", 0)
+        self.assertEqual(self.app.macro["quest_steps"][2:], [["Polar Bear", "petals"]])
+        self.keyed(("up", "Polar Bear: mobs")).command()
+        self.redrawn()
+        self.assertEqual(self.app.macro["quest_steps"][0], ["Polar Bear", "mobs"])
+        self.assertEqual(self.saved.call_args.args[0]["quest_steps"], self.app.macro["quest_steps"])
+
+    def test_a_full_backpack(self):
+        self.open(mode="quests")
+        box, = self.named("Make honey only with a full backpack", tk.Checkbutton)
+        self.assertTrue(box.var.get())
+        box.invoke()
+        self.assertIs(self.saved.call_args.args[0]["full_bag"], False)
 
     def test_givers_add_up(self):
         self.open(mode="quests")

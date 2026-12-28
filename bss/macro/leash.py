@@ -16,6 +16,7 @@ import math
 from bss.macro.ahk import Hands, LeaveRound, Rehearsal
 from bss.macro.coconuts import REACH
 from bss.macro.course import rejoin
+from bss.macro.petals import Petals
 from bss.macro.movement import MIN_WAIT_S, TAP_S
 from bss.macro.sprinkler import AXES, shift, spin
 
@@ -442,6 +443,7 @@ class WalkingHands(LeashedHands):
     def __init__(self, walker, track, leash, leave, lookout, course=None):
         super().__init__(walker, track, leash, leave)
         self.lookout, self.course = lookout, course
+        self.petals = isinstance(course, Petals)
         self.detour = False  # on the way to a token or back from one
         self.counting, self.counted = True, self.c.clock.now()
         self.first = True  # the round's first stretch isn't over yet
@@ -505,7 +507,8 @@ class WalkingHands(LeashedHands):
             leash.say("turn_lost", presses=track.turn_lost)
             track.turn_lost = 0
         self.lookout.hurry = bool(track.sight) and track.unseen(self.c.clock.now()) > 6 and not track.tilt or \
-            bool(self.course and self.course.coconuts and self.course.coconuts.falling)
+            bool(self.course and self.course.coconuts and self.course.coconuts.falling) or \
+            bool(self.petals and self.course.hurry)
         self.may_leave()
         return changed
 
@@ -522,6 +525,9 @@ class WalkingHands(LeashedHands):
         x, y = here = track.x - gone[0], track.y - gone[1]
         places = [(token, spin((token.x, token.y), turn)) for token in tokens]
         places = [(token, (x + dx, y + dy)) for token, (dx, dy) in places]
+        if self.petals:
+            self.course.saw(places, here, t)
+            return
         self.course.saw([(token.kind, at, token.sure) for token, at in places if token.kind != "coconut"], here, t)
         if self.course.coconuts:
             # Only those it can stand under: the cactus beside the Cactus Field looks like one from above (2026-12-27)
@@ -599,6 +605,8 @@ class WalkingHands(LeashedHands):
             return False
         course, track, leash = self.course, self.track, self.leash
         ahead = tuple(sum(step[axis] for step in left) for axis in (0, 1))
+        if self.petals:
+            return self.hunt_petals(ahead)
         gap = [w - v for w, v in zip(leash.want, leash.field(track.place))]
 
         def base():
@@ -636,6 +644,37 @@ class WalkingHands(LeashedHands):
             course.resumed(share * math.hypot(*ahead))
         finally:
             self.detour = False
+        leash.watch("count")
+        return True
+
+    def hunt_petals(self, ahead):
+        """fetch for a quest that asks for petals (petals.Petals): stays by a bloom until it bursts, runs from petal to
+        petal, and goes back when there is nothing more."""
+        course, track, leash, clock = self.course, self.track, self.leash, self.c.clock
+        gap = [w - v for w, v in zip(leash.want, leash.field(track.place))]
+
+        def goal():
+            return course.goal(clock.now(), track.place, self.walker.speed_fn() / 4, leash.near)
+        to = goal()
+        if not to:
+            return False
+        self.detour, course.began = True, clock.now()
+        try:
+            while to:
+                move = [b - a for a, b in zip(leash.field(track.place), leash.field(to))]
+                if math.hypot(*move) < CLOSE:
+                    self.press(())
+                    self.c.wait(0.05)
+                else:
+                    move = [v if abs(v) >= CLOSE / 1.5 else 0.0 for v in move]
+                    self.stretch(*leash.ways(move)[0])
+                self.heed()
+                to = goal()
+            base = leash.from_sprinkler([w - g for w, g in zip(leash.want, gap)])
+            share = rejoin(track.place, base, ahead)[0]
+            self.go(lambda: leash.inside([b + share * a for b, a in zip(base, ahead)]))
+        finally:
+            self.detour, course.began = False, None
         leash.watch("count")
         return True
 

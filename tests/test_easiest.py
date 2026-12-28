@@ -244,6 +244,49 @@ class Learning(unittest.TestCase):
             self.assertEqual(ErrandState(path).paces(), {"x@y": (1, 2)})
 
 
+class OwnSteps(unittest.TestCase):
+    """2026-12-28: "farming pollen for bucko bee quests then pollen for polar bear quests"."""
+
+    QUESTS = [quest("Polar Bear", "Pie", "Collect 60,000 Pollen from the Sunflower Field. 0/60,000",
+                    "Defeat 8 Mantises. 2/8"),
+              quest("Bucko Bee", "Blues", "Collect 9,000,000,000 Pollen from the Bamboo Field. 0/9,000,000,000",
+                    "Catch 50 Blue Bloom Petals in the Clover Field. 0/50"),
+              quest("", "Honey Bee's Honey Wreath?", "Catch 999 Yellow Bloom Petals. 775/999")]
+
+    def fields(self, *steps, **more):
+        s = settings(quest_steps=[list(x) for x in steps], quest_order=more.pop("order", "easiest"))
+        out, blocked = [], set()
+        while (plan := q.choose(self.QUESTS, s, blocked=blocked, **more)) and len(out) < 4:
+            out.append(plan.field)
+            blocked.add(plan.field)
+        return out
+
+    def test_giver_and_kind_in_turn(self):
+        for order in ("easiest", "list"):
+            self.assertEqual(self.fields(("Bucko Bee", "pollen"), ("Polar Bear", "pollen"), order=order)[:2],
+                             ["Bamboo", "Sunflower"])
+            self.assertEqual(self.fields(("Polar Bear", "pollen"), ("Bucko Bee", "petals"), order=order)[:2],
+                             ["Sunflower", "Clover"])
+            self.assertEqual(self.fields(("Bucko Bee", "petals"), ("Polar Bear", "mobs"), order=order)[:2],
+                             ["Clover", "Pine Tree"])
+            self.assertEqual(self.fields(("Beesmas", "petals"), order=order)[0], "Sunflower")
+            self.assertEqual(self.fields(("Every giver", "mobs"), order=order)[0], "Pine Tree")
+
+    def test_what_cant_be_done_now_gives_way(self):
+        s = settings(quest_steps=[["Polar Bear", "mobs"], ["Bucko Bee", "pollen"]])
+        visited = {("mantis", f): 100.0 for f in q.load_data()["mobs"]["mantis"]["fields"]}
+        self.assertEqual(q.choose(self.QUESTS, s, now=160.0, visited=visited).field, "Bamboo")
+
+    def test_a_talk_still_comes_first(self):
+        done = quest("Black Bear", "Pepper", "Collect 100 Pollen from the Pepper Patch. 100/100")
+        s = settings(quest_steps=[["Bucko Bee", "pollen"]])
+        self.assertEqual(q.choose([*self.QUESTS, done], s, errands=errands(), wall=0.0).action, "turn_in")
+
+    def test_damaged_settings(self):
+        self.assertEqual(st.own_steps([["Bucko Bee", "pollen"], 5, ["x"], ["Nobody", "pollen"], ["Polar Bear", 3],
+                                       ["Bucko Bee", "pollen"]]), [["Bucko Bee", "pollen"]])
+
+
 class Night(test_questloop.Night):
     """The run of test_questloop.py, with its menu that goes on. Its tests run by time there and by the list here."""
 

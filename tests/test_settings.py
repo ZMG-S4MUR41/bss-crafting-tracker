@@ -350,6 +350,13 @@ class Travel(unittest.TestCase):
         s["tokens"]["on"], s["overhead"] = True, False  # with the camera level none are seen
         self.assertEqual(made(wish=wish), (False, None))
 
+    def test_home_with_a_full_bag(self):
+        s = st.load(Path("nowhere.json"))
+        s["fields"]["Rose"] = {"until_pct": 80.0}
+        for full, asked, until in ((True, None, 99), (False, None, 80), (True, 30, 30)):
+            s["full_bag"] = full
+            self.assertEqual(gather_task(s, "Rose", route_names(), load_fields(), until_pct=asked).until_pct, until)
+
     def test_built_in_pattern_without_a_setup(self):
         s = st.load(Path("nowhere.json"))
         task = gather_task(s, "Rose", route_names(), load_fields())

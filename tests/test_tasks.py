@@ -16,7 +16,8 @@ from bss.macro.died import DeathWatch, Died
 from bss.macro.engine import Engine, TaskFailed
 from bss.macro.errands import ErrandState
 from bss.macro.routes import RouteFailed
-from bss.macro.tasks import ConvertTask, GatherTask, OneFieldTask, RotationTask, orient_at_hive, walk_home
+from bss.macro.tasks import (ConvertTask, GatherTask, OneFieldTask, RotationTask, honey_first, orient_at_hive,
+                             walk_home)
 
 
 def bare_ctx(detect_value):
@@ -564,6 +565,76 @@ class Balloon(unittest.TestCase):
             settings = {**st.DEFAULTS, "balloon": on}
             self.assertIs(live.make_tasks(bare_ctx(None), settings, None, (), {}, None)[0].balloon, on)
         self.assertIs(ConvertTask().balloon, False)  # before a trip or a reset only the bag matters
+
+
+class FullBagOnly(unittest.TestCase):
+    """2026-12-28: it made honey after every stay, with 0.02 to 0.3% in the bag."""
+
+    def pad(self, percent, **state):
+        pad = HivePad(bag=3.0)
+        pad.answers["backpack_pct"] = percent
+        pad.ctx.state.update(full_only=True, **state)
+        return pad
+
+    def test_not_full_no_key_and_on(self):
+        for percent in (0.3, 60, 98, None):
+            pad = self.pad(percent)
+            self.assertIsNone(pad.convert())
+            self.assertEqual((pad.presses, pad.ctx.state["need_convert"]), ([], False), percent)
+            self.assertEqual([e for e, _i in pad.said], ["kept"])
+            self.assertLess(pad.clock.now(), 2)
+
+    def test_full_with_the_balloon(self):
+        for percent, state in ((100, {}), (99, {}), (594, {}), (80, {"bag_full": True}), (None, {"bag_full": True})):
+            pad = self.pad(percent, **state)
+            pad.answers["backpack_pct"] = lambda pad=pad, p=percent: p if pad.bag > 2.9 else None
+            self.assertTrue(pad.convert()["used_up"], percent)
+            self.assertEqual(len(pad.presses), 1)
+            self.assertNotIn("bag_full", pad.ctx.state)
+
+    def test_before_a_reset_too(self):
+        pad = self.pad(40)
+        pad.ctx.detect = type("D", (), {"value": lambda s, n: pad.value(n), "__call__": lambda s, n: pad.value(n)})()
+        honey_first(pad.ctx)
+        self.assertEqual(pad.presses, [])
+
+    def test_somewhere_else_it_still_fails(self):
+        pad = self.pad(40)
+        pad.answers.update(hive_prompt=False, hive_banner=False, hive_converting=False)
+        with self.assertRaises(TaskFailed):
+            pad.convert()
+
+    def stay(self, bag, watch=None, goes_on=False, full_only=True, **kw):
+        """(minutes, why it ended) of a stay with 10 minutes to it, in a run of 200."""
+        ctx = bare_ctx(None)
+        clock = ctx.controller.clock
+        ctx.detect = type("D", (), {"value": lambda s, n: bag(clock.now()) if n == "backpack_pct" else False,
+                                    "__call__": lambda s, n: s.value(n)})()
+        ctx.deadline = 200 * 60
+        ctx.state.update(full_only=full_only, balloon_at=0)
+        task = GatherTask("Rose", "gtf_rose", max_minutes=10, until_pct=99, **kw)
+        task.goes_on, task.watch = goes_on, watch and watch(clock)
+        with mock.patch.multiple(task, one_cycle=lambda ctx: clock.sleep(30), check_field=mock.DEFAULT,
+                                 check_gathering=mock.DEFAULT, tend_menu=mock.DEFAULT):
+            _cycles, reason, _bag = task.rounds(ctx)
+        return round(clock.now() / 60), reason
+
+    def test_in_one_field_until_it_is_full(self):
+        self.assertEqual(self.stay(lambda t: t / 60), (99, "bag full"))
+        self.assertEqual(self.stay(lambda t: 3), (200, "run time"))  # nor for the balloon
+        self.assertEqual(self.stay(lambda t: None), (200, "run time"))
+        self.assertEqual(self.stay(lambda t: 40, full_only=False), (10, "time"))
+
+    def test_a_quest_goes_on_while_it_gets_on(self):
+        def watch(until):
+            return lambda clock: type("W", (), {"done": None, "pinned": True, "progress": property(
+                lambda s: (int(min(clock.now(), until)), 9999))})()
+        quest = {"check": lambda ctx: None, "goes_on": True}
+        self.assertEqual(self.stay(lambda t: 3, watch(10 ** 6), **quest), (30, "time"))
+        self.assertEqual(self.stay(lambda t: 3, watch(5 * 60), **quest), (20, "time"))
+        self.assertEqual(self.stay(lambda t: 3, watch(10 ** 6), **quest, full_only=False), (10, "time"))
+        self.assertEqual(self.stay(lambda t: 3, watch(10 ** 6), check=lambda ctx: None), (10, "time"))  # a mob's
+        self.assertEqual(self.stay(lambda t: t / 15, watch(10 ** 6), **quest), (25, "bag full"))
 
 
 class HomeForTheBalloon(unittest.TestCase):

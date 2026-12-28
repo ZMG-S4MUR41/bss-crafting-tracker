@@ -1495,7 +1495,13 @@ def token_wish(o):
 
 def stay_wish(plan):
     """token_wish for a stay in the plan's field: of its objective, and of what else its quest asks for that gets on
-    there too."""
+    there too. For petals only those: "petal:blue", or "petal:any" (petals.py)."""
+    if plan.objective.kind == "petals":
+        here = [plan.objective, *(o for o in plan.quest.objectives
+                                  if o.kind == "petals" and not o.done and o.field in (None, plan.field))]
+        same = {"gray": "grey", "marigold": "merigold"}
+        colours = {same.get(o.colour, o.colour or "any") for o in here}
+        return {f"petal:{c}" for c in ({"any"} if "any" in colours else colours)}
     wish = token_wish(plan.objective) or set()
     for o in plan.quest.objectives:
         here = o.field == plan.field or not o.field and o.kind in ("tokens", "other")
@@ -1638,7 +1644,33 @@ def _step(q, o, settings, now, visited, data, blocked, errands, wall, first=None
     return Wait(q.title, f"staying away from {', '.join(fields)}" if fields else f"needs you: {o.text}")
 
 
-def _weigh(quests, settings, now, visited, data, blocked, errands, wall, beesmas_first=False, paces=None, current=None):
+_OF_KIND = {"pollen": ("pollen", "goo"), "mobs": ("mob", "vicious"), "petals": ("petals",), "tokens": ("tokens",),
+            "ants": ("ant",)}  # settings.STEP_KINDS
+
+
+def step_of(q, o, settings):
+    """The place of an objective in the player's own order of work (settings: quest_steps), or how many steps there are
+    when none is about it."""
+    steps = settings.get("quest_steps") or []
+    for i, (giver, kind) in enumerate(steps):
+        whose_ = giver == "Every giver" or (of_beesmas(q) if giver == "Beesmas" else
+                                            q.turn_in_to == giver and not of_beesmas(q))
+        if whose_ and (kind == "everything" or o.kind in _OF_KIND[kind]):
+            return i
+    return len(steps)
+
+
+def _weigh(quests, settings, *more, **named):
+    """_in_order with the player's own steps before the rest. Turning in and taking quests stays the first of all."""
+    found = _in_order(quests, settings, *more, **named)
+    if not settings.get("quest_steps"):
+        return found
+    return sorted(found, key=lambda x: step_of(x.quest, x.objective, settings)
+                  if isinstance(x, Plan) and x.objective else -1)
+
+
+def _in_order(quests, settings, now, visited, data, blocked, errands, wall, beesmas_first=False, paces=None,
+              current=None):
     """Everything there is to do for the quests that count, in the order to do it: Plans, and Waits for what can't be
     done now. The arguments are choose()'s."""
     data, visited = data or load_data(), visited or {}

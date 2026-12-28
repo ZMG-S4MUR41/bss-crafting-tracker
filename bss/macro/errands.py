@@ -37,7 +37,8 @@ from bss.macro.routes import ROUTES_DIR, RouteError, RouteFailed, all_route_name
 from bss.macro.session import lasted
 from bss.macro.settings import sprinkler_of
 from bss.macro.died import Died, expected
-from bss.macro.tasks import ConvertTask, after_death, at_hive, note, orient_at_hive, read_bag, reset_to_hive, walk_home
+from bss.macro.tasks import (FULL_BAG, ConvertTask, after_death, at_hive, note, orient_at_hive, read_bag, reset_to_hive,
+                             walk_home)
 from bss.paths import HERE
 from bss.tracker import inventory_grid
 from bss.tracker.inventory_scan import INVENTORY_BUTTON, button_says, inventory_layout
@@ -604,7 +605,8 @@ def square_up(ctx, route):
 
 
 def ready_to_leave(ctx, empty_pct=2):
-    """On the hive pad with an empty bag: the trip may end in a reset, and that empties the bag."""
+    """On the hive pad with an empty bag: the trip may end in a reset, and that empties the bag. When honey is made only
+    of a full one (ConvertTask.leaves_it), what is in it comes along."""
     if ctx.state.get("where") != "hive":
         walk_home(ctx)
     for i in range(3):
@@ -1578,7 +1580,7 @@ class WreathTask(Task):
                 or state.get("needs_you") or time_left(ctx) <= TRIP_S or not due(ctx, "wreath"):
             return False
         bag = read_bag(ctx)
-        return bag is not None and bag >= self.BAG
+        return bag is not None and bag >= (FULL_BAG if state.get("full_only") else self.BAG)
 
     def run(self, ctx):
         note(ctx, "dispenser", what="wreath", result=collect(ctx, "wreath"))

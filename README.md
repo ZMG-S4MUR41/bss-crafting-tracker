@@ -149,6 +149,14 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   that only you can do come last. Beesmas quests, if switched on, are in the same order. The log says it: `quest order:
   Black Bear: Pepper Patrol about 5 min, ...`. `--quest-order list`, or **By my list** on the Macro page under **What to
   do**, goes by your list instead.
+- **What to do first**: under **Quests** on the Macro page you can put giver and task in your own order, such as `Bucko
+  Bee: pollen`, `Polar Bear: pollen`, `Every giver: mobs`, `Bucko Bee: petals`. It does the first one that can be done
+  now, whatever the order above says; everything else follows. Turning quests in and taking new ones stays the first of
+  all.
+- **Petals**: for a quest that asks for petals the macro leaves the tokens alone. It walks to a bloom of the right
+  colour, stays beside it until it bursts, and runs for the petals, which are gone after about two seconds. A petal
+  counts only when its colour is one the quest asks for. With no bloom in sight it walks its pattern. This needs the
+  camera from above.
 - **Gather times**: every field has its own minutes. `--fields "Pine Tree:45, Rose:10"` gathers in several fields in
   turn; quests use the field's own time unless `--quest-minutes` says otherwise.
 - **Pinned quests**: the macro pins the quests it works on, and those of the givers you switched on, to the left of the
@@ -192,10 +200,14 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   are no published spawn rates per field, so "any petals" goes to `--bloom-field`. Within a quest, mobs that are back come
   first, then the gathering. When the best field for a colour can't be reached, or the Coconut Crab is there, it takes
   another field of that colour.
-- **Hive balloon**: when the bag is empty the macro stays at the hive until the balloon over it is used up too, because
+- **Full backpack**: honey is made at the hive only when the backpack is full. Until then the macro stays out: at the end
+  of a field's time it goes on there as long as the quest moves on, for up to half an hour. When it is at the hive for something
+  else, it goes on with what is in the bag. That pollen is lost if the character dies or has to reset. With the switch
+  "Make honey only with a full backpack" off, it makes honey after every stay (`tasks.FULL_BAG`).
+- **Hive balloon**: when the bag is empty after making honey the macro stays at the hive until the balloon over it is used up too, because
   only then does the game give the Balloon Blessing. That takes up to 10 minutes longer; what is left after that stays in
-  the balloon for the next visit. In a single field it also comes home with an almost empty bag when the last time was
-  over 45 minutes ago. Near the end of a run a dispenser that is ready comes before the balloon. Switch it off on the
+  the balloon for the next visit. When honey isn't only made of a full backpack, it
+  also comes home from a single field with an almost empty bag when the last time was over 45 minutes ago. Near the end of a run a dispenser that is ready comes before the balloon. Switch it off on the
   Macro page under **What to do**. Not yet tried in the game.
 
 - **Staying on the field**: every step of a pattern is counted from the sprinkler and stops at the field's edge

@@ -571,6 +571,8 @@ def night_eye(hunt):
         from bss.macro import errands
         if _dark_for(ctx) > NIGHT_CALL_S or not errands.due(ctx, "memory:night"):
             return False
+        if ctx.state.get("full_only"):  # then no honey is made at the hive, which would take the time
+            return True
         bag = read_bag(ctx)
         return bag is not None and bag <= NIGHT_BAG
     eye.moon = moon

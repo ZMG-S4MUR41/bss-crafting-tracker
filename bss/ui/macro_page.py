@@ -198,6 +198,8 @@ def summary(s):
         if givers:
             only.append(f"the quests from {words(givers) if len(givers) < 4 else f'the {len(givers)} givers you switched on'}")
         easiest = s["quest_order"] == "easiest"
+        steps = s["quest_steps"]
+        first = f", {steps[0][0]}: {steps[0][1]} before the rest" if steps else ""
         if not s["only_listed"]:
             text = "Works on your quests" + (
                 ", the easiest first" if easiest else ", the ones on your list first" if listed else "")
@@ -205,7 +207,7 @@ def summary(s):
             text = "Works on no quests, because your list is empty and no quest giver is switched on"
         else:
             text = f"Works only on {words(only)}" + (", the easiest first" if easiest and (givers or listed[1:]) else "")
-        out = [f"{text}, and gathers in {s['field']}{' in between' if only or not s['only_listed'] else ''}."]
+        out = [f"{text}{first}, and gathers in {s['field']}{' in between' if only or not s['only_listed'] else ''}."]
     elif len(turns) > 4:
         out = [f"Gathers in {len(turns)} fields in turn, in each for its own time."]
     elif turns:
@@ -252,7 +254,7 @@ class MacroPage:
                   "Planters": "macro_planters_tab", "Gather patterns": "macro_pattern_tab",
                   "Getting around": "macro_travel_tab", "Keys": "macro_keys_tab", "Discord": "macro_discord_tab",
                   "Honey": "macro_honey_tab", "Log": "macro_log_tab"}
-    MACRO_PARTS = {"Hive balloon": "What to do", "Time limit": "What to do", "Which quests first": "Quests",
+    MACRO_PARTS = {"Hive balloon": "What to do", "Time limit": "What to do", "Which quests first": "Quests", "What to do first": "Quests",
                    "Quest givers": "Quests", "Ants": "Quests", "Import patterns": "Gather patterns",
                    "Camera and tokens": "Gather patterns", "Autoclicker": "Keys", "Beesmas": "Collect",
                    "Vicious Bee": "Collect", "Commands from Discord": "Discord"}
@@ -625,12 +627,18 @@ class MacroPage:
 
     def macro_balloon_block(self, wrap):
         self.anchor("Macro", "Hive balloon", self.section(wrap, "At the hive"))
+        full = self.macro["full_bag"]
+        self.macro_switch(self.macro_row(wrap), "Make honey only with a full backpack", full,
+                          lambda on: self.macro_set("full_bag", on, True)).pack(side="left")
+        self.macro_text(wrap, "Until it is full the macro stays out, or goes on from the hive with what is in it. If your "
+                              "character dies or has to reset, that pollen is lost.", 0, padx=(54, 0))
         self.macro_switch(self.macro_row(wrap), "Convert the hive balloon too", self.macro["balloon"],
                           lambda on: self.macro_set("balloon", on)).pack(side="left")
         one_field = self.macro["mode"] == "field" and len(self.macro_fields()) == 1
-        self.macro_text(wrap, "At most every 40 minutes it stays at the hive up to 10 minutes longer, until the "
+        self.macro_text(wrap, ("After making honey, but at most every 40 minutes, it stays" if full else
+                               "At most every 40 minutes it stays") + " at the hive up to 10 minutes longer, until the "
                               "balloon is used up. That brings the Balloon Blessing." + (" When the last time was over 45 minutes ago, it comes home with "
-                                                         "an almost empty bag too." if one_field else ""), 0,
+                                                         "an almost empty bag too." if one_field and not full else ""), 0,
                         padx=(54, 0))
 
     def macro_time_block(self, wrap):
@@ -682,8 +690,10 @@ class MacroPage:
             row = self.macro_row(wrap, line=several)
             self.label(row, "Add a field", B(11)).pack(side="left", padx=(0, 10))
             self.macro_choice(row, None, "Choose one", rest, add, key=("field", "add"))
-        self.macro_text(wrap, "It goes to each in turn: there, home to make honey when the time is up or the bag is "
-                              "full, and on to the next." if several else
+        self.macro_text(wrap, "It goes to each in turn: there, home when the time is up or the bag is full, and on to "
+                              "the next." if several else
+                              "It stays in this field, and comes home to make honey when the bag is full."
+                              if self.macro["full_bag"] else
                               "It stays in this field, and comes home to make honey when the time is up or the bag is "
                               "full. If the bag is still almost empty by then, it stays out.", 16)
 
@@ -723,13 +733,15 @@ class MacroPage:
         self.macro_text(row, "Nobody has published which field spawns most blooms, so this one is your pick.", 0,
                         side="left", expand=True)
         self.macro_text(wrap, "Mob quests go to a field that mob guards, and move on until it respawns. Quests for "
-                              "petals of one colour go to the field where blooms have that colour most often.", 16)
+                              "petals of one colour go to the field where blooms have that colour most often. There it "
+                              "waits beside a bloom until it bursts and runs for the petals; tokens are left alone.", 16)
 
     # ---- tab: quests
 
     def macro_quests_tab(self, wrap):
         main, side = self.macro_columns(wrap, needs=1008)  # two givers side by side need this much
         self.macro_order_block(main)
+        self.macro_steps_block(main)
         self.macro_giver_block(side)
 
     def macro_order_block(self, wrap):
@@ -800,6 +812,33 @@ class MacroPage:
         self.macro_follow(self.macro_text(wrap, "", 0, padx=(54, 0)), lambda: {
             "text": "It pins the quests it works on and reads them there. It never unpins a quest."
             if self.macro["pin_quests"] else "It opens the quest menu each time to read your quests."})
+
+    def macro_steps_block(self, wrap):
+        """The player's own order of work: a giver and a kind of task each (quests.step_of)."""
+        self.anchor("Macro", "What to do first", self.section(wrap, "What to do first"))
+        steps = self.macro["quest_steps"]
+        self.macro_text(wrap, "Put giver and task in your own order, such as Bucko Bee's pollen and then Polar Bear's "
+                              "pollen. It does the first one that can be done now. Everything else comes after them.", 0,
+                        pady=(0, 8))
+
+        def put(new):
+            self.macro_set("quest_steps", new, True)
+        for i, step in enumerate(steps, 1):
+            name = f"{step[0]}: {step[1]}"
+            row = self.macro_row(wrap, line=i > 1, pad=4)
+            self.label(row, str(i), H(11), HONEY, width=2, anchor="w").pack(side="left", padx=(0, 8))
+            self.macro_movers(row, name, i == 1, i == len(steps), lambda by, x=step: put(move_quest(steps, x, by)),
+                              lambda x=step: put([y for y in steps if y != x]))
+            self.label(row, name, S(11)).pack(side="left")
+        row = self.macro_row(wrap, line=bool(steps))
+        new = self.macro_new_step = getattr(self, "macro_new_step", None) or [macro_settings.STEP_GIVERS[0], "pollen"]
+        self.macro_choice(row, None, new[0], list(macro_settings.STEP_GIVERS), lambda v: new.__setitem__(0, v),
+                          key=("step", "giver")).pack(padx=(0, 8))
+        self.macro_choice(row, None, new[1], list(macro_settings.STEP_KINDS), lambda v: new.__setitem__(1, v),
+                          key=("step", "kind")).pack(padx=(0, 8))
+        b = Btn(row, "Add", lambda: list(new) in steps or put([*steps, list(new)]))
+        b.macro_key = ("step", "add")
+        b.pack(side="left")
 
     def macro_quest_name(self, row, title, font, look, fg=CREAM):
         """A quest in a list with what there is to say about it: after its name, or under it if there is no room."""
@@ -910,7 +949,8 @@ class MacroPage:
         def change(**changes):
             self.macro_set("vicious", {**self.macro["vicious"], **changes})
         self.anchor("Macro", "Vicious Bee", self.section(wrap, "Vicious Bee"))
-        self.macro_text(wrap, "When it gets dark, the macro empties the bag and looks through the fields below, one "
+        self.macro_text(wrap, "When it gets dark, the macro " + ("" if self.macro["full_bag"] else "empties the bag and ") +
+                              "looks through the fields below, one "
                               "after the other, until it finds the bee and fights it. It uses none of your items.", 0)
         self.macro_text(wrap, "Your character can die in the fight. That costs only time and the pollen in the bag.", 4,
                         CREAM, pady=(0, 8))

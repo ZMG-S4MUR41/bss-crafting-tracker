@@ -31,6 +31,8 @@ MEMORY_GAMES = ("normal", "mega", "night", "extreme", "winter")  # the Memory Ma
 MEMORY_FILE = NATRO_FIELDS.with_name("memory_match.json")
 GIVERS = ("Black Bear", "Brown Bear", "Bucko Bee", "Honey Bee", "Polar Bear", "Riley Bee")  # quests without end
 QUEST_ORDERS = ("easiest", "list")
+STEP_GIVERS = (*GIVERS, "Beesmas", "Every giver")                              # for quest_steps
+STEP_KINDS = ("pollen", "mobs", "petals", "tokens", "ants", "everything")
 HIVES = ("blue", "red", "white", "mixed")  # the colour most of its bees have
 CLICK_MS = (20, 10000)
 SPARE_KEYS = ("F6", "F7", "F10", "F5", "Insert", "Home", "Pause")
@@ -41,6 +43,8 @@ DEFAULTS = {
     "field": "Sunflower",
     "quest_order": "easiest",  # easiest: the quest that is done soonest first, see easiest.py; list: by "quests"
     "quests": [],             # which quests first: givers ("Brown Bear") or quests ("Riley Bee: Extraction"); [] = all
+    "quest_steps": [],        # [giver, kind] (STEP_GIVERS, STEP_KINDS), in turn: what they ask for comes before all else,
+                              # as Bucko Bee's pollen, then Polar Bear's pollen. The rest follows by quest_order
     "only_listed": False,     # True: leave quests not in the list alone, but for those of auto_quests' givers
     "bloom_field": "Sunflower",  # for "any petals" quests; nobody has published spawn rates per field
     "colour_fields": {"red": "Rose", "blue": "Pine Tree", "white": "Pineapple", "any": None},
@@ -61,6 +65,8 @@ DEFAULTS = {
                               # back to the pattern. They are only seen from above: overhead has to be on.
                               # buffs: which are the best also depends on the buffs that are on (course.py, CHANGES)
                               # coconuts: stand under falling ones in time (coconuts.py)
+    "full_bag": True,         # make honey at the hive only with a full backpack (tasks.FULL_BAG), the balloon's too; until
+                              # then it stays out. False: after every stay, and when a field's until_pct is reached
     "balloon": True,          # at the hive also convert the hive's balloon to the end: that gives the Balloon Blessing
     "fields": {},
     "rotation": [],           # mode field: these fields in turn, each for its own setup's minutes; [] = only "field"
@@ -183,6 +189,7 @@ def load(path=None):
                 s[k] = v
     for k in ("quests", "rotation", "auto_quests"):
         s[k] = [x for x in s[k] if isinstance(x, str)]
+    s["quest_steps"] = own_steps(s["quest_steps"])
     s["sprinkler_key"] = safe_sprinkler_key(s["sprinkler_key"])
     s["keys"] = own_keys(s["keys"])
     return s
@@ -215,6 +222,16 @@ def _fits(value, default, key):
     if isinstance(default, bool) or isinstance(value, bool):
         return isinstance(value, bool) and isinstance(default, bool)
     return isinstance(value, (int, float) if isinstance(default, (int, float)) else type(default))
+
+
+def own_steps(steps):
+    """quest_steps without what isn't one and without what is there twice."""
+    out = []
+    for x in steps:
+        if isinstance(x, (list, tuple)) and len(x) == 2 and x[0] in STEP_GIVERS and x[1] in STEP_KINDS \
+                and list(x) not in out:
+            out.append(list(x))
+    return out
 
 
 def own_keys(keys, scan=None):
