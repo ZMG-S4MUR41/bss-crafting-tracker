@@ -331,6 +331,8 @@ class Prompts(unittest.TestCase):
         """Pine Tree, 2026-12-27 02:51: two lines."""
         text = "Harvest the Blue Clay | Planter"
         self.check("ready", text, slot=Slot("Blue Clay Planter", PINE))
+        self.check("growing", text + " (It's still growing)", text + " (Its still growing)",
+                   slot=Slot("Blue Clay Planter", PINE))  # 2026-12-28 06:19
         self.check("another", text)
         self.check("leave", text, leave=[Slot("Blue Clay Planter", PINE)])
         self.check("leave", "Harvest the | Festive Planter")

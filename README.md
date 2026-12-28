@@ -156,7 +156,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
 - **Petals**: for a quest that asks for petals the macro leaves the tokens alone. It walks to a bloom of the right
   colour, stays beside it until it bursts, and runs for the petals, which are gone after about two seconds. A petal
   counts only when its colour is one the quest asks for. With no bloom in sight it walks its pattern. This needs the
-  camera from above.
+  camera from above. (In the game on 2026-12-28: five blue petals in Pineapple and Clover in 98 seconds.)
 - **Gather times**: every field has its own minutes. `--fields "Pine Tree:45, Rose:10"` gathers in several fields in
   turn; quests use the field's own time unless `--quest-minutes` says otherwise.
 - **Pinned quests**: the macro pins the quests it works on, and those of the givers you switched on, to the left of the
@@ -187,8 +187,8 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   messages while it picks up, and walks round once more when it saw fewer than 3. The log says `3 of 3` with the names, or
   `2 of 3` as a warning, which also goes to Discord. For the Feast, the Samovar and the Lid Art it only logs what it saw. This
   counting is not yet tried in the game.
-- **Memory Match** (off until you switch it on, on the Macro page, Collect; **not yet tried in the game**, nor are the ways
-  to its machines): `--memory-match "normal, mega"` plays these when they are ready. Every game costs something, each time:
+- **Memory Match** (off until you switch it on, on the Macro page, Collect; the normal one was played in the game on
+  2026-12-28, the others are **not yet tried**, nor are the ways to their machines): `--memory-match "normal, mega"` plays these when they are ready. Every game costs something, each time:
   normal 25,000 Honey (every 2 hours), mega 500,000 (4 hours, wants 15 badges), night 5 million (8 hours), extreme 25 million
   (8 hours), winter 100 Snowflakes (4 hours, in Beesmas). It presses E only when the prompt names that very game and that
   very price. `--memory-blacklist "treat, sunflower_seed"` is what not to match for: never on purpose, though two

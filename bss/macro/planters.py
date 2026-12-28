@@ -129,7 +129,7 @@ def sort_out(settings, ways):
 _VERBS = ("harvest", "collect", "gather", "pick")
 # What else such a prompt may hold. Any other word, a player's name for one, and it isn't taken for the slot's planter
 _PLAIN = {_letters(w) for w in (
-    "e press to up the your this a an is it planter grown growing grow fully full not yet ready in of at time left "
+    "e press to up the your this a an is it it's its still planter grown growing grow fully full not yet ready in of at time left "
     "remaining until done complete progress h m s hr hrs min mins sec hour hours minute minutes second seconds").split()}
 _GROWING = {_letters(w) for w in ("growing", "grow", "not", "yet", "left", "remaining", "until")}
 _PERCENT = re.compile(r"(\d{1,3})(?:[.,]\d+)?\s*%")
