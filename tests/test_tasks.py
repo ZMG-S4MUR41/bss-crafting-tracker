@@ -610,8 +610,17 @@ class FullBagOnly(unittest.TestCase):
             self.assertEqual(len(pad.presses), 1)
             self.assertNotIn("bag_full", pad.ctx.state)
 
-    def test_before_a_reset_too(self):
-        pad = self.pad(40)
+    def test_a_fifth_is_enough_before_a_reset(self):
+        """2026-12-28: a reset on the way home from Bucko Bee threw 39 % away."""
+        for percent, presses in ((0.3, 0), (19.9, 0), (None, 0), (20, 1), (40, 1)):
+            pad = self.pad(percent)
+            pad.answers["backpack_pct"] = lambda pad=pad, p=percent: p if pad.bag > 2.9 else None
+            pad.ctx.detect = type("D", (), {"value": lambda s, n, pad=pad: pad.value(n), "__call__": lambda s, n: s.value(n)})()
+            honey_first(pad.ctx)
+            self.assertEqual(len(pad.presses), presses, percent)
+            self.assertIs(pad.ctx.state["need_convert"], False)
+        reads = iter([60])  # one wrong reading isn't enough here either
+        pad = self.pad(lambda: next(reads, 6))
         pad.ctx.detect = type("D", (), {"value": lambda s, n: pad.value(n), "__call__": lambda s, n: pad.value(n)})()
         honey_first(pad.ctx)
         self.assertEqual(pad.presses, [])

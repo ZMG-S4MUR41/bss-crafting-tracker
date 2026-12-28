@@ -629,8 +629,9 @@ class MacroPage:
         full = self.macro["full_bag"]
         self.macro_switch(self.macro_row(wrap), "Make honey only with a full backpack", full,
                           lambda on: self.macro_set("full_bag", on, True)).pack(side="left")
-        self.macro_text(wrap, "Until it is full the macro stays out, or goes on from the hive with what is in it. If your "
-                              "character dies or has to reset, that pollen is lost.", 0, padx=(54, 0))
+        self.macro_text(wrap, "Until it is full the macro stays out, or goes on from the hive with what is in it. From 20% on it "
+                              "makes honey before a trip that ends in a reset, as to most quest givers. What is in it when "
+                              "your character dies is lost.", 0, padx=(54, 0))
         self.macro_switch(self.macro_row(wrap), "Convert the hive balloon too", self.macro["balloon"],
                           lambda on: self.macro_set("balloon", on)).pack(side="left")
         one_field = self.macro["mode"] == "field" and len(self.macro_fields()) == 1

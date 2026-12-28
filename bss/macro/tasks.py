@@ -62,6 +62,7 @@ nm_Walk(4.5, BackKey, RightKey)"""
 
 
 FULL_BAG = 99  # percent; of what the bag holds, which goes on filling past it for a moment
+RESET_BAG = 20  # percent: with so much in it honey is made before a trip that ends in a reset, which empties the bag
 
 
 class GatherTask(Task):
@@ -2094,7 +2095,8 @@ class ConvertTask(Task):
     done now, or it is too late for it; the balloon then waits for the next time.
 
     state["full_only"]: honey is made only when the bag is full: it says so now, or it did when the character left the
-    field (state["bag_full"]). Else what is in it stays there, before a reset as well, and the balloon waits too.
+    field (state["bag_full"]). Else what is in it stays there, and the balloon waits too. full: what counts as full here;
+    before a reset RESET_BAG is enough.
 
     state["bag_first"]: so many tries for what was in the bag when the run began (live.bag_first). When they all fail
     the run begins without: before it has done anything, it needn't stand on the pad for that.
@@ -2118,9 +2120,9 @@ class ConvertTask(Task):
     PRESSES = 3
 
     def __init__(self, empty_pct=2, max_minutes=6, fallback_s=60, poll_s=1.0, stall_s=20, balloon=False,
-                 errand=None):
+                 errand=None, full=FULL_BAG):
         self.empty_pct, self.max_s, self.fallback_s = empty_pct, max_minutes * 60, fallback_s
-        self.poll_s, self.stall_s, self.balloon, self.errand = poll_s, stall_s, balloon, errand
+        self.poll_s, self.stall_s, self.balloon, self.errand, self.full = poll_s, stall_s, balloon, errand, full
 
     def ready(self, ctx):
         return bool(ctx.state.get("need_convert"))
@@ -2219,15 +2221,16 @@ class ConvertTask(Task):
         if not there:
             raise TaskFailed("not on the hive pad; E not pressed")
         bag = read_bag(ctx)
-        if bag is not None and bag >= FULL_BAG:
+        if bag is not None and bag >= self.full:
             ctx.controller.wait(0.3)
             again = read_bag(ctx)
-            if again is not None and again >= FULL_BAG:
-                note(ctx, "full", bag=bag, again=again)
+            if again is not None and again >= self.full:
+                note(ctx, "full", bag=bag, again=again, **({"before": "a reset"} if self.full < FULL_BAG else {}))
                 return False
             bag = again
         ctx.state["need_convert"] = False
-        note(ctx, "kept", bag=bag, message="the backpack isn't full, so no honey is made yet")
+        note(ctx, "kept", bag=bag, message="the backpack isn't full, so no honey is made yet" if self.full >= FULL_BAG else
+             f"less than {self.full}% in the backpack, so no honey is made of it before the reset")
         return True
 
     def carried(self, ctx):
@@ -2380,7 +2383,7 @@ def honey_first(ctx):
     ctx.state["where"] = "hive"  # or ConvertTask would go home first, which ends in the reset
     for _ in range(2):  # a press of E can get lost, and nobody comes back for this honey
         try:
-            return ConvertTask().run(ctx)
+            return ConvertTask(full=RESET_BAG).run(ctx)
         except TaskFailed as e:
             note(ctx, "warn", message=f"not converted before the reset: {e}")
 

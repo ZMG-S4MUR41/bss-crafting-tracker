@@ -213,7 +213,9 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   another field of that colour.
 - **Full backpack**: honey is made at the hive only when the backpack is full. Until then the macro stays out: at the end
   of a field's time it goes on there as long as the quest moves on, for up to half an hour. Two readings in a row have to say that
-  it is full. When it is at the hive for something else, it goes on with what is in the bag. That pollen is lost if the character dies or has to reset. With the switch
+  it is full. When it is at the hive for something else, it goes on with what is in the bag. With 20 % or more in it, though, it makes
+  honey first when the way home will be a reset, as after most quest givers and machines (`tasks.RESET_BAG`). Less than that is lost
+  there, and so is what is in the bag when the character dies. With the switch
   "Make honey only with a full backpack" off, it makes honey after every stay (`tasks.FULL_BAG`).
 - **Hive balloon**: when the bag is empty after making honey the macro stays at the hive until the balloon over it is used up too, because
   only then does the game give the Balloon Blessing. That takes up to 10 minutes longer; what is left after that stays in

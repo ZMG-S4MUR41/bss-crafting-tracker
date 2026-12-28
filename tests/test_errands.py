@@ -612,6 +612,24 @@ class Dispensers(Case):
         collect(rig.ctx, "blueberry")
         self.assertEqual(order[0], "hive")
 
+    def test_a_fifth_of_a_bag_is_made_honey_of_before_a_way_that_ends_in_a_reset(self):
+        """And of nothing less, or before a way that is walked back, while only a full bag counts (state["full_only"])."""
+        for place, route, bag, first in (("blueberry", "gtc_blueberry_cannon", 25.0, True), ("blueberry", "gtc_blueberry_cannon", 15.0, False)):
+            rig = self.rig({route: READY[place]}, state={"need_convert": False, "full_only": True})
+            made = []
+            rig.ctx.detect = type("Pad", (), {"value": lambda s, n, made=made, bag=bag: {
+                "hive_banner": bool(made), "hive_prompt": not made, "backpack_pct": bag}.get(n, False),
+                "__call__": lambda s, n: s.value(n)})()
+            rig.pressed_e = lambda made=made, rig=rig: made.append(rig.at)
+            collect(rig.ctx, place)
+            self.assertEqual(made[:1] == ["hive"], first, bag)
+        asked = []
+        with mock.patch.object(errands, "ready_to_leave", lambda ctx, **kw: asked.append(kw["full"])):
+            for name in ("giver:Black Bear", "giver:Bucko Bee", "giver:Polar Bear"):
+                rig = self.rig()
+                errands.trip(rig.ctx, name, lambda: "there")
+        self.assertEqual(asked, [errands.FULL_BAG, errands.RESET_BAG, errands.RESET_BAG])
+
     def test_a_grey_bar_on_the_pad_is_an_empty_bag(self):
         """No E, no minute of waiting: the pad says "Stop Making Honey" while the balloon is used up."""
         rig = self.rig({"gtc_blueberry_cannon": READY["blueberry"]}, state={"need_convert": True})

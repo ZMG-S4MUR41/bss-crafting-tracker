@@ -37,7 +37,7 @@ from bss.macro.routes import ROUTES_DIR, RouteError, RouteFailed, all_route_name
 from bss.macro.session import lasted
 from bss.macro.settings import sprinkler_of
 from bss.macro.died import Died, expected
-from bss.macro.tasks import (FULL_BAG, ConvertTask, after_death, at_hive, note, orient_at_hive, read_bag, reset_to_hive,
+from bss.macro.tasks import (FULL_BAG, RESET_BAG, ConvertTask, after_death, at_hive, note, orient_at_hive, read_bag, reset_to_hive,
                              walk_home)
 from bss.paths import HERE
 from bss.tracker import inventory_grid
@@ -604,9 +604,9 @@ def square_up(ctx, route):
         ctx.runner.run("pad_square_up")
 
 
-def ready_to_leave(ctx, empty_pct=2):
+def ready_to_leave(ctx, empty_pct=2, full=FULL_BAG):
     """On the hive pad with an empty bag: the trip may end in a reset, and that empties the bag. When honey is made only
-    of a full one (ConvertTask.leaves_it), what is in it comes along."""
+    of a full one (ConvertTask.leaves_it), what is in it comes along, unless it is as much as full says (percent)."""
     if ctx.state.get("where") != "hive":
         walk_home(ctx)
     for i in range(3):
@@ -619,11 +619,11 @@ def ready_to_leave(ctx, empty_pct=2):
         bag = read_bag(ctx)
         if bag is not None and bag <= empty_pct:
             return
-    ConvertTask().run(ctx)  # fails when this isn't the pad
+    ConvertTask(full=full).run(ctx)  # fails when this isn't the pad
 
 
 def go_home(ctx, name, arrived):
-    """Back to the pad. The bag was emptied before leaving, so a reset costs nothing; a walk home from places
+    """Back to the pad. With RESET_BAG or more in the bag honey was made before leaving, so a reset costs little; a walk home from places
     nobody has walked back from could end in a shop. arrived: it was surely there (its prompt was read);
     without that even a known walk home could start from anywhere."""
     if ctx.detect("disconnected") is True:
@@ -660,7 +660,7 @@ def trip(ctx, name, act, tries=2):
     try:
         for attempt in range(1, tries + 1):
             if name != "wreath":  # that one empties the bag itself
-                ready_to_leave(ctx)
+                ready_to_leave(ctx, full=FULL_BAG if places()[name].get("home") else RESET_BAG)
             note(ctx, "errand", to=name, route=route, attempt=attempt)
             # The routes turn the camera, so after any failure on the way only a reset is safe (see walk_home)
             ctx.state.update(where="errand", facing_unknown=True, field_here=None)
