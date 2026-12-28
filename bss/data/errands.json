@@ -92,10 +92,10 @@
   },
   "feast": {
    "route": "gtc_feast", "after": "gtc_feast_after", "quest": "Polar Bear's Beesmas Feast",
-   "drops": {"from": ["feast"], "walks": 3, "again": [[4.1, "w"]]},
-   "expect": "Dig Into the Beesmas Feast; on cooldown with (1:12:10) behind it",
-   "words": [["feast"]], "also": ["polar"], "wait": 5400, "seen": false,
-   "sources": "as stockings: 'Dig into Polar Bear's Beesmas Feast'. Before the quest: 'An empty plate... where's the Beesmas Feast, Polar Bear?'. Wait: Natro and the wiki, 90 min"
+   "drops": {"from": ["dinner", "feast"], "walks": 3, "again": [[4.1, "w"]]},
+   "expect": "Dig in to the Beesmas Feast; on cooldown with (1:12:10) behind it",
+   "words": [["feast"]], "also": ["polar"], "wait": 5400, "seen": "Dig in to the Beesmas Feast",
+   "sources": "In the game, 2026-12-28: it costs nothing and drops six things in a ring round its plate, two each of Treats, Bitterberries and Pineapples; the messages say '(from Beesmas Dinner)' and add up what is the same. The first walk got them all. Before the quest: 'An empty plate... where's the Beesmas Feast, Polar Bear?'. Wait: Natro and the wiki, 90 min"
   },
   "gingerbread": {
    "route": "gtc_gingerbread", "quest": "Mother Bear's Gingerbread House",

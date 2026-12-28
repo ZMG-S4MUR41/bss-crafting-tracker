@@ -180,7 +180,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   the Wealth Clock and its prompt too, but not yet collected): `--dispensers "blueberry, strawberry, ant pass, wealth clock"` collects them when they are ready. The
   Wealth Clock gives tickets every hour, for free. `glue` uses up a Gumdrop each time. `--ant-quests` uses an Ant Pass for quests that need ants, and always
   keeps your amulet.
-- **Beesmas** (every machine's way walked and its prompt read in the game on 2026-12-25; collected from so far: the Honey Wreath): `--beesmas "stockings, feast"` collects from
+- **Beesmas** (every machine's way walked and its prompt read in the game on 2026-12-25; collected from so far: the Honey Wreath, the Stockings and the Feast): `--beesmas "stockings, feast"` collects from
   the machines of the event when they are ready: stockings, wreath, feast, gingerbread, snow_machine, candles, samovar, lid_art
   and gummy_beacon (only by cannon). `quests` in that list works on the Beesmas quests too: in one order with the others,
   or, when you go by your list, for half of the time in the fields. Finished ones are handed in to Bee Bear and
@@ -191,10 +191,10 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   just before the honey is made, with a bag that is at least half full. The Snow Machine and the Gummy Beacon tell the
   whole server who used them. After the Stockings (3 items) and the Honeyday Candles (3 waxes) the macro reads the game's
   messages while it picks up, and walks round once more when it saw fewer than 3. The log says `3 of 3` with the names, or
-  `2 of 3` as a warning, which also goes to Discord. Nobody has written down how
-  much the Feast drops, so there it walks over the place twice, and a third time when the second walk still brought something
-  (**not yet tried in the game**). For the Samovar and the Lid Art it only logs what it saw. This
-  counting is not yet tried in the game.
+  `2 of 3` as a warning, which also goes to Discord. The Feast drops six
+  things (Treats, Bitterberries and Pineapples), and there it walks over the place twice, and a third time when the second walk
+  still brought something; in the game the first walk had them all. For the Samovar and the Lid Art it only logs what it saw. The
+  counting has worked in the game for the Stockings; the Candles are not yet tried.
 - **Memory Match** (off until you switch it on, on the Macro page, Collect; the normal one was played in the game on
   2026-12-28, the others are **not yet tried**, nor are the ways to their machines): `--memory-match "normal, mega"` plays these when they are ready. Every game costs something, each time:
   normal 25,000 Honey (every 2 hours), mega 500,000 (4 hours, wants 15 badges), night 5 million (8 hours), extreme 25 million

@@ -303,6 +303,14 @@ class PickedUp(Case):
         rig = self.visit("feast", [treat], fail=("gtc_feast_after",))
         self.assertEqual((rig.first, len(rig.said("warn"))), ([0], 1))  # not from who knows where
 
+    def test_the_feast_as_the_game_words_it(self):
+        """As it was read on 2026-12-28: the second of a kind makes its line say more."""
+        dinner = "+{} (from Beesmas Dinner)".format
+        rig = self.visit("feast", ["Serving up some Beesmas Dinner", "+293,500 Bond (from Beesmas Dinner)",
+                                   dinner("5.804 Treats"), dinner("20 Bitterberries"), dinner("48 Pineapples")], [])
+        self.assertEqual(rig.said("picked_up")[0]["message"],
+                         "feast: picked up Treats x5804, Bitterberry x20, Pineapple x48")
+
     def test_the_feasts_walk_ends_where_the_way_back_begins(self):
         """What "again" says is what the walk itself leaves over."""
         x = y = 0.0
