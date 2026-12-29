@@ -441,8 +441,8 @@ class RouteRunner:
         if at is None:
             return self._run(args["name"])
         self.hive_slot, self.on_row = at, None
-        try:
-            self._run(args["name"])
+        try:  # its first step backs off the pad into the hive: here that is the gap between two of them (2026-12-29)
+            self._run(args["name"], 1)
         finally:
             self.hive_slot = own
 

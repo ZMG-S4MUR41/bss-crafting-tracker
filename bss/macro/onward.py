@@ -15,20 +15,24 @@ import math
 from bss.macro.engine import TaskFailed
 
 # (from, to): (where the other field's middle is, seen from this one's; the corners of the way there).
-# The three up by the cannon wall stand in each other's pictures (outline.py's maps); the others are from their places on
-# the game's map. Each is walked one way after the other, sideways first unless a corner says otherwise.
+# Measured in the game on 2026-12-29. Each is walked one way after the other, sideways first. Strawberry, Spider and Bamboo
+# have a rim that only a jump gets over. No way from Bamboo to Blue Flower: it got stuck at that rim, and as both have the
+# same flowers it took the one for the other.
 HOPS = {
     ("Cactus", "Pumpkin"): ((0, 20), [(0, 20)]),
     ("Pumpkin", "Cactus"): ((0, -20), [(0, -20)]),
     ("Pine Tree", "Pumpkin"): ((35, 0), [(35, 0)]),
     ("Pumpkin", "Pine Tree"): ((-35, 0), [(-35, 0)]),
     ("Pine Tree", "Cactus"): ((35, -20), [(15, 0), (15, -20), (35, -20)]),
-    ("Cactus", "Pine Tree"): ((-35, 20), [(-20, 0), (-20, 20), (-35, 20)]),
-    ("Strawberry", "Spider"): ((28, 0), [(28, 0)]),
-    ("Spider", "Strawberry"): ((-28, 0), [(-28, 0)]),
-    ("Spider", "Bamboo"): ((37.5, 5), [(0, 5), (37.5, 5)]),
-    ("Bamboo", "Spider"): ((-37.5, -5), [(-37.5, 0), (-37.5, -5)]),
+    ("Cactus", "Pine Tree"): ((-35, 20), [(0, 20), (-35, 20)]),
+    ("Strawberry", "Spider"): ((37, -3), [(13, 0, "d"), (37, 0)]),
+    ("Spider", "Strawberry"): ((-37, 3), [(-14, 0, "a"), (-37, 0)]),
+    ("Spider", "Bamboo"): ((39, 5), [(14, 0, "d"), (39, 0), (39, 5)]),
+    ("Bamboo", "Spider"): ((-39, -5), [(-9, 0, "a"), (-39, 0), (-39, -5)]),
 }
+AGAINST = 3   # tiles more than up to a ledge, so that it surely stands against it
+BEYOND = 4    # tiles from the foot of a ledge to where a jump on to it ends
+LAND_S = 0.5  # until it stands again after that
 AT_WALL = 45  # tiles to the ramp's side at most, where a way home doesn't say how far from it it comes out
 TRIES = 2     # a hop that ended somewhere else so often isn't taken again in this run
 
@@ -47,13 +51,37 @@ def hop(here, there):
 
 
 def walk(ctx, by, start=(0.0, 0.0)):
-    """Walk these corners from `start`, all of them seen from the middle of the field it begins in."""
+    """Walk these corners from `start`, all of them seen from the middle of the field it begins in. A corner with a key
+    behind it is at the foot of a ledge that lies across the way there: the walk with that key comes last and ends against
+    it, and a jump takes it up there, BEYOND further."""
     x, y = start
-    for to_x, to_y in by:
-        for tiles, right, left in ((to_x - x, "d", "a"), (to_y - y, "w", "s")):
-            if abs(tiles) >= 0.25:
-                ctx.walker.walk(abs(tiles), right if tiles > 0 else left)
+    for to_x, to_y, *ledge in by:
+        ways = [(to_x - x, "d", "a"), (to_y - y, "w", "s")]
+        if ledge and ledge[0] in "da":
+            ways.reverse()
+        for tiles, right, left in ways:
+            key, against = right if tiles > 0 else left, AGAINST if ledge and ledge[0] in right + left else 0
+            if abs(tiles) + against >= 0.25:
+                ctx.walker.walk(abs(tiles) + against, key)
         x, y = to_x, to_y
+        if ledge:
+            step_up(ctx, *ledge)
+            right, ahead = {"d": (1, 0), "a": (-1, 0), "w": (0, 1), "s": (0, -1)}[ledge[0]]
+            x, y = x + right * BEYOND, y + ahead * BEYOND
+
+
+def step_up(ctx, key):
+    """On to the ledge it stands against. Only one jump: another one in the air would open the parachute."""
+    c = ctx.controller
+    ctx.walker.refresh_speed()
+    with c.in_the_air():
+        c.down(key)
+        try:
+            ctx.walker.jump()
+            ctx.walker.cover(BEYOND)
+        finally:
+            c.up(key)
+        c.wait(LAND_S)
 
 
 def home_as_far_as_the_row(route):

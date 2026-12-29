@@ -215,9 +215,11 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   another field of that colour.
 - **From field to field**: after a mob or a part of a quest the macro walks straight on to the next field where there is a
   short way (`bss/macro/onward.py`): between Pine Tree, Pumpkin and Cactus, Strawberry and Spider, Spider and Bamboo. It
-  goes home only to make honey, to turn a quest in, or where there is no such way. When a mob died is kept in
+  goes home only to make honey or to turn a quest in; to any other field it takes the row of hives and the cannon, without
+  stopping at the hive. When a mob died is kept in
   `bss_macro_state.json`, also from one run to the next, and it skips a field where nothing can be back yet. While all of
-  them are away it stays up to 8 minutes in a field, so the bag fills. **Not yet tried in the game.**
+  them are away it stays up to 8 minutes in a field, so the bag fills. Tried in the game on 2026-12-29: 12 to 19 seconds from
+  field to field on foot, about 45 past the hives.
 - **Full backpack**: honey is made at the hive only when the backpack is full. Until then the macro stays out: at the end
   of a field's time it goes on there as long as the quest moves on, for up to half an hour. Two readings in a row have to say that
   it is full. When it is at the hive for something else, it goes on with what is in the bag. With 20 % or more in it, though, it makes

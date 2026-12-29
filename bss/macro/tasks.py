@@ -1077,7 +1077,8 @@ class GatherTask(Task):
         if why:
             note(ctx, "warn", task=self.name, message=f"not sure where the middle of {self.field} is ({why}): walked "
                                                       f"{off}, the sprinkler may stand off it")
-            if self.hopped and self.field not in (ctx.fields_here() or ()):
+            # More than one place of it fits: its flowers they are (2026-12-29, in the middle of Pumpkin)
+            if self.hopped and why != "more than one place fits" and self.field not in (ctx.fields_here() or ()):
                 ctx.state["field_here"] = None
                 raise onward.Astray(f"not seen to be in {self.field} after the walk from the field beside it")
         else:

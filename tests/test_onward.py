@@ -3,16 +3,18 @@
 import json
 import math
 import tempfile
+import threading
 import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from bss.core.contracts import FakeClock
+from bss.core.contracts import Controller, FakeClock, RecordingBackend
 from bss.macro import live, onward, settings as st
 from bss.macro.ahk import AhkPattern
 from bss.macro.engine import TaskFailed
 from bss.macro.errands import ErrandState
+from bss.macro.middle import Found
 from bss.macro.quests import Plan, Quest, parse_objective
 from bss.macro.routes import RouteFailed, RouteRunner, load_route
 from bss.macro.sprinkler import spin
@@ -37,6 +39,16 @@ class Ways(unittest.TestCase):
         onward.walk(ctx, [(15, 0), (15, -20), (35, -20)], (1.5, -2))
         self.assertEqual(went, [(13.5, "d"), (2, "w"), (20, "s"), (20, "d")])
 
+    def test_up_a_ledge(self):
+        """The walk against it comes last, whichever way it is off to the other side, and one jump takes it up."""
+        clock, went = FakeClock(), []
+        c = Controller(RecordingBackend(clock), clock, threading.Event())
+        walker = types.SimpleNamespace(walk=lambda tiles, key: went.append((round(tiles, 1), key)), refresh_speed=lambda: None,
+                                       jump=lambda: went.append("jump"), cover=lambda tiles: went.append((tiles, sorted(c.held))))
+        onward.walk(types.SimpleNamespace(walker=walker, controller=c), [(13, 0, "d"), (40, 0)], (1, 2))
+        self.assertEqual(went, [(2, "s"), (15, "d"), "jump", (4, ["d"]), (23, "d")])
+        self.assertFalse(c.held)
+
     def test_every_way_home_leads_to_the_row(self):
         for field in ("Cactus", "Spider", "Rose", "Pineapple", "Bamboo", "Blue Flower", "Clover", "Pine Tree", "Pumpkin",
                       "Strawberry", "Mushroom"):
@@ -47,10 +59,12 @@ class Ways(unittest.TestCase):
         self.assertIsNone(onward.home_as_far_as_the_row({"steps": [{"walk": {"tiles": 1, "keys": ["w"]}}]}))
 
     def test_the_next_way_out_begins_there(self):
-        """And only that one: after it the character stands at its own hive again."""
+        """And only that one: after it the character stands at its own hive again. Between two hives it doesn't back up first:
+        on 2026-12-29 it stood in the gap there and never got to the cannon."""
         ran = []
         with tempfile.TemporaryDirectory() as folder:
-            for name, steps in (("natro_ramp", [{"walk": {"tiles": {"per_slot": 9.2}, "keys": ["a"]}}]),
+            for name, steps in (("natro_ramp", [{"walk": {"tiles": 10, "keys": ["s"]}},
+                                                {"walk": {"tiles": {"per_slot": 9.2}, "keys": ["a"]}}]),
                                 ("gtf_x", [{"route": "natro_ramp"}])):
                 json_route = {"name": name, "lands": "field", "measured": False, "facing": "away_from_hive", "params": ["hive_slot"] * ("ramp" in name),
                               "steps": steps}
@@ -61,7 +75,7 @@ class Ways(unittest.TestCase):
             with mock.patch.object(RouteRunner, "check", lambda self, name: None):
                 runner.run("gtf_x")
                 runner.run("gtf_x")
-        self.assertEqual((ran, runner.hive_slot, runner.on_row), ([46.0, 18.4], 2, None))
+        self.assertEqual((ran, runner.hive_slot, runner.on_row), ([46.0, 10, 18.4], 2, None))
 
 
 class Arriving(unittest.TestCase):
@@ -104,6 +118,10 @@ class Arriving(unittest.TestCase):
         self.assertIn("not seen to be in Pumpkin", lost.failed)
         self.assertIsNone(self.ctx.state["field_here"])
         self.assertIsNone(self.arrive("Cactus", "Pumpkin", "x", field_sight=sight, fields_here=lambda: ["Pumpkin"]).failed)
+        for why, stays in (("more than one place fits", True), ("other flowers", False)):  # its own flowers, so it is there
+            sight = types.SimpleNamespace(look=lambda *a, why=why, **kw: Found((0.0, 0.0), why))
+            there = self.arrive("Cactus", "Pumpkin", "x", field_sight=sight, fields_here=lambda: ["Cactus"])
+            self.assertEqual("not seen to be in Pumpkin" not in there.failed, stays, why)  # what the game says ends it later
 
 
 def quest(giver, name, *objectives):
