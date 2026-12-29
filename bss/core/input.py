@@ -77,15 +77,16 @@ def key_input(key, up=False):
     return inp
 
 
-def type_text(digits, user32=None, sleep=time.sleep):
-    """Digits as characters for the text field that has the keyboard, not as keys: with none they do nothing."""
-    if not digits.isascii() or not digits.isdigit():
+def type_text(text, user32=None, sleep=time.sleep):
+    """Digits as characters for the text field that has the keyboard, not as keys. "\b": the Backspace key."""
+    if not text or not set(text) <= set("0123456789\b"):
         raise ValueError("only digits are typed")
     user32 = user32 or _load_user32()
-    for char in digits:
+    for char in text:
+        code, how = (0x0E, KEYEVENTF_SCANCODE) if char == "\b" else (ord(char), KEYEVENTF_UNICODE)
         for up in (0, KEYEVENTF_KEYUP):
             inp = INPUT(type=INPUT_KEYBOARD)
-            inp.ki = KEYBDINPUT(wVk=0, wScan=ord(char), dwFlags=KEYEVENTF_UNICODE | up, time=0, dwExtraInfo=0)
+            inp.ki = KEYBDINPUT(wVk=0, wScan=code, dwFlags=how | up, time=0, dwExtraInfo=0)
             if not user32.SendInput(1, (INPUT * 1)(inp), ctypes.sizeof(INPUT)):
                 raise OSError("SendInput took no character")
             sleep(0.03)

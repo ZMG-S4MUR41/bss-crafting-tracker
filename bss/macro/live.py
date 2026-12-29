@@ -933,7 +933,7 @@ def wire_errands(ctx, settings, drv, ocr):
     ctx.drag = drag
 
     def type_digits(digits, sure):
-        """As text, never with the number keys: those use what lies on the hotbar. sure(): as for drag."""
+        """As text (input.type_text), never with the number keys: those use what lies on the hotbar. sure(): as for drag."""
         before_click(ctx)
         if not sure():
             return False

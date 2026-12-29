@@ -1,12 +1,14 @@
-"""Feeding the bees, against a made-up game: the item menu of test_planters, a box that asks how many, and a quest that
-counts what was fed. Digits that no text field gets fail the test, as does a click on Feed with another number."""
+"""Feeding the bees, against a made-up game: the item menu of test_planters, a box that asks how many and corrects what is
+typed as the real one does, and a quest that counts what was fed. Digits that no text field gets fail the test."""
 
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from bss.core import input as keyboard
 from bss.core.contracts import StopRequested
+from bss.core.png import load_png
 from bss.macro import errands, feeding
 from bss.macro.quests import Quest, parse_objective
 from tests.test_planters import CELLS, H, PAGES, W, line, wall
@@ -22,8 +24,8 @@ class Rig(Menu):
     def __init__(self, need=45, have=0, on=True):
         super().__init__(slots=())
         self.need, self.have, self.fed, self.typed = need, have, [], []
-        self.box, self.value, self.focus, self.takes_keys = False, "", False, True
-        self.hits, self.start, self.counts, self.shows = 1, "", True, lambda text: text
+        self.box, self.value, self.end, self.focus, self.takes_keys = False, "", False, False, True
+        self.hits, self.most, self.counts, self.shows = 1, 23580, True, lambda text: text
         self.cancels = 0
         self.ctx.settings = {"feed_blueberries": on}
         self.ctx.type_digits = self.type_digits
@@ -38,7 +40,7 @@ class Rig(Menu):
         assert self.ctx.state["turned"] == 4, "the camera isn't on the hive"
         self.drags.append(self.name_of(self.cell_at(x1, y1)))
         if len(self.drags) >= self.hits:
-            self.box, self.value = True, self.start
+            self.box, self.value, self.end = True, "1", False  # the bar stands before the 1
         return True
 
     def type_digits(self, digits, sure):
@@ -47,19 +49,28 @@ class Rig(Menu):
             return False
         self.typed.append(digits)
         if self.box and self.focus and self.takes_keys:
-            self.value += digits
+            for char in digits:
+                if char == "\b":
+                    self.value = self.value[:-1] if self.end else self.value
+                else:
+                    self.value = (self.value + char if self.end else char + self.value).lstrip("0")
+                    self.value = str(min(int(self.value or 0), self.most) or "")
+                    self.end = True
         else:
-            assert digits == "0", f"{digits} typed where nothing takes it"
+            assert digits == "00", f"{digits!r} typed where nothing takes it"
         return True
+
+    def number(self, _ctx, _box):
+        return self.shows(self.value or "1") if self.box else ""  # with nothing in it a 1 is shown
 
     def click(self, x, y):
         if self.box:
             self.c.check_stop()
             near = lambda at, dx=30, dy=12: abs(x - at[0]) <= dx and abs(y - at[1]) <= dy
-            self.focus = near((FEED[0] + 110, FEED[1]))
+            self.focus = near((FEED[0] + 200, FEED[1] + 2))
             if near(FEED):
-                self.fed.append(int(self.value))
-                self.have += int(self.value) if self.counts else 0
+                self.fed.append(int(self.value or 1))
+                self.have += self.fed[-1] if self.counts else 0
                 self.box = False
             elif near(CANCEL):
                 self.cancels += 1
@@ -68,7 +79,7 @@ class Rig(Menu):
         super().click(x, y)
 
     def ocr(self, crop, masks=None):
-        k = 2 if crop.width in (1280, 220) else 1
+        k = 2 if crop.width == 1280 else 1
         if crop.width // k == 640:
             left, top = W // 2 - 320, H // 2 - 200
             lines = [line("How many Blueberries?", 150, 100)]
@@ -77,9 +88,6 @@ class Rig(Menu):
             lines = [] if not self.box else [{**l, "words": [{**w, **{n: w[n] * k for n in "xywh"}} for w in l["words"]]}
                                              for l in lines]
             return {"lines": lines, "width": crop.width}
-        if crop.width == 220:
-            text = self.shows(self.value) if self.box else ""
-            return {"lines": [line(text, 20, 10)] if text else [], "width": 220}
         return super().ocr(crop, masks)
 
     def read(self, ctx, title):
@@ -89,7 +97,8 @@ class Rig(Menu):
         return [Quest("Bucko Bee", "Picnic", [parse_objective(text)], 1)]
 
     def go(self):
-        self.worked = feeding.feed(self.ctx, TITLE, self.read)
+        with mock.patch.object(feeding, "number_in", self.number):
+            self.worked = feeding.feed(self.ctx, TITLE, self.read)
         return self
 
     def left(self):
@@ -108,7 +117,7 @@ class Feeding(unittest.TestCase):
         self.assertGreater(rig.left(), 500)
 
     def test_exactly_what_is_missing(self):
-        for need, have in ((45, 0), (40, 0), (45, 38), (100, 1)):
+        for need, have in ((45, 0), (40, 0), (45, 38), (100, 1), (45, 44)):
             rig = self.rig(need=need, have=have).go()
             self.assertTrue(rig.worked)
             self.assertEqual((rig.fed, rig.drags), ([need - have], ["Blueberry"]))
@@ -137,17 +146,20 @@ class Feeding(unittest.TestCase):
         rig = self.rig()
         rig.takes_keys = False
         self.nothing_fed(rig.go())
-        self.assertEqual((rig.typed, rig.cancels), (["0"], 1))
+        self.assertEqual((rig.typed, rig.cancels), (["00"], 1))
 
-    def test_what_stood_in_the_box_before(self):
-        rig = self.rig()
-        rig.start = "1"  # and stays: 10, then 1045
-        self.nothing_fed(rig.go())
-        self.assertEqual((rig.typed, rig.cancels), (["0"], 1))
+    def test_the_bar_behind_the_1(self):
+        rig, drag = self.rig(), Rig.drag
+
+        def dropped(*a, **k):
+            worked, rig.end = drag(rig, *a, **k), True  # 00 makes 100 of it then
+            return worked
+        rig.ctx.drag = dropped
+        self.assertEqual((rig.go().fed, rig.typed), ([45], ["00", "\b\b\b\b", "45"]))
 
     def test_another_number_in_the_box_is_cancelled(self):
-        for shows in (lambda t: "0" if t == "0" else t[:-1], lambda t: t.replace("45", "46"), lambda t: "?",
-                      lambda t: "0" if t == "0" else ""):
+        for shows in (lambda t: t.replace("45", "4"), lambda t: t.replace("45", "46"), lambda t: "",
+                      lambda t: t.replace("45", "145"), lambda t: "" if t == "45" else t, lambda t: "7"):
             rig = self.rig()
             rig.shows = shows
             self.nothing_fed(rig.go())
@@ -204,6 +216,25 @@ class Feeding(unittest.TestCase):
         self.assertIsNone(feeding.see_box(rig.ctx))
 
 
+class Digits(unittest.TestCase):
+    """What the game's own field shows, cut out of pictures of 2026-12-29."""
+
+    def test_every_picture(self):
+        pictures = sorted((Path(__file__).parent / "pictures").glob("feed_[0-9]*.png"))
+        self.assertEqual(len(pictures), 7)
+        for path in pictures:
+            shapes = feeding.digit_shapes(load_png(path))
+            self.assertEqual("".join(map(str, map(feeding.digit_of, shapes))), path.stem.split("_")[1], path.name)
+
+    def test_anything_else_is_no_number(self):
+        page = PAGES[1]
+        self.assertIsNone(feeding.digit_shapes(page.crop(0, 0, 250, 36)))
+        field = load_png(Path(__file__).parent / "pictures" / "feed_45.png")
+        shape = feeding.digit_shapes(field)[0]
+        self.assertEqual(feeding.digit_of(shape), "4")
+        self.assertIsNone(feeding.digit_of([1 - v for v in shape]))
+
+
 class Typing(unittest.TestCase):
     def test_digits_go_out_as_characters_not_as_keys(self):
         sent = []
@@ -213,6 +244,9 @@ class Typing(unittest.TestCase):
             return n
         keyboard.type_text("45", types.SimpleNamespace(SendInput=send), sleep=lambda s: None)
         self.assertEqual(sent, [(0, "4", 4), (0, "4", 6), (0, "5", 4), (0, "5", 6)])
+        sent.clear()
+        keyboard.type_text("\b", types.SimpleNamespace(SendInput=send), sleep=lambda s: None)
+        self.assertEqual(sent, [(0, "\x0e", 8), (0, "\x0e", 10)])  # the Backspace key by its place
         for text in ("4a", "", "-1", "²"):
             with self.assertRaises(ValueError):
                 keyboard.type_text(text, types.SimpleNamespace(SendInput=send))

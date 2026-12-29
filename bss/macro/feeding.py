@@ -4,17 +4,21 @@ still missing, not one more. Off until it is switched on (settings: feed_blueber
     python -m bss.macro.feeding look      at your hive: opens the game's box for a blueberry, says what it reads, cancels
 
 One blueberry is dragged out of the item menu onto a bee in the hive; the game then asks how many. The number is typed as
-text and not with the number keys, which would use what lies on the hotbar should the box not have the keyboard. First a
-0 is typed, which changes no number: only when that shows does the rest follow. Feed is clicked only when the box was
-read twice with exactly the number wanted; else Cancel.
+text and not with the number keys, which would use what lies on the hotbar should the box not have the keyboard. A 1 stands
+in the box when it opens (2026-12-29), and the game corrects what is typed at once: no leading 0, never more than there are.
+So first 00 is typed: the 1 has to become 10 or 100, else the box hasn't the keyboard. That is erased and the number typed.
+Feed is clicked only when the box was read twice with exactly the number wanted; else Cancel.
 
-How Natro Macro goes about it (it always types 100): nm_Feed in submacros/natro_macro.ahk, GPL-3.0, NatroTeam/NatroMacro
-v1.1.2. The places of the box's parts come from there.
+How Natro Macro goes about it (it always types 100, behind or before that 1): nm_Feed in submacros/natro_macro.ahk, GPL-3.0,
+NatroTeam/NatroMacro v1.1.2.
 """
 
+import functools
+import json
 import re
 import sys
 from collections import namedtuple
+from pathlib import Path
 
 from bss.core.contracts import StopRequested
 from bss.macro.engine import TaskFailed
@@ -28,8 +32,11 @@ ERRAND = "feed"       # its name in errands.ErrandState
 SHORT_S = 3600        # with too few of them: until it looks again
 SPOTS = ((0.5, 0.27), (0.46, 0.33), (0.54, 0.33), (0.5, 0.2), (0.5, 0.41))  # of the window, where the hive's bees are
 BOX = 320, 200, 200   # pixels to each side of the window's middle, above it and below it: where the box opens
-FIELD = 110, 0        # from the middle of the word Feed to the middle of the number
-FIELD_SIZE = 110, 36
+FIELD = 200, 2        # from the middle of the word Feed to the middle of the number; pixels, whatever the window's size
+FIELD_SIZE = 250, 36  # inside its edges
+BLUE = (34, 87, 168)  # the field's; the digits on it are white, thin and 24 high, the bar that blinks behind them is higher
+DIGITS = Path(__file__).resolve().parent.parent / "data" / "feed_digits.json"
+FAR, CLEAR = 0.10, 0.06  # further off than FAR it is no digit; the next one has to be CLEAR further off
 
 Box = namedtuple("Box", "text feed cancel")
 
@@ -77,14 +84,53 @@ def field_of(box):
     return box.feed[0] + FIELD[0], box.feed[1] + FIELD[1]
 
 
+def digit_shapes(field):
+    """The shape of each digit in a picture of the number field, left to right (inventory_counts._shape); None when it shows
+    anything else. Windows OCR misses a single digit, and made 11 of a 1 (2026-12-29)."""
+    red = field.bgra[2::4]
+    if red.count(BLUE[0]) + red.count(BLUE[0] - 1) + red.count(BLUE[0] + 1) < 0.7 * len(red):
+        return None
+    light = [[max(0, v - BLUE[0]) * 255 // (255 - BLUE[0]) for v in red[y * field.width:(y + 1) * field.width]]
+             for y in range(field.height)]
+    inked = [x for x in range(field.width) if any(row[x] > 90 for row in light)]
+    runs = []
+    for x in inked:
+        if runs and runs[-1][1] == x:
+            runs[-1][1] = x + 1
+        else:
+            runs.append([x, x + 1])
+    out = []
+    for left, right in runs:
+        ys = [y for y, row in enumerate(light) if any(v > 90 for v in row[left:right])]
+        up, down = ys[0], ys[-1] + 1
+        if down - up > 27 and right - left <= 3:
+            continue  # the bar that blinks
+        if not 20 <= down - up <= 27 or right - left > 22:
+            return None
+        out.append(inventory_counts._shape(light, left, up, right, down))
+    return out
+
+
+@functools.lru_cache(maxsize=1)
+def _digits():
+    return json.loads(DIGITS.read_text(encoding="utf-8"))
+
+
+def digit_of(shape):
+    """The digit with this shape, or None when it is none, or near to two."""
+    def off(other):
+        return sum(abs(a - b) for a, b in zip(shape[:-1], other[:-1])) / (len(shape) - 1) + abs(shape[-1] - other[-1]) / 3
+    (best, digit), (second, _other) = sorted((min(map(off, shapes)), d) for d, shapes in _digits().items())[:2]
+    return digit if best <= FAR and second >= best + CLEAR else None
+
+
 def number_in(ctx, box):
-    """The digits in the box's number field, as text ("045"); "" when nothing but digits can't be told."""
+    """The digits in the box's number field, as text; "" when they can't all be told."""
     frame, (x, y), (w, h) = ctx.frame(), field_of(box), FIELD_SIZE
     if frame is None:
         return ""
-    lines = _lines(ctx, frame, x - w // 2, y - h // 2, w, h, twice=True)
-    text = re.sub(r"\s", "", "".join(t for t, _words in lines)).translate(str.maketrans("OoQ", "000"))
-    return text if text.isdigit() else ""
+    digits = [digit_of(s) for s in digit_shapes(frame.crop(x - w // 2, y - h // 2, w, h)) or ()]
+    return "" if None in digits else "".join(digits)
 
 
 def close_box(ctx, tries=5):
@@ -114,13 +160,17 @@ def type_number(ctx, box, amount):
     def still_there():
         return see_box(ctx) is not None
     before = number_in(ctx, box)
-    if not ctx.type_digits("0", still_there):
+    if not before or not ctx.type_digits("00", still_there):
+        note(ctx, "warn", message="feeding: the box's number can't be read, or it is gone")
         return False
-    ctx.controller.wait(0.3)
+    ctx.controller.wait(0.4)
     now = number_in(ctx, box)
-    if now == before or int(now or -1) != 0:  # it hasn't the keyboard, or what stood there is still in front
+    if now not in (before + "0", before + "00"):  # two 0 on the hotbar do nothing: no slot has that key
         note(ctx, "warn", message="feeding: the number can't be typed", before=before, now=now)
         return False
+    if not ctx.type_digits("\b" * (len(now) + 1), still_there):
+        return False
+    ctx.controller.wait(0.3)
     if not ctx.type_digits(str(amount), still_there):
         return False
     for _ in range(2):
