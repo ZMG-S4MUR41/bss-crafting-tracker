@@ -18,7 +18,7 @@ from bss.macro.middle import Found
 from bss.macro.quests import Plan, Quest, parse_objective
 from bss.macro.routes import RouteFailed, RouteRunner, load_route
 from bss.macro.sprinkler import spin
-from bss.macro.tasks import NIGHT, QuestTask, way_home
+from bss.macro.tasks import HOP, NIGHT, QuestTask, way_home
 from tests import test_leash
 
 LAP = "Loop 9 {\nnm_Walk(8, RightKey)\nnm_Walk(6, FwdKey)\nnm_Walk(8, LeftKey)\nnm_Walk(6, BackKey)\n}"
@@ -207,7 +207,7 @@ class GoingOn(unittest.TestCase):
         self.assertTrue(t.stays_out(self.ctx, "time", 40))
         self.assertFalse(t.stays_out(self.ctx, "time", None))
         self.assertFalse(t.stays_out(self.ctx, "time", 99.5))
-        for why in ("bag full", "run time", NIGHT):
+        for why in ("bag full", "run time", NIGHT, HOP):
             self.assertFalse(t.stays_out(self.ctx, why, 5))
         self.ctx.deadline = self.clock.now() + 100
         self.assertFalse(t.stays_out(self.ctx, "time", 40))

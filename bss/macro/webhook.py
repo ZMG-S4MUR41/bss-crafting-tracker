@@ -490,6 +490,15 @@ class Notifier:
                 self._put(embed("Back in the game", f"After {lasted(self.now() - self.lost)}.", GREEN))
             self.lost = None
 
+    def _on_hop(self, info):
+        """Asked for by the player, so it is told whatever else is."""
+        worked = info.get("worked")
+        if worked:
+            self.here = None
+            self._put(embed("In another server", "The Balloon Blessing came first. The macro goes on there.", GREEN))
+        elif worked is False:
+            self._put(embed("Still in the same server", cut(plain(info.get("message")), 300), RED))
+
     def _on_not_back(self, info):
         """Said once, when it takes long: a lost connection or a failed task was said already."""
         if info.get("failures") == STUCK_AFTER:

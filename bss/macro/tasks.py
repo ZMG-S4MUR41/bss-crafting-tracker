@@ -2206,7 +2206,7 @@ class QuestTask(Task):
             self.stays[key][1] -= 1  # cut short: whether it brought anything says little
         if field in left_alone(ctx):  # it had to run from there: that was no stay
             self.stays.pop(key, None)
-        elif getattr(gather, "left_for", None) == NIGHT:  # cut short: that was none either, nor surely a fight
+        elif getattr(gather, "left_for", None) in (NIGHT, HOP):  # cut short: that was none either, nor surely a fight
             self.stays.pop(key, None)
             self.met(ctx, field, now, over=True)
         elif plan is not None and plan.objective.kind == "mob":  # fought: not back there before it respawns

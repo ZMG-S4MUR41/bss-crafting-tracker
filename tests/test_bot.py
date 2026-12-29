@@ -330,7 +330,7 @@ class Folder(unittest.TestCase):
     def run_on(self):
         """The events of a run that is on."""
         self.stop, self.pause = self.open(), self.open(stopping.pause_name())
-        self.hold = self.open(stopping.hold_name())
+        self.hold, self.hop = self.open(stopping.hold_name()), self.open(stopping.hop_name())
 
     def say(self, over=False, result="stopped", **live):
         state = {"pid": 5, "at": time.time(), "over": over, "paused_why": None, "task": "quests", "field": "Rose",
@@ -522,6 +522,21 @@ class Answers(Folder):
         said = self.do("resume")
         thread.join(5)
         self.assertEqual(said, "Still paused\nstill paused: a shop is open")
+
+    def test_another_server(self):
+        self.assertIn("/start it first", self.do("hop"))
+        self.run_on()
+        self.say()
+        self.assertNotIn("another server", self.do("status"))
+        self.assertTrue(self.do("hop").startswith("It goes to another server\nFirst it goes home"))
+        self.assertTrue(self.hop.wait(0))
+        self.assertIn("another server as soon as the hive balloon is used up", self.do("status"))
+        self.do("pause")
+        said = self.do("hop")
+        self.assertTrue(said.startswith("It was told already"))
+        self.assertIn("once you use /resume", said)
+        self.stop.ask()
+        self.assertIn("is stopping", self.do("hop"))
 
     def test_stop(self):
         self.quick(3)
@@ -884,7 +899,7 @@ class Listed(unittest.TestCase):
     def test_as_discord_wants_them(self):
         names = [c["name"] for c in bot.listed()]
         self.assertEqual(sorted(names), sorted(["screenshot", "status", "honey", "quests", "pause", "resume", "stop",
-                                                "start"]))
+                                                "start", "hop"]))
         for c in bot.listed():
             self.assertRegex(c["name"], r"^[a-z_-]{1,32}$")
             self.assertEqual((c["type"], c["contexts"], c["integration_types"]), (1, [0, 1], [0]))

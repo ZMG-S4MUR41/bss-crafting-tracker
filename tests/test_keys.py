@@ -416,10 +416,25 @@ class Stopping(unittest.TestCase):
         thread.join(5)
         self.assertFalse(stopping.run_is_on(stopping.hold_name()))
 
+    def test_another_server_is_asked_for_from_outside(self):
+        self.assertIsNone(stopping.ask_hop())
+        go, heard = threading.Event(), []
+        thread, _out = self.start(lambda stop: (heard.append(stop.hop), go.wait(5)))
+        until(lambda: stopping.run_is_on(stopping.hop_name()) and heard)
+        self.assertFalse(heard[0].wait(0))
+        self.assertEqual((stopping.ask_hop(), stopping.ask_hop(), heard[0].wait(0)), (True, False, True))
+        heard[0].clear()  # it has gone there
+        self.assertIs(stopping.ask_hop(), True)
+        stopping.stop_run()
+        self.assertIsNone(stopping.ask_hop())
+        go.set()
+        thread.join(5)
+        self.assertFalse(stopping.run_is_on(stopping.hop_name()))
+
     def test_every_event_has_its_own_name(self):
         names = {stopping.NAME, *(name() for name in (stopping.pause_name, stopping.hold_name, stopping.bot_name,
-                                                      stopping.tracker_name))}
-        self.assertEqual(len(names), 5)
+                                                      stopping.tracker_name, stopping.hop_name))}
+        self.assertEqual(len(names), 6)
         self.assertTrue(all(name.startswith(self.name) for name in names))
 
     def test_nothing_to_pause(self):

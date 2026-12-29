@@ -283,11 +283,16 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   the honey chart comes with them as a picture. Set it up on the Macro page's Discord tab. The webhook's address is a secret; it is kept in
   `bss_macro_settings.json` on this computer only.
 - **Discord bot**: commands for the macro from anywhere: `/status`, `/screenshot`, `/honey`, `/quests`, `/pause`,
-  `/resume`, `/stop` and `/start`. You make the bot yourself; the steps are on the Discord tab. Only you can use it and
+  `/resume`, `/hop`, `/stop` and `/start`. You make the bot yourself; the steps are on the Discord tab. Only you can use it and
   only you see its answers. It never brings Roblox to the front while somebody is using the computer, unless you say so.
   It runs as a small program of its own and goes on when you close the tracker; switch it off on that tab. It can't
   answer while the computer is off or asleep. After a restart of Windows, open the tracker once. Its token is a secret
   like the webhook's address.
+- **Another server** (done in the game on 2026-12-29, but not yet through the bot): `/hop`, or `python -m bss.macro.hop`, takes the
+  macro to another public server. First it goes home and makes honey of all that is in the bag and the hive balloon, which gives
+  the Balloon Blessing; only when the balloon is used up does it leave. Roblox's public list says which servers have room, and
+  Roblox's own log on this computer whether it really was another one. Then it claims a hive there and goes on. Without a
+  run, the second one does just this and ends.
 
 See what it reads and would do next, without moving:
 

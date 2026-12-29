@@ -23,7 +23,7 @@ from bss.macro.middle import Found
 from bss.macro.movement import Walker
 from bss.macro.session import Tally, hunted
 from bss.macro.settings import DEFAULTS, field_half, field_middle, natro_field
-from bss.macro.tasks import NIGHT, ConvertTask, GatherTask, QuestTask
+from bss.macro.tasks import HOP, NIGHT, ConvertTask, GatherTask, QuestTask
 from bss.macro.vicious import FIELDS, HuntTask, ViciousWatch, edges, heard, night_in, search_way
 from tests.test_died import PICTURES
 from tests.test_leash import World
@@ -704,7 +704,7 @@ class Stay(unittest.TestCase):
         clock = FakeClock()
         plan = quests.Plan("Rose", "", quests.Quest("Bucko Bee", "Tour"),
                            quests.parse_objective("Defeat 4 Scorpions. 0/4"))
-        for why, counted in ((NIGHT, False), ("bag full", True)):
+        for why, counted in ((NIGHT, False), (HOP, False), ("bag full", True)):
             stay = types.SimpleNamespace(run=lambda ctx: clock.sleep(20), field="Rose", name="gather Rose", watch=None,
                                          left_for=why)
             task = QuestTask(lambda ctx, only=None: [plan.quest], lambda quests, ctx: plan,

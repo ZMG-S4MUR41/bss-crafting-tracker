@@ -5,7 +5,7 @@
 It is a small program of its own without a window. The tracker and every run start it when it is switched on
 (ensure), it outlives both, and it ends when it is switched off. It keeps one connection to Discord open (Gateway) and
 answers so that only its owner sees it (Commands). It never presses a key, and changes nothing but whether the macro
-runs or is paused.
+runs or is paused, and tells it to go to another server.
 
 The bot's token is a secret as the webhook's address is: whoever has it controls the bot. It is in the settings file
 and in what is sent to Discord, and nowhere else; the same goes for the token that comes with every command. So nothing
@@ -58,6 +58,7 @@ COMMANDS = (
     ("quests", "Your quests as the macro last read them"),
     ("pause", "Pause the macro until you let it go on"),
     ("resume", "Let the paused macro go on"),
+    ("hop", "Go to another public server, once the Balloon Blessing is claimed"),
     ("stop", "Stop the macro"),
     ("start", "Start the macro with the settings on its page"),
 )
@@ -434,6 +435,7 @@ def numbers(run):
 
 NOT_ON = "The macro isn't running"
 STAYS = "It stays paused until you use /resume or continue it at the computer."
+HOPS = "It goes to another server as soon as the hive balloon is used up."
 DRAWING_S = 15  # so long a command waits for the picture that another one makes
 
 
@@ -562,6 +564,8 @@ class Commands:
         text = [live["paused_why"]] if paused and live.get("paused_why") else []
         if paused and stopping.is_set(stopping.hold_name()):  # whatever it was that paused it first
             text = [STAYS]
+        if stopping.is_set(stopping.hop_name()):
+            text.append(HOPS)
         old = time.time() - live["at"]
         if old > 60:
             text.append(f"This is from {session.lasted(old)} ago: it hasn't said anything since.")
@@ -669,6 +673,16 @@ class Commands:
                     if seen else embed("It was told to go on", "It hasn't said yet that it does. /status shows it."))
         until(lambda: (now.read() or {"now": {"at": 0}})["now"]["at"] > asked, 5)  # its word about why
         return embed("Still paused", ((now.read() or {}).get("now") or {}).get("paused_why") or "", RED)
+
+    def _hop(self):
+        got = stopping.ask_hop()
+        if got is None:
+            return embed("The macro is stopping") if stopping.run_is_on() else embed(NOT_ON, "/start it first.")
+        text = "First it goes home and makes honey of the bag and the balloon, for the Balloon Blessing. " \
+               "That can take 10 minutes or more. /status shows whether it is still to come."
+        if stopping.is_paused():
+            text += "\nIt is paused: it goes once you use /resume."
+        return embed("It goes to another server" if got else "It was told already", text, GREEN)
 
     @staticmethod
     def _somebody():
