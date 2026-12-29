@@ -283,7 +283,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m bss.macro.feeding", description="Try the feeding out; nothing is fed")
     ap.add_argument("command", choices=("look",), help="open the game's box for a blueberry, type a number into it, cancel")
     ap.parse_args(argv)
-    from bss.macro import live, settings
+    from bss.macro import live, settings as macro_settings
+    settings = macro_settings.load()
+    settings["webhook"]["on"] = settings["bot"]["on"] = False  # a look is no news for Discord
     from bss.macro.engine import Task
 
     class Look(Task):
@@ -299,7 +301,7 @@ def main(argv=None):
             self.over = True
             show_box(ctx)
             ctx.controller.stop.set()
-    ctx = live.run(settings.load(), trial=lambda *a, **k: Look())
+    ctx = live.run(settings, trial=lambda *a, **k: Look())
     print("ended:", getattr(ctx, "result", "stopped"))
     return 0
 
