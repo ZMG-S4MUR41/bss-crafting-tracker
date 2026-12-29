@@ -537,7 +537,7 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
         extra["tokens"] = {"petals": petals - {"any"}}
     elif settings["overhead"] and chosen["on"]:  # with the camera level none are seen
         extra["tokens"] = {"hive": chosen["hive"], "wish": wish, "buffs": chosen["buffs"],
-                           "coconuts": chosen["coconuts"]}
+                           "coconuts": chosen["coconuts"], "field": field}
     return kind(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
                 size=size or setup.size, reps=reps or setup.reps,
                 until_pct=until_pct or (FULL_BAG if settings["full_bag"] else setup.until_pct),
@@ -804,7 +804,7 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         return ask(quests, now, ctx.controller.clock.now(), ctx.state.get("mob_visits"),
                    blocked=ctx.state.get("quest_blocked", ()),
                    errands=ctx.errands if left > errands.TRIP_S else None, wall=ctx.now(),
-                   paces=paces, current=ctx.state.get("quest_now"), **how)
+                   paces=paces, **how)
 
     def read_menu(ctx, only=None):
         opened = True
@@ -865,7 +865,6 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
     if settings["mode"] == "quests":
         ctx.state["shut"] = None  # which machines of Beesmas aren't unlocked: the quest menu tells
         by_task = questlog.by_task(settings)
-        timed = by_task or questlog.by_time(settings)
         quests = QuestTask(
             read=read_menu, plan=lambda quests, ctx: plan(quests, ctx, beesmas_first=beesmas_turn(ctx)),
             make_gather=lambda f, mins, check, wish: gather_in(f, minutes=mins, check=check, wish=wish),
@@ -876,7 +875,7 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
             make_watch=make_watch, errand=calls if waiting else None, meanwhile=stand_in(settings),
             waits=lambda quests, ctx: plan(quests, ctx, questlog.waiting),
             hands_in=lambda quest: questlog.takes_it_in(quest, settings), pin=pin, paces=paces,
-            order=(lambda quests, ctx: plan(quests, ctx, easiest.order)) if timed else None,
+            order=(lambda quests, ctx: plan(quests, ctx, easiest.order)) if by_task else None,
             upcoming=(lambda quests, ctx: plan(quests, ctx, questlog.upcoming)) if by_task else None,
             to_hand_in=to_hand_in, ways=bool(pins and by_task), calls_home=calls_home, keep_mobs=keep_mobs,
             glance=pins and pins.glance, knows=pins and pins.knows)

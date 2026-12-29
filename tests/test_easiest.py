@@ -1,4 +1,4 @@
-"""The quests in the order of how long they still take (settings: quest_order "easiest"), and how that is learned."""
+"""How long quests still take, how that is learned, and that what comes first goes by it (the order: test_by_task.py)."""
 
 import json
 import tempfile
@@ -20,7 +20,7 @@ def quest(giver, name, *texts):
 
 def settings(**changes):
     s = {**json.loads(json.dumps(st.DEFAULTS)), "auto_quests": ["Black Bear", "Bucko Bee", "Polar Bear"],
-         "field": "Pine Tree", "quest_order": "easiest"}
+         "field": "Pine Tree", "quest_order": "tasks"}
     s["beesmas"]["quests"] = True
     return {**s, **changes}
 
@@ -64,14 +64,16 @@ class Order(unittest.TestCase):
         self.assertLess(lefts[1].minutes, 15)
         self.assertLess(25, lefts[2].minutes)
         self.assertLess(lefts[2].minutes, 45)
-        self.assertRegex(easiest.in_words(lefts), r"^Black Bear: Pepper about 5 min, Bucko Bee: Petals about 10 min, .*"
-                                                  r"; not without you: Dapper Bear's Samovar about 4 min$")
+        self.assertEqual([easiest.about(x.minutes) for x in lefts[:2]], ["about 5 min", "about 10 min"])
+        self.assertLess(lefts[2].work, 45)
 
     def test_choose_goes_by_it_whatever_the_list_says(self):
         found = [quest(*x) for x in self.MENU]
         how = settings(quests=["Polar Bear", "Bucko Bee"])
-        self.assertEqual(q.choose(found, how).field, "Pepper")
-        self.assertEqual(q.choose(found, how, beesmas_first=True).field, "Pepper")  # no turns
+        beaten = dict(now=10.0, visited={("spider", "Spider"): 0.0})
+        self.assertEqual(q.choose(found, how, **beaten).field, "Pepper")
+        self.assertEqual(q.choose(found, how, beesmas_first=True, **beaten).field, "Pepper")  # no turns
+        self.assertEqual(q.choose(found, how, errands=errands(), wall=0.0).field, "Spider")  # the mob that is there
         self.assertEqual(q.choose(found, {**how, "quest_order": "list"}, errands=errands(), wall=0.0).field, "Spider")
         self.assertFalse(q.shared(how))
         self.assertTrue(q.shared({**how, "quest_order": "list"}))
@@ -92,33 +94,13 @@ class Order(unittest.TestCase):
         self.assertIn("Honey Bee's Honey Wreath?: Beesmas quests are switched off",
                       q.in_words(q.waiting([quest(*WREATH)], settings(**off, auto_quests=[]), errands=errands(), wall=0.0)))
 
-    def test_it_stays_with_the_quest_it_began(self):
-        """18 minutes against 22 is no reason to change over, 9 against 22 is."""
-        def first(other, current):
-            begun = quest("Brown Bear", "Begun", "Catch 18 Blue Bloom Petals in the Rose Field. 0/18")
-            new = quest("Riley Bee", "New", f"Catch {other} Blue Bloom Petals in the Clover Field. 0/{other}")
-            return titles(easiest.order([begun, new], settings(), current=current))[0]
-        self.assertEqual(first(15, None), "New")
-        self.assertEqual(first(15, "Brown Bear: Begun"), "Begun")
-        self.assertEqual(first(7, "Brown Bear: Begun"), "New")
-        self.assertEqual(first(20, "Riley Bee: New"), "New")
-
-    def test_a_stay_that_serves_two_quests_is_worth_more(self):
-        alone = quest("Brown Bear", "Alone", "Collect 500,000,000 Pollen from the Clover Field. 0/500,000,000")
-        both = quest("Black Bear", "Both", "Collect 550,000,000 Pollen from the Rose Field. 0/550,000,000")
-        also = quest("Riley Bee", "Also", "Collect 540,000,000 Pollen from the Rose Field. 0/540,000,000",
-                     "Catch 500 Red Bloom Petals. 0/500")
-        s = settings()
-        s["tokens"]["hive"] = "mixed"  # the same pace in both fields
-        self.assertEqual(titles(easiest.order([both, alone], s)), ["Alone", "Both"])
-        self.assertEqual(titles(easiest.order([both, alone, also], s))[0], "Both")
-
     def test_one_field_for_several_objectives(self):
         """The blue pollen in Blue Flower too, where the quest takes it anyway, and there the longest first."""
         found = quest("Brown Bear", "Blue-Bluf", "Collect 50,000,000 Blue Pollen. 0/50,000,000",
                       "Collect 90,000,000 Pollen from the Blue Flower Field. 0/90,000,000")
         (left,) = easiest.order([found], settings())
-        self.assertEqual([(o.need, f) for o, f in left.parts], [(90_000_000, "Blue Flower"), (50_000_000, "Blue Flower")])
+        self.assertEqual([(p.objective.need, p.field) for p in q.upcoming([found], settings())],
+                         [(90_000_000, "Blue Flower"), (50_000_000, "Blue Flower")])
         self.assertLess(left.minutes, 4)
         self.assertEqual(q.choose([found], settings()).objective.need, 90_000_000)
         self.assertEqual(q.choose([found], settings(), blocked={"Blue Flower"}).field, "Pine Tree")
@@ -254,7 +236,7 @@ class OwnSteps(unittest.TestCase):
               quest("", "Honey Bee's Honey Wreath?", "Catch 999 Yellow Bloom Petals. 775/999")]
 
     def fields(self, *steps, **more):
-        s = settings(quest_steps=[list(x) for x in steps], quest_order=more.pop("order", "easiest"))
+        s = settings(quest_steps=[list(x) for x in steps], quest_order=more.pop("order", "tasks"))
         out, blocked = [], set()
         while (plan := q.choose(self.QUESTS, s, blocked=blocked, **more)) and len(out) < 4:
             out.append(plan.field)
@@ -262,7 +244,7 @@ class OwnSteps(unittest.TestCase):
         return out
 
     def test_giver_and_kind_in_turn(self):
-        for order in ("easiest", "list"):
+        for order in ("tasks", "list"):
             self.assertEqual(self.fields(("Bucko Bee", "pollen"), ("Polar Bear", "pollen"), order=order)[:2],
                              ["Bamboo", "Sunflower"])
             self.assertEqual(self.fields(("Polar Bear", "pollen"), ("Bucko Bee", "petals"), order=order)[:2],
@@ -294,17 +276,17 @@ class Night(test_questloop.Night):
         super().play(hours, **{"quest_order": "list", **changed})
 
     def orders(self):
-        return [i["message"] for _t, e, i in self.events if e == "quest" and "quest order" in str(i.get("message"))]
+        return [i["message"] for _t, e, i in self.events if e == "quest" and str(i.get("message")).startswith("next: ")]
 
     def test_it_says_the_order_and_the_time(self):
         self.menu = [test_questloop.menu_quest("Polar Bear", "Long", "Collect 90,000 Bomb Tokens. 5/90,000"),
                      test_questloop.menu_quest("Bucko Bee", "Short", "Collect 900 Pollen from the Rose Field. 5/900")]
-        self.play(2, quests=["Polar Bear", "Bucko Bee"], quest_order="easiest")
+        self.play(2, quests=["Polar Bear", "Bucko Bee"], quest_order="tasks")
         self.assertEqual(self.stays[0][0], "Rose")
-        self.assertRegex(self.orders()[0], r"^quest order: Bucko Bee: Short about \d+ min, Polar Bear: Long about \d+ h$")
+        self.assertRegex(self.orders()[0], r"^next: Bucko Bee: Short: .* in Rose, then Polar Bear: Long: ")
         stays = [i for _t, e, i in self.events if e == "quest" and i.get("objective") and "field" in i]
         self.assertRegex(stays[0]["left"], r"^about \d+ min$")
-        self.assertLessEqual(len(self.orders()), len(stays))
+        self.assertTrue(all(a != b for a, b in zip(self.orders(), self.orders()[1:])))
         self.assertIn("bomb@Pine Tree", self.ctx.errands.paces())
 
     def test_by_the_list_nothing_is_said(self):
@@ -318,14 +300,14 @@ class SettingsAndCommands(unittest.TestCase):
         self.assertEqual(st.DEFAULTS["quest_order"], "tasks")
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "s.json"
-            for saved, loaded in (("list", "list"), ("easiest", "easiest"), ("other", "tasks"), (5, "tasks")):
+            for saved, loaded in (("list", "list"), ("easiest", "tasks"), ("other", "tasks"), (5, "tasks")):
                 path.write_text(json.dumps({"quest_order": saved}), encoding="utf-8")
                 self.assertEqual(st.load(path)["quest_order"], loaded)
 
     def test_the_switch(self):
         run_with = test_questloop.CommandLine.run_with
         for args, order in (((), "tasks"), (("--quest-order", "list"), "list"), (("--quests", "Brown Bear"), "list"),
-                            (("--quests", "Brown Bear", "--quest-order", "easiest"), "easiest")):
+                            (("--quests", "Brown Bear", "--quest-order", "tasks"), "tasks")):
             self.assertEqual(run_with(self, *args)["quest_order"], order, args)
 
 

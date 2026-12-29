@@ -256,6 +256,12 @@ def field_size(name):
     return tuple(_data()["fields"][name]["size"])
 
 
+def field_mix(name):
+    """The shares of red, blue and white flowers a field has on average, or None for one without a map (Ant Field)."""
+    field = _data()["fields"].get(name)
+    return field and tuple(field["mix"])
+
+
 @lru_cache(4)
 def field_map(name):
     """The map of a field."""

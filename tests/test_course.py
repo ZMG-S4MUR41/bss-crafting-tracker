@@ -13,8 +13,10 @@ from bss.macro import lookout as lo
 from bss.macro.buffbar import LASTS, Buff
 from bss.macro.course import (AGAIN_S, ASIDE, CHANGES, FORGET_S, HIVES, LINK, MISSED, PURSE, SAY_S, WISH, Course, need,
                               rejoin, way, worth)
+from bss.macro.engine import load_fields
 from bss.macro.leash import MARGIN, WalkingHands
 from bss.macro.movement import TILT_UP
+from bss.macro.outline import field_mix
 from bss.macro.sprinkler import spin
 from bss.macro.tasks import BLIND_S, LEVEL_S, GatherTask
 from bss.macro.tokens import KINDS
@@ -65,6 +67,47 @@ class Worth(unittest.TestCase):
                 self.assertEqual(worth(kind, hive, None), worth(group, hive, None))
                 self.assertEqual(worth(kind, hive, {group}), worth(group, hive, {group}))
         self.assertGreater(worth("frog", "blue", {"frog"}), worth("blue_bomb", "blue", {"frog"}))  # a quest may name one
+
+    def test_by_the_flowers_of_the_field(self):
+        """Asked for on 2026-12-29. A bomb takes pollen from flowers of its colour only."""
+        def at(field, kind, hive="blue", **more):
+            return worth(kind, hive, None, field=field_mix(field), **more)
+        self.assertGreater(at("Pine Tree", "blue_bomb"), at("Clover", "blue_bomb"))
+        self.assertGreater(at("Clover", "blue_bomb"), at("Rose", "blue_bomb"))
+        self.assertEqual(at("Pine Tree", "blue_bomb"), worth("blue_bomb", "blue", None))
+        for hive, field, own, other in (("blue", "Rose", "red", "blue"), ("red", "Pine Tree", "blue", "red")):
+            self.assertGreater(at(field, f"{own}_boost", hive), at(field, f"{other}_boost", hive))  # whatever the hive
+            self.assertLess(at(field, f"{own}_boost", hive), at(field, "link", hive))
+        for kind in ("honey", "focus"):  # all white there
+            self.assertGreater(at("Spider", kind), at("Spider", "blue_boost"))
+            self.assertLess(at("Pine Tree", kind), at("Pine Tree", "blue_boost"))
+        for kind in ("balloon", "link", "honey", "focus", "frog", "blueberry"):
+            self.assertEqual({at(field, kind) for field in ("Rose", "Spider", "Pine Tree")}, {worth(kind, "blue", None)})
+        for hive in HIVES:
+            for field in load_fields():
+                for kind in ("blue_bomb", "red_bomb", "blue_boost", "red_boost"):
+                    self.assertTrue(0 < at(field, kind, hive) < worth("link", hive, None), (field, kind, hive))
+        self.assertIsNone(field_mix("Ant Field"))
+
+    def test_the_field_and_the_buffs_together(self):
+        def at(field, kind, buff=None, **more):
+            return worth(kind, "blue", None, {kind: buff} if buff else {"bomb_combo": Buff(0, 0.0)}, field=field_mix(field), **more)
+        ending, full = Buff(10, 1.0), Buff(10, 15.0)
+        self.assertGreater(at("Pine Tree", "blue_boost", ending), at("Rose", "blue_boost", ending))
+        self.assertGreater(at("Rose", "red_boost", ending), at("Rose", "red_boost", full))
+        self.assertGreater(at("Rose", "blue_boost", ending), at("Pine Tree", "blue_boost", full))
+        around = ["blue_bomb"] * 4
+        self.assertGreater(at("Pine Tree", "link", around=around), at("Rose", "link", around=around))
+
+    def test_a_quest_comes_before_the_flowers(self):
+        self.assertEqual(worth("blue_bomb", "blue", {"blue"}, field=field_mix("Rose")), worth("blue_bomb", "blue", {"blue"}))
+
+    def test_a_course_knows_its_field(self):
+        for field, first in (("Rose", "red_bomb"), ("Pine Tree", "blue_bomb"), (None, "blue_bomb")):
+            for buffs in (False, True):
+                course = Course("blue", buffs=buffs, field=field)
+                course.saw([("red_bomb", (0.0, 3.0), 0.95), ("blue_bomb", (3.0, 0.0), 0.95)], NOWHERE, 0.0)
+                self.assertEqual(course.next(0.0, NOWHERE, NOWHERE, NOWHERE, anywhere).kind, first, (field, buffs))
 
     def test_a_kind_nobody_knows(self):
         self.assertEqual(worth("new", "blue", None), worth("other", "blue", None))

@@ -55,9 +55,9 @@ def main(argv=None):
     r.add_argument("--quest-minutes", type=float, help="longest stay in a field for a quest (default: the field's own)")
     r.add_argument("--quests", help='work on these first, e.g. "Brown Bear, Riley Bee: Extraction" (with '
                                      '--only-listed: on no others). Goes by this list unless --quest-order says otherwise')
-    r.add_argument("--quest-order", choices=QUEST_ORDERS, help="tasks: pollen for the givers' quests first, then mobs, "
-                                                               "then petals and tokens; easiest: the quest that is done soonest first; list: by "
-                                                               "--quests or the list on the Macro page")
+    r.add_argument("--quest-order", choices=QUEST_ORDERS, help="tasks: what gets quests finished soonest: mobs that are back, "
+                                                               "then the quest with the least work left, its pollen first; "
+                                                               "list: by --quests or the list on the Macro page")
     r.add_argument("--only-listed", action="store_true", help="leave quests not named in --quests alone, but for those "
                                                                  "of the --auto-quests givers")
     r.add_argument("--bloom-field", help="where to go for a quest that takes any petals")
@@ -223,7 +223,7 @@ def show_quests(settings):
     when = {"errands": ErrandState(), "wall": time.time()}
     in_turn, takes = quests.rank(found, settings["quests"], settings["only_listed"], settings["auto_quests"],
                                  settings["beesmas"]["quests"]), {}
-    if quests.by_time(settings):
+    if quests.by_task(settings):
         when["paces"] = easiest.Paces(settings, when["errands"])
         lefts = easiest.order(found, settings, **when)
         in_turn = [q for q in in_turn if q.done] + [x.quest for x in lefts]
@@ -238,11 +238,10 @@ def show_quests(settings):
                 or "not something it can do"
             print(f"    {o.text}  -> {where}")
     if settings["quest_order"] == "tasks":
-        kinds = ("pollen", "mobs", "the rest")
         parts = [x for x in quests.upcoming(found, settings, **when) if x.objective]
         print("In this order:" if parts else "")
         for i, x in enumerate(parts, 1):
-            print(f"    {i}. {kinds[x.stage]}: {x.why}  -> {x.field or x.action}")
+            print(f"    {i}. {x.why}  -> {x.field or x.action}")
     plan = quests.choose(found, settings, **when)
     what = plan and (plan.field or f"{plan.action.replace('_', ' ')} {plan.giver or plan.colour or ''}".strip())
     print("Next:", f"{what} ({plan.why})" if plan else f"no quest to work on; gathering in {settings['field']} "

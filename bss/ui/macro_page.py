@@ -191,7 +191,7 @@ def summary(s):
         only = [listed[0] if len(listed) == 1 else f"the {len(listed)} quests on your list"] if listed else []
         if givers:
             only.append(f"the quests from {words(givers) if len(givers) < 4 else f'the {len(givers)} givers you switched on'}")
-        order = {"tasks": ", pollen first, then mobs, then the rest", "easiest": ", the easiest first"}.get(s["quest_order"])
+        order = ", the fastest first" if s["quest_order"] == "tasks" else ""
         steps = s["quest_steps"]
         first = f", {steps[0][0]}: {steps[0][1]} before everything else" if steps else ""
         if not s["only_listed"]:
@@ -769,22 +769,15 @@ class MacroPage:
                    tip="Brings the game to the front and looks through your quest menu.")
         read.pack(side="right")
         read.enable(not self.macro_busy)
-        by_list, by_task = (self.macro["quest_order"] == x for x in ("list", "tasks"))
-        which = Segments(wrap, (("tasks", "Pollen first"), ("easiest", "Easiest first"), ("list", "By my list")), self.macro["quest_order"],
+        by_list = self.macro["quest_order"] == "list"
+        which = Segments(wrap, (("tasks", "Fastest first"), ("list", "By my list")), self.macro["quest_order"],
                          lambda v: self.macro_set("quest_order", v, True))
         which.pack(anchor="w", pady=(0, 8))
         for v, b in which.buttons.items():
             b.macro_key = ("quest order", v)
-        if by_task:
-            self.macro_text(wrap, "First pollen for the givers you switched on, then mobs, 45 seconds in a field at most. "
-                                  "Petals, tokens and goo while it waits for mobs to come back.", 0, pady=(0, 12))
-            if order:
-                self.macro_text(wrap, ("Only what is on your list counts now, not its order." if self.macro["only_listed"]
-                                       else "Pollen for the quests on your list comes first, too. Their order doesn't "
-                                            "count now."), 0, pady=(0, 4))
-        elif not by_list:
-            self.macro_text(wrap, "It works out how long each quest still takes and does the shortest first. Quests with parts "
-                                  "that only you can do come last.", 0, pady=(0, 12))
+        if not by_list:
+            self.macro_text(wrap, "Mobs as soon as they are back, 45 seconds in a field at most. In between the easiest quest, "
+                                  "pollen before petals, tokens and goo.", 0, pady=(0, 12))
             if order:
                 self.macro_text(wrap, ("Only what is on your list counts now, not its order." if self.macro["only_listed"]
                                        else "Your list doesn't count now.") + " It is kept for when you go by it again.",
@@ -806,7 +799,7 @@ class MacroPage:
             self.label(row, str(i), H(11), HONEY if by_list else FAINT, width=2, anchor="w").pack(side="left", padx=(0, 8))
             self.macro_movers(row, title, i == 1, i == len(order), lambda step, t=title: self.macro_set(
                 "quests", move_quest(self.macro["quests"], t, step), True), lambda t=title: self.macro_toggle_quest(t))
-            self.macro_quest_name(row, title, S(11), lambda t=title: state(t), CREAM if by_list or by_task else FAINT)
+            self.macro_quest_name(row, title, S(11), lambda t=title: state(t), CREAM if by_list else FAINT)
         rest = [t for t in known if t not in order]
         if rest:
             self.label(wrap, "Click a quest to put it on the list", B(9), FAINT).pack(
@@ -1157,7 +1150,8 @@ class MacroPage:
             self.macro_choice(self.macro_row(wrap), "Your hive's colour", tokens["hive"].capitalize(),
                               [hive.capitalize() for hive in macro_settings.HIVES],
                               lambda v: change(hive=v.lower()), 8)
-            self.macro_text(wrap, "Decides which tokens are the most useful. Those a quest needs come before them.", 0)
+            self.macro_text(wrap, "Decides with the flowers of the field which tokens are the most useful: a Blue Bomb does "
+                                  "little in Rose. Those a quest needs come before them.", 0)
             self.macro_switch(self.macro_row(wrap), "Choose by the buffs that are on", tokens["buffs"],
                               lambda on: change(buffs=on)).pack(side="left")
             self.macro_text(wrap, "A Blue Boost matters more when yours is about to end than when it is full. Off, every "

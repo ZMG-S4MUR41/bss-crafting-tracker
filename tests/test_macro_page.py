@@ -113,11 +113,9 @@ class Summary(unittest.TestCase):
         self.assertEqual(self.says(quests=["Brown Bear"], only_listed=True, ant_quests=True, auto_quests=["Bucko Bee"]),
                          "Gathers in Sunflower for 15 minutes at a time.")
 
-    def test_the_easiest_quests_first(self):
-        for order, first in (("tasks", "pollen first, then mobs, then the rest,"), ("easiest", "the easiest first,")):
-            with self.subTest(order):
-                self.its_order(order, first)
-        self.assertIn("then the rest, Bucko Bee: petals before everything else, and gathers in",
+    def test_the_fastest_quests_first(self):
+        self.its_order("tasks", "the fastest first,")
+        self.assertIn("the fastest first, Bucko Bee: petals before everything else, and gathers in",
                       self.says(mode="quests", quest_order="tasks", quest_steps=[["Bucko Bee", "petals"]]))
 
     def its_order(self, order, first):
@@ -525,24 +523,23 @@ class Page(unittest.TestCase):
                       "Taking a quest can't be undone", "feeding or crafting stay for you"):
             self.assertIn(words, said)
 
-    def test_pollen_first(self):
+    def test_fastest_first(self):
         title = "Brown Bear: Solo"
-        self.open(mode="quests", quests=[title], quest_order="easiest")
-        self.named("Pollen first")[0].invoke()
+        self.open(mode="quests", quests=[title], quest_order="list")
+        self.named("Fastest first")[0].invoke()
         self.redrawn()
         self.assertEqual((self.app.macro["quest_order"], self.app.macro["quests"]), ("tasks", [title]))
         said = " ".join(self.texts())
-        for words in ("First pollen for the givers you switched on, then mobs", "Pollen for the quests on your list comes first, too",
-                      "No exceptions"):
+        for words in ("Mobs as soon as they are back", "In between the easiest quest, pollen before petals",
+                      "Your list doesn't count now", "No exceptions"):
             self.assertIn(words, said)
         self.assertIn("wait until you turn them in yourself or switch their giver on", " ".join(self.helps()))
-        self.assertNotIn("Your list doesn't count now", said)
         self.open(only_listed=True)
-        self.assertIn("Only what is on your list counts now, not its order.", self.texts())
+        self.assertTrue(any("Only what is on your list counts now, not its order." in t for t in self.texts()))
 
-    def test_easiest_first_or_by_the_list(self):
+    def test_fastest_first_or_by_the_list(self):
         title, note = "Brown Bear: Solo", "Your list doesn't count now. It is kept for when you go by it again."
-        self.open(mode="quests", quests=[title], quest_order="easiest")
+        self.open(mode="quests", quests=[title], quest_order="tasks")
         self.assertIn(note, self.texts())
         dimmed = self.named(title, tk.Label)[0].cget("fg")
         self.named("By my list")[0].invoke()
@@ -550,9 +547,9 @@ class Page(unittest.TestCase):
         self.assertEqual(self.app.macro["quest_order"], "list")
         self.assertNotIn(note, self.texts())
         self.assertNotEqual(self.named(title, tk.Label)[0].cget("fg"), dimmed)
-        self.named("Easiest first")[0].invoke()
+        self.named("Fastest first")[0].invoke()
         self.redrawn()
-        self.assertEqual((self.app.macro["quest_order"], self.app.macro["quests"]), ("easiest", [title]))
+        self.assertEqual((self.app.macro["quest_order"], self.app.macro["quests"]), ("tasks", [title]))
         self.open(only_listed=True)
         self.assertTrue(any("Only what is on your list counts now" in t for t in self.texts()))
 

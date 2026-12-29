@@ -14,12 +14,16 @@ lies on the way comes first by its price, and nothing waits for later.
 
 What is worth most also depends on the buffs that are on (buffbar.py): a tenth Blue Boost that is fresh needs no more, one
 that is about to end does. CHANGES says by how much. Where nothing is known of a buff, its tokens have their fixed values.
+
+And on the field (asked for on 2026-12-29): a Blue Bomb takes pollen from blue flowers only, so in Rose it brings next to
+nothing, whatever the hive. FLOWERS says for which tokens the field's flowers count, by_field how much.
 """
 
 import math
 
 from bss.macro.buffbar import LASTS, Buffs
 from bss.macro.coconuts import Coconuts, way
+from bss.macro.outline import field_mix
 from bss.macro.tokens import GROUP
 
 # What a token is worth. TILES_EACH for every point is the most it may cost, in tiles walked more than the pattern alone
@@ -41,6 +45,15 @@ WISH = 20  # more for what a quest needs: before everything else, however far
 CHANGES = {"blue_boost": ("blue_boost", 0.2, 1.35), "red_boost": ("red_boost", 0.2, 1.35),
            "white_boost": ("white_boost", 0.2, 1.35), "focus": ("focus", 0.3, 1.8), "melody": ("melody", 0.3, 2.2),
            "haste": ("haste", 0.3, 1.3), "baby_love": ("baby_love", 0.2, 3.0)}
+# Bombs take pollen from flowers of their colour only, and a Boost is for pollen of its colour only (the wiki's "Ability
+# Tokens", 2026-12-29). So these go by the flowers of the field. Not in here: Focus, which is for all pollen, and Summon Frog,
+# of which the wiki says nothing like that
+FLOWERS = {"blue_bomb": "blue", "blue_boost": "blue", "blue": "blue", "red_bomb": "red", "red_boost": "red", "red": "red",
+           "white_boost": "white"}
+# Without any flower of its colour such a token is worth so many times what it is to the hive: it still counts for what every
+# so many tokens call, as the Pop Star. From so large a share of them on it is worth all of that, and at least so much
+# even to a hive of the other colour. An opinion, as the values above
+NO_FLOWERS, MOSTLY, AT_LEAST = 0.35, 0.5, 4.0
 STACK = 0.75     # how much a buff with room for another stack needs one, with all of its time left; 1: more than anything
 # Bombs collect a quarter more for each stack of Bomb Combo, which ends 5 s after the last one: times the fixed value
 # without a combo, and with a full one
@@ -78,16 +91,25 @@ def need(buff, name):
     return min(1.0, (STACK if buff.stacks < most else 0.0) + buff.stacks / most * ends)
 
 
-def worth(kind, hive, wish, buffs=None, around=None, bag=None):
+def by_field(kind, fixed, field):
+    """What a token that is worth so much to the hive is worth in a field with those shares of red, blue and white flowers."""
+    if not field or kind not in FLOWERS:
+        return fixed
+    there = min(1.0, field[("red", "blue", "white").index(FLOWERS[kind])] / MOSTLY)
+    return NO_FLOWERS * fixed * (1 - there) + max(fixed, AT_LEAST) * there
+
+
+def worth(kind, hive, wish, buffs=None, around=None, bag=None, field=None):
     """What a token of that kind (tokens.KINDS) is worth to that hive; 0: not walked to. wish: the kinds a quest needs.
 
     buffs: {name: buffbar.Buff} as they are when it gets there; around: the kinds of the other tokens lying about; bag:
-    how full it is, in percent. None: not known. Without buffs only the fixed values count, and what a quest needs always
-    has its fixed value on top of WISH."""
+    how full it is, in percent; field: the shares of red, blue and white flowers. None: not known. Without buffs only the
+    values for hive and field count, and what a quest needs always has the hive's value on top of WISH."""
     of, group = {**WORTH, **HIVES.get(hive, HIVES["mixed"])}, GROUP.get(kind, kind)
     fixed = of.get(kind, of.get(group, of["other"]))
     if wish and (kind in wish or group in wish):
         return fixed + WISH
+    fixed = by_field(kind, fixed, field)
     if not buffs:
         return fixed
     if kind == "link":
@@ -95,7 +117,7 @@ def worth(kind, hive, wish, buffs=None, around=None, bag=None):
             return fixed
         alone, share, (least, most) = LINK
         others = [k for k in around if k == "balloon" or k != "link" and GROUP.get(k, k) in ("blue", "red", "white")]
-        return min(most, max(least, alone + share * sum(worth(k, hive, wish, buffs, None, bag) for k in others)))
+        return min(most, max(least, alone + share * sum(worth(k, hive, wish, buffs, None, bag, field) for k in others)))
     name, little, much = CHANGES.get(kind, (None, 1, 1))
     if name in buffs:
         fixed *= little + (much - little) * need(buffs[name], name)
@@ -125,7 +147,7 @@ class Spot:
         self.place, self.last = place, t
         self.votes, self.sure, self.times, self.missed = {}, 0.0, 0, 0
         self.counted = None  # the kind it was put down as in Course.counts
-        self.left_lying = False  # only its fixed value would have been worth the way
+        self.left_lying = False  # only its value without the buffs would have been worth the way
 
     def glimpse(self, kind, place, sure, t):
         """The newest place counts: it was seen from the nearest, and the count of steps may have changed."""
@@ -145,13 +167,14 @@ class Spot:
 
 class Course:
     """hive: "blue" | "red" | "white" | "mixed". wish: the kinds a quest needs, or None. One for a stay in a field.
-    buffs: whether the ones that are on count as well (buffed, bag). coconuts: whether it goes for falling ones too."""
+    buffs: whether the ones that are on count as well (buffed, bag). coconuts: whether it goes for falling ones too.
+    field: the field's name, for its flowers."""
 
-    def __init__(self, hive="blue", wish=None, buffs=False, coconuts=False):
-        self.hive, self.wish = hive, wish
+    def __init__(self, hive="blue", wish=None, buffs=False, coconuts=False, field=None):
+        self.hive, self.wish, self.field = hive, wish, field_mix(field) if field else None
         self.coconuts = Coconuts() if coconuts else None
         self.buffs, self.bag = Buffs() if buffs else None, None
-        self.instead, self.changed = None, [0, 0]  # what the fixed values say now; how often they said something else:
+        self.instead, self.changed = None, [0, 0]  # what hive and field say now; how often they said something else:
         #                                            [gone to another one, one left lying]
         self.news, self.say_next = None, 0.0  # for the log, see told
         self.spots, self.been = [], []  # been: [place, left alone until, visits, the last one]
@@ -251,7 +274,7 @@ class Course:
             if more > self.purse or more > STEP and not spot.known:
                 continue
             found.append((spot, more))
-        plain = self._best(found, lambda spot: worth(spot.kind, self.hive, self.wish))
+        plain = self._best(found, lambda spot: worth(spot.kind, self.hive, self.wish, field=self.field))
         if not known:
             self.instead = plain
             return plain
@@ -259,7 +282,7 @@ class Course:
         def now_worth(spot):
             then = self.buffs.at(now, way(here, spot.place) / PACE)
             around = [s.kind for s in self.spots if s is not spot and s.known and now - s.last <= FORGET_S]
-            return worth(spot.kind, self.hive, self.wish, then, around, self.bag)
+            return worth(spot.kind, self.hive, self.wish, then, around, self.bag, self.field)
         best, self.instead = self._best(found, now_worth), plain
         if plain and not best and not plain.left_lying:
             plain.left_lying = True

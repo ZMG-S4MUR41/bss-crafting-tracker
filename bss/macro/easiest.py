@@ -1,7 +1,7 @@
-"""How long every quest still takes, so that the one done soonest comes first (settings: quest_order "easiest").
+"""How long every quest still takes, and from that what to do first (in_turn; settings: quest_order "tasks").
 
-Asked for on 2026-12-27: quests in the order of how easy they are, and not by a list. A quest's time is what it still
-asks for against how fast that comes in there. What one field serves is done at the same time, and waiting (a mob that
+Asked for on 2026-12-27: quests in the order of how easy they are, and not by a list. On 2026-12-29: together with pollen
+first. A quest's time is what it still asks for against how fast that comes in there. What one field serves is done at the same time, and waiting (a mob that
 isn't back, the next Ant Pass) goes on beside the gathering, so the longer of the two counts and not both.
 How fast it comes in is learned from the stays (Paces) and kept in bss_macro_state.json. Until then the numbers in
 here count; which of them were seen and which are guesses is said beside them. This file only reckons: quests.py has the
@@ -17,9 +17,7 @@ from bss.macro.engine import load_fields
 from bss.macro.quests import (ANY_MOB, Quest, _amount, _counting, _has, _hunting, _shape, _task, fields_for,
                               load_data, of_beesmas)
 
-STAY_ON = 2 / 3  # another quest has to take less than this of the time of the one begun, or it goes on with that one
-TOGETHER, TOGETHER_LEFT = 0.5, 0.25  # what a minute is worth that brings another quest forward, too; one that is left
-                                     # to the player in the end counts for less
+GATHERED = "pollen", "goo", "petals", "tokens"
 
 # Minutes. The ways: 38 s there, 57 s home and to make honey (the middle of 69 stays in the log up to 2026-12-27)
 WAY_MIN, FIGHT_MIN = 1.6, 0.75
@@ -28,6 +26,7 @@ BOOST_MIN, BOOSTER_MIN = 2, 45  # a guess; its cooldown
 BEE_MIN = 160  # for each Vicious Bee: a night every 19 minutes (34 in the log), and 2 hunts of 17 found it
 UNREAD_MIN = 30  # something is left, but not how much: a guess
 NO_COUNT_MIN = 10  # at least, while what is done of it can't be read: else what looks short would come first for ever
+POLLEN = 2 / 3    # so many times its minutes a quest counts where it asks for pollen, see in_turn
 ASIDE_MIN = 60  # an objective is set aside for an hour (tasks.QuestTask)
 
 # Mobs beaten in one visit; one everywhere else. In the log: Bamboo 1.8 in the middle of 6 visits, Rose 2, Pine Tree 2 in
@@ -80,7 +79,7 @@ def what(o):
 
 def serves(o, field, data):
     """Whether an objective gets on in a field."""
-    if o.kind not in ("pollen", "goo", "petals", "tokens"):
+    if o.kind not in GATHERED:
         return False
     return o.field == field if o.field else not o.colour or field in data["petals"].get(o.colour, ())
 
@@ -172,8 +171,7 @@ class Left(NamedTuple):
     minutes: float  # until it is done (what the macro can do of it), with the waits
     whole: bool     # False: some of it only the player can do
     doable: bool    # the macro can do something for it
-    parts: list     # [(objective, field)]: what is to be gathered, in the order to do it
-    weight: float   # the minutes, less for what it does for other quests on the way
+    work: float     # the minutes without the waits
 
 
 class _Reckoner:
@@ -195,21 +193,21 @@ class _Reckoner:
         return max(NO_COUNT_MIN, minutes) if o.have is None else minutes
 
     def gathering(self, q):
-        """({field: minutes}, {objective's place in the quest: field}). What names no field is done in the one the rules
+        """{field: minutes}. What names no field is done in the one the rules
         and the player's settings have for it (quests.fields_for), or where the quest takes it anyway, if that takes no
         longer."""
-        fields, where = {}, {}
+        fields = {}
         todo = [i for i, o in enumerate(q.objectives)
-                if not o.done and o.kind in ("pollen", "goo", "petals", "tokens") and not comes_along(q, o)]
+                if not o.done and o.kind in GATHERED and not comes_along(q, o)]
         for i in sorted(todo, key=lambda i: not q.objectives[i].field):
             o = q.objectives[i]
             there = self.there(o)[:1] + [f for f in fields if f not in self.blocked and serves(o, f, self.data)]
 
             def longer(f, o=o):
                 return max(0, self.minutes(o, f) - fields.get(f, 0)) + (0 if f in fields else WAY_MIN)
-            where[i] = f = min(there, key=longer)
+            f = min(there, key=longer)
             fields[f] = max(fields.get(f, 0), self.minutes(o, f))
-        return fields, where
+        return fields
 
     def back(self, mob, field):
         """Minutes until a mob is back in a field."""
@@ -241,8 +239,8 @@ class _Reckoner:
         return self.wait(f"booster:{o.colour}") + left * BOOST_MIN + (left - 1) * BOOSTER_MIN, left * BOOST_MIN
 
     def quest(self, q):
-        """(Left with its weight still to come, {field: minutes})."""
-        fields, where = self.gathering(q)
+        """What a quest still takes: a Left."""
+        fields = self.gathering(q)
         work, longest = sum(fields.values()) + WAY_MIN * len(fields), 0
         whole, doable = True, bool(fields)
         for o in q.objectives:
@@ -261,41 +259,49 @@ class _Reckoner:
             elif comes_along(q, o):
                 longest = max(longest, self.minutes(o, self.there(o)[0]))
         minutes = max(work, longest, UNREAD_MIN if q.unread else 0, ASIDE_MIN if q.aside else 0)
-        return Left(q, minutes, whole, doable, where, minutes), fields
-
-    def forward(self, field, minutes, q):
-        """How many minutes so long a stay in a field saves another quest."""
-        saved = [min(minutes, self.minutes(o, field)) for o in q.objectives
-                 if not o.done and not comes_along(q, o) and serves(o, field, self.data)]
-        if minutes >= FIGHT_MIN and any(o.kind == "mob" and not o.done and field in fields_for(o, self.settings, self.data)
-                                        and not self.back(o.mob, field) for o in q.objectives):
-            saved.append(WAY_MIN + FIGHT_MIN)  # the mobs of a field are beaten in any stay there
-        return max(saved, default=0)
+        return Left(q, minutes, whole, doable, max(work, UNREAD_MIN if q.unread else 0))
 
 
-def by_field(parts, settings, now, visited, data, blocked, errands, wall, paces=None):
-    """parts: [(quest, objective)] of any quests -> [(quest, objective, field)] in the order to do them. A field counts by
-    its minutes for each part that gets on there, the way included, the fewest first. In a field the longest part first:
+def in_turn(quests, settings, now, visited, data, blocked, errands, wall, paces=None):
+    """[(stage, quest, objective, field)]: every part of these quests in the order to do them (quests._weigh_by_task).
+
+    stage 0  mobs that are there, ants and boosters: a visit is short, and what they wait for next runs while it gathers
+    stage 1  what is gathered. The quest with the least work left first, in minutes of the macro's own time, waits left
+             out; pollen counts for less, so of two that are about as long the one that asks for pollen comes first. In a
+             quest pollen first, then the field that takes the least. What only the player can finish comes after that.
+
+    Replayed with the 26 quests that Bucko Bee and Polar Bear gave from 2026-12-26 to 29, their times taken from the log,
+    this turned in 2.45 an hour, pollen, mobs, the rest one after the other 2.40, and the easiest quest first by itself 2.0.
+    A field counts by its minutes for each part that gets on there, the way included. In a field the longest part first:
     the stay goes on until that one is done, and the others are done on the way. What names no field goes where another
-    one takes it anyway, if that is no longer. Mobs and trips: mobs first, by the time to beat them."""
+    one takes it anyway, if that is no longer. Mobs go first to a field where something is gathered, too."""
     r = _Reckoner(settings, now, visited, data, blocked, errands, wall, paces)
-    fields, where, others = {}, {}, []
-    gather = [i for i, (_q, o) in enumerate(parts) if o.kind in ("pollen", "goo", "petals", "tokens")]
+    parts = [(q, o) for q in quests for o in q.objectives if not o.done and not comes_along(q, o)]
+    fields, where = {}, {}
+    gather = [i for i, (_q, o) in enumerate(parts) if o.kind in GATHERED]
     for i in sorted(gather, key=lambda i: not parts[i][1].field):
         o = parts[i][1]
         there = r.there(o)[:1] + [f for f in fields if f not in r.blocked and serves(o, f, r.data)]
 
         def longer(f, o=o):
             return max(0, r.minutes(o, f) - fields.get(f, 0)) + (0 if f in fields else WAY_MIN)
-        where[i] = f = min(there, key=longer)
-        fields[f] = max(fields.get(f, 0), r.minutes(o, f))
-    many = Counter(where.values())
+        if there:
+            where[i] = f = min(there, key=longer)
+            fields[f] = max(fields.get(f, 0), r.minutes(o, f))
+    many, lefts = Counter(where.values()), {id(q): r.quest(q) for q in quests}
+    out = []
     for i, (q, o) in enumerate(parts):
-        if i not in where:
-            work = r.fights(o)[1] if o.kind == "mob" else r.trips(o)[1] if o.kind in ("ant", "booster") else 0
-            others.append((o.kind != "mob", work, i))
-    out = sorted(((fields[f] + WAY_MIN) / many[f], f, -r.minutes(parts[i][1], f), i) for i, f in where.items())
-    return [(*parts[i], where[i]) for *_, i in out] + [(*parts[i], None) for *_, i in sorted(others)]
+        left, pollen = lefts[id(q)], o.kind == "pollen"
+        if i in where:
+            f = where[i]
+            out.append(((1, not left.whole, left.work * (POLLEN if pollen else 1), not pollen, (fields[f] + WAY_MIN) / many[f],
+                         f, -r.minutes(o, f), i), f))
+            continue
+        work = r.fights(o)[1] if o.kind == "mob" else r.trips(o)[1] if o.kind in ("ant", "booster") else 0
+        field = next((f for f in fields_for(o, settings, r.data) if f in fields and f not in r.blocked
+                      and not r.back(o.mob, f)), None) if o.kind == "mob" else None
+        out.append(((0, o.kind != "mob", work, i), field))
+    return [(key[0], *parts[key[-1]], f) for key, f in sorted(out, key=lambda x: x[0])]
 
 
 def comes_along(q, o):
@@ -303,36 +309,13 @@ def comes_along(q, o):
     return o.kind == "tokens" and not (o.field or o.colour) and of_beesmas(q)
 
 
-def order(quests, settings, now=0.0, visited=None, data=None, blocked=(), errands=None, wall=None, paces=None,
-          current=None):
-    """[Left] of the unfinished quests that count, in the order to do them: those that can be finished, the least time
-    left first, and then those that only the player can finish. current: the title of the one begun. It stays first
-    unless another one takes less than two thirds of its time. The arguments are quests.choose()'s."""
+def order(quests, settings, now=0.0, visited=None, data=None, blocked=(), errands=None, wall=None, paces=None):
+    """[Left] of the unfinished quests that count: those that can be finished, the least time left first, and then those
+    that only the player can finish. For showing: what comes first says in_turn. The arguments are quests.choose()'s."""
     r = _Reckoner(settings, now, visited, data, blocked, errands, wall, paces)
-    found = [r.quest(q) for q in _counting(quests, settings) if not q.done]
-    out = []
-    for left, fields in found:
-        extra = {f: sum((TOGETHER if x.whole else TOGETHER_LEFT) * r.forward(f, minutes, x.quest)
-                        for x, _fields in found if x.quest is not left.quest) for f, minutes in fields.items()}
-        # The field that takes the least first: the one begun stays the first. In it the longest, as the stay ends with it
-        parts = sorted((fields[f] - extra[f], f, -r.minutes(left.quest.objectives[i], f), i) for i, f in left.parts.items())
-        out.append(left._replace(parts=[(left.quest.objectives[i], f) for _less, f, _long, i in parts],
-                                 weight=max(left.minutes / 2, left.minutes - sum(extra.values()))))
-
-    def place(left):
-        begun = left.quest.title == current
-        return not left.doable, not left.whole, left.weight * (STAY_ON if begun else 1), not begun
-    return sorted(out, key=place)
+    return sorted((r.quest(q) for q in _counting(quests, settings) if not q.done),
+                  key=lambda left: (not left.doable, not left.whole, left.minutes))
 
 
 def about(minutes):
     return f"about {max(1, round(minutes))} min" if minutes < 90 else f"about {minutes / 60:.0f} h"
-
-
-def in_words(lefts, most=6):
-    """"Bucko Bee: Petals about 12 min, Polar Bear: Trail Mix about 40 min; not without you: ..."."""
-    lefts = [x for x in lefts if x.doable]
-    parts = [", ".join(f"{x.quest.title} {about(x.minutes)}" for x in lefts[:most] if x.whole is whole)
-             for whole in (True, False)]
-    more = f" and {len(lefts) - most} more" if len(lefts) > most else ""
-    return "; not without you: ".join(parts).removeprefix("; ") + more if parts[1] else parts[0] + more

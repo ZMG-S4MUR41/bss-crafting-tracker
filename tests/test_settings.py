@@ -342,9 +342,11 @@ class Travel(unittest.TestCase):
         def made(**kw):
             task = gather_task(s, "Rose", route_names(), load_fields(), **kw)
             return task.overhead, task.tokens
-        self.assertEqual(made(), (True, {"hive": "blue", "wish": None, "buffs": True, "coconuts": True}))
+        self.assertEqual(made(), (True, {"hive": "blue", "wish": None, "buffs": True, "coconuts": True,
+                                         "field": "Rose"}))
         s["tokens"]["hive"] = "red"
-        self.assertEqual(made(wish=wish), (True, {"hive": "red", "wish": wish, "buffs": True, "coconuts": True}))
+        self.assertEqual(made(wish=wish), (True, {"hive": "red", "wish": wish, "buffs": True, "coconuts": True,
+                                                  "field": "Rose"}))
         s["tokens"]["on"] = False
         self.assertEqual(made(wish=wish), (True, None))
         s["tokens"]["on"], s["overhead"] = True, False  # with the camera level none are seen

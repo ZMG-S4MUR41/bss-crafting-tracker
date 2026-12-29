@@ -1548,7 +1548,7 @@ class QuestTask(Task):
 
     pin(quests, plan): before a stay for plan, pins that quest and the givers' to the screen (pinned.Tracker).
 
-    order(quests, ctx): easiest.order for them, or []. For the log: plan() goes by it anyway. paces: the easiest.Paces
+    order(quests, ctx): easiest.order for them, or []: how long each still takes, for the log. paces: the easiest.Paces
     that learns from the stays.
 
     upcoming(quests, ctx): quests.upcoming for them, with the quests side by side (quest_order "tasks"). Then every stay
@@ -1865,7 +1865,7 @@ class QuestTask(Task):
         return self.plan(self.without_stalled(now, quests), ctx)
 
     def time_left(self, ctx, quest=None):
-        """Log the quests' order, or that of their parts, when it is another than the last time, and return how long
+        """Log the order of the quests' parts when it is another than the last time, and return how long
         this one still takes: "about 12 min", or None when the time isn't what they go by."""
         quests = self.without_stalled(ctx.controller.clock.now())
         if self.upcoming:
@@ -1877,12 +1877,7 @@ class QuestTask(Task):
         if not self.order:
             return None
         from bss.macro import easiest
-        lefts = self.order(quests, ctx)
-        titles = [x.quest.title for x in lefts if x.doable]
-        if titles and titles != self.told_order and not self.upcoming:
-            self.told_order = titles
-            note(ctx, "quest", message=f"quest order: {easiest.in_words(lefts)}")
-        return next((easiest.about(x.minutes) for x in lefts if quest and x.quest.title == quest.title), None)
+        return next((easiest.about(x.minutes) for x in self.order(quests, ctx) if quest and x.quest.title == quest.title), None)
 
     def fights(self, plan):
         """Whether this is a visit only for mobs. Rage tokens have to be picked up: those take an ordinary stay."""
@@ -2107,8 +2102,6 @@ class QuestTask(Task):
                 plan = self.set_aside_longest(ctx)
         plan = self.gathers_here(ctx, plan) or plan
         left = self.time_left(ctx, plan and plan.quest)
-        if plan is not None and plan.objective:  # not for a talk
-            ctx.state["quest_now"] = plan.quest.title
         if plan is None:
             field, minutes = self.fallback, self.minutes
             if self.meanwhile and field in ctx.state["quest_blocked"] and (

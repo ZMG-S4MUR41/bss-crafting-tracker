@@ -817,7 +817,7 @@ class Night(unittest.TestCase):
 
     def test_the_stay_ends_when_the_mob_is_back(self):
         self.menu = self.menu[1:]
-        self.play(0.5, auto_quests=["Polar Bear"], quest_order="easiest")
+        self.play(0.5, auto_quests=["Polar Bear"], quest_order="tasks")
         self.assertEqual([field for field, *_rest in self.stays][:3], ["Rose", "Pine Tree", "Rose"])
         self.assertIn("Polar Bear: Scorpion Salad: Scorpion back in ", self.idle()[0][1])
         (_f, fought, _ended, _why), (_f, _began, ended, why), *_rest = self.stays  # beaten along with the pollen
@@ -910,21 +910,21 @@ class Night(unittest.TestCase):
     def test_a_mob_beaten_during_another_objective(self):
         self.menu = [menu_quest("Polar Bear", "X", "Collect 9,000 Pollen from the Rose Field. 5/9,000",
                                 "Defeat 400 Scorpions. 0/400")]
-        stays = self.beaten(1.2, quest_order="easiest")
+        stays = self.beaten(1.2, quest_order="tasks")
         self.assertEqual([s[2] for s in stays[:2]], [3, 3])
         self.assertTrue(all(s[1].startswith("Collect") for s in stays[:2]), stays)  # never there only for them
 
     def test_what_gets_no_further_waits_while_a_mob_is_away(self):
         self.menu = [menu_quest("Polar Bear", "X", "Defeat 6 Mantises. 0/6", "Collect 900 Pollen from the Rose Field. 5/900")]
         with mock.patch.object(self, "gathered"):
-            self.play(2.6, auto_quests=["Polar Bear"], quest_order="easiest")
+            self.play(2.6, auto_quests=["Polar Bear"], quest_order="tasks")
         self.assertEqual([f for f, *_rest in self.stays][:5], ["Pine Tree", "Pineapple", "Rose", "Pine Tree", "Pineapple"])
-        self.assertLessEqual([f for f, *_rest in self.stays].count("Rose"), 3)
+        self.assertLessEqual([f for f, *_rest in self.stays].count("Rose"), 4)  # two of them broken off for the mobs
         self.assertIn("Mantis back in", self.idle()[0][1])
 
     def test_the_quests_side_by_side(self):
-        """Asked for on 2026-12-28: pollen, then the mobs each time they are back, and petals and goo in between. (Ladybugs
-        are away for 5 minutes at a time, the scorpions of Polar Bear's next quest for 20.)"""
+        """Asked for on 2026-12-28 and 29: the mobs each time they are back, and in between the easiest quest, pollen first.
+        (Ladybugs are away for 5 minutes at a time, the scorpions of Polar Bear's next quest for 20.)"""
         self.rates = {"pollen": 60000, "petals": 40}
         self.menu = [
             menu_quest("Bucko Bee", "Petals", "Catch 5,000 Blue Bloom Petals in the Clover Field. 46/5,000",
@@ -938,12 +938,12 @@ class Night(unittest.TestCase):
             return Night.turn_in(self, ctx, plan)
         with mock.patch.object(self, "turn_in", turn_in):
             self.play(4, quest_order="tasks")
-        self.assertEqual(self.stays[0][0], "Blue Flower")
-        self.assertEqual(self.stays[0][3], "quest objective done")
+        self.assertIn(self.stays[0][0], load_data()["mobs"]["ladybug"]["fields"])
+        self.assertIn("Blue Flower", [s[0] for s in self.stays[:5]])  # as soon as the ladybugs are away
         title, when, (field, _began, last, _why) = ended[0]
         self.assertEqual((title, when), ("Polar Bear: Ladybug Poppers", last))  # not one stay later
         poppers = self.stays.index(ended[0][2]) + 1
-        self.assertTrue({s[0] for s in self.stays[1:poppers]} <= {*load_data()["mobs"]["ladybug"]["fields"], "Bamboo"})
+        self.assertTrue({s[0] for s in self.stays[:poppers]} <= {*load_data()["mobs"]["ladybug"]["fields"], "Blue Flower"})
         self.assertEqual(self.stays[poppers][0], "Rose")  # its pollen, at once
         between = [s for s in self.stays[poppers:] if s[0] != "Rose"]
         self.assertEqual({s[0] for s in between}, {"Clover", "Bamboo"})
@@ -951,18 +951,18 @@ class Night(unittest.TestCase):
         self.assertGreater(len(cut), 6)
         for (_f, _began, back, _why), after in zip(cut, (self.stays[self.stays.index(s) + 1] for s in cut)):
             self.assertEqual(after[:2], ("Rose", back))  # straight there, and not home and out again for nothing
-        self.assertGreater(min(s[2] - s[1] for s in cut), 300)
+        self.assertGreaterEqual(min(s[2] - s[1] for s in cut), QuestTask.LEAST_S)
         for title, when, stay in ended:
             self.assertEqual(when, stay[2], title)
         self.assertEqual(self.idle(), [])
         self.assertEqual([i for _t, e, i in self.events if e == "fail"], [])
         said = [i["message"] for _t, e, i in self.events if str(i.get("message")).startswith("next: ")]
-        self.assertTrue(said[0].startswith("next: Polar Bear: Ladybug Poppers: Collect 220,000 Pollen from the Blue Flower "
-                                           "Field in Blue Flower, then Polar Bear: Ladybug Poppers: Defeat 30 Ladybugs in "), said)
+        self.assertTrue(said[0].startswith("next: Polar Bear: Ladybug Poppers: Defeat 30 Ladybugs in Clover, then Polar Bear: "
+                                           "Ladybug Poppers: Collect 220,000 Pollen from the Blue Flower Field in Blue"), said)
 
     def test_one_that_another_stay_finishes_is_handed_in_at_once(self):
         """Both want pollen from Rose. The longer one's stay ends when the other quest is finished."""
-        for order in ("tasks", "easiest", "list"):
+        for order in ("tasks", "list"):
             with self.subTest(order):
                 del self.stays[:], self.handed[:]
                 self.ctx.errands.mark("giver:Bucko Bee", self.ctx.now(), wait=0)

@@ -142,21 +142,19 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   givers you switch on (`--auto-quests`) always count, whatever they are called: the next one takes the place of the one
   on your list. It gathers in `--field` only while there is nothing to do for any quest, for example until a mob is back,
   and the log says what it waits for.
-- **Pollen first** (`--quest-order tasks`, the default; seen in the game on 2026-12-28): the macro works on all your quests
-  side by side, part by part. First comes the pollen for the givers you switched on and the quests on your
-  list, then the mobs that are there, for any quest, with ants and field boosters. While the mobs are on cooldown it does
-  the rest, what takes the least time first: petals, ability tokens, goo, and the pollen of Beesmas quests and all others.
-  It goes back to the mobs as soon as they are there again. So it may do a part for Polar Bear, then one for Bucko Bee, then Polar Bear
-  again. A quest that is complete is turned in at once, before any dispenser or planter, if its giver is switched on;
-  finished quests from other givers wait for you.
-- **Easiest first** (`--quest-order easiest`; **not yet tried in the game**): before each stay the macro
-  works out how many minutes every quest still takes, and does the shortest first. It goes by what is left and how fast
-  that came in there in earlier stays, which it keeps in `bss_macro_state.json`; until it has seen a field it uses set
-  values, some of them guesses. A field that helps two quests is worth more, waiting for a mob or an ant pass runs beside
-  the gathering, and it changes to another quest only when that takes less than two thirds of the time. Quests with parts
-  that only you can do come last. Beesmas quests, if switched on, are in the same order. The log says it: `quest order:
-  Black Bear: Pepper Patrol about 5 min, ...`. `--quest-order list` goes by your list instead. All
-  three are on the Macro page under **Quests**: **Pollen first**, **Easiest first**, **By my list**.
+- **Fastest first** (`--quest-order tasks`, the default; this order is new and **not yet tried in the game**): the macro
+  works on all your quests side by side, part by part, so that they get finished as soon as possible. Mobs that are back
+  come first, with ants and field boosters: such a visit takes 45 seconds, and while it gathers their next cooldown runs.
+  In between it does the easiest quest, the one with the fewest minutes of work left, and in it pollen before petals,
+  ability tokens and goo. Of two quests that take about as long, the one that asks for pollen comes first. A field that
+  serves several quests is done once for all of them. Quests with parts that only you can do come after the others. A stay
+  goes on for at least 8 minutes before it breaks off for mobs. A quest that is complete is turned in at once, before any
+  dispenser or planter, if its giver is switched on; finished quests from other givers wait for you.
+  How long a part takes it knows from earlier stays, which it keeps in `bss_macro_state.json`; until it has seen a field it
+  uses set values, some of them guesses. Replayed with 26 real quests from Bucko Bee and Polar Bear, this order turned in
+  2.45 quests an hour. The two it replaces, "Pollen first" and "Easiest first", came to 2.40 and 2.0. Most of the time
+  goes into the gathering itself, so no order can win much more.
+  `--quest-order list` goes by your list instead. Both are on the Macro page under **Quests**.
 - **What to do first**: for exceptions to that order, on the same page. Put giver and task in it, such as `Bucko Bee:
   petals` and then `Polar Bear: mobs`: it does the first one that can be done now, before everything else. It can stay
   empty. Turning quests in and taking new ones stays the first of all.
@@ -210,8 +208,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   pattern, only small steps in the field's middle while the bees fight. It leaves sooner when all the mobs there are
   beaten. When none was, it looks once more after ten minutes. If another part of your quests needs that same field
   (pollen, petals, tokens, goo), it gathers there for that one and the mobs are beaten on the way. Petals of one colour go to the field where blooms have that colour most often (wiki). There
-  are no published spawn rates per field, so "any petals" goes to `--bloom-field`. With **Easiest first**
-  and **By my list**, the mobs of a quest that are back come before its gathering. When the best field for a colour can't be reached, or the Coconut Crab is there, it takes
+  are no published spawn rates per field, so "any petals" goes to `--bloom-field`. When the best field for a colour can't be reached, or the Coconut Crab is there, it takes
   another field of that colour.
 - **From field to field**: after a mob or a part of a quest the macro walks straight on to the next field where there is a
   short way (`bss/macro/onward.py`): between Pine Tree, Pumpkin and Cactus, Strawberry and Spider, Spider and Bamboo. It
@@ -249,10 +246,13 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   minutes, and before the way home, it looks round for where in the field it stands, which takes a few seconds.
   Only the Supreme Saturator has been tried in the game.
 - **Camera and tokens**: while it gathers the camera looks down on the field from above, like a map. The macro walks to the
-  tokens it sees there first, the most useful one for the quest it works on or else for a hive of your colour, and then
-  goes on with the pattern. On the Gathering tab you choose the colour (blue, red, white or mixed) and can switch
+  tokens it sees there first, the most useful one for the quest it works on or else for a hive of your colour in that
+  field, and then goes on with the pattern. On the Gathering tab you choose the colour (blue, red, white or mixed) and can switch
   off either; in a terminal it is `--hive red`, `--no-tokens` and `--level-camera`. With the camera level it sees no
-  tokens. Which token is best also depends on the buffs that are on, which it reads off the buff bar (`bss/macro/
+  tokens. Which token is best depends on the flowers of the field: Blue Bomb and Blue Boost only work on blue ones, the red
+  ones only on red. So with a blue hive a Blue Bomb is worth 7 in Pine Tree but 2.6 in Rose, where a Red Bomb rises from 1
+  to 4; in Spider, all white, honey and Focus come before both. (New, **not yet tried in the game**.)
+  It also depends on the buffs that are on, which it reads off the buff bar (`bss/macro/
   buffbar.py`): Blue Boost or Focus that is about to end comes before one that is full and fresh, a Token Link counts by
   what else lies about, and with the bag nearly full honey counts for more. What a quest needs still comes first. The
   numbers are in one table in `bss/macro/course.py`; how much each is worth is an opinion. The switch is "Choose by the
@@ -317,7 +317,7 @@ Screen positions were measured on a 1920x1009 window.
 | `bss/ui/shell.py` | The window round the pages: sidebar, search, back and forward, wheel and keys, keeping pages |
 | `bss/ui/pages/` | One module for each page |
 | `bss/ui/app.py` | Your numbers, scanning, saving |
-| `bss/macro/easiest.py` | How long each quest still takes, and how fast things came in so far |
+| `bss/macro/easiest.py` | How long each quest still takes, how fast things came in so far, and from that what to do first |
 | `bss/ui/macro_page.py` | The Macro page |
 | `bss/core/contracts.py` | Macro basics: key names, clocks, the key controller with stop, frames |
 | `bss/core/input.py` | Real keyboard input (SendInput scancodes); only sends once armed, stops if Roblox loses focus |
