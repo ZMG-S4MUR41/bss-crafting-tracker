@@ -291,9 +291,10 @@ class Page(unittest.TestCase):
 
     def redrawn(self):
         """Changes that redraw the page do so a moment later."""
-        done = tk.BooleanVar(value=False)
-        self.root.after(30, lambda: done.set(True))
-        self.root.wait_variable(done)
+        for _ in range(2):  # a click first asks for the change, which then asks for the page: on a busy computer that is late
+            done = tk.BooleanVar(value=False)
+            self.root.after(30, lambda done=done: done.set(True))
+            self.root.wait_variable(done)
 
     def press(self, text, nth=0):
         self.named(text, tk.Label)[nth].command()

@@ -66,7 +66,7 @@ class Run(unittest.TestCase):
                 OcrService=still, ShopGuard=still, DeathWatch=still, CrabWatch=still, high_resolution_timer=still,
                 stay_awake=self.awake, Detect=mock.MagicMock(), bring_back=mock.Mock(), take_honey=mock.Mock(),
                 bag_first=self.bag_first,
-                wire_errands=mock.Mock(), make_tasks=lambda *_a, **_k: [task],
+                wire_errands=mock.Mock(), mobs_from_before=mock.Mock(), make_tasks=lambda *_a, **_k: [task],
                 run_name=lambda: "run_20260102_000000.json"), \
                 mock.patch.object(session, "RUNS_DIR", self.folder), \
                 mock.patch.object(live.questlog, "QuestMenu", self.menu):

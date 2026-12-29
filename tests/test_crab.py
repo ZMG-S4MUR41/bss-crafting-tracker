@@ -756,7 +756,8 @@ class TwoHours(Field):
         self.enterContext(mock.patch.object(live, "gather_task", self.gather_task))
         self.clock, self.said, self.went, self.crabs_there = FakeClock(), [], [], True
         c = Controller(RecordingBackend(self.clock), self.clock, threading.Event())
-        self.ctx = types.SimpleNamespace(state={}, log=lambda e, **i: self.said.append((e, i)), controller=c, errands=None,
+        self.ctx = types.SimpleNamespace(state={}, log=lambda e, **i: self.said.append((e, i)), controller=c,
+                                         errands=types.SimpleNamespace(keep_mobs=lambda times: None),
                                          now=self.clock.now, crabs=CrabWatch(None, now=self.clock.now))
 
     def gather_task(self, settings, field, *_names, check=None, stay=None, click=True, **_kw):
@@ -837,7 +838,7 @@ class TwoHours(Field):
         self.assertIs(self.task(field="Rose"), self.gather)
 
     def test_a_dispenser_calls_it_home_from_there_too(self):
-        self.ctx.errands = types.SimpleNamespace(due=lambda name, now: name in due)
+        self.ctx.errands.due = lambda name, now: name in due
         due, dispensers = set(), {**st.DEFAULTS["dispensers"], "ant_pass": True}
         task = self.task(field="Coconut", dispensers=dispensers)
         self.runs(task, 1)

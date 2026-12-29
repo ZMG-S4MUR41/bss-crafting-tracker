@@ -751,8 +751,8 @@ class LowBag(unittest.TestCase):
         ran = ctx.runner.ran = []
         ctx.runner.run = ran.append
         homes = []
-        task.go_home = lambda ctx, bag=None: homes.append(bag)
         with mock.patch("bss.macro.tasks.run_pattern", lambda *a: clock.sleep(10)), \
+                mock.patch("bss.macro.tasks.walk_home", lambda ctx, bag=None: homes.append(bag)), \
                 mock.patch.object(GatherTask, "check_field", lambda self, ctx: None):
             task.run(ctx)
         return ctx, events, homes
