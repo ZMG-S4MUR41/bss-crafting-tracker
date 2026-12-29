@@ -175,7 +175,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
 - **Auto-quests** (done once in the game, with Bucko Bee: gathered, turned in, next quest taken): `--auto-quests "Bucko Bee, Riley Bee"` walks to those givers when
   their quest is done, turns it in and takes the next one. Black, Brown and Polar Bear and Honey Bee work the same.
   Quests that need crafting or planters stay for you, and it says so.
-- **Feeding** (new, **not yet tried in the game**): `--feed-blueberries`, or the switch under **Quests** on the Macro page,
+- **Feeding** (done in the game on 2026-12-29: the 45 a quest asked for): `--feed-blueberries`, or the switch under **Quests** on the Macro page,
   feeds one of your bees the blueberries that a quest of Bucko Bee asks for: exactly as many as are still missing. The number is
   read back from the game's box before it clicks Feed; if it isn't right, it cancels. Off until you switch it on, as it uses them up.
 - **Dispensers** (blueberry, strawberry and ant pass checked in the game; glue only the way there; the way to
