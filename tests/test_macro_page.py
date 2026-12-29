@@ -15,16 +15,16 @@ from unittest import mock
 
 from bss.core.contracts import FakeClock
 from bss.macro import settings as macro_settings
-from bss.macro import bot, stopping
+from bss.macro import bot, chart, stopping
 from bss.macro.engine import load_fields
 from bss.macro.memory import GAMES, items_of
 from bss.macro.quests import Quest, rank
 from bss.macro.session import uptime
 from bss.ui.macro_page import (BEESMAS, DISPENSERS, FIXED_TIME, GIVERS, LEAVE_ALONE, LOG_LINES, LOOK_AFTER, MEMORY, NECTAR_OF,
-                               NEWS, OWN_TIME, PLANTERS, is_set_up, move_quest, newest_chart, summary, tidy)
+                               NEWS, OWN_TIME, PLANTERS, move_quest, board, newest_chart, summary, tidy)
 from bss.ui.widgets import B, BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry, walk
 
-REAL_LOAD = macro_settings.load
+REAL_LOAD, REAL_PICTURE = macro_settings.load, chart.picture
 ADDRESS = "https://discord.com/api/webhooks/123456789012345678/" + "t0ken" * 12
 TOKEN = "MTIz.t0ken.of_the-bot"
 
@@ -95,10 +95,13 @@ class Tidy(unittest.TestCase):
 
 
 class Summary(unittest.TestCase):
-    """The sentences over the start: true for the settings, whatever they are."""
+    """The sentence on the overview and its board: true for the settings, whatever they are."""
 
     def says(self, **changes):
-        return " ".join(summary(defaults(**changes)))
+        return summary(defaults(**changes))
+
+    def does(self, part, **changes):
+        return board(defaults(**changes))[part]
 
     def test_gathering(self):
         self.assertEqual(self.says(), "Gathers in Sunflower for 15 minutes at a time.")
@@ -142,42 +145,33 @@ class Summary(unittest.TestCase):
                       self.says(**on, quests=["a", "b"]))
         self.assertIn("the quests from the 6 givers you switched on,", self.says(**{**on, "auto_quests": list(GIVERS)}))
 
-    def test_collecting(self):
+    def test_the_board(self):
+        self.assertEqual(set(board(defaults(mode="quests")).values()), {""})  # nothing is on by itself
         off = macro_settings.DEFAULTS["dispensers"]
-        for mode in ("field", "quests"):
-            self.assertNotIn("Collects", self.says(mode=mode))
-            self.assertTrue(self.says(mode=mode, dispensers={**off, "blueberry": True}).endswith(
-                " Collects blueberries on the way."))
-            self.assertTrue(self.says(mode=mode, dispensers={d: True for d in off}).endswith(
-                " Collects blueberries, strawberries, glue, Ant Passes and tickets on the way."))
-
-    def test_beesmas(self):
+        self.assertEqual(self.does("Dispensers", dispensers={d: True for d in off}),
+                         "Blueberries, Strawberries, Glue, Ant Pass, Wealth Clock")
         off = macro_settings.DEFAULTS["beesmas"]
-        self.assertTrue(self.says(beesmas={**off, "feast": True}).endswith(" Collects the Beesmas Feast on the way."))
-        self.assertTrue(self.says(beesmas=dict.fromkeys(off, True), dispensers={
-            **macro_settings.DEFAULTS["dispensers"], "glue": True}).endswith(
-                " Collects glue and from 9 Beesmas machines on the way."))
-        on = {**off, "quests": True}
-        self.assertIn(" Works on the quests of Beesmas too.", self.says(mode="quests", beesmas=on))
-        self.assertNotIn("Beesmas", self.says(beesmas=on))  # it doesn't work on quests
-
-    def test_memory_match(self):
-        self.assertNotIn("Memory", self.says())
-        self.assertTrue(self.says(**memory("normal", "mega")).endswith(" Pays for Memory Match and Mega Memory Match and plays."))
-        self.assertTrue(self.says(**memory(*GAMES)).endswith(" Pays for 5 Memory Matches and plays."))
+        self.assertEqual(self.does("Beesmas", beesmas={**off, "feast": True, "stockings": True}), "Stockings, Beesmas Feast")
+        self.assertEqual(self.does("Beesmas", mode="quests", beesmas=dict.fromkeys(off, True)), "Quests, 9 machines")
+        self.assertEqual(self.does("Beesmas", beesmas={**off, "quests": True}), "")  # it doesn't work on quests
+        self.assertEqual(self.does("Memory Match", **memory("normal", "mega")), "Normal, Mega")
+        off = macro_settings.DEFAULTS["vicious"]
+        self.assertEqual(self.does("Vicious Bee", vicious={**off, "on": True, "every_minutes": 60}),
+                         "At night, at most every 60 minutes")
+        self.assertEqual(self.does("Vicious Bee", vicious={**off, "on": True, "fields": dict.fromkeys(off["fields"], False)}),
+                         "No field is chosen")
+        self.assertEqual(self.does("Discord", webhook=hook(on=True)), "Sends messages")
+        self.assertEqual(self.does("Discord", webhook=hook(on=True), bot={**defaults()["bot"], "on": True}),
+                         "Sends messages, Answers commands")
 
     def test_planters(self):
         mine = ("Festive Planter", "Stump", True)
         two = planters(("Candy Planter", "Pine Tree"), mine, ("Petal Planter", "Rose"), on=True)
-        self.assertTrue(self.says(planters=two).endswith(" Places 2 planters, and collects them when they are grown."))
+        self.assertEqual(self.does("Planters", planters=two), "Candy Planter and Petal Planter, collected when grown")
         one = planters(("Candy Planter", "Pine Tree"), mine, ("Petal Planter", ""), on=True)
-        self.assertTrue(self.says(planters=one).endswith(" Places 1 planter, and collects it when it is grown."))
-        self.assertTrue(self.says(planters={**one, "collect": False}).endswith(" Places 1 planter."))
+        self.assertEqual(self.does("Planters", planters={**one, "collect": False}), "Candy Planter")
         for none in ({**two, "on": False}, planters(mine, on=True)):
-            self.assertNotIn("planter", self.says(planters=none))
-
-    def test_discord(self):
-        self.assertTrue(self.says(webhook=hook(on=True)).endswith(" Sends messages to your Discord channel."))
+            self.assertEqual(self.does("Planters", planters=none), "")
 
 
 class Page(unittest.TestCase):
@@ -272,6 +266,15 @@ class Page(unittest.TestCase):
                 pass
         return out
 
+    def said_how(self):
+        """What the overview says about starting and stopping. Its tab is built when it is asked for."""
+        self.app.macro_tab_frame("Overview")
+        return self.app.macro_how_label
+
+    def helps(self):
+        """What the small marks say when the pointer rests on them."""
+        return [w.macro_help for w in self.widgets() if hasattr(w, "macro_help")]
+
     def named(self, text, kind=tk.Widget):
         found = [w for w in self.widgets() if isinstance(w, kind) and "text" in w.keys() and w.cget("text") == text]
         self.assertTrue(found, f"nothing says {text!r}")
@@ -336,7 +339,7 @@ class Page(unittest.TestCase):
             self.open(mode=mode)
             for text in ("Quest givers", "Bucko Bee", "Ants", "Longest stay for a quest"):
                 self.assertEqual(text in self.texts(), there, (mode, text))
-            for text in ("Collect", "Planters", "Gather patterns", "Bees in your hive"):
+            for text in ("Collect", "Planters", "How it gathers in a field", "Bees in your hive"):
                 self.assertIn(text, self.texts(), mode)
             self.assertEqual("Add a field" in self.texts(), not there)
 
@@ -390,7 +393,7 @@ class Page(unittest.TestCase):
         self.open(hive_bees=25)
         self.assertTrue(any("can die in the fight" in t and "only time and the pollen in the bag" in t
                             for t in self.texts()))
-        self.assertIn("With 25 bees in your hive (Getting around tab) it leaves out Mountain Top and Pepper.", self.texts())
+        self.assertIn("With 25 bees in your hive (Settings) it leaves out Mountain Top and Pepper.", self.texts())
         for text, change in (("Hunt at night", {"on": True}),
                              ("Break off work on other quests for it", {"during_quests": True}),
                              ("Rose, level 5-7", {"fields": {**off["fields"], "Rose": False}})):
@@ -452,7 +455,7 @@ class Page(unittest.TestCase):
         self.open(planters=planters(("Candy Planter", "Rose"), ("Festive Planter", "Stump", True), on=True))
         self.assertIn("never spends anything", intro())
         self.pick(self.planter_box(1, "leave"), LOOK_AFTER)
-        self.assertIn("only where a switch below says so: a Festive Planter each time it places one", intro())
+        self.assertIn("only where you switched it on: a Festive Planter each time it places one", intro())
         self.assertIn("Gives Motivating Nectar. Used up by planting: it doesn't come back.", self.texts())
         self.assertEqual(len(PLANTERS), 13)
 
@@ -463,7 +466,7 @@ class Page(unittest.TestCase):
             self.open(**changes)
             box, = self.named("Convert the hive balloon too", tk.Checkbutton)
             self.assertTrue(box.var.get())
-            said = next(t for t in self.texts() if "brings the Balloon Blessing" in t)
+            said = next(t for t in self.helps() if "brings the Balloon Blessing" in t)
             self.assertEqual("over 45 minutes ago" in said, comes_home, changes)
             box.invoke()
             self.assertIs(self.app.macro["balloon"], False)
@@ -507,17 +510,17 @@ class Page(unittest.TestCase):
         self.assertIn("never spends anything. It turns in and accepts quests only for", intro())
         self.named("Glue", tk.Checkbutton)[0].invoke()
         self.assertNotIn("anything", intro())
-        self.assertIn("only where a switch below says so", intro())
+        self.assertIn("only where you switched it on", intro())
         self.app.macro_set("mode", "field")  # quest givers don't count there, the Gumdrop does
         self.assertIn("never accepts or turns in quests", intro())
-        self.assertIn("only where a switch below says so", intro())
+        self.assertIn("only where you switched it on", intro())
         self.app.macro_set("dispensers", dict(macro_settings.DEFAULTS["dispensers"], blueberry=True))
         self.assertIn("never spends anything, and never accepts", intro())
 
     def test_says_what_is_used_up_and_what_cannot_be_undone(self):
         self.open(mode="quests")
-        said = " ".join(self.texts())
-        for words in ("Uses up one Gumdrop", "Uses up one Ant Pass each time", "always keeps the one you have",
+        said = " ".join(self.texts() + self.helps())
+        for words in ("Uses up one Gumdrop", "Uses up one Ant Pass each time", "it keeps the one you have",
                       "Taking a quest can't be undone", "feeding or crafting stay for you"):
             self.assertIn(words, said)
 
@@ -528,9 +531,10 @@ class Page(unittest.TestCase):
         self.redrawn()
         self.assertEqual((self.app.macro["quest_order"], self.app.macro["quests"]), ("tasks", [title]))
         said = " ".join(self.texts())
-        for words in ("first the pollen for the givers you switched on, then the mobs", "Pollen for the quests on your list comes first, too",
-                      "Leave it empty to go by the order above", "wait until you turn them in yourself or switch their giver on"):
+        for words in ("First pollen for the givers you switched on, then mobs", "Pollen for the quests on your list comes first, too",
+                      "No exceptions"):
             self.assertIn(words, said)
+        self.assertIn("wait until you turn them in yourself or switch their giver on", " ".join(self.helps()))
         self.assertNotIn("Your list doesn't count now", said)
         self.open(only_listed=True)
         self.assertIn("Only what is on your list counts now, not its order.", self.texts())
@@ -587,6 +591,7 @@ class Page(unittest.TestCase):
         page = tk.Frame(self.root)
         self.addCleanup(page.destroy)
         page.place(x=0, y=0, width=wide, height=high)
+        self.app.macro_open = set(self.app.MACRO_PARTS)  # what is folded in has no width
         (build or self.app.macro_quests_tab)(page)
         for _ in range(3):
             for w in walk(page):
@@ -594,6 +599,16 @@ class Page(unittest.TestCase):
             self.root.update()
         self.assertEqual(page.winfo_width(), wide)
         return page
+
+    def test_the_other_tabs_fit_their_window(self):
+        """With every part unfolded, and the most that can be said beside its name."""
+        on = lambda key: dict.fromkeys(macro_settings.DEFAULTS[key], True)  # noqa: E731
+        self.app.macro.update(mode="quests", beesmas=on("beesmas"), dispensers=on("dispensers"), **memory(*GAMES),
+                              planters=planters(("The Planter of Plenty", "Mountain Top"), ("Heat-Treated Planter", "Rose"),
+                                                on=True))
+        for build in (self.app.macro_overview_tab, self.app.macro_gather_tab, self.app.macro_settings_tab):
+            for window in (1020, 1170, 1400):
+                self.assertEqual(self.cut(self.quests_tab(window - 308, build, 3000)), [], (build.__name__, window))
 
     def cut(self, page):
         """The words that aren't wholly to be seen, because they or a frame they are in got too little room."""
@@ -636,7 +651,7 @@ class Page(unittest.TestCase):
         self.assertEqual(len([w for w in self.widgets() if getattr(w, "macro_key", ("",))[0] == "leave"]),
                          len(items_of("normal")))
         intro = self.app.macro_intro_label.cget("text")
-        self.assertIn("so: 25,000 Honey for each Memory Match", intro)
+        self.assertIn("on: 25,000 Honey for each Memory Match", intro)
         self.assertNotIn("never spends honey", intro)
         for name in ("Treats", "Tickets"):
             self.named(name, tk.Checkbutton)[0].invoke()
@@ -659,7 +674,7 @@ class Page(unittest.TestCase):
             ("The Planter of Plenty", "Mountain Top"), ("Heat-Treated Planter", "Mountain Top", True),
             ("Ticket Planter", "Blue Flower"))
         for window in (1020, 1170, 1400):
-            self.assertEqual(self.cut(self.quests_tab(window - 308, self.app.macro_planters_tab)), [], window)
+            self.assertEqual(self.cut(self.quests_tab(window - 308, self.app.macro_planters_block)), [], window)
 
     def test_a_note_goes_under_a_long_name(self):
         """And back behind it when it says something shorter."""
@@ -720,7 +735,7 @@ class Page(unittest.TestCase):
         self.assertEqual(self.app.macro["webhook"], hook(url=ADDRESS))
         switch.invoke()
         self.assertEqual(self.app.macro["webhook"], hook(url=ADDRESS, on=True))
-        self.assertIn("Sends messages to your Discord channel.", self.app.macro_intro_label.cget("text"))
+        self.assertEqual(self.app.macro_state("Discord")["text"], "Sends messages")
         self.type(box, ADDRESS[:60])  # half of it: none is saved, and the messages are off
         self.assertEqual(self.app.macro["webhook"], hook())
         self.assertFalse(switch.var.get())
@@ -997,7 +1012,7 @@ class Page(unittest.TestCase):
         self.assertNotIn("Add a field", self.texts())
 
     def test_says_when_it_gathers_in_the_field_in_between(self):
-        said = "It gathers there only while there is nothing to do for a quest."
+        said = "While there is nothing to do for a quest."
         self.open(mode="field")
         self.assertNotIn(said, self.texts())
         self.open(mode="quests")
@@ -1110,11 +1125,6 @@ class Page(unittest.TestCase):
         self.open(field="Pepper")
         self.type(self.after("for", Entry), "25")
         self.assertEqual(macro_settings.setup_for(self.app.macro, "Pepper"), macro_settings.FieldSetup(minutes=25))
-        self.assertFalse(is_set_up(self.app.macro, "Pepper"))
-        self.app.refresh_page()
-        self.assertIn(f"0 of {len(load_fields())} fields set up", self.texts())
-        self.app.macro_setup_set("Pepper", "pattern", "squares")
-        self.assertTrue(is_set_up(self.app.macro, "Pepper"))
 
     def test_longest_stay_for_a_quest(self):
         self.open(mode="quests")
@@ -1143,10 +1153,9 @@ class Page(unittest.TestCase):
     def test_it_runs_until_you_stop_it_unless_there_is_a_time_limit(self):
         self.open()
         switch = lambda: self.named("Stop by itself after a time", tk.Checkbutton)[0]  # noqa: E731
-        how = lambda: self.app.macro_how_label.cget("text")  # noqa: E731
+        how = lambda: self.said_how().cget("text")  # noqa: E731
         self.assertIsNone(self.app.macro["minutes"])
         self.assertIsNone(self.limit_box())
-        self.assertIn("It runs until you stop it.", self.texts())
         self.assertIn("It runs until you stop it: ", how())
         switch().invoke()
         self.redrawn()
@@ -1185,17 +1194,17 @@ class Page(unittest.TestCase):
             self.assertEqual(self.shown(), self.app.MACRO_PARTS.get(item, item))
             if item in self.app.MACRO_PARTS:
                 self.assertTrue(self.app.anchors["Macro"][item].winfo_exists(), item)
-        self.app.macro_pick_tab("Getting around")  # and it is still open when you come back
+        self.app.macro_pick_tab("Settings")  # and it is still open when you come back
         self.app.navigate("Goals")
         self.app.navigate("Macro")
-        self.assertEqual(self.shown(), "Getting around")
+        self.assertEqual(self.shown(), "Settings")
         self.app.refresh_page()
-        self.assertEqual(self.shown(), "Getting around")
+        self.assertEqual(self.shown(), "Settings")
         self.saved.assert_not_called()
 
     def test_quest_sections_need_quest_mode(self):
         self.app.navigate("Macro", "Quest givers")
-        self.assertEqual(self.shown(), "What to do")
+        self.assertEqual(self.shown(), "Overview")
         self.assertEqual(self.app.macro, defaults())  # looking for it doesn't choose it
         self.app.macro_set("mode", "quests", True)
         self.redrawn()
@@ -1203,15 +1212,15 @@ class Page(unittest.TestCase):
         self.app.macro_pick_tab("Quests")
         self.app.macro_set("mode", "field", True)  # its tab goes away
         self.redrawn()
-        self.assertEqual(self.shown(), "What to do")
+        self.assertEqual(self.shown(), "Overview")
         self.assertNotIn("Quests", self.app.macro_segments.buttons)
 
     def test_back_returns_to_the_tab(self):
         self.app.navigate("Macro")
         self.app.macro_show_pattern("Rose")
-        self.assertEqual((self.shown(), self.after("Field", Choice, -1).get()), ("Gather patterns", "Rose"))
+        self.assertEqual((self.shown(), self.after("Field", Choice, -1).get()), ("Gathering", "Rose"))
         self.app.go_back()
-        self.assertEqual(self.shown(), "What to do")
+        self.assertEqual(self.shown(), "Overview")
         self.app.macro_pick_tab("Collect")
         self.app.navigate("Goals")
         self.app.go_back()
@@ -1219,7 +1228,8 @@ class Page(unittest.TestCase):
 
     def test_choosing_the_mode_with_the_cards(self):
         self.open()
-        for text, mode in (("Work on quests", "quests"), ("Gather", "field"), ("Gather", "field")):
+        for text, mode in (("Work on quests, and gather in between", "quests"), ("Only gather", "field"),
+                           ("Only gather", "field")):
             self.named(text, tk.Radiobutton)[0].invoke()
             self.redrawn()
             self.assertEqual(self.app.macro, defaults(mode=mode))
@@ -1235,8 +1245,9 @@ class Page(unittest.TestCase):
         self.assertIn("Your list is empty and no quest giver is switched on, so it works on none.", self.texts())
         for name in ("Blueberries", "Glue", "Bucko Bee", "Use an Ant Pass for quests that need ants"):
             self.named(name, tk.Checkbutton)[0].invoke()
-        for words in ("Collects blueberries and glue on the way.", "one Gumdrop each time", "one Ant Pass each time",
-                      "only for the quest givers you switched on: Bucko Bee."):
+        self.assertEqual([w.cget("text") for w in self.widgets(self.keyed(("board", "Dispensers")))][::2],
+                         ["Dispensers", "Blueberries, Glue"])
+        for words in ("one Gumdrop each time", "one Ant Pass each time", "only for the quest givers you switched on: Bucko Bee."):
             self.assertIn(words, intro.cget("text"))
         self.pick(self.after("Field in between", Choice), "Clover")
         self.assertIn("gathers in Clover", said.cget("text"))
@@ -1317,12 +1328,12 @@ class Page(unittest.TestCase):
         def shows(running):
             self.assertEqual(self.app.nav["Macro"].note, "On" if running else "")
             self.assertEqual(self.app.macro_button.cget("text"), "Stop the macro" if running else "Start the macro")
-            how = self.app.macro_how_label.cget("text")
+            how = self.said_how().cget("text")
             self.assertIn("minimise Roblox", how)
             self.assertEqual("Close Natro or pause it first" in how, not running)
         for code, end in ((0, "The macro stopped at"), (1, "The macro ended with an error at")):
             with self.subTest(code):
-                self.app.navigate("Macro", "What to do")
+                self.app.navigate("Macro", "Overview")
                 shows(False)
                 process = mock.Mock(stdout=iter(["  1.0s  start     task=x\n", "  1.1s  haste stacks=2\n"]),
                                     returncode=code)
@@ -1340,7 +1351,7 @@ class Page(unittest.TestCase):
                 process.poll.return_value = code
                 told = []
                 while not told or told[-1][0] != "macro_end":
-                    told += [t for t in [self.app.events.get(timeout=5)] if t[0] != "macro_uptime"]
+                    told += [t for t in [self.app.events.get(timeout=5)] if t[0] not in ("macro_uptime", "macro_chart")]
                 self.assertEqual([kind for kind, _value in told], ["macro_line", "macro_end"])  # haste isn't shown
                 self.assertFalse(stopping.run_is_on())
                 self.assertEqual(self.let_go.called, code != 0)  # it broke off: it may have left keys down
@@ -1373,7 +1384,7 @@ class Page(unittest.TestCase):
                                     (2880, r"Since \w+day, \d\d:\d\d, until about \w+day, \d\d:\d\d\. ", True)):
             self.open(minutes=limit)
             process = self.start_run()
-            self.assertRegex(self.app.macro_how_label.cget("text"), "^" + said)
+            self.assertRegex(self.said_how().cget("text"), "^" + said)
             process.poll.return_value = 0
             self.happen("macro_end")
 
@@ -1409,7 +1420,7 @@ class Page(unittest.TestCase):
         app.macro_event("macro_line", "   7260.0s  uptime    total=1d 4h 33m, session=2h 2m")
         self.assertEqual(self.uptimes(), ["Total uptime", "1d 4h 33m", "This session", "2h 2m"])
         self.past.assert_not_called()  # no file is read while it runs
-        app.macro_pick_tab("Keys")
+        app.macro_pick_tab("Settings")
         self.assertIsNone(self.uptimes())
         app.macro_pick_tab("Log")
         self.past.return_value = (102780.0, 7320.0)
@@ -1443,34 +1454,35 @@ class Page(unittest.TestCase):
 
     def drawn(self):
         """What is written on the chart, laid out as wide as in the smallest window."""
-        c = self.app.macro_chart
-        with mock.patch.object(c, "winfo_width", return_value=664):
+        with mock.patch("bss.macro.chart.picture", side_effect=lambda *a: seen.extend(chart.layout(*a)) or REAL_PICTURE(*a)), \
+                mock.patch.object(self.app.macro_chart, "winfo_width", return_value=664):
+            seen = []
             self.app.macro_chart_draw()
-        return [c.itemcget(i, "text") for i in c.find_all() if c.type(i) == "text"]
+        return [op[3] for op in seen if op[0] == "text"]
 
     def test_the_honey_of_the_last_session(self):
         hour = 1_800_000_000 // 3600 * 3600
         self.newest.return_value = self.ran(hour, "running")  # it was broken off: no run is on
-        self.app.navigate("Macro", "Honey")
+        self.app.navigate("Macro", "Overview")
         self.happen("macro_chart")
         words = self.drawn()
-        for text in ("Last session", "6.00B", "3.00B", "Quests turned in", "Vicious Bees", "Honey in each hour"):
+        for text in ("Last session", "6.00B", "3.00B", "Quests", "Vicious", "Honey per hour"):
             self.assertIn(text, words)
         self.assertNotIn("This session", words)
         with mock.patch.object(self.app.macro_chart, "winfo_width", return_value=664):
-            self.app.macro_chart_point(90)
+            self.app.macro_chart_point(120)
             said = self.app.macro_chart_words.cget("text")
             self.assertRegex(said, r"^\d\d:00 to \d\d:00: 3\.00B\. Turned in: Bucko Bee: Petals$")
             self.app.macro_chart_point(3)
-        self.assertIn("Point at a bar", self.app.macro_chart_words.cget("text"))
+        self.assertIn("Point at the line", self.app.macro_chart_words.cget("text"))
 
     def test_the_honey_chart_reads_only_while_it_is_on_the_screen(self):
         app = self.app
         self.newest.reset_mock()
         app.navigate("Macro", "Keys")
-        app.macro_tab_frame("Honey")
+        app.macro_tab_frame("Overview")
         self.newest.assert_not_called()
-        app.macro_pick_tab("Honey")
+        app.macro_pick_tab("Overview")
         app.macro_chart_look()  # one at a time
         self.happen("macro_chart")
         self.newest.assert_called_once()
@@ -1504,7 +1516,7 @@ class Page(unittest.TestCase):
 
     def test_the_uptime_shows_over_the_chart_too(self):
         self.past.return_value = (95400.0, 1800.0)
-        self.app.navigate("Macro", "Honey")
+        self.app.navigate("Macro", "Overview")
         self.happen("macro_uptime")
         self.assertEqual(self.uptimes(), ["Total uptime", "1d 2h 30m", "Last session", "30m"])
 
@@ -1513,7 +1525,7 @@ class Page(unittest.TestCase):
         self.past.return_value = (95400.0, 1800.0)
         self.newest.return_value = self.ran(time.time() - 7200, "running", minutes=30)
         with mock.patch("bss.ui.macro_page.stopping.run_is_on", return_value=True):
-            self.app.navigate("Macro", "Honey")
+            self.app.navigate("Macro", "Overview")
             self.happen("macro_chart")
             self.happen("macro_uptime")
             self.assertEqual(self.uptimes()[2:], ["This session", "30m"])
@@ -1526,9 +1538,26 @@ class Page(unittest.TestCase):
 
     def test_all_tabs_fit_in_the_smallest_window(self):
         self.open(mode="quests")
-        self.assertEqual(len(self.app.macro_segments.buttons), 10)
+        self.assertEqual(len(self.app.macro_segments.buttons), 7)
         self.root.update_idletasks()
         self.assertLessEqual(self.app.macro_segments.winfo_reqwidth(), 1020 - 308)
+
+    def test_parts_fold(self):
+        self.open()
+        self.app.navigate("Macro", "Collect")
+        inside = self.named("Place planters by itself", tk.Checkbutton)[0]
+        folded = lambda: not inside.master.master.winfo_manager()  # noqa: E731
+        self.assertTrue(folded())
+        click = lambda: self.keyed(("fold", "Planters"))._click["command"]()  # noqa: E731
+        click()
+        self.assertFalse(folded())
+        self.app.macro_redraw()  # it stays open
+        inside = self.named("Place planters by itself", tk.Checkbutton)[0]
+        self.assertFalse(folded())
+        click()
+        self.assertTrue(folded())
+        self.app.navigate("Macro", "Planters")  # the search and the overview open it
+        self.assertFalse(folded())
 
     def test_days_of_log(self):
         self.app.navigate("Macro", "Goals")

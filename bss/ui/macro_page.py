@@ -17,7 +17,7 @@ import threading
 import time
 import tkinter as tk
 import webbrowser
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from tkinter import filedialog, messagebox
 
 from bss.core.clicker import AutoClicker, not_over_the_game
@@ -34,7 +34,7 @@ from bss.paths import HERE
 from bss.ui import theme
 from bss.ui.widgets import (
     B, BERRY, BG, CREAM, EDGE, FAINT, FIELD, G, GLYPH, H, HONEY, LEAF, MUTED, PAGE_PAD, PAGE_WIDTH, S, WAX, Btn, Card,
-    Choice, Entry, Radio, Segments, Switch, Words, clickable, counted, walk,
+    Choice, Entry, Radio, Segments, Switch, Words, clickable, counted, hint, walk,
 )
 
 LOG_LINES = 300
@@ -42,9 +42,9 @@ END = 10 ** 6  # further down than any tab goes
 MOVES = {"cannon": "Cannon and parachute", "walk": "Walking"}
 GIVERS = macro_settings.GIVERS
 DISPENSERS = (("blueberry", "Blueberries", "Every 4 hours"), ("strawberry", "Strawberries", "Every 4 hours"),
-              ("glue", "Glue", "Every 22 hours"), ("ant_pass", "Ant Pass", "Every 2 hours, with fewer than 10"),
+              ("glue", "Glue", "Every 22 hours"), ("ant_pass", "Ant Pass", "Every 2 hours"),
               ("wealth_clock", "Wealth Clock", "Every hour"))
-USES_UP = {"glue": "Uses up one Gumdrop from your inventory each time."}
+TO_KNOW = {"glue": "Uses up one Gumdrop from your inventory each time.", "ant_pass": "Only with fewer than 10 of them."}
 PICTURES = {"blueberry": "Blueberry", "strawberry": "Strawberry", "glue": "Glue", "ant_pass": "Ant Pass",
             "wealth_clock": "Wealth Clock"}
 # The machines of Beesmas: what each is called here, its picture, how often it is ready and what it gives
@@ -61,7 +61,7 @@ BEESMAS = (("stockings", "Stockings", "Beequip Case", "Every hour", "A Beequip a
 MEMORY = (("normal", "Memory Match", "Every 2 hours", ""), ("mega", "Mega Memory Match", "Every 4 hours", "It wants 15 badges."),
           ("extreme", "Mega Memory Match", "Every 8 hours", ""),
           ("night", "Night Bell", "Every 8 hours", "Over 11 jumps: this one can fail."),
-          ("winter", "Winter Memory Match", "Every 4 hours", "In Beesmas, after Spirit Bear's quest."))
+          ("winter", "Winter Memory Match", "Every 4 hours", "After Spirit Bear's quest."))
 VICIOUS_LEVELS = {"Clover": "1-3", "Spider": "2-4", "Cactus": "4-7", "Rose": "5-7", "Mountain Top": "6-8",
                   "Pepper": "9-12"}
 # As the game names them; the last three are used up by planting, the others come back when they are collected
@@ -80,7 +80,7 @@ OWN_TIME, FIXED_TIME = "The field's own time", "A fixed time"
 QUEST_MINUTES = 10  # what a fixed time starts at
 LIMIT_MINUTES = 60  # and a time limit
 TICK_MS = 5000      # how often the uptime is looked at while the macro runs, and the run's file for the honey chart
-CHART_HEIGHT, CHART_SIZE = 360, 0.68  # of the honey chart, and of what is on it beside the one for Discord
+CHART_HEIGHT, CHART_SIZE, CHART_TOP = 340, 0.68, 104  # of the honey chart, of what is on it beside the one for Discord
 BOT_MS = 1000       # from a change of the Discord bot's settings until it is started with them
 BOT_LOOK_MS = 2000  # how often the Discord tab looks how the bot is doing
 BOT_BEGINS_S = 5    # after a change it may not be there yet
@@ -153,12 +153,6 @@ def read_setup(settings, field):
     return macro_settings.FieldSetup()
 
 
-def is_set_up(settings, field):
-    """Whether the field has a way of gathering of its own; only another gather time doesn't count."""
-    plain = macro_settings.FieldSetup()
-    return replace(read_setup(settings, field), minutes=plain.minutes) != plain
-
-
 def number_var(value):
     """The text of a number box. kept is the last number that counted, whatever is being typed."""
     var = tk.StringVar(value=f"{value:g}")
@@ -187,7 +181,7 @@ def moment(seconds, day):
 
 
 def summary(s):
-    """What a run with these settings does: plain sentences, the main one first. macro_intro has the rest."""
+    """What a run with these settings works on, in a sentence. board() has what it does besides."""
     turns = s["rotation"]
 
     def minutes(field):
@@ -206,30 +200,31 @@ def summary(s):
             text = "Works on no quests, because your list is empty and no quest giver is switched on"
         else:
             text = f"Works only on {words(only)}" + (order if order and (givers or listed[1:]) else "")
-        out = [f"{text}{first}, and gathers in {s['field']}{' in between' if only or not s['only_listed'] else ''}."]
-    elif len(turns) > 4:
-        out = [f"Gathers in {len(turns)} fields in turn, in each for its own time."]
-    elif turns:
+        return f"{text}{first}, and gathers in {s['field']}{' in between' if only or not s['only_listed'] else ''}."
+    if len(turns) > 4:
+        return f"Gathers in {len(turns)} fields in turn, in each for its own time."
+    if turns:
         rest = [f"{f} for {minutes(f):g}" for f in turns[1:]]
-        out = [f"Gathers in {words([f'{turns[0]} for {lasts(minutes(turns[0]))}', *rest])}, in turn."]
-    else:
-        out = [f"Gathers in {s['field']} for {lasts(minutes(s['field']))} at a time."]
-    collects = [{"glue": "glue", "ant_pass": "Ant Passes", "wealth_clock": "tickets"}.get(key, name.lower())
-                for key, name, _every in DISPENSERS if s["dispensers"][key]]
-    beesmas = s["beesmas"]
-    machines = [f"the {name}" for key, name, *_ in BEESMAS if beesmas[key]]
-    if machines:
-        collects.append(words(machines) if len(machines) == 1 else f"from {len(machines)} Beesmas machines")
-    planters = len(planted(s))
-    games = [memory_data()["games"][key]["name"] for key, *_ in MEMORY if s["memory_match"]["games"][key]]
-    return (out + (["Works on the quests of Beesmas too."] if s["mode"] == "quests" and beesmas["quests"] else [])
-            + ([f"Collects {words(collects)} on the way."] if collects else [])
-            + ([f"Pays for {words(games) if len(games) < 3 else f'{len(games)} Memory Matches'} and plays."] if games else [])
-            + (["Hunts the Vicious Bee at night."] if s["vicious"]["on"] else [])
-            + ([f"Places {counted(planters, 'planter')}" + (
-                f", and collects {'it when it is' if planters == 1 else 'them when they are'} grown."
-                if s["planters"]["collect"] else ".")] if planters else [])
-            + (["Sends messages to your Discord channel."] if s["webhook"]["on"] else []))
+        return f"Gathers in {words([f'{turns[0]} for {lasts(minutes(turns[0]))}', *rest])}, in turn."
+    return f"Gathers in {s['field']} for {lasts(minutes(s['field']))} at a time."
+
+
+def board(s):
+    """What it does besides, in a few words for each part of the page; "": nothing."""
+    beesmas, many = s["beesmas"], planted(s)
+    machines = [name for key, name, *_ in BEESMAS if beesmas[key]]
+    quests = ["Quests"] if s["mode"] == "quests" and beesmas["quests"] else []
+    found = [f for f, on in s["vicious"]["fields"].items() if on]
+    return {
+        "Dispensers": ", ".join(name for key, name, _every in DISPENSERS if s["dispensers"][key]),
+        "Planters": (f"{words(many) if len(many) < 3 else counted(len(many), 'planter')}"
+                     + (", collected when grown" if s["planters"]["collect"] else "")) if many else "",
+        "Vicious Bee": (f"At night, at most every {lasts(s['vicious']['every_minutes'])}" if found else "No field is chosen")
+        if s["vicious"]["on"] else "",
+        "Beesmas": ", ".join(quests + (machines if len(machines) < 5 else [f"{len(machines)} machines"])),
+        "Memory Match": ", ".join(key.capitalize() for key, *_ in MEMORY if s["memory_match"]["games"][key]),
+        "Discord": ", ".join(name for name, on in (("Sends messages", s["webhook"]["on"]), ("Answers commands", s["bot"]["on"]))
+                             if on)}
 
 
 def newest_chart(began=None):
@@ -248,15 +243,17 @@ def newest_chart(began=None):
 class MacroPage:
     """Mixed into App. Uses its label, section, page_area, anchor, events, set_status and touch."""
 
-    # The tabs and what builds each. The names are also what navigate("Macro", ...) opens; PARTS are further down one
-    MACRO_TABS = {"What to do": "macro_do_tab", "Quests": "macro_quests_tab", "Collect": "macro_collect_tab",
-                  "Planters": "macro_planters_tab", "Gather patterns": "macro_pattern_tab",
-                  "Getting around": "macro_travel_tab", "Keys": "macro_keys_tab", "Discord": "macro_discord_tab",
-                  "Honey": "macro_honey_tab", "Log": "macro_log_tab"}
-    MACRO_PARTS = {"Hive balloon": "What to do", "Time limit": "What to do", "Which quests first": "Quests", "What to do first": "Quests",
-                   "Quest givers": "Quests", "Ants": "Quests", "Import patterns": "Gather patterns",
-                   "Camera and tokens": "Gather patterns", "Autoclicker": "Keys", "Beesmas": "Collect",
-                   "Vicious Bee": "Collect", "Commands from Discord": "Discord"}
+    # The tabs and what builds each. The names are also what navigate("Macro", ...) opens; PARTS are further down one,
+    # some of them folded in until you open them
+    MACRO_TABS = {"Overview": "macro_overview_tab", "Quests": "macro_quests_tab", "Gathering": "macro_gather_tab",
+                  "Collect": "macro_collect_tab", "Discord": "macro_discord_tab", "Settings": "macro_settings_tab",
+                  "Log": "macro_log_tab"}
+    MACRO_PARTS = {"Honey per hour": "Overview", "Which quests first": "Quests", "Quest givers": "Quests", "Ants": "Quests",
+                   "What to do first": "Quests", "Where it gathers": "Gathering", "Gather patterns": "Gathering",
+                   "Camera and tokens": "Gathering", "Import patterns": "Gathering", "Dispensers": "Collect",
+                   "Planters": "Collect", "Vicious Bee": "Collect", "Beesmas": "Collect", "Memory Match": "Collect",
+                   "Commands from Discord": "Discord", "Getting around": "Settings", "Hive balloon": "Settings",
+                   "Time limit": "Settings", "Keys": "Settings", "Autoclicker": "Settings"}
 
     macro_asked = macro_asking = None  # the event with which the Discord bot asks for a start, and who listens to it
 
@@ -297,13 +294,16 @@ class MacroPage:
         self.macro_bot_start = self.root.after(BOT_MS, self.macro_bot_begin)
         self.macro_setup_field = self.macro["field"]
         self.macro_minute_vars = {}  # field -> the number its boxes on the page share
-        self.macro_tab = "What to do"
+        self.macro_tab = "Overview"
         self.macro_frames = {}  # tab -> its frame, once it was opened
+        self.macro_open = {"Dispensers"}  # the folding parts that are open
+        self.macro_folds = {}   # name -> what opens or closes it
         self.macro_followers = []
         self.macro_closing = threading.Event()
         self.macro_button = self.macro_pause_button = self.macro_log_label = self.macro_hook_button = None
-        self.macro_uptime_row = None
+        self.macro_uptime_row = self.macro_card = None
         self.macro_chart = self.macro_chart_data = None  # where the honey chart is drawn, and what it shows
+        self.macro_chart_picture = self.macro_chart_late = None  # drawn, and the job that draws it as wide as the window is
         self.macro_chart_job, self.macro_chart_busy = None, False
         self.macro_bot_ended = False  # by macro_bot_set, and not begun again yet
 
@@ -371,8 +371,8 @@ class MacroPage:
         games = [f"{cost_text(key)} for each {memory_data()['games'][key]['name']}" for key, *_ in MEMORY
                  if self.macro["memory_match"]["games"][key]]
         if glue or ants or once or games:
-            text = (("It never spends tickets, and pays or uses up items only where a switch below says so: " if games else
-                     "It never spends honey or tickets, and uses up items only where a switch below says so: ")
+            text = (("It never spends tickets, and pays or uses up items only where you switched it on: " if games else
+                     "It never spends honey or tickets, and uses up items only where you switched it on: ")
                     + words(games + [w for w, on in (("one Gumdrop each time it gets glue", glue),
                                              ("one Ant Pass each time it fights ants", ants)) if on]
                             + [f"{p} each time it places one" for p in once]))
@@ -414,11 +414,11 @@ class MacroPage:
 
     def build_macro(self, page):
         self.macro_followers, self.macro_frames, self.macro_minute_vars = [], {}, {}
+        self.macro_folds = {}
         self.macro_start_tools(page)
         head = self.macro_head(page)
-        self.macro_summary_block(head)
         self.macro_tab_row = tk.Frame(head, bg=BG)
-        self.macro_tab_row.pack(fill="x", pady=(16, 8))
+        self.macro_tab_row.pack(fill="x", pady=(0, 8))
         self.macro_segments = None
         tk.Frame(head, bg=EDGE, height=1).pack(fill="x")
         self.macro_uptime_block(head)
@@ -431,10 +431,12 @@ class MacroPage:
         tab = self.MACRO_PARTS.get(item, item)
         if tab not in self.MACRO_TABS:
             return
-        self.macro_tab = tab if tab in self.macro_tabs() else "What to do"
+        self.macro_tab = tab if tab in self.macro_tabs() else "Overview"
         if built:
             self.macro_show_tab()
             self.macro_scroll.jump(0)
+        if item in self.MACRO_PARTS:
+            self.macro_unfold(item)
 
     def arrive_macro(self, item):
         if self.macro_tab == "Log":
@@ -450,15 +452,12 @@ class MacroPage:
     def macro_draw_tabs(self):
         tabs = self.macro_tabs()
         if self.macro_tab not in tabs:
-            self.macro_tab = "What to do"
+            self.macro_tab = "Overview"
         if self.macro_segments is None or list(self.macro_segments.buttons) != tabs:
             if self.macro_segments is not None:
                 self.macro_segments.destroy()
             self.macro_segments = Segments(self.macro_tab_row, [(t, t) for t in tabs], self.macro_tab,
                                            self.macro_pick_tab)
-            for button in self.macro_segments.buttons.values():  # closer together: all ten fit in the smallest window
-                button.pads = 6, button.pads[1]
-                button._render()
             self.macro_segments.pack(side="left")
         self.macro_show_tab()
 
@@ -488,7 +487,7 @@ class MacroPage:
             if frame is not new:
                 frame.pack_forget()
         new.pack(fill="x", pady=(16, 0))
-        if self.macro_tab in ("Honey", "Log") and not self.macro_running():  # a run in a terminal may have ended since
+        if self.macro_tab in ("Overview", "Log") and not self.macro_running():  # a run in a terminal may have ended since
             self.macro_read_uptime()
         self.macro_show_uptime()
         self.macro_chart_look()
@@ -521,19 +520,51 @@ class MacroPage:
         self.macro_pause_button = Btn(tools, "Pause", self.macro_press_pause, padx=12)
         self.macro_pause_button.pack(side="left", padx=(8, 0))
 
-    def macro_summary_block(self, head):
-        """What will happen with the settings as they are, and what to know before the start."""
-        card = self.macro_card = Card(head, padx=20, pady=16)
+    def macro_overview_tab(self, wrap):
+        """What it works on, the honey, and what else it does: all of it at a glance, the settings are in the other tabs."""
+        card = self.macro_card = Card(wrap, padx=20, pady=14)
         card.pack(fill="x")
+        for name, font, fg, above, look in (
+                ("summary", H(14), CREAM, 0, lambda: {"text": summary(self.macro)}),
+                ("how", B(10), MUTED, 6, lambda: {"text": self.macro_how()})):
+            label = self.macro_follow(Words(card.body, font=font, fg=fg, most=PAGE_WIDTH), look)
+            label.pack(fill="x", pady=(above, 0))
+            setattr(self, f"macro_{name}_label", label)
+        self.macro_honey_block(wrap)
 
-        def line(font, fg, above, look):
-            w = self.macro_follow(Words(card.body, font=font, fg=fg, most=PAGE_WIDTH), look)
-            w.pack(fill="x", pady=(above, 0))
-            return w
-        self.macro_summary_label = line(H(15), CREAM, 0, lambda: {"text": summary(self.macro)[0]})
-        self.macro_intro_label = line(B(11), MUTED, 4, lambda: {
-            "text": " ".join([*summary(self.macro)[1:], self.macro_intro()])})
-        self.macro_how_label = line(B(10), CREAM, 10, lambda: {"text": self.macro_how()})
+        self.section(wrap, "What it does")
+        mode = tk.StringVar(master=wrap, value=self.macro["mode"])
+
+        def pick(value):
+            mode.set(value)
+            if value != self.macro["mode"]:
+                self.macro_set("mode", value, True)
+        cards = tk.Frame(wrap, bg=BG)
+        cards.pack(fill="x", pady=(0, 10))
+        for i, (value, title) in enumerate((("quests", "Work on quests, and gather in between"), ("field", "Only gather"))):
+            cards.columnconfigure(i, weight=1, uniform="mode")
+            card = Card(cards, outline=HONEY if value == self.macro["mode"] else EDGE, padx=14, pady=8)
+            card.grid(row=0, column=i, sticky="nsew", padx=(0, 6) if i == 0 else (6, 0))
+            radio = Radio(card.body, title, mode, lambda v=value: pick(v), font=S(11), value=value)
+            radio.configure(takefocus=0)  # Tab stops at the card
+            radio.pack(anchor="w")
+            card.clickable(lambda v=value: pick(v))
+            card.macro_key = ("mode", value)
+        for name in board(self.macro):
+            row = tk.Frame(wrap, bg=BG, pady=5)
+            row.pack(fill="x")
+            row.macro_key = ("board", name)
+            self.label(row, name, S(11), width=16, anchor="w").pack(side="left", padx=(8, 0))
+            self.label(row, GLYPH["right"], G(8), FAINT).pack(side="right", padx=8)
+            self.macro_follow(self.macro_text(row, "", 0, side="left", expand=True), lambda n=name: self.macro_state(n))
+            clickable(row, lambda n=name: self.macro_go(n), BG, WAX)
+            tk.Frame(wrap, bg=EDGE, height=1).pack(fill="x")
+        self.macro_intro_label = self.macro_follow(self.macro_text(wrap, "", 14), lambda: {"text": self.macro_intro()})
+
+    def macro_state(self, name):
+        """What a part of the page is set to, for the overview and beside its name where it is folded in."""
+        text = board(self.macro)[name]
+        return {"text": text or "Off", "fg": CREAM if text else FAINT}
 
     def macro_how(self):
         """What to know before the start, and how to pause and stop it."""
@@ -590,56 +621,36 @@ class MacroPage:
         self.macro_pause_button.configure(text="Continue" if self.macro_paused() else "Pause")
         self.macro_pause_button.set_kind("primary" if self.macro_paused() else "secondary")
         self.macro_pause_button.enable(on and not ending)
-        self.macro_card.paint(outline=HONEY if on else None)
+        if self.macro_card is not None and self.macro_card.winfo_exists():
+            self.macro_card.paint(outline=HONEY if on else None)
         self.macro_refresh()
 
-    # ---- tab: what to do
+    # ---- tab: settings
 
-    def macro_do_tab(self, wrap):
-        mode = tk.StringVar(master=wrap, value=self.macro["mode"])
-
-        def pick(value):
-            mode.set(value)
-            if value != self.macro["mode"]:
-                self.macro_set("mode", value, True)
-        cards = tk.Frame(wrap, bg=BG)
-        cards.pack(fill="x")
-        for i, (value, title, text) in enumerate((
-                ("field", "Gather", "In one field, or in several in turn."),
-                ("quests", "Work on quests", "And gather in a field in between."))):
-            cards.columnconfigure(i, weight=1, uniform="mode")
-            card = Card(cards, outline=HONEY if value == self.macro["mode"] else EDGE, padx=16, pady=12)
-            card.grid(row=0, column=i, sticky="nsew", padx=(0, 6) if i == 0 else (6, 0))
-            radio = Radio(card.body, title, mode, lambda v=value: pick(v), font=S(11), value=value)
-            radio.configure(takefocus=0)  # Tab stops at the card
-            radio.pack(anchor="w")
-            Words(card.body, text, most=400).pack(fill="x", padx=(34, 0))
-            card.clickable(lambda v=value: pick(v))
-            card.macro_key = ("mode", value)
-        fields = list(load_fields())
-        if self.macro["mode"] == "quests":
-            self.macro_between_block(wrap, fields)
-        else:
-            self.macro_field_block(wrap, fields)
+    def macro_settings_tab(self, wrap):
+        self.macro_travel_block(wrap)
         self.macro_balloon_block(wrap)
         self.macro_time_block(wrap)
+        self.macro_keys_block(wrap)
 
     def macro_balloon_block(self, wrap):
         self.anchor("Macro", "Hive balloon", self.section(wrap, "At the hive"))
         full = self.macro["full_bag"]
-        self.macro_switch(self.macro_row(wrap), "Make honey only with a full backpack", full,
+        row = self.macro_row(wrap)
+        self.macro_switch(row, "Make honey only with a full backpack", full,
                           lambda on: self.macro_set("full_bag", on, True)).pack(side="left")
-        self.macro_text(wrap, "Until it is full the macro stays out, or goes on from the hive with what is in it. From 20% on it "
-                              "makes honey before a trip that ends in a reset, as to most quest givers. What is in it when "
-                              "your character dies is lost.", 0, padx=(54, 0))
-        self.macro_switch(self.macro_row(wrap), "Convert the hive balloon too", self.macro["balloon"],
+        self.macro_help(row, "Until it is full the macro stays out, or goes on from the hive with what is in it. From 20% on "
+                             "it makes honey before a trip that ends in a reset, as to most quest givers. What is in it "
+                             "when your character dies is lost.")
+        row = self.macro_row(wrap)
+        self.macro_switch(row, "Convert the hive balloon too", self.macro["balloon"],
                           lambda on: self.macro_set("balloon", on)).pack(side="left")
         one_field = self.macro["mode"] == "field" and len(self.macro_fields()) == 1
-        self.macro_text(wrap, ("After making honey, but at most every 40 minutes, it stays" if full else
-                               "At most every 40 minutes it stays") + " at the hive up to 10 minutes longer, until the "
-                              "balloon is used up. That brings the Balloon Blessing." + (" When the last time was over 45 minutes ago, it comes home with "
-                                                         "an almost empty bag too." if one_field and not full else ""), 0,
-                        padx=(54, 0))
+        self.macro_help(row, ("After making honey, but at most every 40 minutes, it stays" if full else
+                              "At most every 40 minutes it stays") + " at the hive up to 10 minutes longer, until the balloon "
+                             "is used up. That brings the Balloon Blessing." + (
+                                 " When the last time was over 45 minutes ago, it comes home with an almost empty bag too."
+                                 if one_field and not full else ""))
 
     def macro_time_block(self, wrap):
         """Until it is stopped, or with a time limit."""
@@ -654,14 +665,11 @@ class MacroPage:
         if limit is not None:
             self.macro_number(row, "", limit, lambda v: self.macro_set("minutes", v), "minutes",
                               low=1).macro_key = ("number", "limit")
-        self.macro_text(wrap, "It runs until you stop it." if limit is None else
-                              "Switch this off, and it runs until you stop it.", 0, padx=(54, 0))
 
     def macro_field_block(self, wrap, fields):
         """The fields to gather in, in turn, each with its own time."""
         chosen = self.macro_fields()
         several = len(chosen) > 1
-        self.section(wrap, "Fields in turn" if several else "Where")
 
         def swap(old, new):
             self.macro_set_fields([new if f == old else f for f in chosen])
@@ -678,7 +686,7 @@ class MacroPage:
                               lambda v, f=field: swap(f, v), key=("field", i)).pack(padx=(0, 12))
             self.macro_minutes(row, "for", field, "minutes", end=12)
             link = Btn(row, "", lambda f=field: self.macro_show_pattern(f), "quiet", font=B(11),
-                       tip="This field's pattern. Opens Gather patterns.")
+                       tip="How it gathers there: further down.")
             if several:
                 self.macro_movers(row, field, i == 1, i == len(chosen),
                                   lambda step, f=field: self.macro_set_fields(move_quest(chosen, f, step)),
@@ -702,18 +710,16 @@ class MacroPage:
         return name if len(name) < 20 else name[:18] + "\u2026"
 
     def macro_show_pattern(self, field):
+        """How this field is gathered in, further down on the tab."""
         self.macro_setup_field = field
-        frame = self.macro_frames.pop("Gather patterns", None)
-        if frame is not None:
-            frame.destroy()
+        self.macro_redraw()
         self.macro_go("Gather patterns")
 
     def macro_between_block(self, wrap, fields):
         """Working on quests: where to gather in between, and how long a quest may keep it in a field."""
-        self.section(wrap, "Where it gathers")
-        self.macro_choice(self.macro_row(wrap), "Field in between", self.macro["field"], fields,
-                          self.macro_first_field)
-        self.macro_text(wrap, "It gathers there only while there is nothing to do for a quest.", 0, pady=(0, 8))
+        row = self.macro_row(wrap)
+        self.macro_choice(row, "Field in between", self.macro["field"], fields, self.macro_first_field)
+        self.macro_text(row, "While there is nothing to do for a quest.", 0, side="left", expand=True)
         row = self.macro_row(wrap)
         minutes = self.macro["quest_minutes"]
 
@@ -722,19 +728,29 @@ class MacroPage:
                 self.macro_set("quest_minutes", None if value == OWN_TIME else QUEST_MINUTES, True)
         self.macro_choice(row, "Longest stay for a quest", OWN_TIME if minutes is None else FIXED_TIME,
                           [OWN_TIME, FIXED_TIME], pick, 20)
-        if minutes is None:
-            Btn(row, "See each field's time", lambda: self.macro_go("Gather patterns"), "quiet",
-                font=B(10)).pack(side="left")
-        else:
+        if minutes is not None:
             self.macro_number(row, "", minutes, lambda v: self.macro_set("quest_minutes", v), "minutes", low=1)
         row = self.macro_row(wrap)
         self.macro_choice(row, "Field for any petals", self.macro["bloom_field"], fields,
-                          lambda v: self.macro_set("bloom_field", v))
-        self.macro_text(row, "Nobody has published which field spawns most blooms, so this one is your pick.", 0,
-                        side="left", expand=True)
-        self.macro_text(wrap, "Mob quests go to a field that mob guards, and move on until it respawns. Quests for "
-                              "petals of one colour go to the field where blooms have that colour most often. There it "
-                              "waits beside a bloom until it bursts and runs for the petals; tokens are left alone.", 16)
+                          lambda v: self.macro_set("bloom_field", v)).pack(padx=(0, 0))
+        self.macro_help(row, "For quests that ask for petals of any colour. Nobody has published which field spawns most "
+                             "blooms, so this one is your pick. Petals of one colour it gets where blooms have that colour "
+                             "most often.")
+
+    def macro_gather_tab(self, wrap):
+        fields = list(load_fields())
+        self.anchor("Macro", "Where it gathers", self.section(wrap, "Where it gathers", first=True))
+        (self.macro_between_block if self.macro["mode"] == "quests" else self.macro_field_block)(wrap, fields)
+        self.macro_pattern_block(wrap, fields)
+        self.macro_tokens_block(self.macro_fold(wrap, "Camera and tokens", lambda: {"text": (
+            "From above, tokens first" if self.macro["tokens"]["on"] else "From above") if self.macro["overhead"] else "Level"}))
+        box = self.macro_fold(wrap, "Import patterns", lambda: {"text": "From Natro, or your own"})
+        self.macro_text(box, "Natro patterns (.ahk) work as they are. Each one is checked first: it may only move, jump, turn "
+                             "the camera and place the sprinkler.", 0)
+        row = self.macro_row(box)
+        Btn(row, "Import patterns\u2026", self.macro_import).pack(side="left", padx=(0, 8))
+        Btn(row, "Import everything from Natro\u2026", self.macro_import_natro,
+            tip="All its patterns, and how each field is set up.").pack(side="left")
 
     # ---- tab: quests
 
@@ -760,18 +776,15 @@ class MacroPage:
         for v, b in which.buttons.items():
             b.macro_key = ("quest order", v)
         if by_task:
-            self.macro_text(wrap, "It works on all your quests side by side: first the pollen for the givers you switched "
-                                  "on, then the mobs, 45 seconds in a field at most, and petals, tokens and goo while "
-                                  "it waits for mobs to come back. "
-                                  "As soon as a quest is done, it is turned in, if you switched its giver on.", 0, pady=(0, 12))
+            self.macro_text(wrap, "First pollen for the givers you switched on, then mobs, 45 seconds in a field at most. "
+                                  "Petals, tokens and goo while it waits for mobs to come back.", 0, pady=(0, 12))
             if order:
                 self.macro_text(wrap, ("Only what is on your list counts now, not its order." if self.macro["only_listed"]
                                        else "Pollen for the quests on your list comes first, too. Their order doesn't "
                                             "count now."), 0, pady=(0, 4))
         elif not by_list:
-            self.macro_text(wrap, "It works out how long each quest still takes, from how fast things came in so far, and "
-                                  "does the shortest first. Quests with parts that only you can do come last.", 0,
-                            pady=(0, 12))
+            self.macro_text(wrap, "It works out how long each quest still takes and does the shortest first. Quests with parts "
+                                  "that only you can do come last.", 0, pady=(0, 12))
             if order:
                 self.macro_text(wrap, ("Only what is on your list counts now, not its order." if self.macro["only_listed"]
                                        else "Your list doesn't count now.") + " It is kept for when you go by it again.",
@@ -817,19 +830,18 @@ class MacroPage:
             if self.macro["only_listed"] and not self.macro["quests"] and not self.macro["auto_quests"] else {
             "text": "Quests from the givers you switch on always count.", "fg": MUTED})
         self.macro_switch(wrap, "Pin quests to the screen", self.macro["pin_quests"],
-                          lambda on: self.macro_set("pin_quests", on)).pack(anchor="w", pady=(20, 0))
+                          lambda on: self.macro_set("pin_quests", on)).pack(anchor="w", pady=(10, 0))
         self.macro_follow(self.macro_text(wrap, "", 0, padx=(54, 0)), lambda: {
             "text": "It pins the quests it works on and reads them there. It never unpins a quest."
             if self.macro["pin_quests"] else "It opens the quest menu each time to read your quests."})
 
     def macro_steps_block(self, wrap):
         """The player's own order of work: a giver and a kind of task each (quests.step_of)."""
-        self.anchor("Macro", "What to do first", self.section(wrap, "What to do first"))
         steps = self.macro["quest_steps"]
-        self.macro_text(wrap, "Only for exceptions: what you put here comes before everything else, such as Bucko Bee's "
-                              "petals and then Polar Bear's mobs. It does the first one that can be done now. Leave it "
-                              "empty to go by the order above.", 0,
-                        pady=(0, 8))
+        wrap = self.macro_fold(wrap, "What to do first", lambda: {
+            "text": ", ".join(f"{giver}: {kind}" for giver, kind in self.macro["quest_steps"]) or "No exceptions"})
+        self.macro_text(wrap, "What you put here comes before everything else, such as Bucko Bee's petals and then Polar "
+                              "Bear's mobs. It does the first one that can be done now.", 0, pady=(0, 8))
 
         def put(new):
             self.macro_set("quest_steps", new, True)
@@ -873,10 +885,10 @@ class MacroPage:
 
         def give(giver, on):
             self.macro_set("auto_quests", [g for g in GIVERS if (on if g == giver else g in self.macro["auto_quests"])])
-        self.macro_text(wrap, "When a quest from a giver you switch on is done, it walks there, turns it in and takes "
-                              "the next one. Finished quests from the others wait until you turn them in yourself or "
-                              "switch their giver on. Quests that need feeding or crafting stay for you.", 0)
-        self.macro_text(wrap, "Taking a quest can't be undone in the game.", 4, CREAM)
+        self.macro_help(head, "Finished quests from the others wait until you turn them in yourself or switch their giver on. "
+                              "Quests that need feeding or crafting stay for you.")
+        self.macro_text(wrap, "The macro turns in what is done for them and takes the next quest. Taking a quest can't be "
+                              "undone in the game.", 0)
         grid = tk.Frame(wrap, bg=BG)
         grid.pack(anchor="w", pady=(8, 0))
         for i, giver in enumerate(GIVERS):
@@ -890,45 +902,42 @@ class MacroPage:
         self.icon(row, "Ant Pass", 28).pack(side="left", padx=(0, 4))
         self.macro_switch(row, "Use an Ant Pass for quests that need ants", self.macro["ant_quests"],
                           lambda on: self.macro_set("ant_quests", on)).pack(side="left")
-        self.macro_text(wrap, "Uses up one Ant Pass each time.", 4, CREAM, padx=(86, 0))
-        self.macro_text(wrap, "If you are offered a new amulet, it always keeps the one you have.", 0, padx=(86, 0))
+        self.macro_text(wrap, "Uses up one Ant Pass each time. If you are offered a new amulet, it keeps the one you have.", 0,
+                        padx=(86, 0))
 
     # ---- the other tabs
 
     def macro_collect_tab(self, wrap):
-        self.macro_text(wrap, "When one is ready, the macro goes there before the next field.", 0, pady=(0, 8))
+        """Everything it does on the way. Each part is folded in, with what is on in it beside its name."""
+        box = self.macro_part(wrap, "Dispensers")
         for i, (key, text, every) in enumerate(DISPENSERS):
-            self.macro_collect_row(wrap, "dispensers", key, text, PICTURES[key], every, USES_UP.get(key, ""), i > 0)
-        self.macro_memory_block(wrap)
-        self.anchor("Macro", "Beesmas", self.section(wrap, "Beesmas"))
-        self.macro_text(wrap, "A machine works only once you have finished the quest it is named after. Until then the "
-                              "macro only looks every 2 hours. It never uses one that asks for anything.", 0,
-                        pady=(0, 8))
-        self.macro_collect_row(wrap, "beesmas", "quests", "Beesmas quests", "Gumdrops", "",
+            self.macro_collect_row(box, "dispensers", key, text, PICTURES[key], every, TO_KNOW.get(key, ""), i > 0,
+                                   CREAM if key == "glue" else MUTED)
+        self.macro_planters_block(self.macro_part(wrap, "Planters"))
+        self.macro_vicious_block(self.macro_part(wrap, "Vicious Bee"))
+        box = self.macro_part(wrap, "Beesmas")
+        self.macro_text(box, "A machine works only once you have finished the quest it is named after. It never uses one that "
+                             "asks for anything.", 0, pady=(0, 8))
+        self.macro_collect_row(box, "beesmas", "quests", "Beesmas quests", "Gumdrops", "",
                                ("Half of the time in the fields." if self.macro["quest_order"] == "list" else
                                 "In one order with the others.") + " Hands in finished ones where it knows the way.",
                                False, MUTED)
         for key, text, picture, every, gives in BEESMAS:
-            self.macro_collect_row(wrap, "beesmas", key, text, picture, every, gives, True, MUTED)
-        self.macro_text(wrap, "The macro gets to the Gummy Beacon only by cannon and parachute.", 4)
-        self.macro_vicious_block(wrap)
+            self.macro_collect_row(box, "beesmas", key, text, picture, every, gives, True, MUTED)
+        self.macro_memory_block(self.macro_part(wrap, "Memory Match"))
 
     def macro_memory_block(self, wrap):
         """Memory Match (memory.py): which games, and what not to match for."""
         def change(redraw=False, **changes):
             self.macro_set("memory_match", {**self.macro["memory_match"], **changes}, redraw)
         chosen = self.macro["memory_match"]
-        self.anchor("Macro", "Memory Match", self.section(wrap, "Memory Match"))
-        self.macro_text(wrap, "The macro walks to the machine, pays for a game and matches the tiles by itself. It goes "
-                              "the next time it is at the hive, half an hour later at the latest.", 0)
         self.macro_text(wrap, "Every game costs what it says here, each time. It pays only for the ones you switch on, and "
-                              "not if the price in the game is another one.", 4, CREAM, pady=(0, 8))
+                              "not if the price in the game is another one.", 0, CREAM, pady=(0, 8))
         for i, (key, picture, every, note) in enumerate(MEMORY):
             self.macro_collect_row(
                 wrap, "memory_match", key, key.capitalize(), picture, every,
                 f"Costs {cost_text(key)}. {note}".strip(), i > 0, value=chosen["games"][key],
                 change=lambda on, k=key: change(True, games={**self.macro["memory_match"]["games"], k: on}))
-        self.macro_text(wrap, "The macro gets to the Night Memory Match only by cannon and parachute, and only at night.", 4)
         games = [key for key, *_ in MEMORY if chosen["games"][key]]
         if not games:
             return
@@ -959,12 +968,9 @@ class MacroPage:
         """The hunt for the Vicious Bee (vicious.py)."""
         def change(**changes):
             self.macro_set("vicious", {**self.macro["vicious"], **changes})
-        self.anchor("Macro", "Vicious Bee", self.section(wrap, "Vicious Bee"))
-        self.macro_text(wrap, "When it gets dark, the macro " + ("" if self.macro["full_bag"] else "empties the bag and ") +
-                              "looks through the fields below, one "
-                              "after the other, until it finds the bee and fights it. It uses none of your items.", 0)
-        self.macro_text(wrap, "Your character can die in the fight. That costs only time and the pollen in the bag.", 4,
-                        CREAM, pady=(0, 8))
+        self.macro_text(wrap, "When it gets dark, it looks through these fields until it finds the bee, and fights it. Your "
+                              "character can die in the fight. That costs only time and the pollen in the bag.", 0,
+                        pady=(0, 8))
         self.macro_collect_row(wrap, "vicious", "on", "Hunt at night", "Stinger", "", "Gives Stingers.", False, MUTED)
         row = self.macro_row(wrap)
         self.macro_number(row, "At most every", self.macro["vicious"]["every_minutes"],
@@ -987,7 +993,7 @@ class MacroPage:
         """Which of the fields need a bigger hive."""
         bees = self.macro["hive_bees"]
         few = [f for f, (more_than, _way) in VICIOUS_FIELDS.items() if bees <= more_than]
-        return {"text": f"With {bees} bees in your hive (Getting around tab) it leaves out {words(few)}." if few else ""}
+        return {"text": f"With {bees} bees in your hive (Settings) it leaves out {words(few)}." if few else ""}
 
     def macro_collect_row(self, wrap, group, key, text, picture, every, note, line, fg=CREAM, value=None, change=None):
         """One thing to collect, or the like: its switch, how often it is ready and a few words about it. value and
@@ -1004,7 +1010,7 @@ class MacroPage:
         if note:
             self.label(row, note, B(10), fg).pack(side="left")
 
-    def macro_planters_tab(self, wrap):
+    def macro_planters_block(self, wrap):
         """Up to three planters: which, where, and whose they are (planters.py)."""
         def change(redraw=False, **changes):
             self.macro_set("planters", {**self.macro["planters"], **changes}, redraw)
@@ -1013,10 +1019,6 @@ class MacroPage:
             slots = self.macro["planters"]["slots"]
             change(redraw, slots=[{**slot, **changes} if k == i else slot for k, slot in enumerate(slots)])
         p, fields = self.macro["planters"], list(load_fields())
-        self.macro_text(wrap, "The macro takes a planter out of your items and places it near the sprinkler, where it "
-                              "builds nectar while it grows.", 0)
-        self.macro_text(wrap, "It reads the planter's name twice before it drags it out of the items. It never touches "
-                              "a planter that is set to be left alone.", 4, CREAM, pady=(0, 8))
         self.macro_switch(self.macro_row(wrap), "Place planters by itself", p["on"], lambda on: change(on=on),
                           S(11)).pack(side="left")
         self.macro_switch(self.macro_row(wrap), "Collect them when they are grown", p["collect"],
@@ -1025,7 +1027,6 @@ class MacroPage:
                           lambda v: change(gather_minutes=v), "minutes afterwards to pick up the drops", high=30)
         self.macro_follow(self.macro_text(wrap, "", 0), self.macro_planters_off)
 
-        self.section(wrap, "Your planters", "Up to three can stand at once")
         for i, slot in enumerate(p["slots"]):
             row = self.macro_row(wrap, line=i > 0)
             self.label(row, str(i + 1), H(11), HONEY, width=2, anchor="w").pack(side="left", padx=(0, 8))
@@ -1044,14 +1045,6 @@ class MacroPage:
                               lambda i=i: self.macro_planter_note(i))
         self.macro_follow(self.macro_text(wrap, "", 8, HONEY), self.macro_planters_twice)
 
-        self.macro_text(wrap, "Paper, Ticket and Festive Planters are used up by planting. The others come back when "
-                              "they are collected.", 8)
-
-        self.section(wrap, "Which nectar a field gives")
-        for nectar, some in NECTARS.items():
-            row = self.macro_row(wrap, pad=2)
-            self.label(row, nectar, S(10), CREAM, width=14, anchor="w").pack(side="left")
-            self.label(row, ", ".join(some), B(10)).pack(side="left")
 
     def macro_planters_off(self):
         """Why no planter is placed, if that needs saying."""
@@ -1080,7 +1073,8 @@ class MacroPage:
         return {"text": f"{twice[0]} is chosen more than once. The game allows one planter per field, so choose another "
                         "field for one of them." if twice else ""}
 
-    def macro_travel_tab(self, wrap):
+    def macro_travel_block(self, wrap):
+        self.anchor("Macro", "Getting around", self.section(wrap, "Getting around", first=True))
         self.macro_choice(self.macro_row(wrap), "Travel", MOVES[self.macro["move"]], list(MOVES.values()),
                           lambda v: self.macro_set("move", next(k for k, t in MOVES.items() if t == v)), 22)
         row = self.macro_row(wrap)
@@ -1089,14 +1083,14 @@ class MacroPage:
         row = self.macro_row(wrap)
         self.macro_number(row, "Bees in your hive", self.macro["hive_bees"], lambda v: self.macro_set("hive_bees", v),
                           low=1, high=50, whole=True)
-        self.macro_text(row, "With more than 25 bees it takes a shorter way to some places.", 0, side="left",
+        self.macro_text(row, "With more than 25 it takes a shorter way to some places.", 0, side="left",
                         expand=True)
 
-    def macro_pattern_tab(self, wrap):
-        fields = list(load_fields())
+    def macro_pattern_block(self, wrap, fields):
+        """How a field is gathered in, one of them at a time."""
+        self.anchor("Macro", "Gather patterns", self.section(wrap, "How it gathers in a field"))
         field = self.macro_setup_field
         setup = read_setup(self.macro, field)
-        main, side = self.macro_columns(wrap)
 
         def change(key, value):
             self.macro_setup_set(field, key, value)
@@ -1104,52 +1098,42 @@ class MacroPage:
         def pick(value):
             self.macro_setup_field = value
             self.root.after(10, self.macro_redraw)
-        row = self.macro_row(main)
+        row = self.macro_row(wrap)
         self.macro_choice(row, "Field", field, fields, pick)
-        self.macro_follow(self.label(row, "", B(10), FAINT), lambda: {
-            "text": f"{sum(is_set_up(self.macro, f) for f in fields)} of {len(fields)} fields set up"}).pack(side="left")
-        self.macro_choice(self.macro_row(main), "Pattern", setup.pattern, macro_settings.pattern_names(),
+        self.macro_choice(self.macro_row(wrap), "Pattern", setup.pattern, macro_settings.pattern_names(),
                           lambda v: change("pattern", v), 30)
-        row = self.macro_row(main)
+        row = self.macro_row(wrap)
         self.macro_choice(row, "Size", setup.size, list(SIZES), lambda v: change("size", v), 5)
         self.macro_number(row, "Repeats", setup.reps, lambda v: change("reps", v), low=1, whole=True)
-        self.macro_minutes(self.macro_row(main), "Minutes", field)
+        self.macro_minutes(row, "Minutes", field)
         middle, kinds = self.macro["sprinkler_middle"], macro_settings.SPRINKLERS
         kind = macro_settings.sprinkler_of(self.macro)[1]
 
         def own(value):
             self.macro["sprinkler_key"] = "1"  # "off" can only have come from the settings file
             self.macro_set("sprinkler_type", next(k for k, name in kinds.items() if name == value), redraw=True)
-        self.macro_choice(self.macro_row(main), "Your sprinkler", kinds[kind], list(kinds.values()), own, 20)
-        self.macro_text(main, {"none": "None is placed. The sprinkler's key is never pressed.",
-                               "basic": "One press.", "supreme": "One press."}.get(
-            kind, "Placed one after the other in jumps, a few steps apart, as Natro does. Not yet tried in the game."),
-            0, padx=(54, 0))
-        self.macro_switch(self.macro_row(main), "Sprinkler in the middle of the field", middle,
+        row = self.macro_row(wrap)
+        self.macro_choice(row, "Your sprinkler", kinds[kind], list(kinds.values()), own, 20).pack(padx=(0, 0))
+        self.macro_help(row, "After each round the macro checks where your sprinkler is and walks back if the pattern drifted."
+                        if kind == "supreme" else
+                        "The macro can only find a Supreme Saturator in the picture. Without one it counts its steps, and "
+                        "every 3 minutes it looks round for where in the field it stands.")
+        if kind not in ("supreme", "basic"):
+            self.macro_text(wrap, "None is placed. The sprinkler's key is never pressed." if kind == "none" else
+                            "Placed one after the other in jumps, a few steps apart, as Natro does. Not yet tried in the "
+                            "game.", 0, padx=(54, 0))
+        self.macro_switch(self.macro_row(wrap), "Sprinkler in the middle of the field", middle,
                           lambda on: self.macro_set("sprinkler_middle", on, redraw=True)).pack(side="left")
-        self.macro_text(main, "In every field. Each pattern then goes round it." if middle else
+        self.macro_text(wrap, "In every field. Each pattern then goes round it." if middle else
                         "Each field uses its own spot, set here.", 0, padx=(54, 0))
         if not middle:
-            row = self.macro_row(main)
+            row = self.macro_row(wrap)
             self.macro_choice(row, "Sprinkler", setup.sprinkler, list(macro_settings.SPOTS),
                               lambda v: change("sprinkler", v), 12)
             self.macro_number(row, "Distance (0-10)", setup.distance, lambda v: change("distance", v), high=10,
                               whole=True)
-        self.macro_choice(self.macro_row(main), "Camera turns", f"{int(setup.turns):+d}",
+        self.macro_choice(self.macro_row(wrap), "Camera turns", f"{int(setup.turns):+d}",
                           [f"{n:+d}" for n in range(-4, 5)], lambda v: change("turns", int(v)), 5)
-        self.macro_text(main, "After each round the macro checks where your sprinkler is and walks back if the pattern "
-                              "drifted." if kind == "supreme" else
-                        "The macro can only find a Supreme Saturator in the picture. Without one it counts its steps, and "
-                        "every 3 minutes it looks round for where in the field it stands.", 16)
-        self.macro_tokens_block(main)
-
-        head = self.section(side, "Your own patterns", first=True)
-        self.anchor("Macro", "Import patterns", head)
-        self.macro_text(side, "Natro patterns (.ahk) work as they are. Each one is checked first: it may only move, "
-                              "jump, turn the camera and place the sprinkler.", 0)
-        Btn(side, "Import patterns\u2026", self.macro_import).pack(anchor="w", pady=(12, 0))
-        Btn(side, "Import everything from Natro\u2026", self.macro_import_natro,
-            tip="All its patterns, and how each field is set up.").pack(anchor="w", pady=(8, 0))
 
     def macro_tokens_block(self, wrap):
         """How it looks at the field while it gathers, and what it picks up there."""
@@ -1157,7 +1141,6 @@ class MacroPage:
 
         def change(**changes):
             self.macro_set("tokens", {**self.macro["tokens"], **changes}, redraw="on" in changes)
-        self.anchor("Macro", "Camera and tokens", self.section(wrap, "Camera and tokens"))
         self.macro_switch(self.macro_row(wrap), "Camera looks down on the field", above,
                           lambda on: self.macro_set("overhead", on, redraw=True)).pack(side="left")
         self.macro_text(wrap, "In every field. It then sees the field from above, like a map." if above else
@@ -1184,9 +1167,8 @@ class MacroPage:
             self.macro_text(wrap, "It goes and stands on the green circles it can reach in time. That turns pollen into "
                                   "honey and gives Haste.", 0, padx=(54, 0))
 
-    # ---- tab: keys
-
-    def macro_keys_tab(self, wrap):
+    def macro_keys_block(self, wrap):
+        self.anchor("Macro", "Keys", self.section(wrap, "Keys"))
         boxes = {}
 
         def pick(name, key):
@@ -1358,7 +1340,10 @@ class MacroPage:
         self.macro_text(main, "With problems and at the end of a run. It can show your name and the chat to everyone "
                               "in the channel.", 0, padx=(54, 0))
 
-        self.section(side, "Where to get the address", first=True)
+        if self.macro["webhook"]["url"]:  # it is done: only for the next time
+            side = self.macro_fold(main, "Where to get the address and your user ID", None, False)
+        else:
+            self.section(side, "Where to get the address", first=True)
         for i, step in enumerate(("In Discord, open Server settings, then Integrations.",
                                   "Choose Webhooks, then New webhook.",
                                   "Pick the channel for the messages.",
@@ -1366,9 +1351,8 @@ class MacroPage:
             self.macro_text(side, f"{i}. {step}", 0 if i == 1 else 4)
         self.macro_text(side, "Keep the address private. Anyone who has it can post in that channel. It is saved only "
                               "on this computer.", 12, CREAM)
-        self.section(side, "Where to get your user ID")
-        self.macro_text(side, "In Discord, turn on Developer Mode under Advanced in your settings. Then right-click "
-                              "your name and choose Copy User ID.", 0)
+        self.macro_text(side, "Your user ID: in Discord, turn on Developer Mode under Advanced in your settings. Then right-click "
+                              "your name and choose Copy User ID.", 12)
         self.macro_bot_block(wrap)
 
     def macro_hook_test(self):
@@ -1425,7 +1409,8 @@ class MacroPage:
 
     def macro_bot_block(self, wrap):
         """Commands from Discord. As with the address above it, only what can be a token is saved."""
-        self.anchor("Macro", "Commands from Discord", self.section(wrap, "Commands from Discord"))
+        wrap = self.macro_fold(wrap, "Commands from Discord", lambda: {
+            "text": "On" if self.macro["bot"]["on"] else "Off", "fg": CREAM if self.macro["bot"]["on"] else FAINT})
         main, side = self.macro_columns(wrap)
         mine = self.macro["bot"]
         wanted = [mine["on"]]
@@ -1581,7 +1566,7 @@ class MacroPage:
             label.pack(side="left", padx=(0, 8 if i % 2 == 0 else 28))
 
     def macro_show_uptime(self):
-        """Over the Honey and the Log tab only, and only once there is something to say."""
+        """Over the Overview and the Log only, and only once there is something to say."""
         row = self.macro_uptime_row
         if row is None or not row.winfo_exists():
             return
@@ -1590,12 +1575,12 @@ class MacroPage:
         if total is not None:
             words[:2] = "Total uptime", uptime(total)
         if session is not None:
-            on = self.macro_uptime.running or self.macro_tab == "Honey" and (self.macro_chart_data or {}).get("running")
+            on = self.macro_uptime.running or self.macro_tab == "Overview" and (self.macro_chart_data or {}).get("running")
             words[2:] = "This session" if on else "Last session", uptime(session)
         for label, text in zip(self.macro_uptime_words, words):
             if label.cget("text") != text:
                 label.configure(text=text)
-        there = self.macro_tab in ("Honey", "Log") and bool(total or session is not None)
+        there = self.macro_tab in ("Overview", "Log") and bool(total or session is not None)
         if there != bool(row.winfo_manager()):
             row.pack(fill="x", pady=(12, 10)) if there else row.pack_forget()
 
@@ -1618,15 +1603,16 @@ class MacroPage:
                 pass
         threading.Thread(target=work, name="past runs", daemon=True).start()
 
-    # ---- tab: honey
+    # ---- the honey, on the overview
 
-    def macro_honey_tab(self, wrap):
-        """The honey hour by hour, of the run that is on or of the last one."""
-        card = Card(wrap, padx=8, pady=8)
-        card.pack(fill="x")
-        c = self.macro_chart = tk.Canvas(card.body, width=1, height=CHART_HEIGHT, bg=WAX, highlightthickness=0, bd=0)
+    def macro_honey_block(self, wrap):
+        """The honey all through the run that is on, or the last one."""
+        card = Card(wrap, chart.BLACK, padx=6, pady=6)
+        card.pack(fill="x", pady=(14, 0))
+        self.anchor("Macro", "Honey per hour", card)
+        c = self.macro_chart = tk.Canvas(card.body, width=1, height=CHART_HEIGHT, bg=chart.BLACK, highlightthickness=0, bd=0)
         c.pack(fill="x")
-        c.bind("<Configure>", lambda e: self.macro_chart_draw())
+        c.bind("<Configure>", lambda e: self.macro_chart_soon())
         c.bind("<Motion>", lambda e: self.macro_chart_point(e.x))
         c.bind("<Leave>", lambda e: self.macro_chart_point())
         self.macro_chart_words = self.macro_text(wrap, "", 8)
@@ -1638,7 +1624,7 @@ class MacroPage:
         if self.macro_chart_job is not None:
             self.root.after_cancel(self.macro_chart_job)
             self.macro_chart_job = None
-        if self.macro_chart_busy or self.macro_tab != "Honey" or self.current != "Macro":
+        if self.macro_chart_busy or self.macro_tab != "Overview" or self.current != "Macro":
             return
         self.macro_chart_busy = True
         began = self.macro_began if self.macro_running() else None
@@ -1660,28 +1646,33 @@ class MacroPage:
             self.macro_chart_draw()
             if not self.macro_running():  # a run that wasn't started here goes on in its file
                 self.macro_read_uptime()
-        if self.macro_chart_job is None and self.macro_tab == "Honey" and self.current == "Macro":
+        if self.macro_chart_job is None and self.macro_tab == "Overview" and self.current == "Macro":
             self.macro_chart_job = self.root.after(TICK_MS, self.macro_chart_look)
 
+    def macro_chart_soon(self):
+        """Once the window has stopped changing its size."""
+        if self.macro_chart_late is not None:
+            self.root.after_cancel(self.macro_chart_late)
+        self.macro_chart_late = self.root.after(60, self.macro_chart_draw)
+
     def macro_chart_draw(self):
+        self.macro_chart_late = None
         c, d = self.macro_chart, self.macro_chart_data
         if c is None or not c.winfo_exists() or d is None or c.winfo_width() < 200:
             return
         c.delete("all")
-        for kind, *rest in chart.layout(d, c.winfo_width(), CHART_HEIGHT, CHART_SIZE):
-            if kind == "rect":
-                c.create_rectangle(*rest[:4], fill=rest[4], width=0)
-            else:
-                x, y, text, px, colour, family, align = rest
-                c.create_text(x, y, text=text, fill=colour, anchor={"left": "nw", "center": "n", "right": "ne"}[align],
-                              font=(theme.HEAD_FAMILY if family == chart.HEAD else family, -px))
+        self.macro_chart_picture = tk.PhotoImage(master=c, data=webhook.png(chart.picture(d, c.winfo_width(), CHART_HEIGHT, CHART_SIZE)))
+        c.create_image(0, 0, image=self.macro_chart_picture, anchor="nw")
         self.macro_chart_point()
 
     def macro_chart_point(self, x=None):
-        """The line under the chart: the hour of the bar at x."""
-        d = self.macro_chart_data
-        bar = chart.bar_at(d, self.macro_chart.winfo_width(), x, CHART_SIZE) if d and x is not None else None
-        self.macro_chart_words.configure(text=chart.about(bar) if bar else "Point at a bar to read about that hour.")
+        """The line under the chart: the hour at x."""
+        c, d = self.macro_chart, self.macro_chart_data
+        bar = chart.bar_at(d, c.winfo_width(), x, CHART_SIZE) if d and x is not None else None
+        c.delete("pointer")
+        if bar:
+            c.create_line(x, CHART_TOP, x, CHART_HEIGHT - 60, fill=MUTED, tags="pointer")
+        self.macro_chart_words.configure(text=chart.about(bar) if bar else "Point at the line to read about that hour.")
 
     # ---- tab: log
 
@@ -1709,6 +1700,49 @@ class MacroPage:
                 sf.jump(END)
 
     # ---- small builders
+
+    def macro_part(self, wrap, name):
+        """A part that is on the overview's board, too: its state says what is on in it."""
+        return self.macro_fold(wrap, name, lambda: self.macro_state(name))
+
+    def macro_fold(self, wrap, name, look=None, anchored=True):
+        """A part that opens with a click on its name, and stays as it was when the page is built again. look() is the state
+        beside the name. Returns the frame to fill."""
+        head = tk.Frame(wrap, bg=BG, pady=9)
+        head.pack(fill="x", pady=(10, 0))
+        head.macro_key = ("fold", name)
+        arrow = self.label(head, "", G(9), MUTED, width=2)
+        arrow.pack(side="left", padx=(4, 6))
+        self.label(head, name, H(13)).pack(side="left")
+        if look:
+            self.macro_follow(self.label(head, "", B(10), FAINT, anchor="e"), look).pack(side="right", padx=(16, 8))
+        line = tk.Frame(wrap, bg=EDGE, height=1)
+        line.pack(fill="x")
+        box = tk.Frame(wrap, bg=BG)
+
+        def show(on):
+            (self.macro_open.add if on else self.macro_open.discard)(name)
+            arrow.configure(text=GLYPH["down" if on else "right"])
+            box.pack(fill="x", padx=(12, 0), pady=(12, 14), after=line) if on else box.pack_forget()
+        show(name in self.macro_open)
+        clickable(head, lambda: show(name not in self.macro_open), BG, WAX)
+        self.macro_folds[name] = show
+        if anchored:
+            self.anchor("Macro", name, head)
+        return box
+
+    def macro_unfold(self, name):
+        """Open a part that is folded in, now or when its tab is built."""
+        self.macro_open.add(name)
+        if name in self.macro_folds and self.MACRO_PARTS[name] in self.macro_frames:
+            self.macro_folds[name](True)
+
+    def macro_help(self, row, text):
+        """A small mark behind a setting; what there is to know about it shows when the pointer rests on it."""
+        mark = self.label(row, GLYPH["info"], G(11), FAINT)
+        mark.pack(side="left", padx=(4, 12))
+        mark.macro_help = text
+        hint(mark, text)
 
     def macro_columns(self, parent, needs=860):
         """A main column and a narrow one beside it, or under it where the page is too narrow for both."""

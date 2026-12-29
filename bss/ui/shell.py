@@ -93,10 +93,10 @@ class Shell:
         "Goals": ("Next in the Blender", "What are you going for?"),
         "Craft plan": ("Blend now", "Still to collect", "All steps", "Buy"),
         "Scan": ("Scan key", "Last scan", "Scan history", "Item pictures"),
-        "Macro": ("What to do", "Hive balloon", "Time limit", "Which quests first", "What to do first", "Quest givers", "Ants",
-                  "Collect", "Memory Match", "Beesmas", "Vicious Bee", "Planters", "Gather patterns", "Import patterns",
-                  "Camera and tokens", "Getting around", "Keys", "Autoclicker", "Discord", "Commands from Discord",
-                  "Honey", "Log"),
+        "Macro": ("Overview", "Honey per hour", "Which quests first", "What to do first", "Quest givers", "Ants", "Gathering",
+                  "Where it gathers", "Gather patterns", "Camera and tokens", "Import patterns", "Collect", "Dispensers",
+                  "Planters", "Vicious Bee", "Beesmas", "Memory Match", "Discord", "Commands from Discord", "Settings",
+                  "Getting around", "Hive balloon", "Time limit", "Keys", "Autoclicker", "Log"),
     }
 
     def shell_init(self):

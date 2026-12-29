@@ -73,18 +73,19 @@ to make honey, and repeats. Start it on the tracker's **Macro** page, or:
 python -m bss.macro run --mode quests
 ```
 
-It runs until you stop it. To have it stop by itself, switch on "Stop by itself after a time" at the bottom of the
-**What to do** tab, or add `--minutes 60`. It still ends by itself when a shop is open, when only you can answer a
+It runs until you stop it. To have it stop by itself, switch on "Stop by itself after a time" on the
+**Settings** tab, or add `--minutes 60`. It still ends by itself when a shop is open, when only you can answer a
 question (an amulet to choose), and when you minimise Roblox, or close it and go on using the computer. While it runs,
 Windows doesn't go to sleep or turn the screen off by itself.
 
 The log says the total uptime of all your runs and then that of this session, at the start, every 10 minutes and at the
 end. The **Log** tab shows both above the log, and so do the Discord honey report and end message. Pauses don't count,
 neither here nor for the time limit. Each run has one file in `bss_macro_runs/`, saved after every honey count, every 5
-minutes and at the end. The **Honey** tab draws it: honey per hour, since the last full hour, in this session, the
-quests turned in and the Vicious Bees defeated, with a bar for each hour of the last 24. A paler bar is an hour it didn't measure in full.
+minutes and at the end. The **Overview** tab draws it as a line graph: honey per hour all through the session (the
+last 24 hours of it), with a mark under the line for each quest turned in and each Vicious Bee defeated. A gap is a time
+in which nothing was counted, such as a pause.
 
-Keys that work while the game is in front, with the tracker open (change them on the Macro page's **Keys** tab):
+Keys that work while the game is in front, with the tracker open (change them on the Macro page's **Settings** tab):
 
 | Key | What it does |
 | --- | --- |
@@ -212,6 +213,11 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   are no published spawn rates per field, so "any petals" goes to `--bloom-field`. With **Easiest first**
   and **By my list**, the mobs of a quest that are back come before its gathering. When the best field for a colour can't be reached, or the Coconut Crab is there, it takes
   another field of that colour.
+- **From field to field**: after a mob or a part of a quest the macro walks straight on to the next field where there is a
+  short way (`bss/macro/onward.py`): between Pine Tree, Pumpkin and Cactus, Strawberry and Spider, Spider and Bamboo. It
+  goes home only to make honey, to turn a quest in, or where there is no such way. When a mob died is kept in
+  `bss_macro_state.json`, also from one run to the next, and it skips a field where nothing can be back yet. While all of
+  them are away it stays up to 8 minutes in a field, so the bag fills. **Not yet tried in the game.**
 - **Full backpack**: honey is made at the hive only when the backpack is full. Until then the macro stays out: at the end
   of a field's time it goes on there as long as the quest moves on, for up to half an hour. Two readings in a row have to say that
   it is full. When it is at the hive for something else, it goes on with what is in the bag. With 20 % or more in it, though, it makes
@@ -222,18 +228,18 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   only then does the game give the Balloon Blessing. That takes up to 10 minutes longer; what is left after that stays in
   the balloon for the next visit. When honey isn't only made of a full backpack, it
   also comes home from a single field with an almost empty bag when the last time was over 45 minutes ago. Near the end of a run a dispenser that is ready comes before the balloon. Switch it off on the
-  Macro page under **What to do**. Not yet tried in the game.
+  Macro page under **Settings**. Not yet tried in the game.
 
 - **Staying on the field**: every step of a pattern is counted from the sprinkler and stops at the field's edge
   (`bss/macro/leash.py`). If the sprinkler isn't seen for a while it looks for it, and it leaves when nothing says it
   is still in that field.
 - **Sprinkler in the middle**: the sprinkler goes in the middle of the field and every pattern goes round it, also one
-  made for a corner or a wall. Switch it off on the Gather patterns tab to use each field's own spot instead.
+  made for a corner or a wall. Switch it off on the Gathering tab to use each field's own spot instead.
   Where the middle is it sees in the picture: it knows a map of every field and of what is round it, and the character
   stands where map and picture agree best (`bss/macro/outline.py`, `bss/macro/middle.py`). It walks to the middle and
   looks again before the one press. Not sure, it goes to the likeliest place and warns in the log; if the game then says
   that this isn't in a field, it looks round once more, knowing that, before it tries other places near by.
-- **Your sprinkler**: choose it on the Gather patterns tab (in a terminal `--sprinkler-type golden`): none, Basic,
+- **Your sprinkler**: choose it on the Gathering tab (in a terminal `--sprinkler-type golden`): none, Basic,
   Silver Soakers, Golden Gushers, Diamond Drenchers or Supreme Saturator, which is what it takes it for if you choose
   nothing. Basic and Supreme are one press. The others are placed as Natro places them (`bss/macro/sprinkler_types.py`): one
   after the other in jumps, 4.5 tiles apart, with their middle at the spot. One that the game refuses three times is left
@@ -242,7 +248,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   Only the Supreme Saturator has been tried in the game.
 - **Camera and tokens**: while it gathers the camera looks down on the field from above, like a map. The macro walks to the
   tokens it sees there first, the most useful one for the quest it works on or else for a hive of your colour, and then
-  goes on with the pattern. On the Gather patterns tab you choose the colour (blue, red, white or mixed) and can switch
+  goes on with the pattern. On the Gathering tab you choose the colour (blue, red, white or mixed) and can switch
   off either; in a terminal it is `--hive red`, `--no-tokens` and `--level-camera`. With the camera level it sees no
   tokens. Which token is best also depends on the buffs that are on, which it reads off the buff bar (`bss/macro/
   buffbar.py`): Blue Boost or Focus that is about to end comes before one that is full and fresh, a Token Link counts by
@@ -260,7 +266,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   5 of 11, each until after the hit, and Coconut Haste came on with 4 of them.
 - **Coconut Crab**: when it comes, the macro runs out of the Coconut field by the way home at once, and for the next 2
   hours it gathers in other fields: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).
-- **Planters** (off until you switch it on, on the Macro page, Planters): up to three, each with its field. The macro
+- **Planters** (off until you switch it on, on the Macro page, Collect): up to three, each with its field. The macro
   places them near the sprinkler, collects them when they are grown if you like, and then gathers there for 1.5 minutes
   for the drops. One of your own that stands somewhere already: set it to **Leave this one alone**.
 - **Vicious Bee** (off until you switch it on, on the Macro page, Collect): when it gets dark, the macro

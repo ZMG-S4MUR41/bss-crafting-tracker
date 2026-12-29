@@ -131,6 +131,11 @@ class Window(unittest.TestCase):
         self.addCleanup(close)
         return app
 
+    def said_how(self):
+        """What the overview says about starting and stopping. Its tab is built when it is asked for."""
+        self.app.macro_tab_frame("Overview")
+        return self.app.macro_how_label
+
     def until(self, true, seconds=5):
         end = time.monotonic() + seconds
         while not true():
@@ -171,13 +176,13 @@ class Keys(Window):
         said = self.texts()
         self.assertEqual(sum("Another program has this key" in t for t in said), 1)
         self.assertEqual(said.count("Works while the game is in front."), 3)
-        self.assertNotIn("F7", app.macro_how_label.cget("text"))  # it doesn't promise what doesn't work
+        self.assertNotIn("F7", self.said_how().cget("text"))  # it doesn't promise what doesn't work
         FakeKey.taken = set()  # that program was closed
         tries = app.hotkey.tries
         app.retry_hotkeys()
         self.root.update()
         self.assertEqual(self.texts().count("Works while the game is in front."), 4)
-        self.assertIn("press F7", app.macro_how_label.cget("text"))
+        self.assertIn("press F7", self.said_how().cget("text"))
         self.assertEqual(app.hotkey.tries, tries)  # the ones that work are left alone
 
     def choose(self, box, key):
@@ -187,7 +192,8 @@ class Keys(Window):
 
     def boxes(self):
         from bss.ui.widgets import Choice
-        return [w for w in walk(self.app.macro_box) if isinstance(w, Choice) and w.winfo_ismapped()]
+        return [w for w in walk(self.app.macro_box) if isinstance(w, Choice) and w.winfo_ismapped()
+                and list(w.cget("values")) == list(VK_KEYS)]
 
     def test_changing_a_key(self):
         app = self.open()
@@ -360,14 +366,14 @@ class Runs(Window):
         app.macro_start()
         button = app.macro_pause_button
         self.assertEqual((button.cget("text"), button.enabled), ("Pause", True))
-        self.assertIn("Pause pauses it, and so does any other window", app.macro_how_label.cget("text"))
+        self.assertIn("Pause pauses it, and so does any other window", self.said_how().cget("text"))
         with mock.patch.object(app.root, "tk", None):  # as with the stop key: the window may be busy
             self.press("pause")
         self.cues.assert_called_with("pause")
         self.assertTrue(stopping.is_paused())
         self.until(lambda: button.cget("text") == "Continue")
         self.assertEqual(app.nav["Macro"].note, "Paused")
-        self.assertIn("It is paused", app.macro_how_label.cget("text"))
+        self.assertIn("It is paused", self.said_how().cget("text"))
         self.assertTrue(app.macro_uptime.still)
         self.assertIsNone(self.started[0].poll())
         self.press("pause")
@@ -445,13 +451,13 @@ class Runs(Window):
         with mock.patch.object(self.page_module, "time", clock):
             app.macro_start()
             until = lambda seconds: f", until about {time.strftime('%H:%M', time.localtime(1.8e9 + seconds))}. To stop it"
-            self.assertIn(until(36000), app.macro_how_label.cget("text"))
+            self.assertIn(until(36000), self.said_how().cget("text"))
             self.press("pause")
             self.until(lambda: app.macro_paused() and app.macro_uptime.still)
             clock.time.return_value += 1800
             self.press("pause")
             self.until(lambda: not app.macro_uptime.still)
-            self.assertIn(until(37800), app.macro_how_label.cget("text"))
+            self.assertIn(until(37800), self.said_how().cget("text"))
 
     def test_a_run_in_a_terminal_can_be_paused_from_here(self):
         app = self.open()

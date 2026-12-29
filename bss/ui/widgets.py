@@ -431,7 +431,7 @@ class Segments(tk.Frame):
         if value == self.value:
             return
         self.value = value
-        for v, b in self.buttons.items():
+        for v, b in self.buttons.items() if self.winfo_exists() else ():  # its page can be built anew after the click
             b.set_kind("tab on" if v == value else "tab")
         if tell:
             self.tell(value)

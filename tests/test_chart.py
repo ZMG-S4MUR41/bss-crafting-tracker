@@ -129,8 +129,27 @@ class Numbers(unittest.TestCase):
             "03:00 to 04:00: 5.00B. 1 Vicious Bee defeated", "04:00 to 05:00: 5.00B. 2 Vicious Bees defeated",
             "05:00 to 06:00: nothing counted"])
         self.assertEqual(chart.fields(d)[4], ("Vicious Bees", "4"))
-        marks = [op for op in chart.layout(d) if op[0] == "rect" and op[5] == chart.POLLEN]
-        self.assertEqual(len(marks), 3 + 1)  # and one in the legend
+        self.assertEqual(d["vicious_at"], [at(3, 59), at(4), at(4, 30), at(6, 10)])
+        marks = [op for op in chart.layout(d) if op[0] == "diamond" and op[4] == chart.BEE]
+        self.assertEqual(len(marks), 3 + 1)  # 03:59 and 04:00 as one with a 2 in it, and one in the legend
+        self.assertIn("2", [op[3] for op in chart.layout(d) if op[0] == "text"])
+
+    def test_the_points_of_the_line(self):
+        d = chart.data(run(at(3), (0, 1000), (60, 1006), (90, 1008)), at(4, 31))
+        self.assertEqual((d["slot"], len(d["points"])), (300, 19))
+        rates = [rate and round(rate / B, 1) for _t, rate in d["points"]]
+        self.assertEqual(rates, [6.0] * 12 + [4.0] * 6 + [None])  # nothing is counted yet after 04:30
+        self.assertEqual(d["points"][0][0], at(3, 2) + 30)  # the middle of its five minutes
+        for hours in (3, 10, 24, 60):  # never more of them than can be told apart, and all of the honey is in them
+            d = chart.data(days(hours))
+            self.assertLessEqual(len(d["points"]), chart.MOST_POINTS)
+            self.assertTrue(all(abs(rate - 2 * B) < 1e6 for _t, rate in d["points"]), hours)
+
+    def test_a_pause_is_a_gap_in_the_line(self):
+        r = run(at(3), (0, 1000), (60, 1006), (120, 1012), marks=[[0.0, at(3)], [3600.0, at(6)]])
+        d = chart.data(r)  # an hour, two hours of nothing, an hour
+        self.assertEqual(sum(rate is None for _t, rate in d["points"]) * d["slot"], 7200)
+        self.assertEqual(sum(op[0] == "line" for op in chart.layout(d)), 2)
 
     def test_a_file_from_before(self):
         r = run(at(3), (0, 1000), (120, 1010), turned_in=[[at(3), "x", "y"]], vicious=[at(4)] * 3)
@@ -163,55 +182,57 @@ class Numbers(unittest.TestCase):
 
 class Drawn(unittest.TestCase):
     def test_the_trackers_colours_and_fonts(self):
-        for name in ("WAX", "EDGE", "CREAM", "MUTED", "HONEY", "LEAF", "POLLEN", "INK"):
+        for name in ("CREAM", "HONEY"):
             self.assertEqual(getattr(chart, name), getattr(theme, name), name)
-        self.assertEqual(chart.PALE, theme.mix(theme.WAX, theme.HONEY, 0.5))
+        self.assertEqual(chart.BLACK, "#000000")
         self.assertEqual((chart.HEAD, chart.BODY), ("Bahnschrift SemiBold", theme.BODY_FAMILY))
 
     def test_everything_is_inside(self):
         for hours in (0, 1, 10, 24, 40):
             for now in (at(hours), None):
                 d = chart.data(days(hours), now)
-                for b in d["bars"]:
-                    b["quests"] = b["vicious"] = 12
-                for w, h, k in ((960, 540, 1), (664, 360, 0.68), (1130, 360, 0.68)):
-                    bars = 0
+                d["quests_at"] = [d["begins"], d["ends"], (d["begins"] + d["ends"]) / 2] * 6
+                d["vicious_at"] = d["quests_at"][:3]
+                for w, h, k in ((960, 540, 1), (664, 340, 0.68), (1130, 340, 0.68)):
                     for op in chart.layout(d, w, h, k):
                         if op[0] == "rect":
-                            _, x0, y0, x1, y1, colour = op
+                            _, x0, y0, x1, y1, _colour = op
                             self.assertTrue(0 <= x0 < x1 <= w and 0 <= y0 < y1 <= h, op)
-                            bars += colour in (chart.HONEY, chart.PALE)
+                        elif op[0] in ("line", "area"):
+                            self.assertTrue(all(0 <= x <= w and 0 <= y <= h for x, y in op[1]), op)
+                        elif op[0] in ("dot", "diamond"):
+                            _, x, y, r, _colour = op
+                            self.assertTrue(0 <= x - r and x + r <= w and 0 <= y - r and y + r <= h, op)
                         else:
                             _, x, y, text, px, _colour, _family, align = op
                             wide = 0.55 * px * len(text)  # more than either font takes
                             x -= {"left": 0, "center": wide / 2, "right": wide}[align]
                             self.assertTrue(-8 <= x and x + wide <= w + 8 and 0 <= y and y + 1.35 * px <= h, op)
-                    counted = sum(bool(b["honey"]) for b in d["bars"])
-                    self.assertEqual(bars, counted + 2)  # and two in the legend
 
-    def test_the_bar_under_the_pointer(self):
+    def test_the_hour_under_the_pointer(self):
         d = chart.data(days(24))
-        for w, h, k in ((960, 540, 1), (664, 360, 0.68)):
-            drawn = [op for op in chart.layout(d, w, h, k) if op[0] == "rect" and op[5] == chart.HONEY][:-1]
-            self.assertEqual(len(drawn), 24)
-            for bar, (_, x0, _y0, x1, _y1, _colour) in zip(d["bars"], drawn):
-                self.assertEqual([chart.bar_at(d, w, x, k) for x in (x0 + 1, x1 - 1)], [bar, bar])
+        for w, h, k in ((960, 540, 1), (664, 340, 0.68)):
+            x0, *_, x1 = [x for op in chart.layout(d, w, h, k) if op[0] == "line" for x, _y in op[1]]
+            found = [chart.bar_at(d, w, x, k) for x in range(math.ceil(x0), int(x1))]
+            self.assertEqual([b for i, b in enumerate(found) if b not in found[:i]], d["bars"])
             self.assertIsNone(chart.bar_at(d, w, 5, k))
             self.assertIsNone(chart.bar_at(d, w, w - 2, k))
 
     def test_the_picture(self):
-        d = chart.data(run(at(3), (0, 1000), (60, 1006), (90, 1008)), at(4, 31))
-        d["bars"][0]["quests"] = 1
+        d = chart.data(run(at(3), (0, 1000), (60, 1006), (90, 1008), turned_in=[[at(3, 40), "x", "y"]]), at(4, 31))
         frame = decode_png(png(chart.picture(d)))
-        self.assertEqual((frame.width, frame.height), (960, 540))
-        self.assertEqual(frame.pixel(2, 2), theme.rgb(chart.WAX))
-        whole, part = (op for op in chart.layout(d) if op[0] == "rect" and op[5] in (chart.HONEY, chart.PALE)
-                       and op[4] == 432)
-        for _, x0, y0, x1, y1, colour in (whole, part):
-            self.assertEqual(frame.pixel((x0 + x1) // 2, (y0 + y1) // 2), theme.rgb(colour))
-        self.assertNotEqual(whole[5], part[5])
-        number = frame.crop(28, 50, 200, 60)
-        colours = {number.pixel(x, y) for x in range(200) for y in range(60)}
+        self.assertEqual((frame.width, frame.height), (1248, 702))  # as it was drawn, not every second pixel of it
+        self.assertEqual(frame.pixel(2, 2), (0, 0, 0))
+        ops = chart.layout(d, 1248, 702, 1.3)
+        (x0, y0), (x1, _y) = next(op for op in ops if op[0] == "line")[1][2:4]
+        for one, other in zip(frame.pixel(round((x0 + x1) / 2), round(y0)), theme.rgb(chart.HONEY)):
+            self.assertAlmostEqual(one, other, delta=12)
+        under, lower = (frame.pixel(round(x0), round(y0) + down) for down in (12, 120))
+        self.assertTrue(under[0] > under[2] and sum(under) > sum(lower) > 0, (under, lower))  # it fades
+        _, x, y, _r, colour = next(op for op in ops if op[0] == "dot" and op[4] == chart.QUEST)
+        self.assertEqual(frame.pixel(round(x), round(y)), theme.rgb(colour))
+        number = frame.crop(36, 65, 260, 78)
+        colours = {number.pixel(x, y) for x in range(260) for y in range(78)}
         self.assertIn(theme.rgb(chart.CREAM), colours)
         self.assertGreater(len(colours), 5)  # smooth edges
 

@@ -1,6 +1,6 @@
 """The look: colours, type and smooth shapes. Everything on screen takes its colours and fonts from here.
 
-The fields at dusk: a deep blue-green page, honey as the only warm light on it, and the game's own pollen colours
+The fields at night: an almost black page, honey as the only warm light on it, and the game's own pollen colours
 where they mean something. Honey is for what you collected, what is chosen and the one main action on a page;
 never for decoration. The honeycomb is the one bold thing, everything round it stays quiet.
 
@@ -17,20 +17,20 @@ import zlib
 
 # ---------------------------------------------------------------- colours (contrast on BG and WAX is 4.5:1 or more)
 
-COMB = "#0f1e22"        # sidebar and top of the window
-BG = "#17292e"          # page
-WAX = "#20383e"         # cards, raised surfaces
-WAX_HI = "#2b4850"      # hover, chosen row
-EDGE = "#31505a"        # dividers, empty bar
-LINE = "#7298a0"        # borders you can type or click in: 3:1 on every surface
-FIELD = "#0d191c"       # text boxes
+COMB = "#070a0b"        # sidebar and top of the window
+BG = "#0f1416"          # page
+WAX = "#192023"         # cards, raised surfaces
+WAX_HI = "#273135"      # hover, chosen row
+EDGE = "#2b363a"        # dividers, empty bar
+LINE = "#74898f"        # borders you can type or click in: 3:1 on every surface
+FIELD = "#070a0b"       # text boxes
 CREAM = "#f4f8f1"       # text
-MUTED = "#b3c8ca"       # secondary text
-FAINT = "#8fa9ac"       # hints
+MUTED = "#b4c1c3"       # secondary text
+FAINT = "#8b9a9d"       # hints
 HONEY = "#ffc02e"
 HONEY_HI = "#ffd468"
-HONEY_DIM = "#4b4322"   # a surface with honey behind it: a chosen tab or chip
-INK = "#14211f"         # text on honey
+HONEY_DIM = "#3f3413"   # a surface with honey behind it: a chosen tab or chip
+INK = "#14181a"         # text on honey
 POLLEN = "#86ccff"      # links, keyboard focus, blue pollen
 BERRY = "#ff9298"       # short, not enough, an error; red pollen
 LEAF = "#97e08c"        # done, enough
