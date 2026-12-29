@@ -11,7 +11,7 @@ from pathlib import Path
 from bss.core.contracts import Frame
 from bss.core.png import load_png
 from bss.macro import settings as st
-from bss.macro.middle import CLOSE, FieldSight, Found, _judge, _moved, beside, walk_to_middle
+from bss.macro.middle import CLOSE, FieldSight, Found, _by_ends, _judge, _moved, beside, walk_to_middle
 from bss.macro.outline import AWAY, PLACES, field_map
 from tests import test_leash
 
@@ -70,6 +70,23 @@ class LookingRound(unittest.TestCase):
     def test_all_of_them_when_that_is_somewhere_else(self):
         self.near(self.look("Pine Tree", self.pine_tree, counted=(0.0, 0.0), again=True), PINE_TREE)
         self.assertEqual(self.turns, [4, -4])
+
+    def test_a_lane_by_its_two_ends(self):
+        """Bamboo and Blue Flower as recorded on 2026-12-27, arriving in one and gathering in the other: along them one
+        place looks like the next, so it goes by how far off they end."""
+        for field, name, middle in ("Bamboo", "bamboo", (2.1, -6.6)), ("Blue Flower", "blue_flower", (0.0, -1.3)):
+            for off in 0, 5, -12:  # wherever the steps have it
+                found = self.look(field, functools.partial(shot, name), counted=(middle[0], middle[1] + off))
+                self.near(found, middle)
+                self.assertEqual(self.turns, [4, -4])
+
+    def test_one_end_alone_counts_only_where_the_steps_have_it(self):
+        at = PLACES.index((0, 3)), PLACES.index((0, -9))
+        for ends, expected, less in (({0: 18.5}, 2, True), ({0: 18.5}, -9, False), ({0: 18.5, 4: 24.5}, -9, True),
+                                     ({0: 18.5, 4: 8.0}, 14, False), ({0: None}, 3, False)):
+            points = _by_ends([0] * len(PLACES), ends, 43, expected)
+            self.assertEqual(points[at[0]], 0)
+            self.assertEqual(points[at[1]] < -100, less, (ends, expected))
 
     def test_what_one_look_does_not_tell_two_do(self):
         def only(shown):

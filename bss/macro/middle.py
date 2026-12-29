@@ -10,6 +10,7 @@ sure, half of them to within 0.5 tiles and all to within 2.1.
 Where many bees, players and domes hide the ground, one look may not be enough. So the points of every place are kept
 from look to look, moved along with the character: each look has other things in the way. And where the game refuses the
 sprinkler is a place outside the field (beside).
+In a lane between walls (outline.LANES) the pictures of all places along it look alike; there its two ends tell.
 A sure look does not prove that it is the right field, as some look alike: the field check in tasks.py tells that.
 
 Places are (x, y) in tiles, x right and y ahead on the field's arrival view, whichever way the camera looks.
@@ -37,6 +38,9 @@ NEAR = 2.0         # tiles; a step no longer than that needs no second look
 WORST = 250        # no one picture counts more points than that against a place: it may be the one that misleads
 MIX_OFF, ENOUGH = 0.22, 100  # how far the flowers' colours may be from the field's own, told from so many points
 TRIES = 3
+# In a lane (outline.LANES): by how many tiles its two ends may differ about the place, how far a single one may have it
+# from where the steps do, and the points off for every tile further than one from there
+ENDS_AGREE, END_NEAR, BY_END = 6, 6, 60
 ASIDE = 9.0        # tiles to the side of where the steps of the way in end: further only when it is sure
 
 
@@ -66,15 +70,18 @@ class FieldSight:
         view and ends up as it was. counted: where the middle should be from here, going by the steps so far.
         again: it just walked there from a place it was sure of. So one picture that fits with that is enough, and it only
         puts right what that walk was off. before: what is known of each place already (Found.points, moved)."""
-        ground, expected = outline.field_map(field), (-counted[0], -counted[1])
+        lane = field in outline.LANES
+        ground, expected = (outline.lane_map if lane else outline.field_map)(field), (-counted[0], -counted[1])
+        ends = {}  # of a lane: which way it was seen from the arrival view -> how far off it ends there
         there = [k for k, place in enumerate(outline.PLACES) if math.dist(place, expected) <= NEAR]
         tops = []  # each picture's own best place
         points, seen, found, at = None, [], None, 0  # seen: [(outline.Seen, which way that looks)]
 
         def judge(points):
             points = [a + b for a, b in zip(points, before)] if before else points
+            raw, points = points, _by_ends(points, ends, ground.size[1], expected[1])
             flowers = [(view, picture.flowers) for picture, view in seen]
-            return replace(_judge(points, flowers, ground, expected), points=points,
+            return replace(_judge(points, flowers, ground, expected), points=raw,
                            apart=max((math.dist(a, b) for a in tops for b in tops), default=0.0))
         for way in WAYS:
             if way != at:
@@ -87,12 +94,15 @@ class FieldSight:
                 fits = _held(outline.fits(seen[-1][0], ground, seen[-1][1]))
                 tops.append(outline.PLACES[fits.index(max(fits))])
                 points = [a + b for a, b in zip(points, fits)] if points else fits
+                if lane and seen[-1][1] in (0, 4):
+                    ends[seen[-1][1]] = outline.end_ahead(frame, closer)
             if points and (way == WAYS[1] and len(seen) == 2 or way == WAYS[-1]):
                 found = judge(points)
             if again and points and way in (WAYS[0], WAYS[-1]) and not (found and found.sure):
-                behind = max(points) - max((points[k] for k in there), default=-math.inf)
+                known = _by_ends(points, ends, ground.size[1], expected[1])
+                behind = max(known) - max((known[k] for k in there), default=-math.inf)
                 if behind <= (AGREES if way == WAYS[0] else CLOSE):
-                    found = _from(_likeliest(points, lambda place: PULL_AGAIN * math.dist(place, expected) ** 2))
+                    found = _from(_likeliest(known, lambda place: PULL_AGAIN * math.dist(place, expected) ** 2))
             if found and found.sure:
                 break
         if at:
@@ -106,6 +116,20 @@ def _held(points):
     """One picture's, none of them more than WORST behind its best."""
     least = max(points) - WORST
     return [max(least, p) for p in points]
+
+
+def _by_ends(points, ends, long, expected):
+    """The points of the places in a lane, with those off by as far as they are along it from where its ends show the
+    character. ends: {0 (ahead) or 4 (behind): tiles to that end, or None}. expected: where along it the steps have it."""
+    ahead, behind = (None if ends.get(k) is None else way * (long / 2 - ends[k]) for k, way in ((0, 1), (4, -1)))
+    if None not in (ahead, behind) and abs(ahead - behind) <= ENDS_AGREE:
+        at = (ahead + behind) / 2
+    else:  # one alone may be something that lies across the lane: only near where the steps have it
+        at = min((y for y in (ahead, behind) if y is not None and abs(y - expected) <= END_NEAR),
+                 key=lambda y: abs(y - expected), default=None)
+    if at is None:
+        return points
+    return [p - min(WORST, BY_END * max(0, abs(y - at) - 1)) for p, (_x, y) in zip(points, outline.PLACES)]
 
 
 def _judge(points, seen, ground, expected):

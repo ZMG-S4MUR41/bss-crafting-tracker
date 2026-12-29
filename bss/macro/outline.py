@@ -263,6 +263,60 @@ def field_map(name):
     return FieldMap(zlib.decompress(base64.b64decode(d["map"])), field_size(name), tuple(d["mix"]))
 
 
+# -- lanes: long, narrow fields between walls
+
+# Along such a field one place looks like the next, and what is far off is a blur of green and white. But its end shows:
+# ground right across the lane, and right behind it none. (2026-12-29, recordings of 2026-12-27: the map alone had Blue
+# Flower's middle 13 to 16 tiles too far ahead in 12 of 12 visits, going by a lawn beside it that a wall hides.)
+LANES = "Bamboo", "Blue Flower"
+ASIDE, FURTHEST = 6, 44  # tiles to either side and ahead of the character that are looked at
+BARE, PATCH = 9, 5  # so many of a spot's PATCH * PATCH points show ground, where it is field
+ACROSS = 5         # so many of the 2 * ASIDE + 1 lines have to end at the same distance
+
+
+@lru_cache(len(LANES))
+def lane_map(name):
+    """The map of a lane: nothing but its field, as the walls beside it look different from every place."""
+    size, mix = field_size(name), tuple(_data()["fields"][name]["mix"])
+    line = [k / 2 - HALF for k in range(SIDE)]
+    return FieldMap(bytes(14 << 3 if abs(x) < size[0] / 2 and abs(y) < size[1] / 2 else 0 for x in line for y in line),
+                    size, mix)
+
+
+def _soil(b, g, r):
+    """The ground of a field, near or far off, by day or at night."""
+    return g >= 14 and 0.36 * g <= r <= 0.9 * g and 0.95 * r <= b and 0.45 * g <= b <= 0.86 * g
+
+
+def end_ahead(frame, closer=1.0):
+    """How many tiles ahead of the character the lane it looks along ends, or None when that doesn't show."""
+    v, m = view(tilt=TILT, back=BACK * closer), memoryview(frame.bgra)
+    width, height = frame.width, frame.height
+    lines = []  # for each line ahead: whether it is field, every half tile from 2 tiles on
+    for x in range(-ASIDE, ASIDE + 1):
+        line = []
+        for k in range(4, 2 * FURTHEST + 1):
+            n = 0
+            for p in range(PATCH):
+                away = (k + (2 * p + 1) / PATCH - 1) / 2 + v.here
+                y = int((v.horizon + v.drop / away) * height)
+                if y > 0.83 * height:  # the hotbar
+                    break
+                for q in range(PATCH):
+                    px = int(width / 2 + v.scale * height * (x + (q + 0.5) / PATCH - 0.5) / away)
+                    if 0 <= px < width:
+                        at = 4 * (y * width + px)
+                        n += _soil(*m[at:at + 3])
+            line.append(n >= BARE)
+        lines.append(line)
+    best = 0, None
+    for k in range(4, len(lines[0]) - 4):
+        ends = sum(sum(line[k - 3:k + 1]) >= 3 and not any(line[k + 1:k + 4]) for line in lines)
+        goes_on = sum(sum(line[k + 1:k + 4]) >= 2 for line in lines)
+        best = max(best, (ends - goes_on, k), key=lambda b: b[0])
+    return best[1] / 2 + 2.25 if best[0] >= ACROSS else None
+
+
 # -- what a picture shows
 
 @lru_cache(8)
