@@ -29,7 +29,7 @@ import types
 from collections import deque
 
 from bss.core.capture import ScreenDriver
-from bss.core.input import FocusLost, high_resolution_timer, make_controller, roblox_window_ok, stay_awake
+from bss.core.input import FocusLost, high_resolution_timer, make_controller, roblox_window_ok, stay_awake, type_text
 from bss.core.ocr_service import OcrService
 from bss.core.vision import load_profile
 from bss.macro import chart
@@ -298,7 +298,7 @@ def bring_back(ctx, ocr, drv):
     failed = 0
     while True:
         try:
-            if any(ctx.state.get(k) for k in ("question_open", "items_open", "memory_open")):
+            if any(ctx.state.get(k) for k in ("question_open", "feed_open", "items_open", "memory_open")):
                 from bss.macro import errands
                 errands.tidy(ctx)  # over the left of the picture, and a question over its middle
             way_back(ctx, ocr, drv, failed)
@@ -546,11 +546,12 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
                 **extra)
 
 
-def trips_for(ctx):
-    """What QuestTask does for a plan that isn't gathering (errands.py)."""
-    from bss.macro import errands
+def trips_for(ctx, read=None):
+    """What QuestTask does for a plan that isn't gathering (errands.py, feeding.py). read(ctx, title): the quests."""
+    from bss.macro import errands, feeding
     return {"turn_in": lambda ctx, plan: errands.talk(ctx, plan.giver, plan.quest and plan.quest.name),
             "ant": lambda ctx, plan: errands.ant_challenge(ctx),
+            "feed": lambda ctx, plan: feeding.feed(ctx, plan.quest.title, read),
             "booster": lambda ctx, plan: errands.boost(ctx, plan.colour) == "collected"}
 
 
@@ -870,7 +871,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
             make_gather=lambda f, mins, check, wish: gather_in(f, minutes=mins, check=check, wish=wish),
             make_fight=lambda f, check: gather_in(f, check=check, kind=fight.FightTask),
             parts=lambda quests, ctx: plan(quests, ctx, questlog.upcoming),
-            fallback=settings["field"], minutes=settings["quest_minutes"], trips={k: then_look(t) for k, t in trips_for(ctx).items()},
+            fallback=settings["field"], minutes=settings["quest_minutes"],
+            trips={k: then_look(t) for k, t in trips_for(ctx, read_menu).items()},
             auto=settings["auto_quests"], stuck=lambda quests: questlog.stuck(quests, settings),
             make_watch=make_watch, errand=calls if waiting else None, meanwhile=stand_in(settings),
             waits=lambda quests, ctx: plan(quests, ctx, questlog.waiting),
@@ -929,6 +931,15 @@ def wire_errands(ctx, settings, drv, ocr):
         drv.drag(*ends)
         return True
     ctx.drag = drag
+
+    def type_digits(digits, sure):
+        """As text, never with the number keys: those use what lies on the hotbar. sure(): as for drag."""
+        before_click(ctx)
+        if not sure():
+            return False
+        type_text(digits)
+        return True
+    ctx.type_digits = type_digits
     ctx.wheel = lambda x, y, notches: drv.wheel(*(int(v) for v in at(x, y)), notches)
 
 

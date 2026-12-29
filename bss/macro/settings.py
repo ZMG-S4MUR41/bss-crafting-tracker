@@ -87,6 +87,7 @@ DEFAULTS = {
     # blacklist (its ids) is never matched on purpose
     "memory_match": {"games": dict.fromkeys(MEMORY_GAMES, False), "blacklist": []},
     "ant_quests": False,      # quests that need ants: use an Ant Pass for the Ant Challenge
+    "feed_blueberries": False,  # quests of Bucko Bee that ask for it: feed the bees as many blueberries as are missing
     "hive_bees": 25,          # Natro has a shorter way to some places with more than 25 bees
     "vicious": {              # hunt the Vicious Bee at night, see vicious.py
         "on": False, "every_minutes": 60, "during_quests": False,  # both don't count while a quest asks for it

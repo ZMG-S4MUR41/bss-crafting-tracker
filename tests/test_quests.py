@@ -164,7 +164,7 @@ class Slips(unittest.TestCase):
             "Collect 100 Sprout Tokens.": ("other", None, None, None),
             "Collect 30 Tokens from Blue Clay Planters.": ("other", None, None, None),
             "Collect 100 Blueberries from Planters. 64/100": ("other", None, None, None),
-            "Feed 25 Blueberries to your Bees.": ("other", None, None, None)})
+            "Feed 25 Blueberries to your Bees.": ("feed", None, None, None)})
 
     def test_which_tokens_an_objective_needs(self):
         abilities = {"blue", "red", "white", "link", "balloon"}
@@ -526,6 +526,28 @@ class Trips(unittest.TestCase):
         self.assertEqual(self.go(quests), ("gather", "Rose"))
         self.assertEqual(q.stuck(quests, DEFAULTS), [("Riley Bee: Picnic", "Defeat 5 Fire Ants. 0/50")])
         self.assertEqual(q.stuck(quests, dict(DEFAULTS, ant_quests=True)), [])
+
+    def test_feeding(self):
+        food = "Feed 45 Blueberries to your Bees. 0/45"
+        for text in (food, "Feed 45 Biueberries to your Bees. 0/45", "Feed 45 Blueberries to yourBees. 0/45"):
+            self.assertEqual(q.parse_objective(text).kind, "feed", text)
+        for text in ("Feed 45 Strawberries to your Bees. 0/45", "Collect 45 Blueberries. 0/45", "Feed 5 Treats to your Bees. 0/5",
+                     "Feed 45 Bitterberries to your Bees. 0/45", "Feed 45 Neonberries to your Bees. 0/45"):
+            self.assertNotEqual(q.parse_objective(text).kind, "feed", text)
+        for text, left in ((food, 45), ("Feed 45 Blueberries to your Bees. 40/45", 5), ("Feed 45 Blueberries to your Bees.", None),
+                           ("Feed 45 Blueberries to your Bees. 0/46", None), ("Feed 4500 Blueberries to your Bees. 0/4500", None)):
+            self.assertEqual(q.left_to_feed(q.parse_objective(text)), left, text)
+        quests = shown(("Bucko Bee: Picnic", "Collect 5 Pollen from the Bamboo Field.", "Feed 45 Blueberries to your Bees."))
+        on = dict(feed_blueberries=True)
+        self.assertEqual(self.go(quests, **on), ("feed", None))
+        self.assertEqual(self.go(quests, "feed", **on), ("gather", "Bamboo"))
+        self.assertEqual(self.go(quests), ("gather", "Bamboo"))  # off until it is switched on
+        quests[0].objectives[0].done = True
+        self.assertEqual([t for t, _text in q.stuck(quests, DEFAULTS)], ["Bucko Bee: Picnic"])
+        self.assertEqual(q.stuck(quests, dict(DEFAULTS, **on)), [])
+        others = shown(("Black Bear: Picnic", "Feed 45 Blueberries to your Bees."))  # only for Bucko Bee
+        self.assertIsNone(q.choose(others, dict(DEFAULTS, **on), errands=due(), wall=0.0))
+        self.assertEqual([t for t, _text in q.stuck(others, dict(DEFAULTS, **on))], ["Black Bear: Picnic"])
 
     def test_boosters(self):
         quests = shown(("Bucko Bee: Booster", "Collect 5 Blue Boost Tokens.", "Use the Blue Field Booster 1 Time."))
@@ -1044,7 +1066,7 @@ class AsNatro(unittest.TestCase):
                     colour = self.SETTINGS["colour_fields"].get(what.lower() if what != "Any" else next(
                         (c for c in ("red", "blue") if f" {c} " in text.lower()), None))
                     if what == "Feed":
-                        self.assertEqual((p, o.kind), (None, "other"))
+                        self.assertEqual((p, o.kind), (None, "feed" if "Blueberr" in text else "other"))
                     elif what == "Ant":
                         self.assertEqual((p.action, o.kind), ("ant", "ant"))
                     elif what.endswith("Boost"):

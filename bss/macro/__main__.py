@@ -50,6 +50,8 @@ def main(argv=None):
     r.add_argument("--memory-match", help="play these when ready: normal (25,000 honey a game), mega (500,000), night "
                                            "(5 million), extreme (25 million), winter (100 snowflakes)")
     r.add_argument("--memory-blacklist", help='what not to match for there, e.g. "treat, sunflower_seed"')
+    r.add_argument("--feed-blueberries", action="store_true",
+                   help="feed your bees the blueberries that a quest of Bucko Bee asks for")
     r.add_argument("--ant-quests", action="store_true", help="use an Ant Pass for quests that need ants")
     r.add_argument("--vicious", action="store_true", help="hunt the Vicious Bee at night (the character can die)")
     r.add_argument("--quest-minutes", type=float, help="longest stay in a field for a quest (default: the field's own)")
@@ -105,6 +107,7 @@ def main(argv=None):
             if value is not None:
                 settings[key] = value
         settings["only_listed"] = args.only_listed or settings["only_listed"]
+        settings["feed_blueberries"] = args.feed_blueberries or settings["feed_blueberries"]
         settings["ant_quests"] = args.ant_quests or settings["ant_quests"]
         settings["vicious"]["on"] = args.vicious or settings["vicious"]["on"]
         settings["overhead"] = settings["overhead"] and not args.level_camera
@@ -232,7 +235,8 @@ def show_quests(settings):
     for q in in_turn:
         print(q.title + ("  (finished: turn it in)" if q.done else takes.get(q.title, "")))
         for o in q.objectives:
-            trip = {"ant": "Ant Challenge", "booster": f"{o.colour} field booster",
+            trip = {"feed": "feed the bees" if quests.feeds(q, o, settings) else None,
+                    "ant": "Ant Challenge", "booster": f"{o.colour} field booster",
                     "vicious": "a Vicious Bee, at night"}.get(o.kind)
             where = "done" if o.done else trip or "/".join(quests.fields_for(o, settings, quests.load_data())) \
                 or "not something it can do"

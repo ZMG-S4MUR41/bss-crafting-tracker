@@ -336,7 +336,7 @@ class Page(unittest.TestCase):
     def test_quest_choices_show_only_when_working_on_quests(self):
         for mode, there in (("field", False), ("quests", True)):
             self.open(mode=mode)
-            for text in ("Quest givers", "Bucko Bee", "Ants", "Longest stay for a quest"):
+            for text in ("Quest givers", "Bucko Bee", "Ants and feeding", "Longest stay for a quest"):
                 self.assertEqual(text in self.texts(), there, (mode, text))
             for text in ("Collect", "Planters", "How it gathers in a field", "Bees in your hive"):
                 self.assertIn(text, self.texts(), mode)
@@ -371,6 +371,7 @@ class Page(unittest.TestCase):
         switches += [(text, {"beesmas": {**off, key: True}})
                      for key, text in [("quests", "Beesmas quests"), *(b[:2] for b in BEESMAS)]]
         switches += [("Use an Ant Pass for quests that need ants", {"ant_quests": True}),
+                     ("Feed blueberries for Bucko Bee's quests", {"feed_blueberries": True}),
                      ("Leave every other quest alone", {"only_listed": True})]
         self.open(mode="quests")
         pins = self.named("Pin quests to the screen", tk.Checkbutton)[0]

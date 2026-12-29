@@ -118,7 +118,8 @@ ALONG = ("make honey", "collect snowflakes", "collect stacks of inspire")  # the
 ELSEWHERE = ("in robo bears challenge", "hive combo", "in the hub field", "pollen with the")
 ANTS = ("ants", "fire ants", "army ants", "flying ants", "giant ants")
 ANY_MOB = "any mob"  # in quest_fields.json: where to fight when it doesn't matter what
-TRIPS = ("ant", "booster")  # kinds that take a trip (errands.py) instead of gathering
+TRIPS = ("feed", "ant", "booster")  # kinds that are no gathering: feeding.py, errands.py
+FEEDS_FOR = "Bucko Bee"  # whose quests the bees are fed for (settings: feed_blueberries)
 _COLOURED = "(pollen|abl|boost|bomb|flower|fleld|goo|bloom)"  # what has a colour, by the shape of its first letters
 _GOO = re.compile(r"\b([gc6][o0]{2}|g[o0]\w|g\w[o0])(\b|from)", re.I)
 
@@ -198,7 +199,7 @@ def _talk_to(text):
 class Objective:
     text: str
     # pollen | mob | petals | tokens | goo | ant (ants, Ant Field, Ant Challenge) | booster | vicious (a hunt at night,
-    # vicious.py) | other (left to you)
+    # vicious.py) | feed (blueberries to the bees) | other (left to you)
     kind: str = "other"
     field: str = None
     colour: str = None  # booster: blue, red or mountain
@@ -330,6 +331,9 @@ def parse_objective(text):
     pollen, petals = _has("pollen", shape, 1), "petal" in shape or "bloom" in shape or _has("bloom petal", shape, 2)
     goo = not pollen and _verb(text) and _GOO.search(task)
     o.field = field_of(task) if pollen or petals or goo else next((n for key, n in _FIELDS if key in squashed), None)
+    if _has("feed blueberr", shape[:14], 1) and _has("to your bees", shape, 2):  # Bitterberries are 3 off
+        o.kind, o.field = "feed", None
+        return o
     colour = colour_of(task)
     plain = colour if colour in ("red", "blue", "white") else None
     food = next((f for f in FOOD if _has(f, shape, len(f) // 6)), None)
@@ -1653,6 +1657,18 @@ def _to_giver(quests, settings, errands, wall):
             yield Wait(giver, "no quest running, back to him", f"giver:{giver}")
 
 
+def feeds(q, o, settings=None):
+    """Whether the macro feeds the bees for this. settings: and it is switched on."""
+    return o.kind == "feed" and q.turn_in_to == FEEDS_FOR and (settings is None or settings["feed_blueberries"])
+
+
+def left_to_feed(o):
+    """How many are still missing, or None when that isn't sure: the task and the count have to name the same number."""
+    if o.need is None or o.have is None or _amount(_task(o.text)) != o.need or o.need > 1000:
+        return None
+    return o.need - o.have
+
+
 def _step(q, o, settings, now, visited, data, blocked, errands, wall, first=None):
     """A Plan for one objective, or the Wait for it. first: the field to try before the others."""
     why = f"{q.title} - {o.text}"
@@ -1663,6 +1679,11 @@ def _step(q, o, settings, now, visited, data, blocked, errands, wall, first=None
             return Wait(q.title, "ants are switched off")
         ready = errands.due("ant_challenge", wall)
         return Plan(None, why, q, o, action="ant") if ready else Wait(q.title, "Ant Pass", "ant_challenge")
+    if o.kind == "feed":
+        if not feeds(q, o, settings):
+            return Wait(q.title, f"needs you: {o.text}")
+        return Plan(None, why, q, o, action="feed") if errands.due("feed", wall) else \
+            Wait(q.title, "feeding the bees again", "feed")
     if o.kind == "booster":
         name = f"booster:{o.colour}"
         return Plan(None, why, q, o, action="booster", colour=o.colour) if errands.due(name, wall) else \
@@ -1737,7 +1758,8 @@ def _in_order(quests, settings, now, visited, data, blocked, errands, wall, bees
             if any(not o.done and not any(o is x for x in todo) for o in q.objectives):
                 yield Wait(q.title, TOO_LATE)
             # Trips have to wait hours in between and mobs minutes; that time runs while it gathers for the rest
-            for o in sorted(todo, key=lambda o: 0 if o.kind in TRIPS else 1 if o.kind == "mob" else 2):
+            for o in sorted(todo, key=lambda o: 1 if o.kind == "mob" else
+                            0 if feeds(q, o, settings) or o.kind in TRIPS and o.kind != "feed" else 2):
                 if seasonal and o.kind == "tokens":
                     later.append((q, o))
                 else:
@@ -1838,11 +1860,11 @@ def in_words(waits):
 
 def stuck(quests, settings):
     """[(quest title, objective text)] of quests that get no further without you: nothing left in them that the
-    macro does (feeding, crafting, donating; ants or Vicious Bees with those switched off), or a box it can't read."""
+    macro does (crafting, donating; feeding, ants or Vicious Bees with those switched off), or a box it can't read."""
     out, off = [], {"other", *([] if settings["ant_quests"] else ["ant"]), *([] if _hunting(settings) else ["vicious"])}
     for q in _counting(quests, settings):
         left = [o for o in q.objectives if not o.done]
-        if q.done or any(o.kind not in off for o in left):
+        if q.done or any(feeds(q, o, settings) if o.kind == "feed" else o.kind not in off for o in left):
             continue
         out += [(q.title, o.text) for o in left]
         if q.unread:

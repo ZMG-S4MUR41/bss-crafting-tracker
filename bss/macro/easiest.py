@@ -14,13 +14,14 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from bss.macro.engine import load_fields
-from bss.macro.quests import (ANY_MOB, Quest, _amount, _counting, _has, _hunting, _shape, _task, fields_for,
+from bss.macro.quests import (ANY_MOB, TRIPS, Quest, feeds, _amount, _counting, _has, _hunting, _shape, _task, fields_for,
                               load_data, of_beesmas)
 
 GATHERED = "pollen", "goo", "petals", "tokens"
 
 # Minutes. The ways: 38 s there, 57 s home and to make honey (the middle of 69 stays in the log up to 2026-12-27)
 WAY_MIN, FIGHT_MIN = 1.6, 0.75
+FEED_MIN = 0.7  # at the hive, looks and all; a guess
 ANT_MIN, PASS_MIN = 3, 120  # 171 s in 8 trips; a free Ant Pass every 2 hours, and nobody knows how many are left
 BOOST_MIN, BOOSTER_MIN = 2, 45  # a guess; its cooldown
 BEE_MIN = 160  # for each Vicious Bee: a night every 19 minutes (34 in the log), and 2 hunts of 17 found it
@@ -232,6 +233,8 @@ class _Reckoner:
 
     def trips(self, o):
         """The same for the Ant Challenge and the boosters."""
+        if o.kind == "feed":
+            return self.wait("feed") + FEED_MIN, FEED_MIN
         left = left_of(o) or 1
         if o.kind == "ant":
             times = left if _has("ant challenge", _shape(_task(o.text)), 1) else math.ceil(left / ANTS)
@@ -246,14 +249,15 @@ class _Reckoner:
         for o in q.objectives:
             if o.done:
                 continue
-            if o.kind == "other" or o.kind == "ant" and not self.settings["ant_quests"] or \
+            if o.kind == "other" or o.kind == "feed" and not feeds(q, o, self.settings) or \
+                    o.kind == "ant" and not self.settings["ant_quests"] or \
                     o.kind == "vicious" and not _hunting(self.settings):
                 whole = False
                 continue
             doable = True
             if o.kind == "vicious":
                 longest = max(longest, (left_of(o) or 1) * BEE_MIN)
-            elif o.kind == "mob" or o.kind in ("ant", "booster"):
+            elif o.kind == "mob" or o.kind in TRIPS:
                 until, busy = self.fights(o) if o.kind == "mob" else self.trips(o)
                 longest, work = max(longest, until), work + busy
             elif comes_along(q, o):
@@ -265,7 +269,8 @@ class _Reckoner:
 def in_turn(quests, settings, now, visited, data, blocked, errands, wall, paces=None):
     """[(stage, quest, objective, field)]: every part of these quests in the order to do them (quests._weigh_by_task).
 
-    stage 0  mobs that are there, ants and boosters: a visit is short, and what they wait for next runs while it gathers
+    stage 0  feeding the bees, then mobs that are there, ants and boosters: a visit is short, and what they wait for next
+             runs while it gathers
     stage 1  what is gathered. The quest with the least work left first, in minutes of the macro's own time, waits left
              out; pollen counts for less, so of two that are about as long the one that asks for pollen comes first. In a
              quest pollen first, then the field that takes the least. What only the player can finish comes after that.
@@ -297,10 +302,11 @@ def in_turn(quests, settings, now, visited, data, blocked, errands, wall, paces=
             out.append(((1, not left.whole, left.work * (POLLEN if pollen else 1), not pollen, (fields[f] + WAY_MIN) / many[f],
                          f, -r.minutes(o, f), i), f))
             continue
-        work = r.fights(o)[1] if o.kind == "mob" else r.trips(o)[1] if o.kind in ("ant", "booster") else 0
+        work = r.fights(o)[1] if o.kind == "mob" else r.trips(o)[1] if o.kind in TRIPS else 0
         field = next((f for f in fields_for(o, settings, r.data) if f in fields and f not in r.blocked
                       and not r.back(o.mob, f)), None) if o.kind == "mob" else None
-        out.append(((0, o.kind != "mob", work, i), field))
+        first = 0 if feeds(q, o, settings) else 1 if o.kind == "mob" else 2
+        out.append(((0, first, work, i), field))
     return [(key[0], *parts[key[-1]], f) for key, f in sorted(out, key=lambda x: x[0])]
 
 

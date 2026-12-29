@@ -1229,10 +1229,13 @@ def tidy(ctx):
                 memory().finish(ctx)  # its board stays over the picture until it is played to the end
         finally:
             state["memory_open"] = None  # not again and again, should that fail
-    if not (state.get("question_open") or state.get("items_open")):
+    if not any(state.get(k) for k in ("question_open", "feed_open", "items_open")):
         return
     if ctx.detect("disconnected") is True:  # the new server starts without
-        state.update(question_open=False, items_open=False)
+        state.update(question_open=False, feed_open=False, items_open=False)
+    if state.get("feed_open"):
+        from bss.macro import feeding
+        feeding.close_box(ctx)
     if state.get("question_open"):
         decline(ctx)
     if state.get("items_open"):

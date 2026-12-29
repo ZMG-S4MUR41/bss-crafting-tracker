@@ -414,6 +414,8 @@ class Notifier:
             self._put(embed(f"Couldn't turn in to {giver}", f"{plain(self.quest or '')}\nIt tries again later."))
         elif action == "ant" and worked:
             self._put(embed("Fought the Ant Challenge", plain(self.quest or ""), GREEN))
+        elif action == "feed" and worked:
+            self._put(embed("Fed the bees their blueberries", plain(self.quest or ""), GREEN))
 
     def _on_handed_in(self, info):
         if "quests" in self.groups:

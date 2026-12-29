@@ -249,7 +249,7 @@ class MacroPage:
                   "Collect": "macro_collect_tab", "Discord": "macro_discord_tab", "Settings": "macro_settings_tab",
                   "Log": "macro_log_tab"}
     MACRO_PARTS = {"Honey per hour": "Overview", "Which quests first": "Quests", "Quest givers": "Quests", "Ants": "Quests",
-                   "What to do first": "Quests", "Where it gathers": "Gathering", "Gather patterns": "Gathering",
+                   "Feeding": "Quests", "What to do first": "Quests", "Where it gathers": "Gathering", "Gather patterns": "Gathering",
                    "Camera and tokens": "Gathering", "Import patterns": "Gathering", "Dispensers": "Collect",
                    "Planters": "Collect", "Vicious Bee": "Collect", "Beesmas": "Collect", "Memory Match": "Collect",
                    "Commands from Discord": "Discord", "Getting around": "Settings", "Hive balloon": "Settings",
@@ -364,17 +364,19 @@ class MacroPage:
         quests = self.macro["mode"] == "quests"
         givers = self.macro["auto_quests"] if quests else []
         glue, ants = self.macro["dispensers"]["glue"], quests and self.macro["ant_quests"]
+        berries = quests and self.macro["feed_blueberries"]
         once = [f"a {p}" for p in dict.fromkeys(planted(self.macro)) if p in PLANTED_ONCE]
         beesmas = quests and self.macro["beesmas"]["quests"]
         hands_in = " It also hands in finished Beesmas quests, but none that costs you something." if beesmas else ""
         text = "It never spends anything"
         games = [f"{cost_text(key)} for each {memory_data()['games'][key]['name']}" for key, *_ in MEMORY
                  if self.macro["memory_match"]["games"][key]]
-        if glue or ants or once or games:
+        if glue or ants or berries or once or games:
             text = (("It never spends tickets, and pays or uses up items only where you switched it on: " if games else
                      "It never spends honey or tickets, and uses up items only where you switched it on: ")
                     + words(games + [w for w, on in (("one Gumdrop each time it gets glue", glue),
-                                             ("one Ant Pass each time it fights ants", ants)) if on]
+                                             ("one Ant Pass each time it fights ants", ants),
+                                             ("the blueberries Bucko Bee asks for", berries)) if on]
                             + [f"{p} each time it places one" for p in once]))
         if givers:
             return (text + ". It turns in and accepts quests only for the "
@@ -382,7 +384,7 @@ class MacroPage:
                        f"{len(givers)} quest givers you switched on.") + hands_in)
         if beesmas:
             return text + "." + hands_in
-        return text + (". It never accepts or turns in quests." if glue or ants or once or games else
+        return text + (". It never accepts or turns in quests." if glue or ants or berries or once or games else
                        ", and never accepts or turns in quests.")
 
     def macro_fields(self):
@@ -879,7 +881,7 @@ class MacroPage:
         def give(giver, on):
             self.macro_set("auto_quests", [g for g in GIVERS if (on if g == giver else g in self.macro["auto_quests"])])
         self.macro_help(head, "Finished quests from the others wait until you turn them in yourself or switch their giver on. "
-                              "Quests that need feeding or crafting stay for you.")
+                              "Quests that need feeding or crafting stay for you, but for what you switch on below.")
         self.macro_text(wrap, "The macro turns in what is done for them and takes the next quest. Taking a quest can't be "
                               "undone in the game.", 0)
         grid = tk.Frame(wrap, bg=BG)
@@ -890,13 +892,20 @@ class MacroPage:
             self.icon(cell, giver, 28).pack(side="left", padx=(0, 4))
             self.macro_switch(cell, giver, giver in self.macro["auto_quests"], lambda on, g=giver: give(g, on)).pack(
                 side="left")
-        self.anchor("Macro", "Ants", self.section(wrap, "Ants"))
+        head = self.section(wrap, "Ants and feeding")
+        self.anchor("Macro", "Ants", head)
+        self.anchor("Macro", "Feeding", head)
         row = self.macro_row(wrap)
         self.icon(row, "Ant Pass", 28).pack(side="left", padx=(0, 4))
         self.macro_switch(row, "Use an Ant Pass for quests that need ants", self.macro["ant_quests"],
                           lambda on: self.macro_set("ant_quests", on)).pack(side="left")
         self.macro_text(wrap, "Uses up one Ant Pass each time. If you are offered a new amulet, it keeps the one you have.", 0,
                         padx=(86, 0))
+        row = self.macro_row(wrap)
+        self.icon(row, "Blueberry", 28).pack(side="left", padx=(0, 4))
+        self.macro_switch(row, "Feed blueberries for Bucko Bee's quests", self.macro["feed_blueberries"],
+                          lambda on: self.macro_set("feed_blueberries", on)).pack(side="left")
+        self.macro_text(wrap, "Gives one of your bees exactly as many as the quest still needs.", 0, padx=(86, 0))
 
     # ---- the other tabs
 

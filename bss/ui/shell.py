@@ -93,8 +93,8 @@ class Shell:
         "Goals": ("Next in the Blender", "What are you going for?"),
         "Craft plan": ("Blend now", "Still to collect", "All steps", "Buy"),
         "Scan": ("Scan key", "Last scan", "Scan history", "Item pictures"),
-        "Macro": ("Overview", "Honey per hour", "Which quests first", "What to do first", "Quest givers", "Ants", "Gathering",
-                  "Where it gathers", "Gather patterns", "Camera and tokens", "Import patterns", "Collect", "Dispensers",
+        "Macro": ("Overview", "Honey per hour", "Which quests first", "What to do first", "Quest givers", "Ants", "Feeding",
+                  "Gathering", "Where it gathers", "Gather patterns", "Camera and tokens", "Import patterns", "Collect", "Dispensers",
                   "Planters", "Vicious Bee", "Beesmas", "Memory Match", "Discord", "Commands from Discord", "Settings",
                   "Getting around", "Hive balloon", "Time limit", "Keys", "Autoclicker", "Log"),
     }

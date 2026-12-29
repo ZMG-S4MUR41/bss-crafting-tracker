@@ -784,7 +784,7 @@ class Night(unittest.TestCase):
     def play(self, hours, **changed):
         settings = json.loads(json.dumps({**DEFAULTS, **NIGHT, **changed}))
         with mock.patch.object(live, "gather_task", self.gather_task), \
-                mock.patch.object(live, "trips_for", lambda ctx: {"turn_in": self.turn_in}):
+                mock.patch.object(live, "trips_for", lambda ctx, read=None: {"turn_in": self.turn_in}):
             self.engine = Engine(self.ctx, live.make_tasks(self.ctx, settings, None, (), load_fields(),
                                                            lambda only=None: copy.deepcopy(self.menu)),
                                  log=self.ctx.log)
