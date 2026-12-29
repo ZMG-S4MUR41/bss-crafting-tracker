@@ -116,7 +116,9 @@ class Arriving(unittest.TestCase):
         sight = types.SimpleNamespace(look=lambda *a, **kw: None)
         lost = self.arrive("Cactus", "Pumpkin", "x", field_sight=sight, fields_here=lambda: ["Cactus"])
         self.assertIn("not seen to be in Pumpkin", lost.failed)
-        self.assertIsNone(self.ctx.state["field_here"])
+        self.assertEqual(self.ctx.state["field_here"], "Cactus")  # the way home from there
+        self.arrive("Cactus", "Pumpkin", "x", field_sight=sight, fields_here=list)
+        self.assertEqual(self.ctx.state["field_here"], "Cactus")  # nothing said of any field: where it came from
         self.assertIsNone(self.arrive("Cactus", "Pumpkin", "x", field_sight=sight, fields_here=lambda: ["Pumpkin"]).failed)
         for why, stays in (("more than one place fits", True), ("other flowers", False)):  # its own flowers, so it is there
             sight = types.SimpleNamespace(look=lambda *a, why=why, **kw: Found((0.0, 0.0), why))

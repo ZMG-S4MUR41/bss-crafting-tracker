@@ -204,7 +204,7 @@ class GatherTask(Task):
     def come(self, ctx):
         """The way there: from the hive, or from the field that the last stay was in (QuestTask.go_on)."""
         way = ctx.state.pop("way_on", None)
-        self.hopped = bool(way and way["to"] == self.field)
+        self.hopped = way.get("from", self.field) if way and way["to"] == self.field else None  # the field it came from
         if way and not self.hopped:
             walk_home(ctx)
         if not self.hopped:
@@ -1078,8 +1078,10 @@ class GatherTask(Task):
             note(ctx, "warn", task=self.name, message=f"not sure where the middle of {self.field} is ({why}): walked "
                                                       f"{off}, the sprinkler may stand off it")
             # More than one place of it fits: its flowers they are (2026-12-29, in the middle of Pumpkin)
-            if self.hopped and why != "more than one place fits" and self.field not in (ctx.fields_here() or ()):
-                ctx.state["field_here"] = None
+            names = ctx.fields_here() or [] if self.hopped and why != "more than one place fits" else [self.field]
+            if self.field not in names:
+                # Home from there: it got stuck at that field's edge (looking for the hives from there took four minutes)
+                ctx.state["field_here"] = names[0] if names else self.hopped
                 raise onward.Astray(f"not seen to be in {self.field} after the walk from the field beside it")
         else:
             note(ctx, "middle", field=self.field, was_off=off, looks=looks, counted=tuple(round(v, 1) for v in counted))
