@@ -142,7 +142,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   givers you switch on (`--auto-quests`) always count, whatever they are called: the next one takes the place of the one
   on your list. It gathers in `--field` only while there is nothing to do for any quest, for example until a mob is back,
   and the log says what it waits for.
-- **Fastest first** (`--quest-order tasks`, the default; this order is new and **not yet tried in the game**): the macro
+- **Fastest first** (`--quest-order tasks`, the default; seen in the game on 2026-12-29): the macro
   works on all your quests side by side, part by part, so that they get finished as soon as possible. Mobs that are back
   come first, with ants and field boosters: such a visit takes 45 seconds, and while it gathers their next cooldown runs.
   In between it does the easiest quest, the one with the fewest minutes of work left, and in it pollen before petals,
@@ -251,7 +251,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   off either; in a terminal it is `--hive red`, `--no-tokens` and `--level-camera`. With the camera level it sees no
   tokens. Which token is best depends on the flowers of the field: Blue Bomb and Blue Boost only work on blue ones, the red
   ones only on red. So with a blue hive a Blue Bomb is worth 7 in Pine Tree but 2.6 in Rose, where a Red Bomb rises from 1
-  to 4; in Spider, all white, honey and Focus come before both. (New, **not yet tried in the game**.)
+  to 4; in Spider, all white, honey and Focus come before both. (In the game so far only in Pine Tree.)
   It also depends on the buffs that are on, which it reads off the buff bar (`bss/macro/
   buffbar.py`): Blue Boost or Focus that is about to end comes before one that is full and fresh, a Token Link counts by
   what else lies about, and with the bag nearly full honey counts for more. What a quest needs still comes first. The
