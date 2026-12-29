@@ -8,7 +8,8 @@ and keeps it until that has ended: a stop that comes while the run is still load
 
 A second event beside it stands for the pause: set, the run is to be paused; not set, it goes on (pausing.py). A third
 one, for as long as the run is on, says that the player wants this pause: it doesn't end by itself then. The Discord bot
-(bot.py) and the tracker have one each as well, to be asked from outside in the same way.
+(bot.py) and the tracker have one each as well, to be asked from outside in the same way. And one, set, asks the run to go
+to another server (hop.py).
 """
 
 import ctypes
@@ -94,6 +95,11 @@ def bot_name():
     return NAME + "_bot"
 
 
+def hop_name():
+    """There as long as a run is on; set, the player wants it to go to another server (hop.py)."""
+    return NAME + "_hop"
+
+
 def tracker_name():
     """There while a tracker is open that listens for it; set, it starts the macro as its start key does."""
     return NAME + "_tracker"
@@ -157,6 +163,14 @@ def set_pause(on):
             k.CloseHandle(handle)
 
 
+def ask_hop():
+    """Tell the run that is on to go to another server. True; False: it was told already; None: there is no run, or it
+    is stopping."""
+    if not run_is_on(hop_name()) or not run_is_on() or is_set():
+        return None
+    return False if is_set(hop_name()) else stop_run(hop_name()) or None
+
+
 def toggle_pause():
     """Pause the run that is on, or let it go on. Returns as set_pause."""
     now = set_pause(not is_paused())
@@ -188,7 +202,7 @@ def see_it_end(process, seconds=LAST_S):
 class StopFlag(threading.Event):
     """A run's stop event that remembers whether the run has looked at it since it was set. pause: a pausing.Pause."""
 
-    pause = None
+    pause = hop = None
 
     def __init__(self):
         super().__init__()
@@ -234,6 +248,7 @@ class Ear:
         self.pausing = pause_signal()
         self.stop.pause = Pause(self.pausing, self.stop)
         self.stop.pause.hold = self.holding = Signal(hold_name())
+        self.stop.hop = self.hopping = Signal(hop_name())
         if self.signal.wait(0):  # it came while this program was loading
             self.stop.set()
         self.thread = threading.Thread(target=self._listen, name="stop-signal", daemon=True)
@@ -245,6 +260,7 @@ class Ear:
         self.thread.join(2)
         for hotkey, _key in self.hotkeys:
             hotkey.stop()
+        self.hopping.close()
         self.holding.close()
         self.pausing.close()  # first: a new run can begin as soon as the other one is gone, and mustn't begin paused
         self.signal.close()

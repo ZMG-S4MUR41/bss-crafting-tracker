@@ -28,6 +28,7 @@ from bss.macro.sprinkler_types import HOLD_LEAST_S, SEEN, STEPS, TRIES, Jump, gr
 
 
 AT_HIVE = "back at the hive"  # why a round is broken off, see GatherTask.told
+HOP = "another server was asked for"  # it ends a stay as well: hop.py
 NIGHT = "it got dark"  # and a stay, see GatherTask.dark
 BALLOON_AGAIN_S = 2700  # the Balloon Blessing runs out after about an hour: home for one after 45 minutes
 BALLOON_REST_S = 2400   # and no stay for one sooner than 40 minutes after the last, whatever else goes home
@@ -356,6 +357,9 @@ class GatherTask(Task):
             if self.dark(ctx):
                 reason = NIGHT
                 break
+            if hop_wanted(ctx):
+                reason = HOP
+                break
             self.tend_menu(ctx)
             if self.watch and self.watch.done:  # while the menu was put right
                 reason = self.watch.done
@@ -510,7 +514,7 @@ class GatherTask(Task):
         if honey and getattr(ctx, "count_honey", None):  # else a stay of most of an hour would have no count
             self.honey_at = honey[0]
             ctx.count_honey(*honey)
-        return "bag full" if self.full >= 2 else NIGHT if self.dark(ctx) else None
+        return "bag full" if self.full >= 2 else NIGHT if self.dark(ctx) else HOP if hop_wanted(ctx) else None
 
     def dark(self, ctx):
         """Whether to go home as it got dark, for the hunt for the Vicious Bee (vicious.py)."""
@@ -2014,7 +2018,7 @@ class QuestTask(Task):
         seen = None if home else self.glance()
         if seen is not None:
             self.quests = list(seen)
-        home = home or self.errand and self.errand(ctx) or self.calls_home(ctx)
+        home = home or hop_wanted(ctx) and HOP or self.errand and self.errand(ctx) or self.calls_home(ctx)
         if not home and self.to_hand_in(self.quests, ctx):
             home = "a quest is finished"
         if not home:
@@ -2067,7 +2071,7 @@ class QuestTask(Task):
     def stays_out(self, ctx, why, bag):
         """Whether a stay that is over ends right in the field, for go_on."""
         state, end = ctx.state, getattr(ctx, "deadline", None)
-        if bag is None or not state.get("full_only") or state.get("bag_full") or why in ("bag full", "run time", NIGHT):
+        if bag is None or not state.get("full_only") or state.get("bag_full") or why in ("bag full", "run time", NIGHT, HOP):
             return False
         return bag < FULL_BAG and not left_alone(ctx) and (end is None or end - ctx.controller.clock.now() > self.LAST_S)
 
@@ -2237,6 +2241,12 @@ def on_pad(ctx, looks=3):
         if i < looks - 1:
             ctx.controller.wait(0.7)
     return False
+
+
+def hop_wanted(ctx):
+    """Whether the player has asked for another server: the event ctx.hop is set (hop.py)."""
+    wish = getattr(ctx, "hop", None)
+    return wish is not None and wish.wait(0)
 
 
 def balloon_waits(ctx):

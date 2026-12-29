@@ -57,6 +57,7 @@ from bss.macro.now import LiveState
 from bss.macro.pausing import MOVED, Hands, same_prompt
 from bss.macro.sprinkler import SprinklerSight, spin
 from bss.macro.wall import Wall
+from bss.macro.hop import HopTask
 from bss.macro.stopping import stoppable
 from bss.core.contracts import BrokenOff, StopRequested
 from bss.macro import quests as questlog
@@ -252,6 +253,19 @@ def back_in_game(ctx, ocr, drv):
             ctx.runner.run("respawn")  # without a hive the character comes back there
     ctx.log("hive", slot=slot)
     ctx.state.update(need_convert=True, away=False, wandered=False)
+
+
+def change_server(ctx, ocr, drv):
+    """From the own pad into another public server and to a hive there (hop.py). Fails when none opened."""
+    from bss.macro import hop
+    before_click(ctx)  # in front and not stopped, like everything that changes the game
+    # away: whatever goes wrong from here on, bring_back looks for the game and a hive
+    ctx.state.update(away=True, wandered=False, where="walking", facing_unknown=True, turned=0, field_here=None)
+    if not hop.join_another(ctx):
+        raise RuntimeError("no other server opened")
+    ctx.hop.clear()
+    back_in_game(ctx, ocr, drv)
+    ctx.log("hop", worked=True, message="in another server", slot=ctx.runner.hive_slot)
 
 
 def way_back(ctx, ocr, drv, failed=0):
@@ -755,6 +769,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
     from bss.macro import easiest, errands, fight
     convert = ConvertTask(balloon=settings["balloon"])
     tasks = [convert]
+    if getattr(ctx, "hop", None):
+        tasks.append(HopTask())
     # In DispenserTask's order: QuestTask takes one that is still ready after a stay ended for it for one nobody does
     wanted = errands.switched_on(settings)
     if settings["beesmas"]["wreath"]:
@@ -1129,6 +1145,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.runner.wall = lambda: Wall(drv.game_frame, ctx.controller.clock.now)
         ctx.state["slot_unknown"] = hive_slot is None
         ctx.rescan_slot = lambda: rescan_slot(ctx, ocr, drv)
+        ctx.hop, ctx.change_server = getattr(stop, "hop", None), lambda: change_server(ctx, ocr, drv)
 
         wire_errands(ctx, settings, drv, ocr)
         mobs_from_before(ctx)
