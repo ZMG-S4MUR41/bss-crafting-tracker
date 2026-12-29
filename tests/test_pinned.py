@@ -313,6 +313,26 @@ class Tracking(unittest.TestCase):
         t.looks = lambda: pictures.pop(0)
         self.assertFalse(t.look()[1])
 
+    def test_what_a_stay_has_shown_to_be_done_needs_no_menu(self):
+        t = self.tracker(quests_of(NOW))
+        t.look()
+        left, done = self.shown[1], t.quests[2].objectives[-2]
+        self.shown[1] = q.Quest(left.giver, left.name, left.objectives[1:], 1)
+        self.assertIsNone(t.glance())  # its bar is gone: maybe it was only passed over
+        t.knows(t.quests, "Bucko Bee: Petals", done)
+        self.assertEqual([o.done for o in t.glance()[2].objectives[-2:]], [True, False])
+        self.assertEqual((t.look()[1], self.opened), (False, [None]))
+
+    def test_a_list_that_can_not_be_read_soon_after_the_menu(self):
+        t = self.tracker(quests_of(NOW))
+        t.look()
+        t.working = "Bucko Bee: Petals"
+        self.shown[1] = q.Quest(self.shown[1].giver, self.shown[1].name, self.shown[1].objectives, 9)
+        self.assertIsNone(t.glance())
+        self.assertFalse(t.look()[1])
+        self.time += t.ROUGHLY_S
+        self.assertTrue(t.look()[1])
+
     def test_a_pinned_quest_that_is_gone_was_handed_in_by_you(self):
         t = self.tracker(quests_of(NOW))
         t.look()

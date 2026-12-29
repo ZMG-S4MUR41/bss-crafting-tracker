@@ -6,7 +6,7 @@ from bss.core.contracts import StopRequested
 from bss.macro.crab import Crab
 from bss.macro.engine import TaskFailed
 from bss.macro.sprinkler import spin
-from bss.macro.tasks import GatherTask, QuestTask, note, read_bag, turn, walk_home
+from bss.macro.tasks import GatherTask, QuestTask, note, read_bag, turn
 
 FIGHT_S = QuestTask.FIGHT_S  # from the end of the way in until the way home begins
 
@@ -18,6 +18,9 @@ class FightTask(GatherTask):
     STOP_S = 0.6  # between two of them
     LAST_S = 1.3  # no other step so shortly before the time is up
     enough = None  # (how many were beaten before, how many guard this field): then there is nothing left to wait for
+    others = False  # whether another quest asks for another mob that guards this field: those get OTHERS_S more
+    OTHERS_S = 12
+    all_at = None
     counted_up = None  # after the visit: how many more the quest counts, or None: it couldn't be read
 
     def check_fits(self):
@@ -26,7 +29,7 @@ class FightTask(GatherTask):
     def gather(self, ctx):
         c = ctx.controller
         start, self.track, self.leash, self.at = c.clock.now(), None, None, [0.0, 0.0]
-        until = start + FIGHT_S
+        until, self.all_at = start + FIGHT_S, None
         try:
             self.open_menu(ctx)
             home = self.to_the_middle(ctx)
@@ -51,8 +54,7 @@ class FightTask(GatherTask):
         ctx.walker.zoom_out()  # something behind the camera may have pushed it closer
         ctx.state["field_here"] = self.field
         self.watch_no_more(ctx)
-        walk_home(ctx, bag=read_bag(ctx))
-        ctx.state["need_convert"] = True
+        self.leave(ctx, read_bag(ctx))
 
     def to_the_middle(self, ctx):
         """Walk there. Returns where the way home starts, seen from the middle."""
@@ -75,7 +77,7 @@ class FightTask(GatherTask):
             if ctx.detect("disconnected") is True:
                 raise TaskFailed("disconnected")
             for axis, way in ((1, 1), (0, 1), (1, -1), (0, -1)):  # ahead, right, back, left
-                why = self.over()
+                why = self.over(c.clock.now())
                 if why:
                     return why
                 if c.clock.now() >= until - self.LAST_S:
@@ -86,12 +88,16 @@ class FightTask(GatherTask):
                 c.wait(self.STOP_S)
             self.tend_menu(ctx)
 
-    def over(self):
+    def over(self, at):
         if self.watch and self.watch.done:
-            return self.watch.done
+            self.all_at = at if self.all_at is None else self.all_at
+            return self.watch.done if not self.others or at - self.all_at >= self.OTHERS_S else None
         now = self.progress()
         if not (now and self.enough and self.enough[0] is not None):
             return None
         had, there = self.enough
         # Many more than ever stood there is a misread number
-        return "all of them beaten" if there and there <= now[0] - had <= 2 * there + 1 else None
+        if not there <= now[0] - had <= 2 * there + 1:
+            return None
+        self.all_at = at if self.all_at is None else self.all_at
+        return "all of them beaten" if not self.others or at - self.all_at >= self.OTHERS_S else None

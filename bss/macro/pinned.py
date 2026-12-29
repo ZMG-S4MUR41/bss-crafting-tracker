@@ -231,6 +231,7 @@ class Tracker:
 
     OFTEN_S = 30 * 60  # quests that aren't pinned get further too
     LOOKS = 3          # pictures of the list before the menu is opened
+    ROUGHLY_S = 8 * 60  # so soon after a look at the menu it does without the next one when the list can't be read
     TRIES = 2          # so often in that time the menu is opened to pin the same quest
 
     def __init__(self, menu, read, looks, now, wait, log=None):
@@ -241,10 +242,37 @@ class Tracker:
         self.working = None  # the title of the quest that the last stay was for
         self.tried = {}  # title -> when
         self.shown = ()  # the titles that were pinned at the last look
+        self.sure = set()  # objectives that were seen to be done during the last stay, see _newly
 
     def stale(self):
         """The next look has to be at the menu: something was handed in or taken."""
-        self.quests = None
+        self.quests, self.sure = None, set()
+
+    def knows(self, quests, title=None, objective=None):
+        """What a stay has shown: the quests as they are now, and the objective that was seen to be done there. When its bar
+        isn't in the list any more either, that needs no look at the menu (2026-12-29: 25 s after every second visit)."""
+        if self.quests is not None:
+            self.quests = list(quests)
+            if objective is not None:
+                self.sure.add((title, *asks(objective), objective.need))
+
+    def glance(self):
+        """The quests by the pinned list alone, wherever the character stands, or None when it doesn't tell. What isn't
+        in it any more counts as done only when it was seen to be."""
+        said = None
+        for more in range(self.LOOKS if self.quests is not None else 0):
+            if more:
+                self.wait(0.5)
+            seen = self.looks()
+            new = update(self.quests, seen) if seen else None
+            if new is None or self.gone(seen):
+                continue
+            done = _newly(self.quests, new)
+            before, said = said, _finished(self.quests, new, seen)
+            if done <= self.sure or said and said == before:
+                self.quests = new
+                return new
+        return None
 
     def pinned(self):
         """The pinned quests, twice the same titles, or None."""
@@ -267,7 +295,7 @@ class Tracker:
             if self.gone(seen):  # you handed it in, or unpinned it
                 self.stale()
         self.shown = [x.title for x in seen] if seen is not None else self.shown
-        over = None
+        over, changed = None, False
         for more in range(self.LOOKS if self.quests is not None and self.now() - self.at < self.OFTEN_S else 0):
             if more:  # a word that came out wrong may be read right in the next picture
                 self.wait(0.7)
@@ -275,13 +303,18 @@ class Tracker:
             new = update(self.quests, seen) if seen else None
             # Something is done: by a bar that isn't there any more, or that was passed over. The menu tells, this once.
             # Not for "Complete! Talk to Polar Bear." in two pictures in a row: nothing that is passed over says that
+            changed = changed or new is not None and not _newly(self.quests, new) <= self.sure
             before, over = over, _finished(self.quests, new, seen) if new is not None else None
-            if new is not None and (_done(new) == _done(self.quests) or over and over == before) and (
+            if new is not None and (_newly(self.quests, new) <= self.sure or over and over == before) and (
                     only is None and (not self.working or named(seen, self.working))
                     or only is not None and named(seen, only)):
                 self.quests = new
                 return new, False
+        if self.quests is not None and only is None and self.now() - self.at < self.ROUGHLY_S and seen and not changed \
+                and named(seen, self.working or "") and not named(seen, self.working).done:
+            return self.quests, False  # a word in it can't be read, but the quest is there and goes on
         quests = self.full(only)
+        self.sure = set()
         if only is None:
             gone = {x.title for x in self.last if not x.done} - {x.title for x in quests or ()}
             # Misread, or handed in: whoever asks looks once more, and then it has to be the menu again
@@ -321,6 +354,12 @@ def _finished(quests, new, pinned):
     said = [named(pinned, title) for title in change]
     return change if change and all(
         p and any(q._talk_to(o.text) is not None for o in p.objectives) for p in said) else None
+
+
+def _newly(quests, new):
+    """The objectives that are done now and weren't before, as Tracker.sure has them."""
+    return {(x.title, *asks(o), o.need) for x, y in zip(quests, new) for o, now in zip(x.objectives, y.objectives)
+            if now.done and not o.done}
 
 
 def _done(quests):

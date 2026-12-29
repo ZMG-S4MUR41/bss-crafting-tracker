@@ -120,8 +120,9 @@ class Visit(unittest.TestCase):
         self.visit(enough=(4, 2), progress=two)
         self.assertEqual((self.fought["reason"], self.fought["more"]), ("all of them beaten", 2))
         self.assertLess(self.fought["seconds"], 26)
-        self.visit(enough=(4, None), progress=two)  # another kind that a quest asks for is there too
-        self.assertEqual(self.fought["reason"], "time")
+        self.visit(enough=(4, 2), progress=two, prepare=lambda world, ctx: setattr(world.task, "others", True))
+        self.assertEqual(self.fought["reason"], "all of them beaten")  # a while for another kind that a quest asks for
+        self.assertTrue(22 + 12 <= self.fought["seconds"] < 40, self.fought)
         self.visit(enough=(4, 2), progress=lambda t: (4 if t < 15 else 44, 120))  # misread
         self.assertEqual(self.fought["reason"], "time")
         self.visit(enough=(None, 2), progress=two)
@@ -210,7 +211,7 @@ class WhichStay(unittest.TestCase):
     def test_two_kinds_in_one_field(self):
         t = self.task(quest("Polar Bear", "A", "Defeat 6 Ladybugs. 2/6", "Defeat 6 Rhino Beetles. 1/6"))
         t.quests = [quest("Polar Bear", "A", "Defeat 6 Ladybugs. 2/6", "Defeat 6 Rhino Beetles. 1/6")]
-        self.assertIsNone(t.guards("ladybug", "Clover"))
+        self.assertEqual([t.others_too(*x) for x in (("ladybug", "Clover"), ("ladybug", "Strawberry"))], [True, False])
         self.assertEqual((t.guards("ladybug", "Strawberry"), t.guards("rhino beetle", "Bamboo")), (2, 2))
 
     def test_one_that_was_not_beaten(self):

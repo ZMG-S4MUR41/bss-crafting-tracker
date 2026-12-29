@@ -10,7 +10,7 @@ import re
 from dataclasses import replace
 
 from bss.core.contracts import BrokenOff, StopRequested
-from bss.macro import pinned
+from bss.macro import onward, pinned
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
 from bss.macro.course import Course
 from bss.macro.petals import Petals
@@ -96,9 +96,12 @@ class GatherTask(Task):
     stayed = None      # and how many seconds it was in the field, without the ways
     ASTRAY_S = 12  # seconds the feed has to name only other fields: near an edge it does so for a moment
     above, course = False, None  # whether the camera is straight above; what is known of the tokens, during a stay
+    hopped = False     # whether it came from the field beside it
     goes_on = False    # state["full_only"]: whether a stay for a quest goes on past its time while it brings something
     ON_S = 1800        # but not for longer than that: then another look at all the quests
     still_best = None  # still_best(ctx): whether that would be the next stay as well; else it doesn't go on
+    may_go_on = None   # may_go_on(ctx, why it left, bag): whether it stays in the field for now, instead of the way home
+    out = None         # {"bag": ...} when it did: it stands where that way begins, and nobody has gone home yet
     REACH = 6.0    # tiles a round should have on every side; closer to the edge it goes round a point further in
 
     def __init__(self, field, route_to, route_back=None, pattern="snake", size="M", reps=3,
@@ -184,9 +187,9 @@ class GatherTask(Task):
         if ctx.state.get("facing_unknown"):  # the way home before this failed too: the route would be walked blind
             walk_home(ctx)
         ctx.state["where"] = "arriving"  # the route's last step confirms arrival (bag starts filling)
-        self.arrived = False
+        self.arrived, self.out = False, None
         self.track = self.leash = None  # of the last visit
-        ctx.runner.run(self.route_to)
+        self.come(ctx)
         ctx.state["where"] = "field"
         ctx.state["field_here"] = self.field
         self.watch_for_crab(ctx)
@@ -197,6 +200,23 @@ class GatherTask(Task):
         finally:
             self.watch_no_more(ctx)
             self.stop_looking(ctx)
+
+    def come(self, ctx):
+        """The way there: from the hive, or from the field that the last stay was in (QuestTask.go_on)."""
+        way = ctx.state.pop("way_on", None)
+        self.hopped = bool(way and way["to"] == self.field)
+        if way and not self.hopped:
+            walk_home(ctx)
+        if not self.hopped:
+            ctx.runner.run(self.route_to)
+        elif way["by"]:
+            ctx.state["field_here"] = None  # until it is seen to be there
+            turn_back(ctx)
+            onward.walk(ctx, way["by"], way["start"])
+            middle = spin(way["ends"], -self.view) if self.ahk else way["ends"]
+            if self.ahk:
+                self.spot = tuple(s - m + new for s, m, new in zip(self.spot, self.field_middle, middle))
+            self.field_middle = middle
 
     def gather(self, ctx):
         """The stay in the field, and the way home."""
@@ -234,7 +254,6 @@ class GatherTask(Task):
             turn_back(ctx)
             return
         self.go_home(ctx, bag)
-        ctx.state["need_convert"] = True
 
     def progress(self):
         """(have, of) of the quest's objective as the watch read it last, or None."""
@@ -1058,6 +1077,9 @@ class GatherTask(Task):
         if why:
             note(ctx, "warn", task=self.name, message=f"not sure where the middle of {self.field} is ({why}): walked "
                                                       f"{off}, the sprinkler may stand off it")
+            if self.hopped and self.field not in (ctx.fields_here() or ()):
+                ctx.state["field_here"] = None
+                raise onward.Astray(f"not seen to be in {self.field} after the walk from the field beside it")
         else:
             note(ctx, "middle", field=self.field, was_off=off, looks=looks, counted=tuple(round(v, 1) for v in counted))
         return True
@@ -1371,7 +1393,22 @@ class GatherTask(Task):
         self.to_leaving_spot(ctx)
         self.look_again(ctx)
         self.watch_no_more(ctx)
+        self.leave(ctx, bag)
+
+    def leave(self, ctx, bag):
+        """From where the way home begins: that way, or nowhere yet."""
+        if self.may_go_on and self.may_go_on(ctx, self.left_for, bag):
+            self.out = {"bag": bag, "start": self.stands_at()}
+            return
         walk_home(ctx, bag=bag)
+        ctx.state["need_convert"] = True
+
+    def stands_at(self):
+        """Where the way home begins, seen from the field's middle in our own way of facing."""
+        if not self.ahk:
+            return self.leave_from
+        leave = spin(self.leave_from, self.setup.turns)  # it is told in the view the pattern would run in
+        return spin(tuple(s + a - m for s, a, m in zip(self.spot, leave, self.field_middle)), self.view)
 
     def look_again(self, ctx, looks=4):
         """On the leaving spot: the look before the walk there (to_leaving_spot) may have shown the sprinkler far from
@@ -1479,6 +1516,11 @@ def part_in_words(plan):
     return f"{plan.quest.title}: {what}" + (f" in {plan.field}" if plan.field else "")
 
 
+# One of it for all its fields together: beaten in one, or not there, it isn't in the others either (in the log of 14 visits
+# up to 2026-12-29, none of the 6 to the Pumpkin Patch right after the Cactus Field brought one)
+ROAMS = {"werewolf"}
+
+
 class QuestTask(Task):
     """Work on quests: read the menu at the hive, go to the best field for the next one, and look again.
 
@@ -1512,6 +1554,10 @@ class QuestTask(Task):
     to_hand_in(quests, ctx): the finished ones of them that a talk can hand in right now. One that gets finished during
     a stay for another ends it, and at the hive that goes before the dispensers and the planters (ready).
 
+    ways: whether the character goes from one field straight on to the next (onward.py) while nothing calls it home:
+    calls_home(ctx) says why it does. glance(): the quests by the pinned list alone, or None. knows(quests, title,
+    objective): told what a stay has shown, see pinned.Tracker.knows. keep_mobs(ctx): saves when the mobs were beaten.
+
     make_fight(field, check): a fight.FightTask, for a visit only for mobs. parts(quests, ctx): quests.upcoming for them,
     whatever the order: with another part to be done in the mob's field it gathers there for that one instead, and the
     mobs are beaten on the way. Without make_fight it gathers for mob_minutes."""
@@ -1531,12 +1577,18 @@ class QuestTask(Task):
     LEAST_S = 120  # so long at least, with the way there, before a stay ends for a part that comes first
     NO_USE_S = 900  # for one that it ended for and that then wasn't done, it doesn't end again; nor goes such a talk first
     FIGHT_S = 45   # so long in a field and its mobs are beaten (fight.py)
+    WAIT_S = 480   # so long at least a stay that fills the time goes on when mobs are back: else the bag never fills
+    ON_MOST, ON_S = 8, 1500  # so many fields in one go, and for so long, before the menu is looked at again at the hive
     AGAIN_S = 600  # a mob that a visit didn't beat, or that wasn't back yet: once this soon, then after its usual time
     TELL_S = 900   # a talk in an earlier run: by then the player may have handed the quest in, and counted it
 
     def __init__(self, read, plan, make_gather, fallback, minutes=10, mob_minutes=3, trips=None, auto=(),
                  stuck=None, make_watch=None, errand=None, meanwhile=None, waits=None, hands_in=None, pin=None,
-                 order=None, paces=None, upcoming=None, to_hand_in=None, make_fight=None, parts=None):
+                 order=None, paces=None, upcoming=None, to_hand_in=None, make_fight=None, parts=None, ways=False,
+                 calls_home=None, glance=None, knows=None, keep_mobs=None):
+        self.ways, self.calls_home, self.glance = ways, calls_home or (lambda ctx: None), glance or (lambda: None)
+        self.knows, self.keep_mobs = knows or (lambda quests, title, objective: None), keep_mobs or (lambda ctx: None)
+        self.astray = {}  # (from, to) -> hops there that ended somewhere else
         self.order, self.paces, self.told_order = order, paces, None
         self.upcoming = upcoming
         self.make_fight, self.parts = make_fight, parts or (lambda quests, ctx: [])
@@ -1760,10 +1812,17 @@ class QuestTask(Task):
         if not self.upcoming or now - since < self.LEAST_S:
             return None
         found = self.next_plan(self.ahead(ctx, field))
+        if self.can_wait(found, now - since):
+            return None
         if found is None or found.stage >= plan.stage or self.no_use.get(self.key_of(found), 0.0) > now:
             return None
         self.left_for = self.key_of(found), plan.stage
         return f"back to the quests: {found.why}"
+
+    def can_wait(self, plan, stayed):
+        """Whether the mobs of this plan can wait until the stay that fills the time has lasted WAIT_S."""
+        objective = getattr(plan, "objective", None)
+        return bool(self.ways and objective and objective.kind == "mob" and stayed < self.WAIT_S)
 
     def still_best(self, ctx, plan, field, watch):
         """Whether the stay for this plan, whose time is up, would be the next one again."""
@@ -1837,14 +1896,15 @@ class QuestTask(Task):
         return None
 
     def guards(self, mob, field):
-        """How many of a mob a visit finds in a field; None when it isn't only about those, as another one that a quest
-        asks for guards it too."""
+        """How many of a mob a visit finds in a field."""
         from bss.macro import easiest
-        mobs = load_data()["mobs"]
-        if any(o.mob in mobs and o.mob not in (mob, ANY_MOB) and not o.done and field in mobs[o.mob]["fields"]
-               for q in self.quests for o in q.objectives):
-            return None
         return easiest.GUARDS.get((mob, field), 1)
+
+    def others_too(self, mob, field):
+        """Whether a quest asks for another mob that guards this field too."""
+        mobs = load_data()["mobs"]
+        return any(o.mob in mobs and o.mob not in (mob, ANY_MOB) and not o.done and field in mobs[o.mob]["fields"]
+                   for q in self.quests for o in q.objectives)
 
     def sooner(self, mob, field, more):
         """How many seconds before its usual time a mob is to be looked for again. more: how many a visit brought."""
@@ -1900,6 +1960,8 @@ class QuestTask(Task):
             plan = self.next_plan(ctx)
         finally:
             ctx.state["mob_visits"] = visits
+        if self.can_wait(plan, now - since):
+            return None
         if plan is not None:
             return f"back to the quests: {plan.why}"
         return None if read or now - since < self.STAY_S else "another look at the quest menu"
@@ -1936,10 +1998,105 @@ class QuestTask(Task):
         read = self.look(ctx)
         if self.paces and read:
             self.paces.read(self.quests)
-        now = ctx.controller.clock.now()
+        began, went = ctx.controller.clock.now(), 0
+        gather = self.part(ctx, read)
+        while gather is not None and getattr(gather, "out", None):
+            went += 1
+            over = went >= self.ON_MOST or ctx.controller.clock.now() - began >= self.ON_S
+            plan = self.go_on(ctx, gather, "another look at the quest menu" if over else None)
+            if plan is None:
+                return
+            gather = self.part(ctx, True, plan)
+
+    def go_on(self, ctx, gather, home=None):
+        """The character still stands in the field of the last stay. The Plan for the next one, with the way there begun, or
+        None: then it has gone home. home: why it has to."""
+        here, at = gather.field, gather.out
+        gather.out, plan, way = None, None, None
+        seen = None if home else self.glance()
+        if seen is not None:
+            self.quests = list(seen)
+        home = home or self.errand and self.errand(ctx) or self.calls_home(ctx)
+        if not home and self.to_hand_in(self.quests, ctx):
+            home = "a quest is finished"
+        if not home:
+            plan, way = self.next_field(ctx, here, at["start"])
+            home = None if plan else "nothing for a quest in another field"
+        if home:
+            walk_home(ctx, bag=at["bag"])
+            ctx.state["need_convert"] = True
+            return None
+        note(ctx, "onward", here=here, to=plan.field, how="on foot" if way else "by the hives")
+        if way:
+            ctx.state["way_on"] = way
+            return plan
+        turn_back(ctx)
+        steps, from_ramp = onward.home_as_far_as_the_row(ctx.runner.route(way_home(here)))
+        try:
+            ctx.state["where"] = "walking"
+            ctx.runner.run(way_home(here), 0, steps)
+        except (RouteFailed, RouteError) as e:
+            note(ctx, "warn", message=f"on the way from {here} to {plan.field}: {e}")
+            ctx.state["field_here"] = None
+            walk_home(ctx, bag=at["bag"])
+            ctx.state["need_convert"] = True
+            return None
+        ctx.state["field_here"], ctx.runner.on_row = None, onward.slot_for(from_ramp)
+        return plan
+
+    def next_field(self, ctx, here, start):
+        """(Plan, the hop there or None: by the hives) for the next stay, or (None, None). Of mobs that are to be beaten
+        next, those come first that stand in a field beside this one."""
         plan = self.next_plan(ctx)
-        self.was_it_so(plan, now)
         while plan is not None and getattr(plan, "action", "gather") == "gather" and self.getting_nowhere(ctx, plan):
+            plan = self.next_plan(ctx)
+        if plan is None or getattr(plan, "action", "gather") != "gather" or not plan.objective:
+            return None, None
+        plans = [plan]
+        if plan.objective.kind == "mob" and self.upcoming:
+            plans += [p for p in self.upcoming(self.without_stalled(ctx.controller.clock.now()), ctx)
+                      if p.stage == plan.stage and p.objective and p.objective.kind == "mob"]
+        for p in plans:
+            if p.field == here:
+                return p, {"to": here, "by": None}
+            found = onward.hop(here, p.field) if self.astray.get((here, p.field), 0) < onward.TRIES else None
+            if found:
+                return p, {**found, "to": p.field, "from": here, "start": start}
+        if onward.home_as_far_as_the_row(ctx.runner.route(way_home(here))) is None:
+            return None, None
+        return plan, None
+
+    def stays_out(self, ctx, why, bag):
+        """Whether a stay that is over ends right in the field, for go_on."""
+        state, end = ctx.state, getattr(ctx, "deadline", None)
+        if bag is None or not state.get("full_only") or state.get("bag_full") or why in ("bag full", "run time", NIGHT):
+            return False
+        return bag < FULL_BAG and not left_alone(ctx) and (end is None or end - ctx.controller.clock.now() > self.LAST_S)
+
+    def learn(self, ctx, plan, gather):
+        """What the stay has shown of its objective, which the next look need not find out once more."""
+        watch = getattr(gather, "watch", None)
+        done = bool(getattr(watch, "done", None)) and not getattr(watch, "called", False) and \
+            getattr(gather, "left_for", None) == "quest objective done"
+        got = getattr(watch, "progress", None)
+        quest = pinned.named(self.quests, plan.quest.title)
+        old = quest and next((o for o in quest.objectives if pinned.asks(o) == pinned.asks(plan.objective)
+                              and o.need == plan.objective.need), None)
+        if not old:
+            return
+        have = old.need if done else max(got[0], old.have or 0) if got and got[0] is not None else old.have
+        new = replace(old, have=have, done=old.done or done)
+        self.quests = [replace(q, objectives=[new if o is old else o for o in q.objectives]) if q is quest else q
+                       for q in self.quests]
+        self.knows(self.quests, quest.title, plan.objective if done else None)
+
+    def part(self, ctx, read, plan=None):
+        """One thing for a quest: a stay in a field, or a trip. plan: what was settled already (go_on). Returns the task of
+        the stay, or None after a trip."""
+        now, settled = ctx.controller.clock.now(), plan
+        plan = plan or self.next_plan(ctx)
+        self.was_it_so(plan, now)
+        while not settled and plan is not None and getattr(plan, "action", "gather") == "gather" and self.getting_nowhere(ctx, plan):
             plan = self.next_plan(ctx)
         if plan is None:
             waits = self.waits(self.quests, ctx)
@@ -1960,7 +2117,7 @@ class QuestTask(Task):
                 read = False
         elif getattr(plan, "action", "gather") != "gather":
             self.trip(ctx, plan)
-            return
+            return None
         else:
             note(ctx, "quest", quest=plan.quest.title, field=plan.field, **({"left": left} if left else {}),
                  objective=plan.objective.text)
@@ -1989,12 +2146,16 @@ class QuestTask(Task):
                 return f"{beside} is finished"
             return self.comes_first(ctx, now, plan, field)
         over, self.left_for = [], None
+        came = (ctx.state.get("way_on") or {}).get("from"), field
         try:
             fights = self.fights(plan)
             gather = self.make_fight(field, check) if fights else \
                 self.make_gather(field, minutes, check, stay_wish(plan) if plan else None)
             if fights:
                 gather.enough = plan.objective.have, self.guards(plan.objective.mob, field)
+                gather.others = self.others_too(plan.objective.mob, field)
+            if self.ways and plan is not None:
+                gather.may_go_on = self.stays_out
             gather.for_quest = plan is not None
             gather.goes_on = plan is not None and plan.objective.kind != "mob"
             key = self._key(plan.quest, plan.objective) if plan else None
@@ -2025,6 +2186,13 @@ class QuestTask(Task):
             raise
         except StopRequested:
             raise
+        except onward.Astray:
+            if self.paces:
+                self.paces.drop()
+            if plan is not None:
+                self.stays.pop(self._key(plan.quest, plan.objective), None)
+            self.astray[came] = self.astray.get(came, 0) + 1
+            raise
         except Exception:  # whatever went wrong, a field that keeps failing is left alone for a while
             if self.paces:
                 self.paces.drop()
@@ -2042,10 +2210,20 @@ class QuestTask(Task):
             self.stays.pop(key, None)
             self.met(ctx, field, now, over=True)
         elif plan is not None and plan.objective.kind == "mob":  # fought: not back there before it respawns
-            ctx.state.setdefault("mob_visits", {})[(plan.objective.mob, field)] = \
-                ctx.controller.clock.now() - self.sooner(plan.objective.mob, field, getattr(gather, "counted_up", None))
+            mob = plan.objective.mob
+            at = ctx.controller.clock.now() - self.sooner(mob, field, getattr(gather, "counted_up", None))
+            for f in load_data()["mobs"][mob]["fields"] if mob in ROAMS else [field]:
+                ctx.state.setdefault("mob_visits", {})[(mob, f)] = at
         else:
             self.met(ctx, field, now, over=True)
+        self.keep_mobs(ctx)
+        if plan is not None and self.ways:
+            self.learn(ctx, plan, gather)
+        return gather
+
+
+def way_home(field):
+    return f"wf_{field.lower().replace(' ', '_')}"
 
 
 def at_hive(detect):
@@ -2462,7 +2640,7 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
         field = ctx.field_here()
     # Facing any way (see below) a field's way home is a blind walk too: 2026-12-22, started in Sunflower, it
     # wandered round Dandelion for 80 s and then had to reset all the same
-    names = [f"wf_{field.lower().replace(' ', '_')}"] if field and not ctx.state.get("facing_unknown") else []
+    names = [way_home(field)] if field and not ctx.state.get("facing_unknown") else []
     ctx.state["where"], indoors = "walking", False
     for name in names:
         try:

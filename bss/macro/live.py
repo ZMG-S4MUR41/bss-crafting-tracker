@@ -855,6 +855,13 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
         return [q for q in questlog.ready_to_hand_in(quests, settings)
                 if ctx.errands.due(f"giver:{q.turn_in_to}", now)]
 
+    def calls_home(ctx):
+        return "a Vicious Bee hunt" if hunt and hunt.due(ctx) else None
+
+    def keep_mobs(ctx):
+        now, wall = ctx.controller.clock.now(), ctx.now()
+        ctx.errands.keep_mobs({key: wall - (now - at) for key, at in ctx.state.get("mob_visits", {}).items()})
+
     if settings["mode"] == "quests":
         ctx.state["shut"] = None  # which machines of Beesmas aren't unlocked: the quest menu tells
         by_task = questlog.by_task(settings)
@@ -871,7 +878,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
             hands_in=lambda quest: questlog.takes_it_in(quest, settings), pin=pin, paces=paces,
             order=(lambda quests, ctx: plan(quests, ctx, easiest.order)) if timed else None,
             upcoming=(lambda quests, ctx: plan(quests, ctx, questlog.upcoming)) if by_task else None,
-            to_hand_in=to_hand_in)
+            to_hand_in=to_hand_in, ways=bool(pins and by_task), calls_home=calls_home, keep_mobs=keep_mobs,
+            glance=pins and pins.glance, knows=pins and pins.knows)
         tasks.append(quests)
         first = convert.errand  # the balloon can wait, a finished quest shouldn't
         convert.errand = lambda ctx: quests.hand_in_waits(ctx) or bool(first and first(ctx))
@@ -923,6 +931,12 @@ def wire_errands(ctx, settings, drv, ocr):
         return True
     ctx.drag = drag
     ctx.wheel = lambda x, y, notches: drv.wheel(*(int(v) for v in at(x, y)), notches)
+
+
+def mobs_from_before(ctx):
+    """The mobs that an earlier run has beaten aren't back any sooner for a new one."""
+    since = ctx.now() - ctx.controller.clock.now()
+    ctx.state["mob_visits"] = {key: at - since for key, at in ctx.errands.mobs(ctx.now()).items()}
 
 
 def wire_watches(ctx, deaths, crabs, hide_menu, vicious=None):
@@ -1107,6 +1121,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.rescan_slot = lambda: rescan_slot(ctx, ocr, drv)
 
         wire_errands(ctx, settings, drv, ocr)
+        mobs_from_before(ctx)
         menu = questlog.QuestMenu(CheckedMouse(drv, lambda: before_click(ctx)), ocr, ctx.controller.wait,
                                   log=lambda m: write("warn", message=m), always_close=True)
         wire_watches(ctx, deaths, crabs, menu.hide, vicious)

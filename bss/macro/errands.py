@@ -158,6 +158,25 @@ class ErrandState:
                 and when(r.get("seen")) and when(r.get("next")) and all(r.get(n) is None or when(r[n]) for n in
                 ("placed", "grown")) and isinstance(r.get("misses", 0), int)} if isinstance(kept, dict) else {}
 
+    # -- when the mobs were beaten
+    MOBS_S = 3600  # none takes longer to come back
+
+    def mobs(self, now):
+        """{(mob, field): when it was last fought there}, of the last hour."""
+        try:
+            kept = self._load().get("mobs")
+        except OSError:
+            kept = None
+        out = {}
+        for name, at in kept.items() if isinstance(kept, dict) else ():
+            mob, _at, field = name.partition("@")
+            if field and isinstance(at, (int, float)) and not isinstance(at, bool) and 0 <= now - at < self.MOBS_S:
+                out[mob, field] = float(at)
+        return out
+
+    def keep_mobs(self, times):
+        return self._save(lambda data: {"mobs": {f"{mob}@{field}": round(float(at)) for (mob, field), at in times.items()}})
+
     # -- how fast things come in (easiest.py)
     def paces(self):
         """{"blue petals@Clover": (amount, minutes)}, as far as they can be used."""

@@ -352,6 +352,7 @@ class RouteRunner:
         self._running = []  # names of the routes that are being run, each inside the one before
         self.wall = None  # makes the watch of one walk with stop_at_wall (wall.Wall); without it they are walked in full
         self.failed = None  # the route a step of which failed in the run before
+        self.on_row = None  # it doesn't stand at the own hive but at the one with this number: for the next way out only
 
     def route(self, name):
         if name not in self._cache:
@@ -379,6 +380,8 @@ class RouteRunner:
         except RouteFailed as e:
             self.failed = e.route
             raise
+        finally:
+            self.on_row = None
 
     def _run(self, name, first=0, end=None):
         route = self.route(name)
@@ -434,7 +437,14 @@ class RouteRunner:
         self.controller.wait(args["ms"] / 1000)
 
     def _do_route(self, name, i, step, args):
-        self._run(args["name"])
+        own, at = self.hive_slot, self.on_row if args["name"] == "natro_ramp" else None
+        if at is None:
+            return self._run(args["name"])
+        self.hive_slot, self.on_row = at, None
+        try:
+            self._run(args["name"])
+        finally:
+            self.hive_slot = own
 
     def _seen(self, detector):
         """A detector, or several as "a|b" (any of them seen counts): True, False, or None (can't tell)."""
