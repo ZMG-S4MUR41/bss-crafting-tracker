@@ -2,11 +2,14 @@
   "name": "leave_alcove",
   "measured": true,
   "method": "walk",
-  "note": "From the lane behind the ramp (Black Bear's alcove at its far end, the cannon's platform beside it): backing up for the hive walls only leads deeper into it and home_approach fails. Out to the end of the lane, then right 36 tiles, past the ramp's foot and the first hive (22 tiles ended in front of the ramp, which was then climbed again: 2026-12-23); then home_approach. Camera facing away from the hives. E is never pressed.",
+  "note": "From the lane behind the ramp (Black Bear's alcove at its far end, the cannon's platform beside it): backing up for the hive walls only leads deeper into it and home_approach fails. First right, off the grey wall at the platform's far side: from there the way out is blocked (filmed on 2026-12-30: 5 s against it, then right into the lane, and home_approach began in there). Out to the end of the lane, then right 36 tiles, past the ramp's foot and the first hive (22 tiles ended in front of the ramp, which was then climbed again: 2026-12-23); then home_approach. Camera facing away from the hives. E is never pressed.",
   "lands": "hive",
   "facing": "away_from_hive",
-  "params": ["hive_slot"],
+  "params": [
+    "hive_slot"
+  ],
   "steps": [
+    {"walk": {"tiles": 30, "keys": ["d"]}},
     {"walk": {"tiles": 32, "keys": ["w"]}},
     {"walk": {"tiles": 36, "keys": ["d"]}},
     {"route": "home_approach"}

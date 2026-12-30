@@ -2,39 +2,19 @@
   "name": "natro_ramp",
   "measured": false,
   "method": "walk",
-  "note": "Natro Macro's nm_gotoramp (GPL-3.0), where every converted path to a field starts: from your hive pad, back into the hive wall, then along it toward the cannon end to the ramp's side (Natro's 9.2 x slot - 4 tiles). Camera facing away from the hives. Natro backs up 5 tiles from the spawn point; here 10, because a walk home can end on the pad's outer edge: from there 5 didn't reach the wall, and the character slid past the ramp's end and missed Mushroom (2026-12-22). It also walks 4 tiles further into the ramp's side (which stops it), then back into the wall: from the far edge of the pad Natro's distance fell short of the ramp and the jump onto it missed the cannon (2026-12-22).",
+  "note": "What Natro Macro's nm_gotoramp (GPL-3.0) is for, where every converted path to a field starts: from your hive pad to the ramp's side, against the hives' wall. Camera facing away from the hives. Natro walks along the hives' fronts all the way. They don't line up: hives stand out by different amounts and there are gaps between them, and the character caught on a neighbour's (filmed on 2026-12-30: 2.6 s against the edge of hive 1; the jump then began there and the cannon was missed). So first against the own hive and 4.4 tiles out, clear of them all, and along to pad 1: its prompt, whatever it says, comes up 6 tiles from the ramp's side (pad k is 9.6 x k - 5.6 from it). Counted alone, a few tiles too few ended in the gap beside hive 1. Then back against that hive and out 1, and only there left into the ramp's side, then back to the wall. Pushed not further out than 4 tiles: the ramp's foot begins 4.5 tiles from the wall and would be climbed.",
   "lands": "ramp_foot",
   "facing": "away_from_hive",
   "params": [
     "hive_slot"
   ],
   "steps": [
-    {
-      "walk": {
-        "tiles": 10,
-        "keys": [
-          "s"
-        ]
-      }
-    },
-    {
-      "walk": {
-        "tiles": {
-          "per_slot": 9.2,
-          "plus": 0
-        },
-        "keys": [
-          "a"
-        ]
-      }
-    },
-    {
-      "walk": {
-        "tiles": 5,
-        "keys": [
-          "s"
-        ]
-      }
-    }
+    {"walk": {"tiles": 8, "keys": ["s"]}},
+    {"walk": {"tiles": 4.4, "keys": ["w"]}},
+    {"walk": {"tiles": {"per_slot": 9.6, "plus": -8.6, "least": 0}, "keys": ["a"], "until_prompt": {"least": {"per_slot": 9.6, "plus": -16.4}}}},
+    {"walk": {"tiles": 9, "keys": ["s"]}},
+    {"walk": {"tiles": 1, "keys": ["w"]}},
+    {"walk": {"tiles": 9, "keys": ["a"]}},
+    {"walk": {"tiles": 5, "keys": ["s"]}}
   ]
 }

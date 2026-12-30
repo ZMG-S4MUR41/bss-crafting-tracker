@@ -237,8 +237,18 @@ def prompt_time(ocr, frame):
     return []
 
 
+DOUBT = 3  # tiles a prompt may come up beside where a hive's should, for its number to be sure
+
+
+def sure_slot(slot, tiles):
+    """Whether so many tiles from the ramp's side is where this hive's prompt comes up. On 2026-12-30 the walk to the ramp
+    had ended somewhere else: the own hive, the second, came up at 17 tiles (12 to 14 is its place) and was taken for the
+    third. Every walk after that was one hive too long."""
+    return abs(PAD_SPACING * slot + PAD_OFFSET - PAD_ZONE_EDGE / 2 - tiles) <= DOUBT
+
+
 def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press=True, log=print,
-               mine_only=False, is_mine=None):
+               mine_only=False, is_mine=None, known=None):
     """Find a hive on the row, claim it if it's free, and return its slot (1 = cannon end) or None.
 
     Starts where you spawn after joining: in front of the hives, camera facing them. Walks into the
@@ -248,6 +258,7 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
     means the hive is already yours (same server). The slot comes from the distance walked. press=False reads without pressing (for testing).
     mine_only: look for your own hive only (free hives are passed by); is_mine(), when given, is a second
     sign of your own pad (the hive's banner, which shows instead of "Make Honey" when the bag is empty).
+    known: the number it had so far, which stays when the distance doesn't surely say another one.
     """
     toward_hives, away, to_ramp, from_ramp = ("w", "s", "d", "a") if facing_hives else ("s", "w", "a", "d")
     def to_the_ramp(out=SCAN_OUT):
@@ -297,6 +308,9 @@ def claim_hive(walker, ocr, frame_source, tap, slots=6, facing_hives=True, press
                 to_the_middle(tiles, slot)
                 return slot
             if mine(text):
+                if known and slot != known and not sure_slot(slot, tiles):
+                    log(f"claim_hive: your hive at {tiles} tiles is neither surely slot {slot} nor another: still {known}")
+                    return known
                 log(f"claim_hive: slot {slot} is already yours ({tiles} tiles from the ramp)")
                 to_the_middle(tiles, slot)
                 return slot

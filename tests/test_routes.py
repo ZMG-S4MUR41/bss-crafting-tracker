@@ -737,13 +737,84 @@ class StopAtWall(unittest.TestCase):
         self.assertAlmostEqual(self.walk(39.5), 40, delta=0.05)
 
 
+class ToTheRamp(unittest.TestCase):
+    """2026-12-30: a hive that stands out stopped the walk along the row 9 tiles before the ramp."""
+
+    def go(self, x, y, slot, out, hives=range(1, 7), speed=27.0, prompts=True):
+        fronts = [(9.6 * n - 5.6 - 3.6, 9.6 * n - 5.6 + 3.6, -5, out - 0.5) for n in hives]
+        ground = Ground(x, max(y, out + 0.1), [(-20, -0.5, -5, 30), (-20, 80, -5, -0.5)] + fronts, speed)
+
+        class Detect:  # every pad has a prompt
+            def prompt_up(self):
+                ground.clock.sleep(0.05)
+                n = round((ground.x + 5.6) / 9.6)
+                return prompts and 1 <= n <= 6 and abs(ground.x - 9.6 * n + 5.6) < 2 and 3 <= ground.y <= 7.5
+        ground.runner.detect = Detect()
+        near = []  # how far out it is where it could climb the ramp
+        go_on = ground.go_on
+        ground.go_on = lambda s: (go_on(s), ground.x < 0.2 and "a" in ground.held and near.append(ground.y))
+        ground.runner.hive_slot = slot
+        ground.runner.run("natro_ramp")
+        self.assertLess(ground.x, 0.3, (x, y, slot, out))
+        self.assertLess(ground.y, out + 0.3)
+        self.assertLess(max(near), 4.5)
+
+    def test_from_every_pad(self):
+        for slot in range(1, 7):
+            for off in (-2, 0, 2):
+                for y in (3.2, 7):
+                    for out in (0, 1.5, 3):
+                        for speed in (25.5, 28.5):
+                            others = [n for n in range(1, 7) if n != slot]
+                            self.go(9.6 * slot - 5.6 + off, y, slot, out, hives=others, speed=speed)
+                            self.go(9.6 * slot - 5.6 + off, y, slot, out, hives=(1,), speed=speed)
+
+    def test_without_any_prompt_by_the_count_alone(self):
+        for slot in range(1, 7):
+            self.go(9.6 * slot - 5.6, 5, slot, 3, prompts=False)
+
+    def test_from_where_a_way_home_comes_out(self):
+        from bss.macro import onward
+        for tiles, y in ((23.2, 3.2), (31, 3.2), (1, 3.2), (onward.AT_WALL, 0.5), (onward.AT_WALL, 4)):
+            for off in (-4, 0, 4):
+                for out in (0, 1.5, 3):
+                    self.go(max(0.1, tiles + off), y, onward.slot_for(tiles), out, hives=(1,))
+
+
+class UntilPrompt(unittest.TestCase):
+    def walked(self, ups, least=2, tiles=10):
+        clock = FakeClock()
+        at = lambda: clock.now() * 27 / 4
+        detect = types.SimpleNamespace(prompt_up=lambda: any(a <= at() < b for a, b in ups))
+        c = Controller(RecordingBackend(clock), clock)
+        runner = RouteRunner(c, Walker(c, lambda: 27), detect)
+        runner._cache["x"] = {"name": "x", "measured": False, "steps": [
+            {"walk": {"tiles": tiles, "keys": ["a"], "until_prompt": {"least": least}}}]}
+        runner.run("x")
+        return at()
+
+    def test_it_ends_where_the_next_one_comes_up(self):
+        self.assertAlmostEqual(self.walked([(0, 1), (6, 9)]), 6, delta=0.2)
+        self.assertAlmostEqual(self.walked([(0, 4), (6, 9)]), 6, delta=0.2)  # still the one it began at
+        self.assertAlmostEqual(self.walked([(0, 1), (3, 5), (7, 9)], least=4), 7, delta=0.2)  # the one before it
+        self.assertAlmostEqual(self.walked([(0, 1)]), 10, delta=0.05)
+
+    def test_what_a_route_may_say(self):
+        for bad in (5, {}, {"least": -1}, {"least": 1, "most": 2}, {"least": {"plus": 2}}):
+            with self.assertRaises(RouteError):
+                validate({"name": "x", "measured": False, "steps": [
+                    {"walk": {"tiles": 3, "keys": ["a"], "until_prompt": bad}}]})
+
+
 class RampAndCannon(Ground):
     """As measured on 2026-12-27. The ramp's side at x 0, its foot 4.5 tiles from the hives' wall (y 0). It rises toward the
     wall and on beyond it: a jump gets up its side only 1.5 tiles out from the wall or more, and it is as high as the
-    cannon's platform, which begins at x -2, from y -2.5. short: so many jumps fall short all the same."""
+    cannon's platform, which begins at x -2, from y -2.5. short: so many jumps fall short all the same. circle: how far out
+    from the wall the middle of the cannon's circle is; 2 tiles too near the hives the way goes past it (2026-12-30)."""
 
-    def __init__(self, short=0):
+    def __init__(self, short=0, circle=0):
         super().__init__(3.0, 4.0, [])
+        self.circle = circle
         self.short, self.jumped, self.jumps = short, -9.0, 0
 
     def key_down(self, key):
@@ -758,7 +829,7 @@ class RampAndCannon(Ground):
     def blocked(self, x, y):
         if self.x >= 0.5:  # on the ground: the hives behind, the ramp's side to the left but for a jump
             return y < 0 or x < 0.5 and self.clock.now() - self.jumped > 0.5
-        return x < -2 <= self.x and y > -2.5  # on the ramp, below the platform's edge
+        return x < -24 or x < -2 <= self.x and y > -2.5  # the grey wall; on the ramp, below the platform's edge
 
     def go_on(self, s):
         super().go_on(s)
@@ -766,7 +837,7 @@ class RampAndCannon(Ground):
             self.x = -0.5  # up
 
     def sees(self, name):
-        return self.x < -2 and math.hypot(self.x + 7, self.y + 5) < 3.5
+        return self.x < -2 and math.hypot(self.x + 7, self.y - self.circle) < 3.5
 
 
 class ToTheCannon(unittest.TestCase):
@@ -790,7 +861,13 @@ class ToTheCannon(unittest.TestCase):
     def test_a_jump_that_fell_short(self):
         again, ground = self.go(short=1)
         self.assertEqual((again, ground.jumps), (1, 2))
-        self.assertLess(ground.clock.now(), 25)
+        self.assertLess(ground.clock.now(), 27)
+
+    def test_past_behind_the_circle(self):
+        """2026-12-30: it was up there, too near the hives, and ran on to the grey wall."""
+        again, ground = self.go(circle=3)
+        self.assertEqual((again, ground.jumps, ground.runner.log.count("route cannon_back")), (0, 1, 1))
+        self.assertLess(ground.clock.now(), 16)
 
     def test_it_gives_up(self):
         with self.assertRaises(RouteFailed) as failed:
@@ -798,7 +875,7 @@ class ToTheCannon(unittest.TestCase):
         self.assertEqual((failed.exception.on_fail, failed.exception.route), ("reset", "cannon_again"))
 
     def test_the_second_jump_is_the_first_ones(self):
-        self.assertEqual(load_route("natro_cannon")["steps"][:2], load_route("cannon_again")["steps"][3:5])
+        self.assertEqual(load_route("natro_cannon")["steps"][:2], load_route("cannon_again")["steps"][6:8])
 
 
 class Fly(unittest.TestCase):

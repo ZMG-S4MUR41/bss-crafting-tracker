@@ -10,7 +10,6 @@ another field with the same mobs. Two ways save that:
 
 Tiles are in our own way of facing, with the hives behind: x to the right, y away from the hives."""
 
-import math
 
 from bss.macro.engine import TaskFailed
 
@@ -33,7 +32,7 @@ HOPS = {
 AGAINST = 3   # tiles more than up to a ledge, so that it surely stands against it
 BEYOND = 4    # tiles from the foot of a ledge to where a jump on to it ends
 LAND_S = 0.5  # until it stands again after that
-AT_WALL = 45  # tiles to the ramp's side at most, where a way home doesn't say how far from it it comes out
+AT_WALL = 20  # tiles to the ramp's side where the way home doesn't say it: from Rose, worked out on the map of test_routes
 TRIES = 2     # a hop that ended somewhere else so often isn't taken again in this run
 
 
@@ -96,5 +95,6 @@ def home_as_far_as_the_row(route):
 
 
 def slot_for(tiles):
-    """The hive from which it is at least so far to the ramp: every way out begins with the walk there from the own one."""
-    return min(6, max(1, math.ceil((tiles + 5) / 9.2)))
+    """The place on the row so far from the ramp, as a hive's number (2.5: between the second and the third). Every way out
+    begins with the walk along the row from the own one's; pad k is 9.6 x k - 5.6 tiles from the ramp."""
+    return (tiles + 5.6) / 9.6

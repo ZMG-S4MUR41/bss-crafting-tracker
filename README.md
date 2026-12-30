@@ -228,7 +228,8 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   "Make honey only with a full backpack" off, it makes honey after every stay (`tasks.FULL_BAG`).
 - **Hive balloon**: when the bag is empty after making honey the macro stays at the hive until the balloon over it is used up too, because
   only then does the game give the Balloon Blessing. That takes up to 10 minutes longer; what is left after that stays in
-  the balloon for the next visit. When honey isn't only made of a full backpack, it
+  the balloon for the next visit. A quest that is ready to be handed in ends that stay, unless the last blessing was over
+  2½ hours ago: then the balloon is finished first. When honey isn't only made of a full backpack, it
   also comes home from a single field with an almost empty bag when the last time was over 45 minutes ago. Near the end of a run a dispenser that is ready comes before the balloon. Switch it off on the
   Macro page under **Settings**. Not yet tried in the game.
 

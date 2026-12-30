@@ -6,10 +6,12 @@ object, {kind: args}, for example {"walk": {"tiles": 3, "keys": ["w"]}}. Short f
 {"confirm": "detector"}.
 
 Step kinds and their fields (* = required):
-  walk          tiles*, keys*, stop_at_wall
-                tiles is a number or {"per_slot": a, "plus": b} = a*slot + b. stop_at_wall {"least": n}: a walk
+  walk          tiles*, keys*, stop_at_wall, until_prompt
+                tiles is a number or {"per_slot": a, "plus": b} = a*slot + b, with "least" never less than that.
+                stop_at_wall {"least": n}: a walk
                 against a wall on purpose, let go once the view stands still (wall.py), but never before n tiles:
                 where the wall surely is when the walk began where it should. tiles is still the most it walks
+                until_prompt {"least": tiles}: over once a prompt comes up, whatever it says, after so many tiles or more. For where the next pad on the hive row begins; nothing is pressed
   to_pad        from_ramp or keys and tiles, fallback_route
                 along the hive row, about 3 tiles out from it, until the own hive's prompt shows. from_ramp: how many
                 tiles from the ramp's side it starts (the slot then says which way and how far); or keys and tiles
@@ -46,6 +48,7 @@ Every in-game number in the shipped route files is a placeholder until "measured
 
 import contextlib
 import json
+import math
 
 from bss.core.contracts import KEYS
 from bss.macro.movement import Directions
@@ -58,7 +61,7 @@ OPPOSITE = {"w": "s", "s": "w", "a": "d", "d": "a"}
 
 # kind -> (required fields, optional fields)
 STEP_FIELDS = {
-    "walk": (("tiles", "keys"), ("stop_at_wall",)),
+    "walk": (("tiles", "keys"), ("stop_at_wall", "until_prompt")),
     "to_pad": ((), ("from_ramp", "keys", "tiles", "fallback_route")),
     "rotate": (("presses",), ()),
     "zoom": (("presses",), ()),
@@ -125,7 +128,7 @@ def _check_tiles(v):
         if v < 0:
             raise RouteError(f"tiles can't be negative, got {v}")
         return False
-    if isinstance(v, dict) and set(v) <= {"per_slot", "plus"} and "per_slot" in v:
+    if isinstance(v, dict) and set(v) <= {"per_slot", "plus", "least"} and "per_slot" in v:
         if not all(_is_number(x) for x in v.values()):
             raise RouteError(f"per_slot and plus must be numbers, got {v!r}")
         return True
@@ -199,6 +202,11 @@ def _check_step(kind, args):
             if not isinstance(wall, dict) or set(wall) != {"least"}:
                 raise RouteError(f"walk: stop_at_wall must be {{'least': tiles}}, got {wall!r}")
             _check_number(wall, "least", minimum=0)
+        prompt = args.get("until_prompt")
+        if prompt is not None:
+            if not isinstance(prompt, dict) or set(prompt) != {"least"}:
+                raise RouteError(f"walk: until_prompt must be {{'least': tiles}}, got {prompt!r}")
+            needs_slot = _check_tiles(prompt["least"]) or needs_slot
     elif kind == "to_pad":
         needs_slot = "from_ramp" in args
         if needs_slot == ("keys" in args) or ("keys" in args) != ("tiles" in args):
@@ -320,7 +328,7 @@ def load_route(name, folder=ROUTES_DIR):
 
 def resolve_tiles(tiles, hive_slot):
     if isinstance(tiles, dict):
-        return tiles["per_slot"] * hive_slot + tiles.get("plus", 0)
+        return max(tiles["per_slot"] * hive_slot + tiles.get("plus", 0), tiles.get("least", -math.inf))
     return tiles
 
 
@@ -336,6 +344,7 @@ class RouteRunner:
     SETTLE_MS = 150
     OVERSHOOT_BACK_TILES = 0.5
     MOST_LOG = 2000  # lines kept of it: a run can last for days
+    BEFORE = 6  # tiles before the least of an until_prompt from which on it is looked for, to see it come up
     WATCHED = 12  # tiles before the least of a stop_at_wall from which on it is looked at: it has to be seen moving first
 
     def __init__(self, controller, walker, detect, hive_slot=1, folder=ROUTES_DIR):
@@ -403,6 +412,20 @@ class RouteRunner:
         if tiles < 0:
             raise RouteFailed(name, i, step, "abort", f"tiles worked out negative ({tiles:g})")
         keys, wall = self._keys(args["keys"]), args.get("stop_at_wall")
+        up = getattr(self.detect, "prompt_up", None)
+        if args.get("until_prompt") and up:
+            least, looks, there = resolve_tiles(args["until_prompt"]["least"], self.hive_slot), [], []
+
+            def met(walked):
+                if walked < least - self.BEFORE:
+                    return False
+                looks.append(bool(up()))
+                if looks[-2:] == [False, True] and walked >= least:
+                    there.append(walked)
+                return bool(there)
+            self.walker.walk(tiles, *keys, stop=met)
+            self.log.append(f"{''.join(keys)} {tiles:g}: " + (f"a prompt after {there[0]:.1f}" if there else "no prompt"))
+            return
         if not wall or not self.wall:
             self.walker.walk(tiles, *keys)
             return
@@ -441,8 +464,8 @@ class RouteRunner:
         if at is None:
             return self._run(args["name"])
         self.hive_slot, self.on_row = at, None
-        try:  # its first step backs off the pad into the hive: here that is the gap between two of them (2026-12-29)
-            self._run(args["name"], 1)
+        try:
+            self._run(args["name"])
         finally:
             self.hive_slot = own
 

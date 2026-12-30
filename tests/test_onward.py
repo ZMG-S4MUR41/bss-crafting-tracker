@@ -55,12 +55,11 @@ class Ways(unittest.TestCase):
             route = load_route(way_home(field))
             steps, tiles = onward.home_as_far_as_the_row(route)
             self.assertEqual(steps, len(route["steps"]) - 1, field)
-            self.assertGreaterEqual(9.2 * onward.slot_for(tiles), tiles + 1, field)
+            self.assertAlmostEqual(9.6 * onward.slot_for(tiles) - 5.6, tiles, msg=field)
         self.assertIsNone(onward.home_as_far_as_the_row({"steps": [{"walk": {"tiles": 1, "keys": ["w"]}}]}))
 
     def test_the_next_way_out_begins_there(self):
-        """And only that one: after it the character stands at its own hive again. Between two hives it doesn't back up first:
-        on 2026-12-29 it stood in the gap there and never got to the cannon."""
+        """And only that one: after it the character stands at its own hive again."""
         ran = []
         with tempfile.TemporaryDirectory() as folder:
             for name, steps in (("natro_ramp", [{"walk": {"tiles": 10, "keys": ["s"]}},
@@ -75,7 +74,7 @@ class Ways(unittest.TestCase):
             with mock.patch.object(RouteRunner, "check", lambda self, name: None):
                 runner.run("gtf_x")
                 runner.run("gtf_x")
-        self.assertEqual((ran, runner.hive_slot, runner.on_row), ([46.0, 10, 18.4], 2, None))
+        self.assertEqual((ran, runner.hive_slot, runner.on_row), ([10, 46.0, 10, 18.4], 2, None))
 
 
 class Arriving(unittest.TestCase):

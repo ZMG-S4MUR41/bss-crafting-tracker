@@ -226,6 +226,11 @@ class Claim(unittest.TestCase):
         slot = rj.claim_hive(walker, ocr, frame, lambda k, s: taps.append(k), press=press, log=lambda m: None, **kw)
         return slot, taps, walker
 
+    def test_a_doubtful_distance_keeps_the_known_number(self):
+        """2026-12-30: hive 2 came up at 17 tiles, was taken for the third, and every walk after that was too long."""
+        for tiles, known, slot in ((17, 2, 2), (17, None, 3), (12, 2, 2), (22, 2, 3), (31, 2, 4)):
+            self.assertEqual(self.sweep(tiles, "Make Honey", press=False, mine_only=True, known=known)[0], slot, (tiles, known))
+
     def test_mine_only_passes_free_hives(self):
         # looking for your own hive (walking home with the wrong slot): a free hive isn't yours
         slot, taps, _ = self.sweep(12, "Claim Hive", press=False, mine_only=True)

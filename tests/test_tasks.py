@@ -16,7 +16,7 @@ from bss.macro.died import DeathWatch, Died
 from bss.macro.engine import Engine, TaskFailed
 from bss.macro.errands import ErrandState
 from bss.macro.routes import RouteFailed
-from bss.macro.tasks import (ConvertTask, GatherTask, OneFieldTask, RotationTask, honey_first, orient_at_hive,
+from bss.macro.tasks import (ConvertTask, GatherTask, OneFieldTask, RotationTask, blessing_old, honey_first, orient_at_hive,
                              walk_home)
 
 
@@ -386,6 +386,18 @@ class Balloon(unittest.TestCase):
         self.assertEqual(dict(pad.said)["balloon"]["how"], "errand")
         pad.bag, pad.said[:], pad.ctx.state["need_convert"] = 2.0, [], True
         self.assertTrue(pad.convert()["used_up"])
+
+    def test_a_blessing_long_ago_comes_first(self):
+        """The rule of live.make_tasks: a finished quest ends the stay only while the last blessing isn't 2.5 hours old."""
+        with tempfile.TemporaryDirectory() as d:
+            now, hows = [5e5], []
+            for later in (0, 3000, 6100, 3000):  # never one; 50 minutes after it; 2 h 32 min after it; 50 minutes again
+                now[0] += later
+                pad = HivePad(balloon=30)
+                pad.ctx.errands, pad.ctx.now = ErrandState(Path(d) / "state.json"), lambda: now[0]
+                ConvertTask(balloon=True, errand=lambda ctx: not blessing_old(ctx)).run(pad.ctx)
+                hows.append(dict(pad.said)["balloon"]["how"])
+        self.assertEqual(hows, ["banner", "errand", "banner", "errand"])
 
     def test_nothing_in_the_balloon(self):
         for bag in (0, 3):

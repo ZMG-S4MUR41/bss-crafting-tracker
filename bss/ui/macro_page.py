@@ -650,7 +650,8 @@ class MacroPage:
         one_field = self.macro["mode"] == "field" and len(self.macro_fields()) == 1
         self.macro_help(row, ("After making honey, but at most every 40 minutes, it stays" if full else
                               "At most every 40 minutes it stays") + " at the hive up to 10 minutes longer, until the balloon "
-                             "is used up. That brings the Balloon Blessing." + (
+                             "is used up. That brings the Balloon Blessing. A finished quest is handed in first, "
+                             "unless the last blessing was over 2½ hours ago." + (
                                  " When the last time was over 45 minutes ago, it comes home with an almost empty bag too."
                                  if one_field and not full else ""))
 

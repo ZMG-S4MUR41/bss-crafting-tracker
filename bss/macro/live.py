@@ -65,7 +65,7 @@ from bss.macro import settings as macro_settings
 from bss.macro.vicious import FIELDS as VICIOUS_FIELDS, HuntTask, ViciousWatch, night_in
 from bss.macro.webhook import Notifier
 from bss.tracker import handed_in
-from bss.macro.tasks import (FULL_BAG, ConvertTask, GatherTask, OneFieldTask, QuestTask, RotationTask, at_hive, beesmas_turn,
+from bss.macro.tasks import (FULL_BAG, ConvertTask, GatherTask, OneFieldTask, QuestTask, RotationTask, at_hive, beesmas_turn, blessing_old,
                              on_pad, orient_at_hive, read_bag, recover, reset_to_hive, walk_home)
 
 
@@ -149,7 +149,8 @@ def rescan_slot(ctx, ocr, drv):
     yours: use it from now on. The character ends on the pad."""
     say = lambda m: ctx.log("hive", message=m)  # noqa: E731
     slot = claim_hive(ctx.walker, ocr, drv.game_frame, ctx.controller.tap, facing_hives=False, press=False, log=say,
-                      mine_only=True, is_mine=lambda: ctx.detect("hive_banner") is True)
+                      mine_only=True, is_mine=lambda: ctx.detect("hive_banner") is True,
+                      known=None if ctx.state.get("slot_unknown") else ctx.runner.hive_slot)
     if slot is None:
         return False
     if slot != ctx.runner.hive_slot and not ctx.state.get("slot_unknown"):
@@ -898,8 +899,8 @@ def make_tasks(ctx, settings, gather, names, fields, read_quests, click=True, ma
             to_hand_in=to_hand_in, ways=bool(pins and by_task), calls_home=calls_home, keep_mobs=keep_mobs,
             glance=pins and pins.glance, knows=pins and pins.knows)
         tasks.append(quests)
-        first = convert.errand  # the balloon can wait, a finished quest shouldn't
-        convert.errand = lambda ctx: quests.hand_in_waits(ctx) or bool(first and first(ctx))
+        first = convert.errand  # the balloon can wait, a finished quest shouldn't; unless the blessing is long over
+        convert.errand = lambda ctx: quests.hand_in_waits(ctx) and not blessing_old(ctx) or bool(first and first(ctx))
         return tasks
     turns = [f for f in settings["rotation"] if f in fields]
     if len(turns) > 1:

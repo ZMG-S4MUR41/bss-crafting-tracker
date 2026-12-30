@@ -301,7 +301,7 @@ class Others(unittest.TestCase):
                     self.assertEqual((c.held, backend.held), (set(), set()))
                     self.assertGreater(len(backend.path), 1)
                     # Natro gives a path 120 s; to the Moon on foot isn't used (memory.switched_on)
-                self.assertLess(c.clock.now(), 125 if name == "gtc_night_mm" else 120)
+                self.assertLess(c.clock.now(), 128 if name == "gtc_night_mm" else 120)
 
     def test_e_only_to_fire_the_cannon_and_only_when_it_is_seen(self):
         for name in OTHERS + BY_HAND + AFTER:

@@ -32,6 +32,7 @@ HOP = "another server was asked for"  # it ends a stay as well: hop.py
 NIGHT = "it got dark"  # and a stay, see GatherTask.dark
 BALLOON_AGAIN_S = 2700  # the Balloon Blessing runs out after about an hour: home for one after 45 minutes
 BALLOON_REST_S = 2400   # and no stay for one sooner than 40 minutes after the last, whatever else goes home
+BLESSING_OLD_S = 9000   # the last blessing so long ago (2.5 hours): then the balloon comes before a finished quest
 # With the camera straight above (GatherTask.tend_camera): so long without the sprinkler and it goes level, as something
 # hangs over the picture (the trees in Pine Tree). It stays so for LEVEL_S, twice as long each time that comes soon again
 BLIND_S, LEVEL_S, LEVEL_MOST = 25, 180, 900
@@ -2266,6 +2267,16 @@ def balloon_rests(ctx):
     return at is not None and ctx.controller.clock.now() - at < BALLOON_REST_S
 
 
+def blessing_old(ctx):
+    """Whether the balloon was last used up BLESSING_OLD_S ago or longer, or never as far as is known. Kept beside the
+    errands' times. On 2026-12-29 the last one was 23 hours old: each time a finished quest had ended the stay."""
+    errands = getattr(ctx, "errands", None)
+    if errands is not None:
+        return errands.due("blessing", ctx.now())
+    at = ctx.state.get("blessed_at")
+    return at is None or ctx.controller.clock.now() - at >= BLESSING_OLD_S
+
+
 class ConvertTask(Task):
     """At the hive: press E on "Make Honey" and wait until the bag is empty.
 
@@ -2505,6 +2516,10 @@ class ConvertTask(Task):
                 c.wait(self.poll_s)
         finally:
             ctx.state["converting"] = False
+        if done:
+            ctx.state["blessed_at"] = c.clock.now()
+            if getattr(ctx, "errands", None) is not None:
+                ctx.errands.mark("blessing", ctx.now(), BLESSING_OLD_S)
         note(ctx, "balloon", seconds=round(c.clock.now() - start, 1), how=how, used_up=done)
         return how
 

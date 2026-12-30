@@ -1001,6 +1001,8 @@ class Night(unittest.TestCase):
         self.ctx.errands.mark("giver:Polar Bear", self.ctx.now(), wait=600)
         self.assertFalse(convert.errand(self.ctx))  # he was just talked to
         self.ctx.errands.mark("giver:Polar Bear", self.ctx.now(), wait=0)
+        self.assertFalse(convert.errand(self.ctx))  # no blessing for 2.5 hours, as far as is known: the balloon first
+        self.ctx.errands.mark("blessing", self.ctx.now(), wait=9000)
         self.assertTrue(convert.errand(self.ctx))
         self.assertTrue(quests.ready(self.ctx) and quests.priority > errands.DispenserTask.priority)
 

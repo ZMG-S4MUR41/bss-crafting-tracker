@@ -1,0 +1,12 @@
+{
+  "name": "cannon_back",
+  "measured": false,
+  "method": "walk",
+  "note": "When natro_cannon ran on without the cannon's prompt. Filmed on 2026-12-30: it had got up the ramp but came out about 2 tiles too near the hives, and went past behind the cannon's circle as far as the grey wall. So 3 tiles ahead and back the same way. Whoever fell to the ground beside the ramp walks along the hives by this, and cannon_again begins there. Never presses E.",
+  "lands": "cannon",
+  "facing": "away_from_hive",
+  "steps": [
+    {"walk": {"tiles": 3, "keys": ["w"]}},
+    {"strafe_until": {"keys": ["d"], "detector": "cannon_prompt", "max_s": 3, "settle_ms": 500, "overshoot_back_tiles": 1.5, "back_tries": 9, "fallback_route": "cannon_again", "on_fail": "reset"}}
+  ]
+}
