@@ -2,10 +2,10 @@
   "name": "cannon_back",
   "measured": false,
   "method": "walk",
-  "note": "When natro_cannon and cannon_jump ran on without the cannon's prompt. Filmed on 2026-12-30: mostly it was up there and stood pushed against the cannon itself, whose circle was right behind it. So back and left at once. Then cannon_again. Never presses E.",
+  "note": "When natro_cannon and cannon_jump ran on without the cannon's prompt. Filmed on 2026-12-30: mostly it was up there and stood pushed against the cannon itself, whose circle was right behind it. So back and left at once, in short steps and 6 tiles at most: the circle is 3 to 6 tiles behind the cannon, and at 10 the Ticket Shop's tent begins. By time it was, until later that day, and with Haste it ran into there. Then cannon_again. Never presses E.",
   "lands": "cannon",
   "facing": "away_from_hive",
   "steps": [
-    {"strafe_until": {"keys": ["s", "a"], "detector": "cannon_prompt", "settle_ms": 500, "overshoot_back_tiles": 1.5, "back_tries": 3, "max_s": 1, "fallback_route": "cannon_again", "on_fail": "reset"}}
+    {"strafe_until": {"keys": ["s", "a"], "detector": "cannon_prompt", "step_tiles": 1.5, "max_tiles": 6, "max_s": 1, "settle_ms": 400, "fallback_route": "cannon_again", "on_fail": "reset"}}
   ]
 }

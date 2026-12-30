@@ -95,6 +95,7 @@ class GatherTask(Task):
     SAY_S = 60     # between two lines in the log about how far the objective is
     for_quest = False  # whether this stay is for a quest (QuestTask says so)
     left_for = None    # why the last stay ended
+    placed = False     # whether the picture was sure of the field it stands in (find_middle)
     stayed = None      # and how many seconds it was in the field, without the ways
     ASTRAY_S = 12  # seconds the feed has to name only other fields: near an edge it does so for a moment
     above, course = False, None  # whether the camera is straight above; what is known of the tokens, during a stay
@@ -189,7 +190,7 @@ class GatherTask(Task):
         if ctx.state.get("facing_unknown"):  # the way home before this failed too: the route would be walked blind
             walk_home(ctx)
         ctx.state["where"] = "arriving"  # the route's last step confirms arrival (bag starts filling)
-        self.arrived, self.out = False, None
+        self.arrived, self.out, self.placed = False, None, False
         self.track = self.leash = None  # of the last visit
         self.come(ctx)
         ctx.state["where"] = "field"
@@ -1079,6 +1080,7 @@ class GatherTask(Task):
         off, looks, why = walk_to_middle(look, step, counted, beside(self.field) if refused else None)
         if self.steps:
             self.steps.place = middle
+        self.placed = not why
         if why:
             note(ctx, "warn", task=self.name, message=f"not sure where the middle of {self.field} is ({why}): walked "
                                                       f"{off}, the sprinkler may stand off it")
@@ -2653,7 +2655,7 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     falls back to home_approach (line up on the hive walls and the ramp, look again). done: how many of that
     route's steps are walked already.
     With the camera facing any way (state["facing_unknown"]) the hives tell which, when it is near them."""
-    failed = getattr(ctx.runner, "failed", None)
+    failed, tried = getattr(ctx.runner, "failed", None), getattr(ctx.runner, "tried", ())
     turn_back(ctx)  # a pattern may have turned the camera
     on_pad, field = at_hive(ctx.detect), ctx.state.get("field_here")
     if ctx.state.get("facing_unknown") and face_by_hives(ctx, near=on_pad):
@@ -2683,6 +2685,8 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     # When the second try at the cannon failed too it stands in the lane behind the ramp, not in front of the hives:
     # home_approach found nothing from there in 23 of 23 times, 36 s each, and leave_alcove next did in 20 of them
     # (the log up to 2026-12-27). Or it is up beside the cannon: leave_cannon is home from either in 8 s (2026-12-30).
+    # When home_approach was a part of what failed just now, not once more: out of the lane first. (2026-12-30: beside the
+    # Ticket Shop's tent it only went round that, and leave_alcove, ahead out of there, would have come 40 s later.)
     # Lost (most often somewhere around the hives), or the field's way home failed: line up on the hive
     # walls; then, in case the character is wedged, escape moves and line up once more. Reset only after.
     # Those moves need the camera facing away from the hives. When it may face any way (state
@@ -2697,9 +2701,14 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     # In the Blue HQ, its portal not found, there are no hives to look for (2026-12-24: over two minutes of that).
     tries = [] if indoors or ctx.state.get("facing_unknown") else \
         (scan if ctx.state.get("slot_unknown") else []) + \
-        (["home_approach"] if not names and failed != "cannon_again" else []) \
+        (["home_approach"] if not names and failed != "cannon_again" and "home_approach" not in tried else []) \
         + (["leave_cannon"] if failed == "cannon_again" else []) + ["leave_alcove"] + scan + ["unstick"]
-    for how in tries:
+    in_tent = False
+    while tries:
+        if not in_tent and tries[0] != "leave_cannon" and ctx.detect("in_tent") is True:
+            in_tent = True  # the others all begin backwards, deeper into it; leave_cannon goes out through its door first
+            tries.insert(0, "leave_cannon")
+        how = tries.pop(0)
         try:
             if how == "rescan":
                 if not ctx.rescan_slot():

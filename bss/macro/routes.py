@@ -63,6 +63,8 @@ OPPOSITE = {"w": "s", "s": "w", "a": "d", "d": "a"}
 STEP_FIELDS = {
     "walk": (("tiles", "keys"), ("stop_at_wall", "until_prompt")),
     "to_pad": ((), ("from_ramp", "keys", "tiles", "fallback_route")),
+    "out_of_tent": ((), ("then",)),
+    "out_of_gap": (("then",), ()),
     "rotate": (("presses",), ()),
     "zoom": (("presses",), ()),
     "tilt": (("presses",), ()),
@@ -71,7 +73,7 @@ STEP_FIELDS = {
     "wait": (("ms",), ()),
     "route": (("name",), ()),
     "strafe_until": (("keys", "detector", "max_s"),
-                     ("overshoot_back_tiles", "back_tries", "poll_ms", "settle_ms", "on_fail", "step_tiles",
+                     ("overshoot_back_tiles", "back_tries", "poll_ms", "settle_ms", "on_fail", "step_tiles", "max_tiles",
                       "fallback_route", "both_ways")),
     "cannon": (("hold", "deploy_after_ms", "glide_ms"), ("post_rotate", "land_ms")),
     "fly": (("actions",), ("land_ms",)),
@@ -230,8 +232,10 @@ def _check_step(kind, args):
     elif kind == "strafe_until":
         _check_move_keys(args["keys"], "keys")
         _check_number(args, "max_s", minimum=0)
-        for f in ("overshoot_back_tiles", "poll_ms", "settle_ms", "step_tiles"):
+        for f in ("overshoot_back_tiles", "poll_ms", "settle_ms", "step_tiles", "max_tiles"):
             _check_number(args, f, minimum=0)
+        if "max_tiles" in args and not args.get("step_tiles"):
+            raise RouteError("strafe_until: max_tiles only goes with step_tiles")
     elif kind == "cannon":
         _check_move_keys(args["hold"], "hold", allow_empty=True)
         for f in ("deploy_after_ms", "glide_ms", "land_ms"):
@@ -361,6 +365,7 @@ class RouteRunner:
         self._running = []  # names of the routes that are being run, each inside the one before
         self.wall = None  # makes the watch of one walk with stop_at_wall (wall.Wall); without it they are walked in full
         self.failed = None  # the route a step of which failed in the run before
+        self.tried = set()  # and all the routes that run had walked by then
         self.on_row = None  # it doesn't stand at the own hive but at the one with this number: for the next way out only
 
     def route(self, name):
@@ -376,6 +381,8 @@ class RouteRunner:
             kind, args = normalise_step(step)
             if kind == "route":
                 self.check(args["name"], _stack + (name,))
+            elif kind in ("out_of_tent", "out_of_gap") and args.get("then"):
+                self.check(args["then"], _stack + (name,))
             elif kind in ("strafe_until", "to_pad") and args.get("fallback_route"):
                 self.route(args["fallback_route"])  # must exist; it runs at most once, so may loop back
 
@@ -383,11 +390,13 @@ class RouteRunner:
         """first, end: only these of its steps, as in steps[first:end]."""
         self.check(name)
         del self.log[:-self.MOST_LOG]
-        self.failed = None
+        self.failed, self.tried = None, set()
+        began = len(self.log)
         try:
             self._run(name, first, end)
         except RouteFailed as e:
             self.failed = e.route
+            self.tried = {line[6:] for line in self.log[began:] if line.startswith("route ")}
             raise
         finally:
             self.on_row = None
@@ -399,7 +408,8 @@ class RouteRunner:
         try:
             for i, step in list(enumerate(route["steps"]))[first:end]:
                 kind, args = normalise_step(step)
-                getattr(self, f"_do_{kind}")(name, i, step, args)
+                if getattr(self, f"_do_{kind}")(name, i, step, args) == self.THERE:
+                    break
         finally:
             self._running.pop()
 
@@ -491,14 +501,10 @@ class RouteRunner:
                 again = args.get("fallback_route")
                 # Nor the way it is on already: home_approach was walked twice in each try, 80 s of it, and never once
                 # found the second time what it hadn't the first (2026-12-23)
-                if not again or getattr(self, "_in_fallback", False) or again in self._running:
+                if not again or again in self._running:
                     raise
                 self.log.append(f"{detector} not found; trying again via {again}")
-                self._in_fallback = True
-                try:
-                    return self._run(again)
-                finally:
-                    self._in_fallback = False
+                return self._run(again)
         up = getattr(self.detect, "prompt_up", None) if detector.endswith("_prompt") and "|" not in detector else None
         found = self._run_to_prompt(keys, detector, args, 0.01, up) if up else self._run_until(
             keys, detector, args["max_s"], poll)
@@ -580,7 +586,9 @@ class RouteRunner:
         (the hive pad: OCR takes long enough that walking on through it loses the prompt)."""
         size = args["step_tiles"]
         from bss.macro.movement import STUDS_PER_TILE
-        steps = max(1, int(round(args["max_s"] * self.walker._speed() / STUDS_PER_TILE / size)))
+        # max_tiles, where running further ends somewhere it shouldn't: by time it is half as far again with Haste
+        most = args.get("max_tiles") or args["max_s"] * self.walker._speed() / STUDS_PER_TILE
+        steps = max(1, int(round(most / size)))
         settle = args.get("settle_ms", self.SETTLE_MS) / 1000
         legs = [(keys, steps)]
         if args.get("both_ways"):  # not ahead: go back past the start and as far the other way
@@ -672,6 +680,62 @@ class RouteRunner:
                     return True
             tiles += back
         return False
+
+    # -- out_of_tent
+    TENT = 26  # tiles from its back wall to the cannon's circle, and some
+
+    def _do_out_of_tent(self, name, i, step, args):
+        """Out of the Ticket Shop's tent, when it stands in there, to the cannon's circle. The tent's door is 5 tiles
+        behind the circle, and all the ways home begin by walking backwards, only deeper into it (2026-12-30: 3 minutes,
+        until it was stopped by hand). So ahead against the front wall, and along that until the door lets it out. then:
+        the route from the circle on, only when it was in there."""
+        if self.detect("in_tent") is not True or self.detect("cannon_prompt") is True:  # the cannon is red as well
+            return
+        self.log.append("in the Ticket Shop's tent; out through its door")
+        self._through_the_door(name, i, step)
+        if args.get("then"):
+            self._run(args["then"])
+
+    GAP = 14  # tiles from its end to the cannon's circle, and some
+    THERE = "there"  # a step says that: the rest of its route isn't needed any more
+
+    def _do_out_of_gap(self, name, i, step, args):
+        """Out of the gap between that tent and the first hive, if it stands in there after walking ahead. A post of the
+        hive half closes it: straight ahead the character is caught on that for good, ahead and left at once it is at
+        the cannon's circle after 12 tiles (2026-12-30). From there on by the route then; the rest of this one isn't
+        needed. No cannon there: it wasn't in the gap, and the same way back."""
+        if self._ahead_to_cannon(self.GAP, "w", "a"):
+            self.log.append("out of the gap beside the Ticket Shop's tent")
+            self._run(args["then"])
+            return self.THERE
+        self.walker.walk(self.GAP, "s", "d")
+        return None
+
+    def _through_the_door(self, name, i, step):
+        if self._ahead_to_cannon(self.TENT):
+            return
+        # The door is in the middle, 5 tiles from either corner. The things for sale stand on both sides of the way to it:
+        # caught behind one it came out on the right, along the wall, and then the door was to the left (2026-12-30)
+        for keys, tries in (("a", 4), ("d", 8), ("a", 7)):
+            for _ in range(tries):
+                self.walker.walk(1.5, keys)
+                if self._ahead_to_cannon(8):
+                    return
+        raise RouteFailed(name, i, step, "reset", "the way out of the Ticket Shop's tent not found")
+
+    def _ahead_to_cannon(self, tiles, *keys):
+        """Straight on until the cannon's prompt. The shop's is up nearly everywhere in the tent, but not at its door."""
+        up = getattr(self.detect, "prompt_up", None) or (lambda: self._seen("cannon_prompt") is True)
+        gone = [] if up() else [True]
+
+        def stop(_walked):
+            if up():
+                return bool(gone)
+            gone.append(True)
+            return False
+        self.walker.walk(tiles, *(keys or ("w",)), stop=stop)
+        self.controller.wait(self.SETTLE_MS / 1000)
+        return self._seen("cannon_prompt") is True
 
     def _do_cannon(self, name, i, step, args):
         c = self.controller

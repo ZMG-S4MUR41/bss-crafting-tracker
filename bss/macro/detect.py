@@ -19,6 +19,15 @@ IN_FIELD_GAP = 2.0    # calls further apart than this start a new burst
 PERCENT = ("backpack_pct",)  # detectors whose 0..1 answer is reported as a percentage
 
 
+def in_tent(frame):
+    """Whether it stands in the Ticket Shop's tent, camera facing away from the hives: its right wall fills that side of
+    the picture. (2026-12-30: 0.93 to 1 of the points red in 24 pictures from all over the tent but its doorway; of some
+    1,860 from elsewhere one had more than 0.87, right against the red cannon.)"""
+    points = [frame.pixel(int(frame.width * (0.80 + 0.01 * i)), int(frame.height * (0.16 + 0.02 * k)))
+              for i in range(13) for k in range(10)]
+    return sum(r >= 90 and g * 4 <= r and b * 4 <= r for r, g, b in points) >= 0.9 * len(points)
+
+
 class Detect:
     def __init__(self, profile, frame_source, clock, ocr=None, allow_uncalibrated=False):
         self.profile = profile
@@ -43,6 +52,9 @@ class Detect:
     def value(self, name):
         if name == "in_field":
             return self._in_field()
+        if name == "in_tent":
+            frame = self.frame()
+            return None if frame is None else in_tent(frame)
         det = self.profile.detectors.get(name)
         if det is None or (not det.calibrated and not self.allow_uncalibrated):
             return None

@@ -136,6 +136,19 @@ class Visit(unittest.TestCase):
         self.assertEqual(self.ctx.state["field_here"], "Clover")
         self.assertEqual(self.watch.calls[-1], "close")
 
+    def test_the_feed_still_names_the_field_before(self):
+        """2026-12-30: in Cactus, as the picture showed, and after 8 seconds "landed in Pine Tree"."""
+        def before(world, ctx):
+            ctx.fields_here = lambda: ["Clover"]
+
+            def sure(*_a, **_kw):
+                world.task.placed = True
+                return True
+            world.task.find_middle = sure
+        w = self.visit(prepare=before)
+        self.assertIsNone(w.failed)
+        self.assertEqual(self.ctx.state.get("field_here"), "Rose")
+
     def test_no_connection(self):
         def lost(_world, ctx):
             ctx.detect = type("Detect", (), {"value": staticmethod(lambda n: 5),

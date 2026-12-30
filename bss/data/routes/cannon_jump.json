@@ -7,6 +7,6 @@
   "facing": "away_from_hive",
   "steps": [
     {"keys": {"ops": [["down", "space"], ["down", "a"], ["ms", 100], ["up", "space"], ["tiles", 2], ["up", "a"]]}},
-    {"strafe_until": {"keys": ["a"], "detector": "cannon_prompt", "step_tiles": 1.5, "max_s": 1.1, "settle_ms": 400, "fallback_route": "cannon_back", "on_fail": "reset"}}
+    {"strafe_until": {"keys": ["a"], "detector": "cannon_prompt", "step_tiles": 1.5, "max_tiles": 7.5, "max_s": 1.1, "settle_ms": 400, "fallback_route": "cannon_back", "on_fail": "reset"}}
   ]
 }

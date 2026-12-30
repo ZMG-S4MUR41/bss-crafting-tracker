@@ -28,7 +28,7 @@ def route(*steps, name="t", params=None):
     return r
 
 
-MEASURED_ROUTES = {"natro_cannon", "gtc_blueberry_cannon", "reset_to_hive", "respawn", "hive_to_ramp", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "wf_dandelion", "orient_at_hive", "gtf_pumpkin", "leave_alcove", "gtq_bee", "gtc_extreme_mm", "leave_cannon"}  # checked in the game
+MEASURED_ROUTES = {"natro_cannon", "gtc_blueberry_cannon", "reset_to_hive", "respawn", "hive_to_ramp", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "wf_dandelion", "orient_at_hive", "gtf_pumpkin", "leave_alcove", "gtq_bee", "gtc_extreme_mm", "leave_cannon", "leave_platform"}  # checked in the game
 
 
 class Detector:
@@ -853,6 +853,85 @@ class RampAndCannon(Ground):
         return self.x < -2 and math.hypot(self.x + 7, self.y - (self.AGAINST - 0.5 if self.against else 0)) < 3.5
 
 
+class Tent(Ground):
+    """The Ticket Shop's tent as measured on 2026-12-30: x 0 is the middle of its door, y 0 against the red cannon."""
+
+    def __init__(self, x, y):
+        super().__init__(x, y, [(-20, -2.2, -10.5, -10), (2.2, 20, -10.5, -10), (-20, -6, -40, -10), (6, 20, -40, -10),
+                                (-20, 20, -40, -37), (-20, 20, 0.5, 5),
+                                (-4, -2, -18, -16), (2, 4, -18, -16), (-4, -2, -26, -24), (2, 4, -26, -24)])  # for sale
+        outer = self
+
+        class Detect:
+            def __call__(self, name):
+                return outer.sees(name)
+
+            def prompt_up(self):
+                outer.clock.sleep(0.05)
+                return outer.sees("cannon_prompt") or outer.y < -12 and not (outer.y > -14 and abs(outer.x) > 4)
+        self.runner.detect = Detect()
+
+    def sees(self, name):
+        return -6 <= self.y <= -3 and abs(self.x) < 4 if name == "cannon_prompt" else name == "in_tent" and self.y < -12
+
+
+class OutOfTheTent(unittest.TestCase):
+    """2026-12-30: a miss at the cannon ended in there, and every way home only went deeper into it."""
+
+    def test_from_anywhere_in_it_to_the_cannon(self):
+        for x in (-5, -3, 0, 1.5, 4, 5.4):
+            for y in (-35, -21, -13):
+                with self.subTest(x=x, y=y):
+                    tent = Tent(x, y)
+                    tent.runner._do_out_of_tent("leave_cannon", 0, {}, {})
+                    self.assertTrue(tent.sees("cannon_prompt"), (tent.x, tent.y))
+                    self.assertEqual(tent.held, set())
+                    self.assertLess(tent.clock.now(), 32)
+
+    def test_from_its_doorway(self):
+        """Not recognised from there: the first steps of the way home led into it, and the rest went on in there."""
+        tent = Tent(0, -11.5)
+        with self.assertRaises(RouteFailed):  # there are no hives in this world
+            tent.runner.run("leave_cannon")
+        log = tent.runner.log
+        self.assertEqual(log.count("in the Ticket Shop's tent; out through its door"), 1)
+        self.assertEqual(log.count("route leave_platform"), 2)
+
+    def test_out_of_the_gap_beside_it(self):
+        """Its end is half closed by a post: straight ahead it was caught on that for 30 tiles (2026-12-30)."""
+        gap = Tent(8.4, -34)
+        gap.walls = [(-20, 6.5, -40, -10), (9, 20, -40, -8), (8, 20, -10, -8), (-20, 20, 0.5, 5)]
+        gap.sees = lambda name: name == "cannon_prompt" and -6 <= gap.y <= -1 and abs(gap.x) < 7
+        gap.runner.detect.__class__.prompt_up = lambda _self: (gap.clock.sleep(0.05), gap.sees("cannon_prompt"))[1]
+        with self.assertRaises(RouteFailed):  # there are no hives in this world
+            gap.runner.run("leave_alcove")
+        self.assertIn("out of the gap beside the Ticket Shop's tent", gap.runner.log)
+        self.assertEqual(gap.runner.log[1], "out of the gap beside the Ticket Shop's tent", gap.runner.log[:4])
+
+    def test_not_in_the_gap_the_same_way_back(self):
+        field = Tent(40, 40)
+        field.walls = []
+        self.assertIsNone(field.runner._do_out_of_gap("leave_alcove", 2, {}, {"then": "leave_cannon"}))
+        self.assertLess(math.dist((field.x, field.y), (40, 40)), 0.5)
+
+    def test_nothing_is_done_outside(self):
+        tent = Tent(0, -5)
+        tent.runner._do_out_of_tent("leave_cannon", 0, {}, {})
+        self.assertEqual(tent.events, [])
+
+    def test_a_miss_doesnt_run_into_it(self):
+        """Back and left, with Haste too: the way is counted in tiles."""
+        for speed in (27, 40):
+            tent = Tent(9, -4)  # beside the circle, so its prompt never comes
+            tent.runner.walker.speed_fn, tent.speed = (lambda s=speed: s), speed
+            tent.sees = lambda name: False
+            with self.assertRaises(RouteFailed):
+                step = dict(tent.runner.route("cannon_back")["steps"][0]["strafe_until"])
+                step.pop("fallback_route")
+                tent.runner._do_strafe_until("cannon_back", 0, {}, step)
+            self.assertGreater(tent.y, -9)
+
+
 class ToTheCannon(unittest.TestCase):
     def go(self, **world):
         ground = RampAndCannon(**world)
@@ -887,7 +966,7 @@ class ToTheCannon(unittest.TestCase):
         """2026-12-30: it stood pushed against the cannon for 3 s, and then went to look for it along the hives."""
         again, ground = self.go(against=True)
         self.assertEqual((again, ground.jumps, ground.runner.log.count("route cannon_back")), (0, 1, 1))
-        self.assertLess(ground.clock.now(), 17)
+        self.assertLess(ground.clock.now(), 18)
 
     def test_it_gives_up(self):
         with self.assertRaises(RouteFailed) as failed:

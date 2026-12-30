@@ -40,7 +40,11 @@ class FightTask(GatherTask):
             self.counted_up = now[0] - had if now and had is not None else None
             note(ctx, "fought", task=self.name, reason=self.left_for, more=self.counted_up,
                  seconds=round(self.stayed, 1))
-            self.check_field(ctx)  # the bees gather a little all the same, so the feed names the field
+            # The bees gather a little all the same, so the feed names the field; but after so short a stay it can still
+            # be the field before (2026-12-29 and 30: at home in Cactus, "landed in Pine Tree", and got lost on its way
+            # home). When the picture has shown the field, that is what counts.
+            if not self.placed:
+                self.check_field(ctx)
             self.close_menu(ctx)
             self.step(ctx, home[0] - self.at[0], home[1] - self.at[1])
         except StopRequested:  # as GatherTask.gather has them

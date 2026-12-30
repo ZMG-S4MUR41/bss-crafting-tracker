@@ -95,6 +95,29 @@ class WalkHome(unittest.TestCase):
             self.assertEqual(walk_home(ctx), first)
             self.assertEqual(ran, [first])
 
+    def test_what_has_just_failed_isnt_tried_again_first(self):
+        ctx, ran = self.ctx()
+        ctx.runner.failed, ctx.runner.tried = "row_to_pad", {"gtf_cactus_cannon", "home_approach", "row_to_pad"}
+        self.assertEqual(walk_home(ctx), "leave_alcove")
+        self.assertEqual(ran, ["leave_alcove"])
+
+    def test_in_the_ticket_shops_tent_first_out_of_it(self):
+        """2026-12-30: all the other ways begin backwards, deeper into it."""
+        ctx, ran = self.ctx()
+        ctx.detect = lambda name: name == "in_tent"
+        self.assertEqual(walk_home(ctx), "leave_cannon")
+        self.assertEqual(ran, ["leave_cannon"])
+        ctx, ran = self.ctx(fail=("leave_cannon", "wf_pine_tree"))
+        ctx.detect, ctx.state["field_here"] = lambda name: name == "in_tent", "Pine Tree"
+        self.assertEqual(walk_home(ctx), "leave_alcove")
+        self.assertEqual(ran, ["wf_pine_tree", "leave_cannon", "leave_alcove"])
+
+    def test_the_tent_by_its_red_wall(self):
+        from bss.core.png import load_png
+        from bss.macro.detect import in_tent
+        for name, there in (("tent_back", True), ("tent_corner", True), ("tent_not_cannon", False)):
+            self.assertIs(in_tent(load_png(Path(__file__).parent / "pictures" / f"{name}.png")), there, name)
+
     def test_lost_and_home_approach_failed_resets(self):
         ctx, ran = self.ctx(fail=("home_approach", "leave_alcove"))
         with mock.patch("bss.macro.tasks.reset_to_hive") as reset:

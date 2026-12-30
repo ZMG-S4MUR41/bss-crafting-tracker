@@ -1,0 +1,14 @@
+{
+  "name": "leave_platform",
+  "measured": true,
+  "method": "walk",
+  "note": "The first part of leave_cannon: from the cannon's platform right to the ramp, down it and to the right at once, back against the hives and 4.4 tiles out from them. E is never pressed.",
+  "lands": "hives",
+  "facing": "away_from_hive",
+  "steps": [
+    {"walk": {"tiles": 5, "keys": ["d"]}},
+    {"walk": {"tiles": 13, "keys": ["w", "d"]}},
+    {"walk": {"tiles": 14, "keys": ["s"]}},
+    {"walk": {"tiles": 4.4, "keys": ["w"]}}
+  ]
+}
