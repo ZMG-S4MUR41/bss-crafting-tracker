@@ -439,8 +439,8 @@ class Prompt(unittest.TestCase):
                 ("normal", "Spend25,000Honey to Play MemoryMatch", "ready"),
                 ("normal", "Spend 50,000 Honey to Play Memory Match", "refused"),
                 ("normal", "Spend 2,500 Honey to Play Memory Match", "refused"),
-                ("normal", "Spend Honey to Play Memory Match", "other"),
-                ("normal", "Play Memory Match", "other"),
+                ("normal", "Spend Honey to Play Memory Match", "unpriced"),
+                ("normal", "Play Memory Match", "unpriced"),
                 ("normal", "Spend 5 Tickets to Play Memory Match", "refused"),
                 ("normal", "Spend 25,000 Honey to Play Mega Memory Match", "other"),
                 ("mega", "Spend 25,000 Honey to Play Memory Match", "other"),
@@ -452,6 +452,10 @@ class Prompt(unittest.TestCase):
                 ("winter", "Spend 200 Snowflakes to Play Winter Memory Match", "refused"),
                 ("winter", "You need 100 Snowflakes to play Winter Memory Match", "locked"),
                 ("winter", "Looks like you need a membership | of some sort to play Winter | Memory Match...", "locked"),
+                ("extreme", "spend Honey to | Play Extreme Memory Match", "unpriced"),  # as read 40 times on 2026-12-30
+                ("extreme", "spend Honey to | Play Extreme Memory Match | Spend 25+000.000 Honey to", "unpriced"),
+                ("extreme", "spend Honey to | Play Extreme Memory Match | spend 25.OOO.OOO Honey to", "ready"),
+                ("extreme", "spend Honey to | Play Extreme Memory Match | spend 35.OOO.OOO Honey to", "refused"),
                 ("night", "", "unread"), ("night", "Talk to Bubble Bee Man", "other"),
                 ("normal", "Buy the Memory Match for 25,000 Honey", "refused")):
             self.assertEqual(judge(f"memory:{name}", text)[0], state, f"{name}: {text}")

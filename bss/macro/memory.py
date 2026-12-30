@@ -519,9 +519,11 @@ def judge(name, text):
         return "cooldown", wait
     if not named and game != "normal":
         return "other", None
+    if re.search(r"\d[^\w\s.,'()|:;/-]\d", low):  # "25+000.000": a number, but not read right
+        return "unpriced", None
     if any(n != amount for n in asked) or re.search("sn[o0]w", low) and what == "honey":
         return "refused", None
-    return ("ready" if asked else "other"), None  # without a price it may not have been read whole
+    return ("ready" if asked else "unpriced"), None  # it is the one, but its price couldn't be read: nothing is paid so
 
 
 # ------------------------------------------------------------------ the errand

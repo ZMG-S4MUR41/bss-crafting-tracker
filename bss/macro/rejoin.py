@@ -161,6 +161,9 @@ def prompt_box_text(ocr, frame):
         lines = [line.get("text", "") for line in (result or {}).get("lines", [])]
         if red and lines and not any(_TIME.search(line) for line in lines):
             lines += prompt_time(ocr, frame)
+        if key and any("honey" in line.lower() for line in lines) and _SPEND.search(" ".join(lines)) and \
+                not any(re.search(r"\d", line) for line in lines):
+            lines += prompt_price(ocr, frame)
     except Exception:
         lines = []
     text = PromptText(" | ".join(dict.fromkeys(lines)))
@@ -235,6 +238,40 @@ def prompt_time(ocr, frame):
             if found:
                 return [found.group()]
     return []
+
+
+_SPEND = re.compile("[s5]pend", re.IGNORECASE)
+
+
+def prompt_price(ocr, frame):
+    """The prompt's first line with its price, as a list of one text, or empty. "Spend 25,000,000 Honey to" was mostly read
+    without the number, however clear it is on the screen, and larger as well. A little softer it was read whole in 35 of
+    36 pictures from two visits, plainly in 3 (2026-12-30); so was only the red in it, where the box is darkest."""
+    line = frame.crop(frame.width // 2 - 104, 60, 262, 32)
+    for picture, masks in ((softer(line), []), (only_red(line), [0.5])):
+        for found in (ocr(picture, masks=masks) or {}).get("lines", []):
+            if re.search(r"\d", found.get("text", "")) and "honey" in found["text"].lower():
+                return [found["text"]]
+    return []
+
+
+def softer(frame):
+    """Every point mixed with the ones around it, 1 2 1 across and down. Its outermost points stay as they are."""
+    w, h, b = frame.width, frame.height, frame.bgra
+    across = [0] * len(b)
+    for i in range(4, len(b) - 4):
+        across[i] = b[i - 4] + 2 * b[i] + b[i + 4]
+    out, line = bytearray(b), w * 4
+    for y in range(1, h - 1):
+        for i in range(y * line + 4, (y + 1) * line - 4):
+            out[i] = (across[i - line] + 2 * across[i] + across[i + line]) // 16
+    return Frame(w, h, bytes(out))
+
+
+def only_red(frame):
+    out = bytearray(frame.bgra)
+    out[0::4] = out[1::4] = out[2::4]
+    return Frame(frame.width, frame.height, bytes(out))
 
 
 DOUBT = 3  # tiles a prompt may come up beside where a hive's should, for its number to be sure

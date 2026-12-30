@@ -1,5 +1,6 @@
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from bss.core.contracts import FakeClock, Frame, StopRequested
@@ -75,6 +76,30 @@ class PromptBox(unittest.TestCase):
         self.assertTrue(735 < x <= 780 and x + w >= 1136 and y <= 58 and y + h >= 124, seen[0])
         self.assertEqual(seen[1][0] + 192, 1280 // 2 - 2)  # as far from the middle in a smaller window
         self.assertTrue(seen[2][0] == 0 and seen[2][2] <= 300)
+
+    def test_a_price_that_was_left_out_is_read_softer(self):
+        """2026-12-30: "Spend 25,000,000 Honey to" without its number, 40 readings one after the other."""
+        f, reads = Frame.solid(1920, 1009, self.KEY), []
+
+        def ocr(crop, masks):
+            reads.append(crop.width)
+            return {"lines": [line("spend 25.OOO.OOO Honey to" if len(reads) > 1 else "spend Honey to"),
+                              line("Play Extreme Memory Match")]}
+        with unittest.mock.patch.object(rj, "prompt_signs", return_value=(False, True)):
+            self.assertEqual(rj.prompt_box_text(ocr, f),
+                             "spend Honey to | Play Extreme Memory Match | spend 25.OOO.OOO Honey to")
+            self.assertEqual(reads, [384, 262])
+            reads[:] = [0]
+            self.assertIn("25", rj.prompt_box_text(ocr, f))  # read at once: no second look
+            self.assertEqual(len(reads), 2)
+
+    def test_softer(self):
+        f = Frame.solid(5, 5, (0, 0, 0))
+        b = bytearray(f.bgra)
+        b[(2 * 5 + 2) * 4 + 2] = 160
+        soft = rj.softer(Frame(5, 5, bytes(b)))
+        self.assertEqual([soft.pixel(x, y)[0] for x, y in ((2, 2), (1, 2), (1, 1), (0, 2))], [40, 20, 10, 0])
+        self.assertEqual(rj.only_red(Frame(5, 5, bytes(b))).pixel(2, 2), (160, 160, 160))
 
     RED, BLUE, KEY = (200, 80, 75), (95, 155, 255), (238, 238, 242)  # measured in the game
 

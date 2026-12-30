@@ -524,6 +524,16 @@ class Dispensers(Case):
         self.assertEqual(collect(rig.ctx, "ant_pass"), "missed")
         self.assertEqual((rig.presses, rig.clicks), ([], []))
 
+    def test_a_price_that_cant_be_read_is_looked_at_again_on_the_spot(self):
+        """2026-12-30: it stood at the Extreme Memory Match, didn't get its price, and walked away to look for it."""
+        rig = self.rig({"gtc_extreme_mm": ""})
+        said = iter(["spend Honey to | Play Extreme Memory Match"] * 6 +
+                    ["spend Honey to | Play Extreme Memory Match | spend 25.OOO.OOO Honey to"] * 3)
+        rig.ctx.prompt = lambda: next(said)
+        walked, rig.ctx.walker.walk = [], lambda *a, **k: walked.append(a)
+        self.assertEqual(errands.find(rig.ctx, "memory:extreme")[0], "ready")
+        self.assertEqual((walked, rig.presses), ([], []))
+
     def signed(self, text, red, key):
         t = PromptText(text)
         t.red, t.key = red, key

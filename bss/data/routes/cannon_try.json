@@ -1,0 +1,13 @@
+{
+  "name": "cannon_try",
+  "measured": true,
+  "method": "walk",
+  "note": "The way up to the cannon after Natro Macro's nm_gotoCannon (submacros/natro_macro.ahk, GPL-3.0, NatroTeam/NatroMacro commit 094f9c7), from where natro_ramp stops (pressed into the hive wall, against the ramp's side). Natro jumps right there, where the ramp's side is highest: on 2026-12-27 the character fell back to the ground beside it in most tries, 20 trips in an hour and a half. So first 3 tiles out from the wall, where the side is lower (counted on 2026-12-30: from 3 it got to the cannon 11 times of 11, from 4 3 of 3, from 2, as it was until then, 2 of 6), then the jump onto the ramp, and 8 tiles up it with the cannon's side still held (7 and 9 were enough too; 1.5 further than the start was not: it stood against the edge of the cannon's platform). There 3 tiles left and ahead at once: straight left from the ramp the way led past the cannon's circle on the hives' side, and its prompt came only now and then (2026-12-27: 27 trips failed so in a day; with this 6 of 6 came at once). Then on to the left until 'Fire the Red Cannon' shows, 6.5 tiles at most: in 40 trips it came after 0.1 to 5.3. By time, as it was, it ran on for 14, with Haste over 20, whenever the prompt was missed. Standing still by then it is at the edge of the platform: cannon_jump. Else it has run past: cannon_back. Never presses E.",
+  "lands": "cannon",
+  "facing": "away_from_hive",
+  "steps": [
+    {"walk": {"tiles": 3, "keys": ["w"]}},
+    {"keys": {"ops": [["down", "space"], ["down", "a"], ["ms", 100], ["up", "space"], ["tiles", 2], ["down", "s"], ["tiles", 8], ["up", "s"], ["down", "w"], ["tiles", 3], ["up", "w"], ["up", "a"]]}},
+    {"search": {"detector": "cannon_prompt", "settle_ms": 400, "legs": [[["a"], 6.5]], "stuck_route": "cannon_jump", "fallback_route": "cannon_back", "on_fail": "reset"}}
+  ]
+}

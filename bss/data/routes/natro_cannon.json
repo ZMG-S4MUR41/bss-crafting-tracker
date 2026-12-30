@@ -2,12 +2,10 @@
   "name": "natro_cannon",
   "measured": true,
   "method": "walk",
-  "note": "The way up to the cannon after Natro Macro's nm_gotoCannon (submacros/natro_macro.ahk, GPL-3.0, NatroTeam/NatroMacro commit 094f9c7), from where natro_ramp stops (pressed into the hive wall, against the ramp's side). Natro jumps right there, where the ramp's side is highest: on 2026-12-27 the character fell back to the ground beside it in most tries, 20 trips in an hour and a half. So first 3 tiles out from the wall, where the side is lower (counted on 2026-12-30: from 3 it got to the cannon 11 times of 11, from 4 3 of 3, from 2, as it was until then, 2 of 6), then the jump onto the ramp, and 8 tiles up it with the cannon's side still held (7 and 9 were enough too; 1.5 further than the start was not: it stood against the edge of the cannon's platform). There 3 tiles left and ahead at once: straight left from the ramp the way led past the cannon's circle on the hives' side, and its prompt came only now and then (2026-12-27: 27 trips failed so in a day; with this 6 of 6 came at once). Then on until 'Fire the Red Cannon' shows; if it's gone after stopping, step back 1.5 tiles. Never presses E. Not seen on the way: cannon_jump.",
+  "note": "Up to the cannon, from where natro_ramp stops, until 'Fire the Red Cannon' shows. The way is cannon_try, with cannon_jump and cannon_back for what can go wrong up there. Did none of them get to it, home to the own pad, from where the way is measured (leave_cannon, 8 s; and when that is lost leave_alcove, a minute), and all of it again: up to four times, as somebody else on the cannon's circle hides its prompt behind a trade request (2026-12-30). Never presses E.",
   "lands": "cannon",
   "facing": "away_from_hive",
   "steps": [
-    {"walk": {"tiles": 3, "keys": ["w"]}},
-    {"keys": {"ops": [["down", "space"], ["down", "a"], ["ms", 100], ["up", "space"], ["tiles", 2], ["down", "s"], ["tiles", 8], ["up", "s"], ["down", "w"], ["tiles", 3], ["up", "w"], ["up", "a"]]}},
-    {"strafe_until": {"keys": ["a"], "detector": "cannon_prompt", "max_s": 2, "settle_ms": 500, "overshoot_back_tiles": 1.5, "back_tries": 3, "fallback_route": "cannon_jump", "on_fail": "reset"}}
+    {"tries": {"route": "cannon_try", "back": ["leave_cannon", "natro_ramp"], "lost_route": "leave_alcove", "times": 4}}
   ]
 }

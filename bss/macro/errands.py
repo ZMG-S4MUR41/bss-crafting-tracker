@@ -495,7 +495,8 @@ def judge(name, text):
     cooldown  this thing, not ready yet          full   nothing more fits in the inventory
     none      no Ant Pass to use                 refused  it asks a price or is another kind of prompt
     busy      another player is in the challenge  locked   a machine of Beesmas whose quest isn't done
-    other     legible, but not this place        unread"""
+    other     legible, but not this place        unread
+    unpriced  a Memory Match whose price couldn't be read"""
     place = places()[name]
     if place.get("memory"):
         return memory().judge(name, text)
@@ -577,6 +578,9 @@ def find(ctx, name):
     state, wait = look(ctx, name)
     if state in here:
         return state, wait
+    if state == "unpriced":  # it stands at it: going to look for it would only lose the place (2026-12-30)
+        ctx.controller.wait(2)
+        return look(ctx, name, looks=8)
     note(ctx, "searching", at=name)
     for key in RING:
         ctx.walker.walk(RING_TILES, key)

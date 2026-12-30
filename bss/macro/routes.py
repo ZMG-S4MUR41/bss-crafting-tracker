@@ -27,6 +27,14 @@ Step kinds and their fields (* = required):
                 fallback_route (if not found, run this route once instead of failing; without step_tiles its own
                 last step may name another one to go on with),
                 both_ways (step mode only: if not found ahead, search as far again the other way)
+  search        detector*, legs*, settle_ms, stuck_route, first_free, fallback_route, on_fail, landmarks
+                walk the legs, a list of [keys, tiles], one after the other until the detector's prompt is up.
+                stuck_route: go on with that when it stood still against something and saw nothing. first_free: true
+                where the first leg can't end against something; if it does, this is another place, and it ends there.
+                landmarks: {text: legs}: at another prompt with this in it, from there on these legs instead
+  tries         route*, back*, times*, lost_route, again_route  run the route; each time it fails, run the routes in back
+                and then it again. lost_route: instead of the first of them, when that fails. again_route: from the
+                second time on this one instead of route
   cannon        hold*, deploy_after_ms*, glide_ms*, post_rotate, land_ms
   fly           actions*, land_ms         fire the Red Cannon (only on a confirmed "Fire the Red Cannon"
                 prompt) and steer: actions is a list of [keys, start_s, hold_s], times counted from
@@ -75,6 +83,8 @@ STEP_FIELDS = {
     "strafe_until": (("keys", "detector", "max_s"),
                      ("overshoot_back_tiles", "back_tries", "poll_ms", "settle_ms", "on_fail", "step_tiles", "max_tiles",
                       "fallback_route", "both_ways")),
+    "search": (("detector", "legs"), ("settle_ms", "stuck_route", "first_free", "fallback_route", "on_fail", "landmarks")),
+    "tries": (("route", "back", "times"), ("lost_route", "again_route")),
     "cannon": (("hold", "deploy_after_ms", "glide_ms"), ("post_rotate", "land_ms")),
     "fly": (("actions",), ("land_ms",)),
     "keys": (("ops",), ()),
@@ -236,6 +246,21 @@ def _check_step(kind, args):
             _check_number(args, f, minimum=0)
         if "max_tiles" in args and not args.get("step_tiles"):
             raise RouteError("strafe_until: max_tiles only goes with step_tiles")
+    elif kind == "search":
+        if not isinstance(args["legs"], list) or not args["legs"]:
+            raise RouteError("search: legs must be a list of [keys, tiles]")
+        marks = args.get("landmarks", {})
+        if not isinstance(marks, dict) or not all(isinstance(legs, list) and legs for legs in marks.values()):
+            raise RouteError("search: landmarks must be {text: legs}")
+        for leg in args["legs"] + [leg for legs in marks.values() for leg in legs]:
+            if not isinstance(leg, list) or len(leg) != 2 or not _is_number(leg[1]) or leg[1] <= 0:
+                raise RouteError(f"search: bad leg {leg!r}; use [keys, tiles]")
+            _check_move_keys(leg[0], "legs")
+        _check_number(args, "settle_ms", minimum=0)
+    elif kind == "tries":
+        _check_number(args, "times", minimum=1, integer=True)
+        if not isinstance(args["back"], list) or not all(isinstance(r, str) for r in args["back"]):
+            raise RouteError("tries: back must be a list of routes")
     elif kind == "cannon":
         _check_move_keys(args["hold"], "hold", allow_empty=True)
         for f in ("deploy_after_ms", "glide_ms", "land_ms"):
@@ -266,7 +291,7 @@ def _check_step(kind, args):
         _check_number(args, "settle_ms", minimum=0)
         for f in ("good", "min_score"):
             _check_number(args, f, minimum=0)
-    if kind in ("strafe_until", "confirm", "orient", "interact"):
+    if kind in ("strafe_until", "search", "confirm", "orient", "interact"):
         if not isinstance(args["detector"], str) or not args["detector"]:
             raise RouteError(f"{kind}: detector must be a name, got {args['detector']!r}")
         if args.get("on_fail", "reset") not in ON_FAIL:
@@ -366,6 +391,9 @@ class RouteRunner:
         self.wall = None  # makes the watch of one walk with stop_at_wall (wall.Wall); without it they are walked in full
         self.failed = None  # the route a step of which failed in the run before
         self.tried = set()  # and all the routes that run had walked by then
+        self.owed = 0.0  # seconds the look whether the cannon fired took: the flight's first wait is that much shorter
+        self.read = lambda: ""  # what the prompt shown now says
+        self.tell = lambda _kind, **_what: None  # for the run's log: what a player reading it should know
         self.on_row = None  # it doesn't stand at the own hive but at the one with this number: for the next way out only
 
     def route(self, name):
@@ -383,8 +411,12 @@ class RouteRunner:
                 self.check(args["name"], _stack + (name,))
             elif kind in ("out_of_tent", "out_of_gap") and args.get("then"):
                 self.check(args["then"], _stack + (name,))
-            elif kind in ("strafe_until", "to_pad") and args.get("fallback_route"):
-                self.route(args["fallback_route"])  # must exist; it runs at most once, so may loop back
+            elif kind == "tries":
+                for r in filter(None, (args["route"], *args["back"], args.get("lost_route"), args.get("again_route"))):
+                    self.check(r, _stack + (name,))
+            elif kind in ("strafe_until", "to_pad", "search"):
+                for r in filter(None, (args.get("fallback_route"), args.get("stuck_route"))):
+                    self.route(r)  # must exist; it runs at most once, so may loop back
 
     def run(self, name, first=0, end=None):
         """first, end: only these of its steps, as in steps[first:end]."""
@@ -401,12 +433,24 @@ class RouteRunner:
         finally:
             self.on_row = None
 
+    # Natro's two steps from the own pad to the cannon, and the way that does both in one (6 s instead of 10)
+    TO_CANNON, QUICK = [{"route": "natro_ramp"}, {"route": "natro_cannon"}], "hive_to_cannon"
+
     def _run(self, name, first=0, end=None):
         route = self.route(name)
         self.log.append(f"route {name}")
         self._running.append(name)
         try:
+            quick = False
             for i, step in list(enumerate(route["steps"]))[first:end]:
+                if quick:
+                    quick = False
+                    continue
+                if route["steps"][i:i + 2] == self.TO_CANNON and self.on_row is None and i + 2 <= (end or i + 2) and \
+                        route_path(self.QUICK, self.folder).exists():
+                    self._run(self.QUICK)
+                    quick = True
+                    continue
                 kind, args = normalise_step(step)
                 if getattr(self, f"_do_{kind}")(name, i, step, args) == self.THERE:
                     break
@@ -603,6 +647,106 @@ class RouteRunner:
                 self.controller.wait(settle)
         raise RouteFailed(name, i, step, on_fail, f"{detector} not seen within {args['max_s']} s")
 
+    # -- search and tries
+    BACK, BACKS = 1.5, 3  # tiles back when the prompt was only run past, so often at most
+    PROMPTS = 4  # looked at in one leg
+
+    def _do_search(self, name, i, step, args):
+        """By distance, never by time: 2 s to the left were 14 tiles, with Haste over 20, and the cannon's circle is never
+        more than 5.3 away; whenever its prompt was missed the character ran off past it (2026-12-30)."""
+        still, legs, marks = [], list(args["legs"]), dict(args.get("landmarks") or {})
+        while legs:
+            keys, tiles = legs.pop(0)
+            found = self._leg(self._keys(keys), tiles, args, still, marks)
+            if found is True:
+                return
+            if found:  # it knows where it is
+                self.log.append(f"at the {found}; from there to {args['detector']}")
+                legs, still[:] = list(marks[found]), []
+                marks.clear()
+                continue
+            if args.get("first_free") and still == [True]:
+                raise RouteFailed(name, i, step, args.get("on_fail", "reset"), f"{args['detector']}: not even near it")
+        again = args.get("stuck_route") if still and still[-1] else None
+        again = again or args.get("fallback_route")
+        if again and again not in self._running:
+            self.log.append(f"{args['detector']} not seen; going on with {again}")
+            return self._run(again)
+        raise RouteFailed(name, i, step, args.get("on_fail", "reset"), f"{args['detector']} not found around there")
+
+    def _leg(self, keys, tiles, args, still, marks=()):
+        """One way of a search: True when it stands at the prompt, one of marks when at a prompt with that in its text. Another prompt is run past: with a player at the cannon
+        it says "Send Trade Request" instead (2026-12-30). still: gets whether it was standing against something."""
+        detector, settle = args["detector"], args.get("settle_ms", self.SETTLE_MS) / 1000
+        up = getattr(self.detect, "prompt_up", None) or (lambda: self._seen(detector) is True)
+        watch = self.wall() if self.wall else None
+        before = watch.picture() if watch else None
+        other = up()  # at a prompt that isn't the one: nothing until it is gone
+        if other and self._seen(detector) is True:
+            self.controller.wait(settle)  # it still slides on a little
+            if self._seen(detector) is True:
+                return True
+        if other and (mark := self._mark(marks)):
+            return mark
+        for _ in range(self.PROMPTS):
+            at, why = [0.0], []
+
+            def stop(walked):
+                nonlocal other
+                at.append(walked)
+                now = up()
+                if now and not other:
+                    why.append("prompt")
+                elif watch and watch():
+                    why.append("still")
+                other = other and now
+                return bool(why)
+            self.walker.walk(tiles, *keys, stop=stop)
+            self.controller.wait(settle)
+            if self._seen(detector) is True:
+                return True
+            if why != ["prompt"]:
+                break
+            other = up()
+            if other and (mark := self._mark(marks)):
+                return mark
+            for _ in range(0 if other else self.BACKS):  # run past it in the time it takes to stop
+                self.walker.walk(self.BACK, *(OPPOSITE[k] for k in keys))
+                self.controller.wait(settle)
+                if self._seen(detector) is True:
+                    return True
+            tiles -= at[-1]
+            if tiles < 0.5:
+                break
+        still.append(why == ["still"] or bool(watch) and watch.same(before, watch.picture()))
+        return False
+
+    def _mark(self, marks):
+        """The one of marks that the prompt shown now has in its text, or None."""
+        text = " ".join(str(self.read()).lower().split()) if marks else ""
+        return next((m for m in marks if m.lower() in text), None)
+
+    def _do_tries(self, name, i, step, args):
+        began = len(self.log)
+        for n in range(1, args["times"] + 1):
+            try:
+                self._run(args.get("again_route") or args["route"] if n > 1 else args["route"])
+                break
+            except RouteFailed as e:
+                if n == args["times"]:
+                    raise
+                self.tell("again", route=name, tries=n, message=f"{e.reason}; back, and once more")
+                for k, r in enumerate(args["back"]):
+                    try:
+                        self._run(r)
+                    except RouteFailed:
+                        if k or "lost_route" not in args:
+                            raise
+                        self._run(args["lost_route"])
+        ways = [line[6:] for line in self.log[began:] if line.startswith("route ")][1:]
+        if ways:
+            self.tell("way", route=name, tries=n, by=", ".join(ways))
+
     # -- to_pad
     HIVE = "hive_prompt|hive_banner"
     SLACK = 5  # tiles a walk home can end beside where it should
@@ -737,13 +881,35 @@ class RouteRunner:
         self.controller.wait(self.SETTLE_MS / 1000)
         return self._seen("cannon_prompt") is True
 
+    SHOT_S, SHOTS = 0.6, 3  # so long the cannon's prompt may stay up after E, and so often E is pressed on it
+
+    def _shoot(self, name, i, step):
+        """E on the cannon's prompt, which was read just now, until it is gone: then it flies. An E that got lost left the
+        character standing there, and the flight's keys walked it off past the cannon. Returns when E was let go."""
+        c, up = self.controller, getattr(self.detect, "prompt_up", None)
+        for _ in range(self.SHOTS):
+            c.tap("e", 0.1)
+            fired = c.clock.now()
+            if not up:
+                return fired
+            while up():
+                if c.clock.now() - fired > self.SHOT_S:
+                    break
+                c.wait(0.01)
+            else:
+                return fired
+            if self.detect("cannon_prompt") is not True:  # another one, shown in the flight
+                return fired
+            self.log.append("the cannon didn't fire; E once more")
+        raise RouteFailed(name, i, step, "reset", f"the cannon didn't fire: E {self.SHOTS} times, and its prompt is still up")
+
     def _do_cannon(self, name, i, step, args):
         c = self.controller
         hold = self._keys(args["hold"]) if args["hold"] else ()
         # E also answers other prompts (a trade request on someone's hive pad): never press it blind
         if self.detect("cannon_prompt") is not True:
             raise RouteFailed(name, i, step, "reset", "cannon prompt not confirmed; E not pressed")
-        c.tap("e", 0.1)
+        self._shoot(name, i, step)
         with c.in_the_air():
             c.down(*hold)
             try:
@@ -766,8 +932,7 @@ class RouteRunner:
             events.append((start, 1, keys))
             events.append((start + max(hold, 0.06), 0, keys))
         events.sort()
-        c.tap("e", 0.1)
-        t0 = c.clock.now()
+        t0 = self._shoot(name, i, step)
         with c.in_the_air():
             try:
                 for at, down, keys in events:
@@ -791,7 +956,9 @@ class RouteRunner:
         if any(op[0] == "tiles" for op in args["ops"]):
             self.walker.refresh_speed()  # before any key is down; a timed-only sequence (a cannon
             # flight right after E) doesn't use the speed, and must not wait for the look
-        owed = 0.0  # Natro's taps take no time; ours do, so the next timed wait is that much shorter
+        # Natro's taps take no time; ours do, so the next timed wait is that much shorter. So does the look whether the
+        # cannon has fired
+        owed, self.owed = self.owed, 0.0
         try:
             for op in args["ops"]:
                 if op[0] == "down":
@@ -817,9 +984,14 @@ class RouteRunner:
                               f"{args['detector']} not confirmed; E not pressed")
         if args.get("hold"):
             self.controller.down(*self._press_names(args["hold"]))
+        if "cannon" in args["detector"]:
+            fired = self._shoot(name, i, step)
+            with self.controller.in_the_air():
+                self.controller.wait(max(0.0, args.get("wait_ms", 1500) / 1000 - (self.controller.clock.now() - fired)))
+            self.owed = max(0.0, self.controller.clock.now() - fired - args.get("wait_ms", 1500) / 1000)
+            return
         self.controller.tap("e", 0.1)
-        with self.controller.in_the_air() if "cannon" in args["detector"] else contextlib.nullcontext():
-            self.controller.wait(args.get("wait_ms", 1500) / 1000)
+        self.controller.wait(args.get("wait_ms", 1500) / 1000)
 
     def _do_orient(self, name, i, step, args):
         c = self.controller

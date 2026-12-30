@@ -89,7 +89,7 @@ class WalkHome(unittest.TestCase):
 
     def test_after_the_cannon_first_out_of_the_lane_behind_the_ramp(self):
         """home_approach found nothing from there in 23 of 23 times (2026-12-27)."""
-        for failed, first in (("cannon_again", "leave_cannon"), ("wf_rose", "home_approach"), (None, "home_approach")):
+        for failed, first in (("cannon_back", "leave_cannon"), ("cannon_try", "leave_cannon"), ("wf_rose", "home_approach"), (None, "home_approach")):
             ctx, ran = self.ctx()
             ctx.runner.failed = failed
             self.assertEqual(walk_home(ctx), first)

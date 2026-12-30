@@ -1,11 +1,11 @@
 {
   "name": "cannon_back",
-  "measured": false,
+  "measured": true,
   "method": "walk",
-  "note": "When natro_cannon and cannon_jump ran on without the cannon's prompt. Filmed on 2026-12-30: mostly it was up there and stood pushed against the cannon itself, whose circle was right behind it. So back and left at once, in short steps and 6 tiles at most: the circle is 3 to 6 tiles behind the cannon, and at 10 the Ticket Shop's tent begins. By time it was, until later that day, and with Haste it ran into there. Then cannon_again. Never presses E.",
+  "note": "Somewhere on the cannon's platform without its prompt: pushed against the cannon itself, whose circle is right behind it (filmed on 2026-12-30), or past it. So back and left, clear of the cannon, then 4.5 ahead, to the left, and far to the right, until the prompt comes up; at last 3.5 back and all the way left once more. (Filmed on 2026-12-30, put wrong on purpose: to the right at once it ran off from just right of the circle, and 9 tiles from the Beesmas tree's circle, on the left, ended short of it; from only 3 ahead it ran along just behind the circle and into the gap beside the Ticket Shop's tent, from where leave_cannon doesn't get home.) The circle is 3 to 6 tiles behind the cannon, and at 10 the Ticket Shop's tent begins: no further back than 4. At the prompt of the Beesmas wreath it knows where it is: that circle is as far from the hives as the cannon's, 9 tiles to the left of it. Caught at once on the way back and left it never got up there, but is on the ground in the corner between the ramp and the hives, and doesn't look any further. Never presses E.",
   "lands": "cannon",
   "facing": "away_from_hive",
   "steps": [
-    {"strafe_until": {"keys": ["s", "a"], "detector": "cannon_prompt", "step_tiles": 1.5, "max_tiles": 6, "max_s": 1, "settle_ms": 400, "fallback_route": "cannon_again", "on_fail": "reset"}}
+    {"search": {"detector": "cannon_prompt", "settle_ms": 400, "legs": [[["s", "a"], 6], [["w"], 4.5], [["a"], 3], [["d"], 13], [["s"], 3.5], [["a"], 13]], "first_free": true, "landmarks": {"Wreath": [[["d"], 14], [["s"], 3.5], [["d"], 6], [["a"], 14]]}, "on_fail": "reset"}}
   ]
 }

@@ -2646,6 +2646,9 @@ def walk_home(ctx, bag=None, done=0):
     return after_death(ctx, bag)
 
 
+AT_CANNON = ("cannon_try", "cannon_jump", "cannon_back")
+
+
 def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     """Get back to the hive pad by walking. A reset empties the bag and the user doesn't want them,
     so it's the last resort: lost (no known field to walk back from) tries home_approach first; if that
@@ -2682,7 +2685,7 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
         ctx.state.update(where="hive", field_here=None)
         note(ctx, "home", how=name, bag=bag)
         return name
-    # When the second try at the cannon failed too it stands in the lane behind the ramp, not in front of the hives:
+    # When the last try at the cannon failed too it stands in the lane behind the ramp, not in front of the hives:
     # home_approach found nothing from there in 23 of 23 times, 36 s each, and leave_alcove next did in 20 of them
     # (the log up to 2026-12-27). Or it is up beside the cannon: leave_cannon is home from either in 8 s (2026-12-30).
     # When home_approach was a part of what failed just now, not once more: out of the lane first. (2026-12-30: beside the
@@ -2701,8 +2704,8 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     # In the Blue HQ, its portal not found, there are no hives to look for (2026-12-24: over two minutes of that).
     tries = [] if indoors or ctx.state.get("facing_unknown") else \
         (scan if ctx.state.get("slot_unknown") else []) + \
-        (["home_approach"] if not names and failed != "cannon_again" and "home_approach" not in tried else []) \
-        + (["leave_cannon"] if failed == "cannon_again" else []) + ["leave_alcove"] + scan + ["unstick"]
+        (["home_approach"] if not names and failed not in AT_CANNON and "home_approach" not in tried else []) \
+        + (["leave_cannon"] if failed in AT_CANNON else []) + ["leave_alcove"] + scan + ["unstick"]
     in_tent = False
     while tries:
         if not in_tent and tries[0] != "leave_cannon" and ctx.detect("in_tent") is True:

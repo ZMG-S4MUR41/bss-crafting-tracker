@@ -1,0 +1,12 @@
+{
+  "name": "hive_to_cannon",
+  "measured": true,
+  "method": "walk",
+  "note": "From the own hive pad to the red cannon, until 'Fire the Red Cannon' shows: the quick way first, cannon_quick. Should that end anywhere else, home (leave_cannon, or leave_alcove when that is lost), and from there the careful one, natro_ramp and cannon_try, as natro_cannon does. Run in place of natro_ramp and natro_cannon wherever those two follow each other. Never presses E.",
+  "lands": "cannon",
+  "params": ["hive_slot"],
+  "facing": "away_from_hive",
+  "steps": [
+    {"tries": {"route": "cannon_quick", "again_route": "cannon_try", "back": ["leave_cannon", "natro_ramp"], "lost_route": "leave_alcove", "times": 4}}
+  ]
+}

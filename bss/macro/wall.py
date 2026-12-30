@@ -73,6 +73,19 @@ class Wall:
             return self.begin(t, rows)
         return self.looks >= self.LOOKS and t - began >= self.STILL_S
 
+    def picture(self):
+        frame = self.look()
+        return frame and thinned(frame)
+
+    def same(self, before, after):
+        """Whether it stands where it did, from a picture before and one after a walk: who is stuck from the first step on
+        never sees anything move, and that isn't enough for stands (at the edge of the cannon's platform, 2026-12-30)."""
+        if not before or not after or len(before) != len(after) or len(before[0]) != len(after[0]):
+            return False
+        blocks = edges_of(before)
+        still = sum(sum(abs(after[y][x] - v) >= SAME for y, x, v in edges) < MOVED * len(edges) for edges in blocks.values())
+        return still >= max(self.LEAST_BLOCKS, self.LEAST_SHARE * len(blocks))
+
     def begin(self, t, rows):
         blocks = edges_of(rows)
         self.first, self.still, self.looks = (t, rows, blocks), dict(blocks), 0

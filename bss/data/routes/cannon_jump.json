@@ -1,12 +1,12 @@
 {
   "name": "cannon_jump",
-  "measured": false,
+  "measured": true,
   "method": "walk",
-  "note": "When natro_cannon ran on without the cannon's prompt. Filmed on 2026-12-30, 17 trips one after the other, since somebody had the hive beside the ramp: it was on the ramp, but stood against the edge of the cannon's platform for all of the 3 s, two steps from the circle, and could go neither left nor back. So a jump to the left there, up onto the platform. Filmed later that day: up it was, but ran past the circle to the Honey Wreath's next to it. So on in short steps with a look after each. Then cannon_back. Never presses E.",
+  "note": "When cannon_try stood still without the cannon's prompt. Filmed on 2026-12-30, 17 trips one after the other, since somebody had the hive beside the ramp: it was on the ramp, but stood against the edge of the cannon's platform, two steps from the circle, and could go neither left nor back. So a jump to the left there, up onto the platform, and on. Then cannon_back. Never presses E.",
   "lands": "cannon",
   "facing": "away_from_hive",
   "steps": [
     {"keys": {"ops": [["down", "space"], ["down", "a"], ["ms", 100], ["up", "space"], ["tiles", 2], ["up", "a"]]}},
-    {"strafe_until": {"keys": ["a"], "detector": "cannon_prompt", "step_tiles": 1.5, "max_tiles": 7.5, "max_s": 1.1, "settle_ms": 400, "fallback_route": "cannon_back", "on_fail": "reset"}}
+    {"search": {"detector": "cannon_prompt", "settle_ms": 400, "legs": [[["a"], 6]], "fallback_route": "cannon_back", "on_fail": "reset"}}
   ]
 }

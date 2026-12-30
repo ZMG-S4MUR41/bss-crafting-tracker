@@ -28,7 +28,7 @@ def route(*steps, name="t", params=None):
     return r
 
 
-MEASURED_ROUTES = {"natro_cannon", "gtc_blueberry_cannon", "reset_to_hive", "respawn", "hive_to_ramp", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "wf_dandelion", "orient_at_hive", "gtf_pumpkin", "leave_alcove", "gtq_bee", "gtc_extreme_mm", "leave_cannon", "leave_platform"}  # checked in the game
+MEASURED_ROUTES = {"natro_cannon", "gtc_blueberry_cannon", "reset_to_hive", "respawn", "hive_to_ramp", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "wf_dandelion", "orient_at_hive", "gtf_pumpkin", "leave_alcove", "gtq_bee", "gtc_extreme_mm", "leave_cannon", "leave_platform", "cannon_try", "cannon_jump", "cannon_back", "cannon_quick", "hive_to_cannon"}  # checked in the game
 
 
 class Detector:
@@ -331,7 +331,7 @@ class Running(unittest.TestCase):
         det = Detector(cannon_prompt=[True])
         runner = RouteRunner(c, Walker(c, lambda: 28), det, hive_slot=3)
         runner.run("gtf_cactus_cannon")
-        self.assertEqual(runner.log[:3], ["route gtf_cactus_cannon", "route natro_ramp", "route natro_cannon"])
+        self.assertEqual(runner.log[:3], ["route gtf_cactus_cannon", "route hive_to_cannon", "route cannon_quick"])
         self.assertEqual(c.held, set())
         keys = [k for _t, k in sim.presses]
         self.assertEqual(keys.count("e"), 1)  # once, on the confirmed cannon prompt
@@ -806,6 +806,26 @@ class UntilPrompt(unittest.TestCase):
                     {"walk": {"tiles": 3, "keys": ["a"], "until_prompt": bad}}]})
 
 
+class Standing:
+    """wall.Wall for a Ground: it knows where the character is."""
+
+    def __init__(self, ground):
+        self.ground, self.at, self.since, self.moved = ground, None, 0, False
+
+    def picture(self):
+        return self.ground.x, self.ground.y
+
+    def __call__(self):
+        now = self.ground.clock.now()
+        if self.at is None or math.dist(self.picture(), self.at) > 0.15:
+            self.moved = self.at is not None
+            self.at, self.since = self.picture(), now
+        return self.moved and now - self.since > 0.2
+
+    def same(self, before, after):
+        return math.dist(before, after) < 0.3
+
+
 class RampAndCannon(Ground):
     """As measured on 2026-12-27. The ramp's side at x 0, its foot 4.5 tiles from the hives' wall (y 0). It rises toward the
     wall and on beyond it: a jump gets up its side only 2.5 tiles out from the wall or more (2026-12-30: from 2 it did 2
@@ -817,6 +837,8 @@ class RampAndCannon(Ground):
 
     def __init__(self, short=0, against=False, boxed=False):
         super().__init__(13.6, 5.0, [])
+        self.runner.wall, self.told = lambda: Standing(self), []
+        self.runner.tell = lambda kind, **what: self.told.append((kind, what))
         self.runner.hive_slot, self.against, self.boxed, self.hopped = 2, against, boxed, -9.0
         self.short, self.jumped, self.jumps = short, -9.0, 0
 
@@ -838,7 +860,7 @@ class RampAndCannon(Ground):
             return y < 0 or x < 0.5 and self.clock.now() - self.jumped > 0.5
         if self.against and -12 < x < -3 and y > self.AGAINST:
             return True  # the cannon
-        return x < -24 or x < -2 <= self.x and y > -2.5  # the grey wall; on the ramp, below the platform's edge
+        return x < -24 or x < -2 and y < -5.5 or x < -2 <= self.x and y > -2.5  # the tent's front; the grey wall; on the ramp, below the platform's edge
 
     def go_on(self, s):
         super().go_on(s)
@@ -924,12 +946,11 @@ class OutOfTheTent(unittest.TestCase):
         for speed in (27, 40):
             tent = Tent(9, -4)  # beside the circle, so its prompt never comes
             tent.runner.walker.speed_fn, tent.speed = (lambda s=speed: s), speed
-            tent.sees = lambda name: False
+            tent.sees, furthest, go_on = lambda name: False, [], tent.go_on
+            tent.go_on = lambda s: (go_on(s), furthest.append(tent.y))
             with self.assertRaises(RouteFailed):
-                step = dict(tent.runner.route("cannon_back")["steps"][0]["strafe_until"])
-                step.pop("fallback_route")
-                tent.runner._do_strafe_until("cannon_back", 0, {}, step)
-            self.assertGreater(tent.y, -9)
+                tent.runner.run("cannon_back")
+            self.assertGreater(min(furthest), -9)
 
 
 class ToTheCannon(unittest.TestCase):
@@ -938,18 +959,19 @@ class ToTheCannon(unittest.TestCase):
         ground.runner.run("natro_ramp")
         ground.runner.run("natro_cannon")
         self.assertTrue(ground.sees("cannon_prompt"))
-        return ground.runner.log.count("route cannon_again"), ground
+        return ground.runner.log.count("route leave_cannon"), ground
 
     def test_the_first_try_is_enough_as_a_rule(self):
-        self.assertEqual(self.go()[0], 0)
+        again, ground = self.go()
+        self.assertEqual((again, ground.told), (0, []))
 
     def test_natros_jump_at_the_wall_falls_back(self):
         """2026-12-27: 20 trips in an hour and a half ended beside the ramp."""
         ground = RampAndCannon()
         ground.runner.run("natro_ramp")
-        ground.runner.run("natro_cannon", 1)  # without the steps out from the wall
-        self.assertEqual((ground.runner.log.count("route cannon_again"), ground.jumps), (1, 3))  # cannon_jump tries one in between
-        self.assertIn("route leave_cannon", ground.runner.log)
+        with self.assertRaises(RouteFailed):
+            ground.runner.run("cannon_try", 1)  # without the steps out from the wall
+        self.assertEqual(ground.jumps, 2)  # cannon_jump tries one more
 
     def test_a_jump_that_fell_short(self):
         again, ground = self.go(short=1)
@@ -970,11 +992,161 @@ class ToTheCannon(unittest.TestCase):
 
     def test_it_gives_up(self):
         with self.assertRaises(RouteFailed) as failed:
-            self.go(short=9)
-        self.assertEqual((failed.exception.on_fail, failed.exception.route), ("reset", "cannon_again"))
+            self.go(short=99)
+        self.assertEqual((failed.exception.on_fail, failed.exception.route), ("reset", "cannon_back"))
 
-    def test_the_second_jump_is_the_first_ones(self):
-        self.assertEqual(load_route("natro_cannon")["steps"][:2], load_route("cannon_again")["steps"][2:4])
+    def test_it_never_runs_off_past_it(self):
+        """2026-12-30, seen by the player: with its prompt missed it ran on by time, 14 tiles and with Haste over 20."""
+        for speed in (27, 40):
+            ground = RampAndCannon()
+            ground.speed, ground.runner.walker.speed_fn = speed, lambda s=speed: s
+            ground.runner.run("natro_ramp")
+            sees, left, go_on = ground.sees, [], ground.go_on
+            ground.sees = lambda name: "hive" in name and sees(name)
+            ground.go_on = lambda s: (go_on(s), left.append(ground.x))
+            with self.assertRaises(RouteFailed):
+                ground.runner.run("cannon_try")
+            self.assertGreater(min(left), -18.5)  # its circle is at -7, the Beesmas tree's at -15; from there right again
+
+    def test_from_anywhere_on_its_platform(self):
+        for x in (-3, -7, -11, -13, -14):
+            for y in (-5, -3, 0, 4, 5):
+                if (x, y) == (-7, 5):
+                    continue  # the cannon itself stands there
+                with self.subTest(x=x, y=y):
+                    ground = RampAndCannon()
+                    ground.x, ground.y = x, y
+                    ground.runner.run("cannon_back")
+                    self.assertTrue(ground.sees("cannon_prompt"))
+
+    def test_fallen_back_to_the_ground_it_looks_no_further(self):
+        """It walked along the hives then, and the way home began anywhere."""
+        ground = RampAndCannon(short=99)
+        ground.runner.run("natro_ramp")
+        began = ground.clock.now()
+        with self.assertRaises(RouteFailed):
+            ground.runner.run("cannon_try")
+        self.assertLess(ground.x, 1)
+        self.assertLess(ground.clock.now() - began, 11)
+
+    def test_the_quick_way(self):
+        """The user's wish of 2026-12-30: from the own hive to the cannon in under 10 seconds."""
+        for slot, most in ((1, 6), (2, 7), (3, 8.5)):
+            for y in (3, 4.4, 6):  # where on the pad it stands
+                with self.subTest(slot=slot, y=y):
+                    ground = RampAndCannon()
+                    ground.runner.hive_slot, ground.x, ground.y = slot, 9.6 * slot - 5.6, y
+                    ground.runner.run("hive_to_cannon")
+                    self.assertTrue(ground.sees("cannon_prompt"))
+                    self.assertEqual((ground.jumps, ground.told), (1, []))
+                    self.assertLess(ground.clock.now(), most)
+
+    def test_the_quick_way_missed_it_goes_the_careful_one(self):
+        ground = RampAndCannon(short=2)  # cannon_jump tries once more before it gives up
+        ground.runner.run("hive_to_cannon")
+        self.assertTrue(ground.sees("cannon_prompt"))
+        self.assertEqual([ground.runner.log.count(f"route {n}") for n in ("cannon_quick", "natro_ramp", "cannon_try")], [1, 1, 1])
+
+    def test_the_two_steps_are_one_from_the_own_pad(self):
+        both = [{"route": "natro_ramp"}, {"route": "natro_cannon"}]
+        names = [dict(route({"wait": {"ms": 1}}), name=n) for n in ("natro_ramp", "natro_cannon", "hive_to_cannon")]
+        for on_row, part, ran in ((None, (), ["hive_to_cannon"]), (3, (), ["natro_ramp", "natro_cannon"]), (None, (0, 1), ["natro_ramp"])):
+            rig = Rig([route(*both, {"wait": {"ms": 1}})] + names)
+            rig.runner.on_row = on_row
+            rig.run("t", *part)
+            self.assertEqual(rig.runner.log, ["route t"] + [f"route {n}" for n in ran])
+
+    def test_from_the_wreath_it_knows_the_way(self):
+        """2026-12-30: its prompt stopped every way of the search, which ended beside it."""
+        for x in (-17, -15, -13):
+            for y in (-2, 0, 2):
+                with self.subTest(x=x, y=y):
+                    ground = RampAndCannon()
+                    ground.x, ground.y = x, y
+
+                    def wreath(_name=None):
+                        return math.hypot(ground.x + 15, ground.y) < 3.5
+                    ground.runner.detect = Prompts(ground, lambda name: ground.sees(name) or wreath())
+                    ground.runner.read = lambda: "Admire the Honey | Wreath" if wreath() else ""
+                    ground.runner.run("cannon_back")
+                    self.assertTrue(ground.sees("cannon_prompt"))
+                    self.assertLess(ground.clock.now(), 5)
+
+    def test_lost_on_the_way_back_it_takes_the_other_one(self):
+        """2026-12-30: from the gap beside the tent leave_cannon ended nowhere, and the whole trip with it."""
+        seen = []
+
+        def run(name):
+            seen.append(name)
+            if name in ("up", "back") and seen.count("up") < 3:
+                raise RouteFailed(name, 0, {}, "reset", "not there")
+        rig = Rig([route({"tries": {"route": "up", "back": ["back", "ramp"], "lost_route": "lane", "times": 4}})])
+        step = rig.runner.route("t")["steps"][0]
+        rig.runner._run = run
+        rig.runner._do_tries("t", 0, step, step["tries"])
+        self.assertEqual(seen, ["up", "back", "lane", "ramp"] * 2 + ["up"])
+
+    def test_somebody_on_its_circle(self):
+        """There "Send Trade Request" is up instead. Once that player has gone it finds it."""
+        ground = RampAndCannon()
+        real = ground.sees
+        ground.sees = lambda name: real(name) and ("hive" in name or ground.clock.now() > 30)
+        ground.runner.detect = Prompts(ground, real)
+        ground.runner.run("natro_ramp")
+        ground.runner.run("natro_cannon")
+        self.assertTrue(ground.sees("cannon_prompt"))
+        self.assertEqual(ground.told[-1][0], "way")
+        self.assertGreater(ground.told[-1][1]["tries"], 1)
+
+
+class Prompts:
+    """A detector that also sees that some prompt is up, whatever it says."""
+
+    def __init__(self, ground, anything):
+        self.ground, self.anything = ground, anything
+
+    def __call__(self, name):
+        return self.ground.sees(name)
+
+    def prompt_up(self):
+        self.ground.clock.sleep(0.02)
+        return self.anything("cannon_prompt") or self.anything("hive_prompt")
+
+
+class Shot(unittest.TestCase):
+    """E on the cannon, until its prompt is gone."""
+
+    def shoot(self, lost, gone_after=0.15, steps=None):
+        """lost: so many E get lost. Returns the backend's events after the first E, and the rig."""
+        det = Detector(cannon_prompt=[True])
+        rig = Rig([route(*(steps or ({"interact": {"detector": "cannon_prompt", "wait_ms": 0}},
+                                     {"keys": {"ops": [["down", "w"], ["ms", 760], ["tap", "space", 2]]}})))], detect=det)
+
+        def presses():
+            return [t for t, k, e in rig.backend.events if (k, e) == ("e", "up")]
+        det.prompt_up = lambda: len(presses()) <= lost or rig.clock.now() - presses()[lost] < gone_after
+        return rig, presses
+
+    def test_the_flight_keeps_its_time(self):
+        rig, presses = self.shoot(0)
+        rig.run()
+        at = next(t for t, k, e in rig.backend.events if k == "space")
+        self.assertEqual(len(presses()), 1)
+        self.assertAlmostEqual(at - presses()[0], 0.76, delta=0.03)
+
+    def test_a_lost_e_is_pressed_again(self):
+        rig, presses = self.shoot(1)
+        rig.run()
+        at = next(t for t, k, e in rig.backend.events if k == "space")
+        self.assertEqual(len(presses()), 2)
+        self.assertAlmostEqual(at - presses()[1], 0.76, delta=0.03)
+
+    def test_it_doesnt_walk_off_when_it_never_fires(self):
+        rig, presses = self.shoot(9)
+        with self.assertRaises(RouteFailed):
+            rig.run()
+        self.assertEqual(len(presses()), 3)
+        self.assertNotIn("w", [k for _t, k, _e in rig.backend.events])
 
 
 class Fly(unittest.TestCase):

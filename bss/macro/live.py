@@ -1145,6 +1145,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.blessed = blessed
         ctx.runner = RouteRunner(ctx.controller, ctx.walker, ctx.detect, hive_slot=hive_slot or 1)
         ctx.runner.wall = lambda: Wall(drv.game_frame, ctx.controller.clock.now)
+        ctx.runner.tell, ctx.runner.read = ctx.log, lambda: ctx.prompt()
         ctx.state["slot_unknown"] = hive_slot is None
         ctx.rescan_slot = lambda: rescan_slot(ctx, ocr, drv)
         ctx.hop, ctx.change_server = getattr(stop, "hop", None), lambda: change_server(ctx, ocr, drv)
