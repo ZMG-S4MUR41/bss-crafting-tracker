@@ -19,7 +19,7 @@ from bss.macro.movement import TILT_UP
 from bss.macro.outline import field_mix
 from bss.macro.sprinkler import spin
 from bss.macro.tasks import BLIND_S, LEVEL_S, GatherTask
-from bss.macro.tokens import KINDS
+from bss.macro.tokens import IN_TURN, KINDS, TURNS
 from tests import test_leash, test_walking_looks as looks
 
 Token = namedtuple("Token", "kind x y sure")  # as tokens.Token
@@ -51,6 +51,17 @@ class Worth(unittest.TestCase):
                          ["strawberry", "red", "link"])
         # however far away it is
         self.assertGreater(worth("red", "blue", {"red"}) - PURSE / 2.5, worth("link", "blue", None))
+
+    def test_the_tokens_known_by_their_icons(self):
+        """What gives tokens before what brings pollen, that before what only helps in a fight; and a quest before all."""
+        self.assertEqual(self.order("blue", "rage", "inspire", "festive_gift", "buzz_bomb", "honey"),
+                         ["festive_gift", "buzz_bomb", "inspire", "honey", "rage"])
+        self.assertEqual(self.order("blue", "festive_gift", "rage", wish={"rage"}), ["rage", "festive_gift"])
+        blue, white = (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+        self.assertGreater(worth("white_boost", "blue", None, field=white), worth("white_boost", "blue", None, field=blue))
+        self.assertEqual(worth("buzz_bomb", "blue", None, field=white), worth("buzz_bomb", "blue", None, field=blue))
+        none, full = {"inspire": Buff(0, None)}, {"inspire": Buff(50, 5.0)}
+        self.assertGreater(worth("inspire", "blue", None, none), worth("inspire", "blue", None, full))
 
     def test_a_balloon_first_but_for_what_a_quest_needs(self):
         others = [kind for kind in KINDS if kind != "balloon"]
@@ -194,6 +205,16 @@ class Choice(unittest.TestCase):
         self.assertEqual([s.place for s in self.course.spots], [(12, 0)])  # that may be outside the picture
         self.now = 1 + FORGET_S
         self.assertIsNone(self.next())
+
+    def test_a_kind_that_is_looked_for_in_some_pictures_only_is_kept_through_the_others(self):
+        self.assertIn("inspire", IN_TURN)
+        self.assertNotIn("blue", IN_TURN)
+        self.see(("inspire", (3, 0)))
+        for i in range(MISSED * TURNS - 1):
+            self.course.saw([], NOWHERE, 0.8 + 0.1 * i)
+        self.assertEqual([s.place for s in self.course.spots], [(3, 0)])
+        self.course.saw([], NOWHERE, 2.0)
+        self.assertEqual(self.course.spots, [])
 
     def test_the_purse(self):
         self.course.purse = 5.0
@@ -799,7 +820,8 @@ class Eyes(unittest.TestCase):
     def test_tokens_are_looked_for_only_from_above(self):
         from bss.macro import live
         looked = []
-        module = types.SimpleNamespace(find=lambda frame, menu_open: looked.append((frame, menu_open)) or ["token"])
+        module = types.SimpleNamespace(
+            find=lambda frame, menu_open, turn: looked.append((frame, menu_open, turn)) or ["token"], TURNS=3)
         sight = types.SimpleNamespace(places=lambda frame: ["place"], menu_open=True, overhead=False)
         haste = types.SimpleNamespace(read=lambda frame: (0, False))
         with mock.patch.object(live, "ScreenDriver", lambda: types.SimpleNamespace(game_frame=lambda: "frame")), \
@@ -807,7 +829,10 @@ class Eyes(unittest.TestCase):
             look = live.field_eyes(sight, haste)
             self.assertEqual((look(), looked), ((["place"], (0, False), []), []))
             sight.overhead = True
-            self.assertEqual((look(), looked), ((["place"], (0, False), ["token"]), [("frame", True)]))
+            self.assertEqual((look(), looked), ((["place"], (0, False), ["token"]), [("frame", True, 0)]))
+            for _ in range(3):  # the kinds that take turns
+                look()
+            self.assertEqual([turn for *_, turn in looked], [0, 1, 2, 0])
 
 
 if __name__ == "__main__":

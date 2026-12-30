@@ -100,14 +100,15 @@ GATHER_TOKENS = ("ability", "boost", "honey", "bomb", "focus", "haste", "mark", 
 FOOD = {"blueberr": ("blue", None), "strawberr": (None, "Strawberry"),  # "Blueberry Tokens", "Blueberries Tokens"
         "sunflower seed": (None, "Sunflower"), "treat": (None, "Clover")}
 # The kinds of tokens.py that hold the tokens an objective names, seen from above: the first name in it counts, so what
-# is told apart by more than its colour comes first. Most abilities look alike from there and are "white".
+# is told apart by more than its colour comes first. A kind of its own in tokens.KINDS is asked for by itself.
 TOKEN_KINDS = frozenset(("honey", "blue", "red", "white", "link", "blueberry", "strawberry", "sunflower_seed",
                          "pineapple", "treat", "gumdrop", "ticket", "morph", "balloon", "other"))
 NAMED_TOKENS = (("blueberr", {"blueberry"}), ("strawberr", {"strawberry"}), ("sunflower seed", {"sunflower_seed"}),
                 ("pineapple", {"pineapple"}), ("treat", {"treat"}), ("token link", {"link"}), ("link token", {"link"}),
                 ("morph token", {"morph"}), ("honey token", {"honey"}), ("snowflake", {"other"}),
-                ("inspire", {"white"}), *((f"{name} token", {"white"}) for name in (
-                    "focus", "haste", "mark", "melody", "love")),
+                ("inspire", {"inspire"}), ("focus token", {"focus"}), ("haste token", {"haste"}),
+                ("melody token", {"melody"}), ("mark token", {"honey_mark", "pollen_mark"}),
+                ("love token", {"baby_love", "tabby_love", "puppy_love"}),
                 ("ability token", {"blue", "red", "white", "link", "balloon"}), ("pulse token", {"blue", "red"}),
                 ("boost token", {"blue", "red", "white"}), ("bomb token", {"blue", "red", "white"}))
 # Objectives no field is chosen for, though their tokens lie about in one: "Collect 40 Pineapple Tokens."
@@ -1518,8 +1519,8 @@ def token_wish(o):
     colour."""
     if o.kind == "pollen":
         return {o.colour} if o.colour else None
-    if o.mob == ANY_MOB:  # it asks for Rage tokens; whether one looks red or white from above isn't known
-        return {"red", "white"}
+    if o.mob == ANY_MOB:  # it asks for Rage tokens
+        return {"rage"}
     shape = _shape(_task(o.text))
     if o.kind != "tokens" and not _BY_THE_WAY.fullmatch(shape):
         return None

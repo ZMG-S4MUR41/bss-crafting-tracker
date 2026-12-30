@@ -23,14 +23,20 @@ AT = {"token_honey": (340, 338), "token_honey_edge": (857, 692), "token_honey_ni
       "token_link_night": (967, 168), "token_link_edge": (412, 699), "token_focus": (910, 176),
       "token_focus_night": (425, 110), "token_melody": (424, 232), "above_level": (972, 246), "above_mark": (248, 360),
       "token_balloon": (738, 144), "token_balloon_night": (1369, 466), "token_balloon_edge": (476, 281),
-      "token_red_bomb": (1556, 425), "token_red_bomb_night": (475, 467), "token_paw": (1080, 88)}
+      "token_red_bomb": (1556, 425), "token_red_bomb_night": (475, 467), "token_paw": (1080, 88),
+      # 2026-12-29 and 30, those known by their icons
+      "token_inspire": (1380, 366), "token_inspire_front": (1369, 577), "token_glob": (972, 125),
+      "token_blue_sync": (668, 96), "token_buzz_bomb": (1359, 824), "token_scratch": (714, 509),
+      "token_baby_love": (448, 203)}
 SHOWS = {"token_honey": "honey", "token_honey_edge": "honey", "token_honey_night": "honey",
          "token_blueberry": "blueberry", "token_frog": "frog", "token_blue_boost": "blue_boost",
          "token_red_boost": "red_boost", "token_bomb": "blue_bomb", "token_bomb_night": "blue_bomb",
          "token_link": "link", "token_link_night": "link", "token_link_edge": "link",
          "token_focus": "focus", "token_focus_night": "focus",
          "token_balloon": "balloon", "token_balloon_night": "balloon", "token_balloon_edge": "balloon",
-         "token_red_bomb": "red_bomb", "token_red_bomb_night": "red_bomb"}
+         "token_red_bomb": "red_bomb", "token_red_bomb_night": "red_bomb",
+         "token_paw": "scratch", "token_scratch": "scratch", "token_inspire": "inspire", "token_inspire_front": "inspire",
+         "token_glob": "glob", "token_blue_sync": "blue_sync", "token_buzz_bomb": "buzz_bomb", "token_melody": "melody"}
 
 
 def picture(*names, at=None):
@@ -96,14 +102,14 @@ class Real(unittest.TestCase):
                 self.assertEqual([t.kind for t in got], [kind])
 
     def test_what_is_no_token(self):
-        """Numbers, a planter, sprinklers, and a black slab with an orange paw on it. The gold beams between things are still taken for honey now and then."""
-        for name in ("token_number", "above_planter", "above_across", "above_turned", "token_paw"):
+        """Numbers, a planter, sprinklers. The gold beams between things are still taken for honey now and then."""
+        for name in ("token_number", "above_planter", "above_across", "above_turned"):
             with self.subTest(name):
                 self.assertEqual([t for t in find(picture(name)) if t.sure >= SURE], [])
 
     def test_what_is_grey_and_black_but_no_token_link(self):
-        """A note on the same slab, a bee's level, and a Pollen Mark, which isn't a token at all."""
-        for name in ("token_melody", "above_level", "above_mark"):
+        """A bee's level, and a Pollen Mark, which isn't a token at all."""
+        for name in ("above_level", "above_mark"):
             with self.subTest(name):
                 self.assertEqual([t for t in find(picture(name)) if t.kind == "link" or t.sure >= UNSURE], [])
 
@@ -121,8 +127,73 @@ class Real(unittest.TestCase):
         self.assertEqual(find(picture()), [])
 
     def test_only_the_kinds_it_names(self):
-        self.assertEqual({look.kind for look in tokens.LOOKS} | {"link"}, set(KINDS))
+        self.assertEqual({look.kind for look in tokens.LOOKS} | set(tokens.WHITES), set(KINDS))
+        self.assertLessEqual(set(tokens.SIGNS), set(KINDS))
         self.assertLessEqual({"frog", "blue_bomb", "blue_boost", "red_boost", "red_bomb", "focus"}, set(GROUP) & set(KINDS))
+
+
+def signed(kind, x, y, turn=0.4, thin=0.6, spin=1.0, other=None):
+    """A token drawn from what is known of its icon, the drawing turned by spin. other: with the drawing of another kind."""
+    horizon, drop, scale, here = view(ABOVE, OVERHEAD)
+    far = here + y
+    px, py = W / 2 + x * scale * H / far, (horizon + drop / far) * H
+    long = ACROSS * scale * H / far / 2
+    of = tokens.SIGNS[kind]
+    n = tokens.SPOTS * len(tokens.SIGN_RINGS)
+    where = f"{int(tokens.SIGNS[other or kind]['where'], 16):0{n}b}"
+    # As in the game: the more of a colour the icon has, the more there is of it. Here the first one stands for all
+    ink = of["drawn"][0] if of["drawn"] else (60, 60, 60)
+    buf = bytearray(GRASS * (W * H))
+    for row in range(int(py - long), int(py + 1.3 * long) + 1):
+        for col in range(int(px - long), int(px + long) + 1):
+            def spot(down):
+                a = ((col - px) * math.cos(turn) + (row - py - down) * math.sin(turn)) / long
+                return a, ((row - py - down) * math.cos(turn) - (col - px) * math.sin(turn)) / long / thin
+            a, b = spot(0)
+            out = math.hypot(a, b)
+            if out <= 1:
+                ring = min(range(len(tokens.SIGN_RINGS)), key=lambda i: abs(tokens.SIGN_RINGS[i] - out))
+                at = round((math.atan2(b, a) - spin) / 2 / math.pi * tokens.SPOTS) % tokens.SPOTS
+                colour = [0.5 * v for v in (ink if where[ring * tokens.SPOTS + at] == "1" else of["slab"])]
+            elif any(math.hypot(*spot(down)) <= 1 for down in (3, 6, 9)):
+                colour = of["slab"]
+            else:
+                continue
+            r, g, b = (int(v) for v in colour)
+            buf[(row * W + col) * 4:(row * W + col) * 4 + 3] = bytes((b, g, r))
+    return Frame(W, H, bytes(buf))
+
+
+class Icons(unittest.TestCase):
+    # Those not in here have finer lines or more colours than signed() draws. Of them, real pictures show Inspire, Scratch,
+    # Blue Bomb Sync and Melody. (2026-12-30: the icons themselves, put into 50 real pictures, were found 4 to 10 times out
+    # of 10 in one look, but Fuzz Bombs, Pollen Haze and Puppy Love less often.)
+    DRAWN = ("baby_love", "blue_pulse", "buzz_bomb", "cheer", "festive_blessing", "festive_gift", "flame_fuel", "glitch",
+             "glob", "gumdrop_barrage", "impale", "inferno", "map_corruption", "red_pulse", "smiley", "surprise_party",
+             "tabby_love", "target_practice", "white_boost")
+
+    def test_each_drawing_is_known_however_it_is_turned(self):
+        for kind in self.DRAWN:
+            for spin in (0.3, 2.5):
+                with self.subTest(kind, spin=spin):
+                    got = [t for t in find(signed(kind, 3, 1, spin=spin)) if t.sure >= SURE]
+                    self.assertEqual([t.kind for t in got], [kind])
+                    self.assertLess(math.dist(got[0][1:3], (3, 1)), 0.4)
+
+    def test_the_right_colours_with_another_drawing_are_no_token(self):
+        for kind, other in (("glob", "impale"), ("inspire", "blue_sync"), ("red_pulse", "blue_sync"), ("map_corruption", "impale")):
+            with self.subTest(kind):
+                self.assertNotIn(kind, [t.kind for t in find(signed(kind, 3, 1, other=other)) if t.sure >= SURE])
+
+    def test_the_common_ones_in_every_picture_and_the_others_in_one_of_so_many(self):
+        self.assertEqual(tokens.IN_TURN & {"honey", "blue_bomb", "balloon", "link", "buzz_bomb", "scratch"}, set())
+        for name in ("token_honey", "token_buzz_bomb", "token_melody"):
+            for turn in range(tokens.TURNS):
+                with self.subTest(name, turn=turn):
+                    self.assertIn(SHOWS[name], [t.kind for t in find(picture(name), turn=turn) if t.sure >= SURE])
+        self.assertIn("inspire", tokens.IN_TURN)
+        seen = [any(t.kind == "inspire" for t in find(picture("token_inspire"), turn=turn)) for turn in range(tokens.TURNS)]
+        self.assertEqual(sum(seen), 1)
 
 
 class Places(unittest.TestCase):

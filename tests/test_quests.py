@@ -14,6 +14,7 @@ from bss.macro.engine import TaskFailed
 from bss.macro.routes import RouteError
 from bss.macro.settings import DEFAULTS as SETTINGS
 from bss.macro.tasks import QuestTask, turn, turn_back
+from bss.macro.tokens import GROUP, KINDS
 
 DEFAULTS = {**SETTINGS, "quest_order": "list"}  # by the player's list; the easiest first is test_easiest.py's
 
@@ -177,10 +178,10 @@ class Slips(unittest.TestCase):
                 "Collect 500 Sunflower Seeds.": {"sunflower_seed"}, "Collect 25 Treats Tokens.": {"treat"},
                 "Collect 40 Pineapple Tokens. 3/40": {"pineapple"}, "Collect 40 Pineapples.": {"pineapple"},
                 "Collect 5 Token Link Tokens.": {"link"}, "Collect 5 Token Links.": {"link"},
-                "Collect 5 Haste Tokens.": {"white"}, "Collect 512 Melody Tokens.": {"white"},
-                "Collect 5 Honey Mark Tokens.": {"white"}, "Collect 250 Stacks of Inspire.": {"white"},
+                "Collect 5 Haste Tokens.": {"haste"}, "Collect 512 Melody Tokens.": {"melody"},
+                "Collect 5 Honey Mark Tokens.": {"honey_mark", "pollen_mark"}, "Collect 250 Stacks of Inspire.": {"inspire"},
                 "Collect 5 Bear Morph Tokens.": {"morph"}, "Collect 100 Snowflake Tokens.": {"other"},
-                "Collect 5 Snowflakes.": {"other"}, "Collect 512 Rage Tokens.": {"red", "white"},
+                "Collect 5 Snowflakes.": {"other"}, "Collect 512 Rage Tokens.": {"rage"},
                 "Collect 25 Tokens in the Clover Field.": q.TOKEN_KINDS,
                 "Collect 25 Tokens ln the Strawberry Field.": q.TOKEN_KINDS,  # not just strawberries
                 "Collect 25 Tokens in the Pineapple Patch.": q.TOKEN_KINDS,
@@ -195,11 +196,7 @@ class Slips(unittest.TestCase):
 
     def test_the_kinds_are_those_the_eyes_know(self):
         for _name, kinds in q.NAMED_TOKENS:
-            self.assertLessEqual(kinds, q.TOKEN_KINDS)
-        try:
-            from bss.macro.tokens import GROUP, KINDS
-        except ImportError:
-            self.skipTest("no tokens.py yet")
+            self.assertLessEqual(kinds, q.TOKEN_KINDS | set(KINDS) | {"honey_mark", "pollen_mark"})
         self.assertEqual({GROUP.get(kind, kind) for kind in KINDS} - q.TOKEN_KINDS, set())  # else "Tokens in the Clover Field" leaves some out
 
     def test_the_wish_for_a_stay(self):

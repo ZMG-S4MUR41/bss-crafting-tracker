@@ -262,8 +262,12 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   numbers are in one table in `bss/macro/course.py`; how much each is worth is an opinion. The switch is "Choose by the
   buffs that are on", in a terminal `--no-buffs`. It tells honey,
   blueberries, Inflate Balloons (first of all, unless a quest needs something), Token Link, Focus, Summon Frog, Blue
-  Bomb, Red Bomb, Blue Boost and Red Boost; others it doesn't know yet and
-  leaves alone.
+  Bomb, Red Bomb, Blue Boost, Red Boost and, since 2026-12-30, the bees' other abilities by their icons: White Boost,
+  Buzz Bomb, Inspire, Haste, Melody, Baby Love, Rage, the Pulses and Bomb Syncs, Glob, Gumdrop Barrage, Scratch, Tabby
+  Love, Festive Gift and Blessing, Beesmas Cheer, Surprise Party, Inferno, Flame Fuel, Target Practice, Beamstorm, Impale,
+  Fetch, Glitch and Map Corruption, and less often Fuzz Bombs, Pollen Haze and Puppy Love. Many of these were tried only with
+  their icons put into pictures of the game, as not every hive makes them. Others (bear morphs, Tornado, Rain
+  Cloud, Triangulate, Mind Hack, food but for blueberries) it leaves alone.
 - **Falling coconuts**: seen from above, the green circle where one will land shows some 3 seconds before. The macro walks
   there when it can be in time and stays until the circle is gone, so until it has landed: that turns pollen from your bag into honey and gives Haste.
   Only a token that a quest needs comes first. The switch is "Catch falling coconuts" beside the tokens, in a terminal

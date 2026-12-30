@@ -24,13 +24,20 @@ import math
 from bss.macro.buffbar import LASTS, Buffs
 from bss.macro.coconuts import Coconuts, way
 from bss.macro.outline import field_mix
-from bss.macro.tokens import GROUP
+from bss.macro.tokens import GROUP, IN_TURN, TURNS
 
 # What a token is worth. TILES_EACH for every point is the most it may cost, in tiles walked more than the pattern alone
 TILES_EACH = 2.5
 # Honey was 3.5 until 2026-12-30: two of three detours in Pine Tree went to it, and detours were a third of all walking.
 WORTH = {"balloon": 10, "link": 8, "ticket": 6, "gumdrop": 5.5, "morph": 5.5, "treat": 4.5, "blueberry": 4,
-         "strawberry": 4, "sunflower_seed": 4, "pineapple": 4, "honey": 2, "white": 3, "other": 2}
+         "strawberry": 4, "sunflower_seed": 4, "pineapple": 4, "honey": 2, "white": 3, "other": 2,
+         # Known by their icons since 2026-12-30. By what the wiki's "Ability Tokens" says of them: gifts and what gives
+         # tokens or converts, then much pollen in the whole field, then some round the token, then what only helps in a
+         # fight (Rage, Impale), needs a ball kicked (Fetch) or is for good and mostly full (Tabby Love)
+         "festive_gift": 7, "festive_blessing": 6, "surprise_party": 6, "gumdrop_barrage": 5.5, "pollen_haze": 5.5,
+         "cheer": 5, "buzz_bomb": 5, "inferno": 5, "beamstorm": 5, "glitch": 5, "target_practice": 5, "fuzz_bombs": 4.5,
+         "inspire": 4, "glob": 4, "flame_fuel": 3, "scratch": 3, "puppy_love": 3, "map_corruption": 3, "tabby_love": 2,
+         "fetch": 1.5, "rage": 1, "impale": 1, "smiley": 2}
 HIVES = {"blue": {"blue": 7, "blueberry": 5, "red": 1},
          "red": {"red": 7, "strawberry": 5, "blue": 1},
          "white": {"white": 7, "pineapple": 5, "sunflower_seed": 5, "blue": 2, "red": 2},
@@ -42,15 +49,17 @@ WISH = 20  # more for what a quest needs: before everything else, however far
 # in steps is our own opinion:
 #   Boost: 1.2 times the pollen of its colour for each of 10 stacks, for 15 s. Not nothing when it is full: every 30th
 #   Boost token calls a Pop Star, for those who have that. Focus: 3 % critical chance for each of 10, 20 s. Melody: twice
-#   the critical power, 30 s, only one. Haste: a tenth more speed for each of 10, 20 s. Baby Love: twice the pollen, 30 s
+#   the critical power, 30 s, only one. Haste: a tenth more speed for each of 10, 20 s. Baby Love: twice the pollen, 30 s.
+#   Inspire: more pollen for each of 50 stacks, but for 5 s only
 CHANGES = {"blue_boost": ("blue_boost", 0.2, 1.35), "red_boost": ("red_boost", 0.2, 1.35),
            "white_boost": ("white_boost", 0.2, 1.35), "focus": ("focus", 0.3, 1.8), "melody": ("melody", 0.3, 2.2),
-           "haste": ("haste", 0.3, 1.3), "baby_love": ("baby_love", 0.2, 3.0)}
+           "haste": ("haste", 0.3, 1.3), "baby_love": ("baby_love", 0.2, 3.0),
+           "inspire": ("inspire", 0.3, 1.5)}
 # Bombs take pollen from flowers of their colour only, and a Boost is for pollen of its colour only (the wiki's "Ability
 # Tokens", 2026-12-29). So these go by the flowers of the field. Not in here: Focus, which is for all pollen, and Summon Frog,
 # of which the wiki says nothing like that
 FLOWERS = {"blue_bomb": "blue", "blue_boost": "blue", "blue": "blue", "red_bomb": "red", "red_boost": "red", "red": "red",
-           "white_boost": "white"}
+           "white_boost": "white", "blue_sync": "blue", "red_sync": "red"}
 # Without any flower of its colour such a token is worth so many times what it is to the hive: it still counts for what every
 # so many tokens call, as the Pop Star. From so large a share of them on it is worth all of that, and at least so much
 # even to a hive of the other colour. An opinion, as the values above
@@ -58,7 +67,7 @@ NO_FLOWERS, MOSTLY, AT_LEAST = 0.35, 0.5, 4.0
 STACK = 0.75     # how much a buff with room for another stack needs one, with all of its time left; 1: more than anything
 # Bombs collect a quarter more for each stack of Bomb Combo, which ends 5 s after the last one: times the fixed value
 # without a combo, and with a full one
-BOMBS, COMBO = ("blue_bomb", "red_bomb", "bomb"), (0.9, 1.4)
+BOMBS, COMBO = ("blue_bomb", "red_bomb", "buzz_bomb", "bomb"), (0.9, 1.4)
 # A Token Link takes all other tokens of the bees' abilities, wherever they lie: so much by itself, this share of what the
 # others are worth, and at least and at most so much. Always less than what a quest needs
 LINK = 3.0, 0.5, (4.0, 16.0)
@@ -205,7 +214,9 @@ class Course:
         for spot in self.spots:
             if spot not in found and NEAR[0] < math.dist(spot.place, here) < NEAR[1]:
                 spot.missed += 1
-        self.spots = [s for s in self.spots + new if s.missed < MISSED and t - s.last <= FORGET_S]
+        # Some kinds aren't looked for in every picture (tokens.find, turn)
+        self.spots = [s for s in self.spots + new if t - s.last <= FORGET_S
+                      and s.missed < MISSED * (TURNS if s.kind in IN_TURN else 1)]
         self.been = [b for b in self.been if t - b[3] < KEPT_S or t < b[1]]
 
     def moved(self, by):

@@ -22,6 +22,7 @@ way home does, it tries again for as long as the run goes on, with pauses that g
 
 import contextlib
 import ctypes
+import itertools
 import math
 import threading
 import time
@@ -620,7 +621,7 @@ def field_eyes(sight, haste, bar=None, coconuts=False):
     picture. Made on its thread. sight: the run's SprinklerSight, which knows whether the quest menu is open and whether
     the camera is straight above: only from there are tokens looked for. bar: a buffbar.BuffBar; then the buffs that are
     on come last, as long as tokens are looked for. coconuts: the falling ones (coconuts.py) come with the tokens."""
-    drv = ScreenDriver()
+    drv, turns = ScreenDriver(), itertools.count()
 
     def look():
         frame = drv.game_frame()
@@ -631,8 +632,8 @@ def field_eyes(sight, haste, bar=None, coconuts=False):
             from bss.macro.petals import blooms, petals
             tokens = [*blooms(frame, sight.menu_open), *petals(frame, sight.petals, sight.menu_open)]
         elif sight.overhead:
-            from bss.macro.tokens import find
-            tokens = find(frame, sight.menu_open)
+            from bss.macro.tokens import TURNS, find
+            tokens = find(frame, sight.menu_open, next(turns) % TURNS)
             if coconuts:
                 with contextlib.suppress(Exception):  # the rest matters more
                     from bss.macro.coconuts import find as falling
