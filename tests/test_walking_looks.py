@@ -527,7 +527,7 @@ class Threads(unittest.TestCase):
         gather = GatherTask.__new__(GatherTask)
         gather.lookout, gather.track, gather.full, gather.until_pct = out, mock.Mock(**{"unseen.return_value": 0}), 0, 95
         gather.feed_at = gather.bag_at = gather.honey_at = None
-        ctx = mock.Mock(count_honey=lambda *said: counted.append(said), hunt=None)
+        ctx = mock.Mock(count_honey=lambda *said: counted.append(said), hunt=None, hop=None)
         for when, honey in ((40.0, 5), (40.0, 5), (90.0, 7)):
             out.facts["honey"] = when, honey
             self.assertIsNone(gather.told(ctx))
