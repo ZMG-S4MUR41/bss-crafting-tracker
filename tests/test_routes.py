@@ -810,13 +810,14 @@ class RampAndCannon(Ground):
     """As measured on 2026-12-27. The ramp's side at x 0, its foot 4.5 tiles from the hives' wall (y 0). It rises toward the
     wall and on beyond it: a jump gets up its side only 2.5 tiles out from the wall or more (2026-12-30: from 2 it did 2
     times of 6, from 3 all 11), and it is as high as the cannon's platform, which begins at x -2, from y -2.5. short: so
-    many jumps fall short all the same. against: it ends up beside the cannon, whose circle is behind it (2026-12-30)."""
+    many jumps fall short all the same. against: it ends up beside the cannon, whose circle is behind it (2026-12-30).
+    boxed: it gets up too far from the wall and can't go back along the ramp, nor left but with a jump (2026-12-30)."""
 
     AGAINST = -4.0
 
-    def __init__(self, short=0, against=False):
+    def __init__(self, short=0, against=False, boxed=False):
         super().__init__(13.6, 5.0, [])
-        self.runner.hive_slot, self.against = 2, against
+        self.runner.hive_slot, self.against, self.boxed, self.hopped = 2, against, boxed, -9.0
         self.short, self.jumped, self.jumps = short, -9.0, 0
 
     def key_down(self, key):
@@ -824,11 +825,15 @@ class RampAndCannon(Ground):
             self.jumps += 1
             if self.jumps > self.short and self.y >= 2.4:
                 self.jumped = self.clock.now()
+        elif key == "space":
+            self.hopped = self.clock.now()
         if key == "e":
             raise AssertionError("E")
         super().key_down(key)
 
     def blocked(self, x, y):
+        if self.boxed and -2 <= self.x < 0.5:
+            return y < 1 or x < -2 and self.clock.now() - self.hopped > 0.5
         if self.x >= 0.5:  # on the ground: the hives behind, the ramp's side to the left but for a jump
             return y < 0 or x < 0.5 and self.clock.now() - self.jumped > 0.5
         if self.against and -12 < x < -3 and y > self.AGAINST:
@@ -864,13 +869,19 @@ class ToTheCannon(unittest.TestCase):
         ground = RampAndCannon()
         ground.runner.run("natro_ramp")
         ground.runner.run("natro_cannon", 1)  # without the steps out from the wall
-        self.assertEqual((ground.runner.log.count("route cannon_again"), ground.jumps), (1, 2))
+        self.assertEqual((ground.runner.log.count("route cannon_again"), ground.jumps), (1, 3))  # cannon_jump tries one in between
         self.assertIn("route leave_cannon", ground.runner.log)
 
     def test_a_jump_that_fell_short(self):
         again, ground = self.go(short=1)
-        self.assertEqual((again, ground.jumps), (1, 2))
+        self.assertEqual((again, ground.jumps), (1, 3))
         self.assertLess(ground.clock.now(), 40)
+
+    def test_on_the_ramp_against_the_platforms_edge(self):
+        """2026-12-30: 17 trips failed so, one after the other."""
+        again, ground = self.go(boxed=True)
+        self.assertEqual((again, ground.jumps, ground.runner.log.count("route cannon_jump")), (0, 1, 1))
+        self.assertLess(ground.clock.now(), 17)
 
     def test_beside_the_cannon_with_its_circle_behind(self):
         """2026-12-30: it stood pushed against the cannon for 3 s, and then went to look for it along the hives."""
