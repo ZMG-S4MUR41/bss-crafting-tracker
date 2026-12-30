@@ -42,6 +42,12 @@ PAUSE = 0.15   # seconds to stand still for what was cut, so that a pattern kept
 JOIN = 2.5     # tiles beside its start that a round's first stretch makes up for, whichever way it goes
 CLOSE = 0.3    # tiles from a token, or from the way back to the pattern, that count as there
 LEGS = 30      # stretches at most on the way to one of them: each ends with a picture, so after some 10 seconds
+AT_TOKEN = 0.5  # and from a token that is walked to: the game takes them from about 1 tile
+ON_WAY = 0.75   # and on the way back to the pattern's: from there its next stretch leads on to where it should end
+GLIDE_S = 0.1   # a pattern's pause of up to so long with nothing held is left out: Natro's patterns have 20 to 35 ms after
+#                 every step and turn, to let a key go. The next step's keys simply take over
+SLIVER = CLOSE / 1.5  # tiles; so little beside its way isn't put right by a step of its own. It adds up, and then it is.
+#                       Not more, or a goal that isn't CLOSE yet would have no step left to it
 ONWARD = 1e-5  # a step that asks for nothing new, only for what is left of the way to where the pattern wants to be
 WAYS = (("w",), ("w", "d"), ("d",), ("s", "d"), ("s",), ("s", "a"), ("a",), ("w", "a"))  # by eighths to the right
 
@@ -148,6 +154,7 @@ class Leash:
         self.walls = set()  # sides the pattern lines up on
         self.found, self.first = {}, {}  # where the wall of a side was found, and the edge thought of before
         self.lag = LAG
+        self.sliver = 0.05  # a part of a way shorter than this is left out (ways)
         self.extra = 0.0    # tiles to stay further in while there is doubt about the place (the feed names another field)
         self.began, self.outside = now(), False
         self.new_round()
@@ -289,7 +296,7 @@ class Leash:
         first = [math.copysign(both, v) for v in move]
         out = []
         for x, y in (first, (move[0] - first[0], move[1] - first[1])):
-            if math.hypot(x, y) >= 0.05:
+            if math.hypot(x, y) >= self.sliver:
                 eighths = round(math.degrees(math.atan2(x, y)) / 45) - self.turns - self.track.turn
                 out.append((WAYS[eighths % 8], math.hypot(x, y)))
         return out
@@ -314,7 +321,8 @@ class Leash:
             else:
                 end.append(start[axis])
         out += self.ways((end[0] - start[0], end[1] - start[1]))
-        self.cut = [c + e - h - s for c, e, h, s in zip(self.cut, end, here, step)]
+        walked = [spin(shift(held, n, self.track.turn), self.turns) for held, n in out]
+        self.cut = [c + sum(w[axis] for w in walked) - step[axis] for axis, c in enumerate(self.cut)]
         short = max(0.0, math.hypot(*step) - math.dist(start, end))
         self.cuts += short > 0.25
         return out, short
@@ -400,8 +408,12 @@ class LeashedHands(Hands):
         if self.track.glance(began, hard=lost):
             self.leash.seen(before)
 
+    def moving(self):
+        """The keys that lead where the pattern wants to go now."""
+        return [k for k in self.held if k in AXES]
+
     def cover(self, tiles):
-        moving = [k for k in self.held if k in AXES]
+        moving = self.moving()
         if shift(moving, 1) == (0.0, 0.0):  # nothing held (or two that cancel): only time passes
             self.press(())
             self.may_leave()
@@ -438,11 +450,17 @@ class WalkingHands(LeashedHands):
     or close to its edge, the character goes back in there and then. One pair of hands walks one round.
 
     course (course.Course), with the camera straight above: tokens are walked to first (fetch). The pattern isn't told of
-    that either, and a detour is nothing that was in the way: it leaves the leash's cut as it was."""
+    that either, and a detour is nothing that was in the way: it leaves the leash's cut as it was.
 
-    def __init__(self, walker, track, leash, leave, lookout, course=None):
+    Nor is it told that one step runs into the next without letting go of the keys, and that from straight above (above)
+    the camera isn't turned at all: a press turns it by 45 degrees, so with other keys the same way is walked at once.
+    (2026-12-30, in Pine Tree: a tenth of the time stood still for these two, 120 turns and 430 pauses in 5 minutes.)"""
+
+    def __init__(self, walker, track, leash, leave, lookout, course=None, above=False):
         super().__init__(walker, track, leash, leave)
         self.lookout, self.course = lookout, course
+        self.above, self.facing = above, 0  # facing: presses to the right the pattern believes the camera has turned
+        leash.sliver = SLIVER
         self.petals = isinstance(course, Petals)
         self.detour = False  # on the way to a token or back from one
         self.counting, self.counted = True, self.c.clock.now()
@@ -470,8 +488,30 @@ class WalkingHands(LeashedHands):
     def tap(self, key, times):
         # Tilting the camera changes nothing about where the keys lead, but no picture can be read then (Track.take),
         # all round in Pine Tree's Kettle: 50 seconds by the count alone, and a stop to look at every end of a round
-        if key not in ("pageup", "pagedown"):
-            super().tap(key, times)
+        if key in ("pageup", "pagedown"):
+            return
+        if self.above and key in self.turned:
+            self.facing += times if key == "period" else -times
+            return
+        super().tap(key, times)
+
+    def up(self, key):
+        """Only the pattern lets go: the key stays down until the next step's take over, or it stands still."""
+        if key in self.held and key in AXES:
+            self.held.remove(key)
+        else:
+            super().up(key)
+
+    def wait(self, seconds):
+        if self.moving() or seconds > GLIDE_S:
+            super().wait(seconds)
+
+    def moving(self):
+        """The keys that lead where the pattern wants to go now; none if nothing is held, or two that cancel."""
+        x, y = shift([k for k in self.held if k in AXES], 1)
+        if (x, y) == (0.0, 0.0):
+            return ()
+        return WAYS[(round(math.degrees(math.atan2(x, y)) / 45) + self.facing) % 8]
 
     def _tell_turn(self, key, times):
         now = self.c.clock.now()
@@ -633,14 +673,15 @@ class WalkingHands(LeashedHands):
                     continue
                 course.set_out(token)
                 self.say_why()
-                self.go(lambda: token.place if course.there() and leash.holds(token.place) and not better() else None)
+                self.go(lambda: token.place if course.there() and leash.holds(token.place) and not better() else None,
+                        AT_TOKEN)
                 if better():
                     course.put_off()
                     continue
                 course.arrived(self.c.clock.now())
                 token = spot()
             share = rejoin(track.place, base(), ahead)[0]
-            self.go(lambda: leash.inside([b + share * a for b, a in zip(base(), ahead)]))
+            self.go(lambda: leash.inside([b + share * a for b, a in zip(base(), ahead)]), ON_WAY)
             course.resumed(share * math.hypot(*ahead))
         finally:
             self.detour = False
@@ -672,7 +713,7 @@ class WalkingHands(LeashedHands):
                 to = goal()
             base = leash.from_sprinkler([w - g for w, g in zip(leash.want, gap)])
             share = rejoin(track.place, base, ahead)[0]
-            self.go(lambda: leash.inside([b + share * a for b, a in zip(base, ahead)]))
+            self.go(lambda: leash.inside([b + share * a for b, a in zip(base, ahead)]), ON_WAY)
         finally:
             self.detour, course.began = False, None
         leash.watch("count")
@@ -712,14 +753,15 @@ class WalkingHands(LeashedHands):
         if news:
             self.leash.say("tokens_by_buffs", **news)
 
-    def go(self, goal):
-        """Walks to goal(), a place seen from the sprinkler that every picture may change; None: not any more."""
+    def go(self, goal, close):
+        """Walks to within `close` of goal(), a place seen from the sprinkler that every picture may change; None: not
+        any more."""
         for _ in range(LEGS):
             to = goal()
             if to is None:
                 return
             move = [b - a for a, b in zip(self.leash.field(self.track.place), self.leash.field(to))]
-            if math.hypot(*move) < CLOSE:
+            if math.hypot(*move) < close:
                 return
             move = [v if abs(v) >= CLOSE / 1.5 else 0.0 for v in move]  # no other key for next to nothing
             keys, tiles = self.leash.ways(move)[0]
@@ -742,11 +784,11 @@ class WalkingHands(LeashedHands):
         return self.leash.ways([sum(s[axis] for s in steps) + across[axis] for axis in (0, 1)])
 
     def cover(self, tiles):
-        moving = [k for k in self.held if k in AXES]
+        moving = self.moving()
         if self.lookout.asleep():
             self.stand_and_look(tiles)
             return
-        if shift(moving, 1) == (0.0, 0.0):
+        if not moving:
             self.press(())
             self.heed()
             self.walker.cover(tiles)
@@ -761,10 +803,9 @@ class WalkingHands(LeashedHands):
             self.along(walks, lambda: self.join(self.leash.plan(moving, ONWARD)[0]))
             self.first = False
             self.leash.watch("count")
-            if short > 0.05 or set(self.pressed) != set(moving):
+            if short > 0.05 and not walks:
                 self.press(())
-                if not walks:
-                    self.c.wait(min(PAUSE, short * 4 / self.walker.speed_fn()))
+                self.c.wait(min(PAUSE, short * 4 / self.walker.speed_fn()))
 
     def stand_and_look(self, tiles):
         """No pictures come any more: as without a lookout."""

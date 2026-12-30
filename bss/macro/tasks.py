@@ -1351,7 +1351,7 @@ class GatherTask(Task):
         leave = (lambda: self.leave_now(ctx)) if self.watch or self.lookout else None
         if self.leash and self.lookout:
             course = self.course if self.above else None
-            hands = WalkingHands(ctx.walker, self.track, self.leash, leave, self.lookout, course)
+            hands = WalkingHands(ctx.walker, self.track, self.leash, leave, self.lookout, course, self.above)
         else:
             hands = LeashedHands(ctx.walker, self.track, self.leash, leave) if self.leash else \
                 Hands(ctx.walker, self.track, leave)
@@ -1369,7 +1369,11 @@ class GatherTask(Task):
                     ctx.walker.zoom_out()
                 raise
         elif self.leash:
-            run_pattern(self.hands(ctx), self.directions, self.moves)
+            hands = self.hands(ctx)
+            try:
+                run_pattern(hands, self.directions, self.moves)
+            finally:
+                hands.finish()  # WalkingHands keep the last step's keys down until the next one
             if self.lookout:
                 self.leash.new_round()
                 self.begin_from(self.goal())

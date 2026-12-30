@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from bss.core.contracts import Controller, FakeClock, RecordingBackend, StopRequested
+from bss.macro import leash
 from bss.macro import lookout as lo
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
 from bss.macro.buffs import LiveSpeed
@@ -353,6 +354,56 @@ class Walking(unittest.TestCase):
         self.assertLess(turned, 0.5)  # as soon as the picture is there
         self.assertIn("s", [key for _t, key, way in self.keys.events if way == "down"])
         self.assertLess(self.track.y, 9)
+
+    def test_one_step_runs_into_the_next(self):
+        h = self.hands()
+        AhkPattern("nm_Walk(4, FwdKey)\nSleep(20)\nnm_Walk(4, FwdKey, RightKey)\nSleep(35)\nnm_Walk(4, BackKey)").run(h)
+        self.assertAlmostEqual(self.clock.now(), 12 / SPEED, delta=0.05)  # not a moment for the pauses
+        self.assertEqual([e[1:] for e in self.keys.events],
+                         [("w", "down"), ("d", "down"), ("w", "up"), ("d", "up"), ("s", "down"), ("s", "up")])
+        self.assertAlmostEqual(self.track.x, 4 * 0.7071, delta=0.3)
+        self.assertAlmostEqual(self.track.y, 4 * 0.7071, delta=0.3)
+
+    def test_a_long_pause_stands_still(self):
+        h = self.hands()
+        AhkPattern("nm_Walk(4, FwdKey)\nSleep(700)\nnm_Walk(4, FwdKey)").run(h)
+        self.assertEqual([e[1:] for e in self.keys.events], [("w", "down"), ("w", "up")] * 2)
+        self.assertAlmostEqual(self.clock.now(), 8 / SPEED + 0.7, delta=0.05)
+
+    def test_from_above_other_keys_do_for_a_turn(self):
+        text = "\n".join(f"nm_CameraRotation(\"{way}\", {n})\nnm_Walk(5, FwdKey)\nnm_Walk(4, FwdKey, RightKey)"
+                         for way, n in (("Right", 1), ("Left", 3), ("Right", 4), ("Left", 1)))
+        places = []
+        for above in (False, True):
+            h = self.hands()
+            h.above = above
+            AhkPattern(text).run(h)
+            places.append((self.track.place, self.clock.now()))
+            self.assertEqual({"comma", "period"} & {key for _t, key, _way in self.keys.events},
+                             set() if above else {"comma", "period"})
+        self.assertLess(math.dist(places[0][0], places[1][0]), 0.6)
+        self.assertLess(places[1][1], places[0][1] - 0.2)  # the turns' time
+
+    def test_the_turns_count_without_pictures_too(self):
+        h = self.hands()
+        h.above, self.film.sleeping = True, True
+        AhkPattern("nm_CameraRotation(\"Right\", 2)\nnm_Walk(5, FwdKey)").run(h)
+        self.assertAlmostEqual(self.track.x, 5, delta=0.1)
+        self.assertAlmostEqual(self.track.y, 0, delta=0.1)
+
+    def test_no_step_for_next_to_nothing(self):
+        h = self.hands()
+        self.track.x = 0.15  # beside where the pattern wants to be
+        h.walk(6, "w")
+        h.finish()
+        self.assertEqual({key for _t, key, _way in self.keys.events}, {"w"})
+
+    def test_there_is_always_a_step_to_what_is_not_close_yet(self):
+        h = self.hands()
+        for i in range(2000):
+            x, y = 0.3001 * math.cos(i / 300), 0.3001 * math.sin(i / 300)
+            move = [v if abs(v) >= leash.CLOSE / 1.5 else 0.0 for v in (x, y)]
+            self.assertTrue(h.leash.ways(move), (x, y))
 
     def test_a_reason_to_leave_lets_go_first(self):
         asked = []

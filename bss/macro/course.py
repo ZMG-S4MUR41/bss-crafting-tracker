@@ -28,8 +28,9 @@ from bss.macro.tokens import GROUP
 
 # What a token is worth. TILES_EACH for every point is the most it may cost, in tiles walked more than the pattern alone
 TILES_EACH = 2.5
+# Honey was 3.5 until 2026-12-30: two of three detours in Pine Tree went to it, and detours were a third of all walking.
 WORTH = {"balloon": 10, "link": 8, "ticket": 6, "gumdrop": 5.5, "morph": 5.5, "treat": 4.5, "blueberry": 4,
-         "strawberry": 4, "sunflower_seed": 4, "pineapple": 4, "honey": 3.5, "white": 3, "other": 2}
+         "strawberry": 4, "sunflower_seed": 4, "pineapple": 4, "honey": 2, "white": 3, "other": 2}
 HIVES = {"blue": {"blue": 7, "blueberry": 5, "red": 1},
          "red": {"red": 7, "strawberry": 5, "blue": 1},
          "white": {"white": 7, "pineapple": 5, "sunflower_seed": 5, "blue": 2, "red": 2},
@@ -63,7 +64,7 @@ BOMBS, COMBO = ("blue_bomb", "red_bomb", "bomb"), (0.9, 1.4)
 LINK = 3.0, 0.5, (4.0, 16.0)
 # Percent of the bag, from where on pollen begins to be worth less and until where: then so many times the fixed value for
 # the tokens that bring pollen, and for those that bring or make honey
-FULL, POLLEN_THEN, HONEY_THEN = (75.0, 95.0), 0.6, 1.6
+FULL, POLLEN_THEN, HONEY_THEN = (75.0, 95.0), 0.6, 2.8
 PACE = 6.75      # tiles a second, about: a buff that ends before it gets there can't be kept up any more
 SAY_S = 120.0    # seconds between two lines in the log about a choice that the buffs changed
 
