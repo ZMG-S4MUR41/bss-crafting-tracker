@@ -28,7 +28,7 @@ def route(*steps, name="t", params=None):
     return r
 
 
-MEASURED_ROUTES = {"natro_cannon", "gtc_blueberry_cannon", "reset_to_hive", "respawn", "hive_to_ramp", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "wf_dandelion", "orient_at_hive", "gtf_pumpkin", "leave_alcove", "gtq_bee"}  # checked in the game
+MEASURED_ROUTES = {"natro_cannon", "gtc_blueberry_cannon", "reset_to_hive", "respawn", "hive_to_ramp", "wf_sunflower", "ramp_to_hive", "ramp_to_hive_again", "wf_dandelion", "orient_at_hive", "gtf_pumpkin", "leave_alcove", "gtq_bee", "gtc_extreme_mm", "leave_cannon"}  # checked in the game
 
 
 class Detector:
@@ -808,19 +808,21 @@ class UntilPrompt(unittest.TestCase):
 
 class RampAndCannon(Ground):
     """As measured on 2026-12-27. The ramp's side at x 0, its foot 4.5 tiles from the hives' wall (y 0). It rises toward the
-    wall and on beyond it: a jump gets up its side only 1.5 tiles out from the wall or more, and it is as high as the
-    cannon's platform, which begins at x -2, from y -2.5. short: so many jumps fall short all the same. circle: how far out
-    from the wall the middle of the cannon's circle is; 2 tiles too near the hives the way goes past it (2026-12-30)."""
+    wall and on beyond it: a jump gets up its side only 2.5 tiles out from the wall or more (2026-12-30: from 2 it did 2
+    times of 6, from 3 all 11), and it is as high as the cannon's platform, which begins at x -2, from y -2.5. short: so
+    many jumps fall short all the same. against: it ends up beside the cannon, whose circle is behind it (2026-12-30)."""
 
-    def __init__(self, short=0, circle=0):
-        super().__init__(3.0, 4.0, [])
-        self.circle = circle
+    AGAINST = -4.0
+
+    def __init__(self, short=0, against=False):
+        super().__init__(13.6, 5.0, [])
+        self.runner.hive_slot, self.against = 2, against
         self.short, self.jumped, self.jumps = short, -9.0, 0
 
     def key_down(self, key):
         if key == "space" and self.x > 0:
             self.jumps += 1
-            if self.jumps > self.short and self.y >= 1.4:
+            if self.jumps > self.short and self.y >= 2.4:
                 self.jumped = self.clock.now()
         if key == "e":
             raise AssertionError("E")
@@ -829,15 +831,21 @@ class RampAndCannon(Ground):
     def blocked(self, x, y):
         if self.x >= 0.5:  # on the ground: the hives behind, the ramp's side to the left but for a jump
             return y < 0 or x < 0.5 and self.clock.now() - self.jumped > 0.5
+        if self.against and -12 < x < -3 and y > self.AGAINST:
+            return True  # the cannon
         return x < -24 or x < -2 <= self.x and y > -2.5  # the grey wall; on the ramp, below the platform's edge
 
     def go_on(self, s):
         super().go_on(s)
         if self.x < 0.5 and "a" in self.held and self.x > -0.5:
             self.x = -0.5  # up
+        if self.x >= 0.5:
+            self.y = max(self.y, 0)  # down again, before the hives
 
     def sees(self, name):
-        return self.x < -2 and math.hypot(self.x + 7, self.y - self.circle) < 3.5
+        if "hive" in name:
+            return abs(self.x - 13.6) < 2.5 and 3 < self.y < 7.5
+        return self.x < -2 and math.hypot(self.x + 7, self.y - (self.AGAINST - 0.5 if self.against else 0)) < 3.5
 
 
 class ToTheCannon(unittest.TestCase):
@@ -857,17 +865,18 @@ class ToTheCannon(unittest.TestCase):
         ground.runner.run("natro_ramp")
         ground.runner.run("natro_cannon", 1)  # without the steps out from the wall
         self.assertEqual((ground.runner.log.count("route cannon_again"), ground.jumps), (1, 2))
+        self.assertIn("route leave_cannon", ground.runner.log)
 
     def test_a_jump_that_fell_short(self):
         again, ground = self.go(short=1)
         self.assertEqual((again, ground.jumps), (1, 2))
-        self.assertLess(ground.clock.now(), 27)
+        self.assertLess(ground.clock.now(), 40)
 
-    def test_past_behind_the_circle(self):
-        """2026-12-30: it was up there, too near the hives, and ran on to the grey wall."""
-        again, ground = self.go(circle=3)
+    def test_beside_the_cannon_with_its_circle_behind(self):
+        """2026-12-30: it stood pushed against the cannon for 3 s, and then went to look for it along the hives."""
+        again, ground = self.go(against=True)
         self.assertEqual((again, ground.jumps, ground.runner.log.count("route cannon_back")), (0, 1, 1))
-        self.assertLess(ground.clock.now(), 16)
+        self.assertLess(ground.clock.now(), 17)
 
     def test_it_gives_up(self):
         with self.assertRaises(RouteFailed) as failed:
@@ -875,7 +884,7 @@ class ToTheCannon(unittest.TestCase):
         self.assertEqual((failed.exception.on_fail, failed.exception.route), ("reset", "cannon_again"))
 
     def test_the_second_jump_is_the_first_ones(self):
-        self.assertEqual(load_route("natro_cannon")["steps"][:2], load_route("cannon_again")["steps"][6:8])
+        self.assertEqual(load_route("natro_cannon")["steps"][:2], load_route("cannon_again")["steps"][2:4])
 
 
 class Fly(unittest.TestCase):

@@ -520,6 +520,10 @@ class RouteRunner:
             if self._seen(detector) is True:
                 break
         else:
+            again = args.get("fallback_route")
+            if again and again not in self._running:
+                self.log.append(f"{detector} lost; going on with {again}")
+                return self._run(again)
             raise RouteFailed(name, i, step, on_fail, f"{detector} lost after overshoot correction")
 
     def _run_until(self, keys, detector, max_s, poll):

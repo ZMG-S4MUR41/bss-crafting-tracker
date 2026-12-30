@@ -199,7 +199,7 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   still brought something; in the game the first walk had them all. For the Samovar and the Lid Art it only logs what it saw. The
   counting has worked in the game for the Stockings; the Candles are not yet tried.
 - **Memory Match** (off until you switch it on, on the Macro page, Collect; the normal one was played in the game on
-  2026-12-28, the others are **not yet tried**, nor are the ways to their machines): `--memory-match "normal, mega"` plays these when they are ready. Every game costs something, each time:
+  2026-12-28, the others are **not yet tried**; the way to the extreme one was walked on 2026-12-30, 3 of 3 times as far as its prompt, whose price it read in 1 of the 3: without that it doesn't play): `--memory-match "normal, mega"` plays these when they are ready. Every game costs something, each time:
   normal 25,000 Honey (every 2 hours), mega 500,000 (4 hours, wants 15 badges), night 5 million (8 hours), extreme 25 million
   (8 hours), winter 100 Snowflakes (4 hours, in Beesmas). It presses E only when the prompt names that very game and that
   very price. `--memory-blacklist "treat, sunflower_seed"` is what not to match for: never on purpose, though two

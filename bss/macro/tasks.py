@@ -2678,7 +2678,7 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
         return name
     # When the second try at the cannon failed too it stands in the lane behind the ramp, not in front of the hives:
     # home_approach found nothing from there in 23 of 23 times, 36 s each, and leave_alcove next did in 20 of them
-    # (the log up to 2026-12-27).
+    # (the log up to 2026-12-27). Or it is up beside the cannon: leave_cannon is home from either in 8 s (2026-12-30).
     # Lost (most often somewhere around the hives), or the field's way home failed: line up on the hive
     # walls; then, in case the character is wedged, escape moves and line up once more. Reset only after.
     # Those moves need the camera facing away from the hives. When it may face any way (state
@@ -2694,15 +2694,15 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     tries = [] if indoors or ctx.state.get("facing_unknown") else \
         (scan if ctx.state.get("slot_unknown") else []) + \
         (["home_approach"] if not names and failed != "cannon_again" else []) \
-        + ["leave_alcove"] + scan + ["unstick"]
+        + (["leave_cannon"] if failed == "cannon_again" else []) + ["leave_alcove"] + scan + ["unstick"]
     for how in tries:
         try:
             if how == "rescan":
                 if not ctx.rescan_slot():
                     note(ctx, "warn", message="hive row scanned: no \"Make Honey\" found")
                     continue
-            elif how == "leave_alcove":  # beside Black Bear the ramp blocks the way back to the hives
-                ctx.runner.run("leave_alcove")
+            elif how in ("leave_cannon", "leave_alcove"):  # beside Black Bear the ramp blocks the way back to the hives
+                ctx.runner.run(how)
             else:
                 if how == "unstick":
                     ctx.runner.run("unstick")

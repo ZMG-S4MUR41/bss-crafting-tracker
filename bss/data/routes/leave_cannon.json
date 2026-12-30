@@ -1,0 +1,18 @@
+{
+  "name": "leave_cannon",
+  "measured": true,
+  "method": "walk",
+  "note": "From the cannon's platform, or from the ground beside the ramp, back to the own hive without a flight: right to the ramp, down it and to the right at once, back against the hives, 4.4 tiles out from them, and along the row to the own prompt; that not seen, home_approach. Walked on 2026-12-30: 16 of 17 times it stood at the own hive after 7 to 9 seconds. leave_alcove took 37 from there. E is never pressed.",
+  "lands": "hive",
+  "params": [
+    "hive_slot"
+  ],
+  "facing": "away_from_hive",
+  "steps": [
+    {"walk": {"tiles": 5, "keys": ["d"]}},
+    {"walk": {"tiles": 13, "keys": ["w", "d"]}},
+    {"walk": {"tiles": 14, "keys": ["s"]}},
+    {"walk": {"tiles": 4.4, "keys": ["w"]}},
+    {"to_pad": {"keys": ["d"], "tiles": 60, "fallback_route": "home_approach"}}
+  ]
+}

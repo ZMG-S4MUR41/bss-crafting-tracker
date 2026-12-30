@@ -1,8 +1,8 @@
 {
   "name": "gtc_extreme_mm",
-  "measured": false,
+  "measured": true,
   "method": "walk",
-  "note": "natro/gtc_extreme_mm.json (converted from Natro Macro, GPL-3.0, commit 094f9c7) with natro_cannon's way up the ramp in place of Natro's jump right at the hives' wall, which mostly falls back to the ground: up to 2026-12-30 none of 6 trips got there. Then as many tiles left as Natro has gone by then, and on as it does. Its prompt is only read here: every game costs something.",
+  "note": "natro/gtc_extreme_mm.json (converted from Natro Macro, GPL-3.0, commit 094f9c7), changed in two places on 2026-12-30; before that none of 6 trips got there, after it 3 of 3 stood at the prompt, 30 s from the pad. The way up the ramp is natro_cannon's jump, 3 tiles out from the hives' wall, in place of Natro's right at it, which mostly falls back to the ground; then not ahead to the cannon but past behind its circle to the grey wall. And beside the Coconut Field a Beesmas present stands in Natro's way: past it back and left at once, as gtf_pepper goes, and at the end left until the machine's prompt comes up. The prompt is only read here: every game costs something.",
   "lands": "memory_match",
   "facing": "away_from_hive",
   "params": [
@@ -10,17 +10,18 @@
   ],
   "steps": [
     {"route": "natro_ramp"},
-    {"walk": {"tiles": 2, "keys": ["w"]}},
-    {"keys": {"ops": [["down", "space"], ["down", "a"], ["ms", 100], ["up", "space"], ["tiles", 2], ["down", "s"], ["tiles", 8], ["up", "s"], ["down", "w"], ["tiles", 3], ["up", "w"], ["up", "a"]]}},
-    {"walk": {"tiles": 23.5, "keys": ["a"]}},
+    {"walk": {"tiles": 3, "keys": ["w"]}},
+    {"keys": {"ops": [["down", "space"], ["down", "a"], ["ms", 100], ["up", "space"], ["tiles", 2], ["down", "s"], ["tiles", 8], ["up", "s"], ["up", "a"]]}},
+    {"walk": {"tiles": 26.5, "keys": ["a"]}},
     {"keys": {"ops": [["down", "space"], ["ms", 300], ["up", "space"], ["down", "a"], ["tiles", 4.0], ["up", "a"]]}},
     {"walk": {"tiles": 5.0, "keys": ["s"]}},
     {"walk": {"tiles": 3.0, "keys": ["a"]}},
     {"keys": {"ops": [["down", "space"], ["ms", 300], ["up", "space"], ["down", "s"], ["tiles", 6.0], ["up", "s"]]}},
     {"walk": {"tiles": 2.0, "keys": ["s", "d"]}},
     {"walk": {"tiles": 8.0, "keys": ["s"]}},
-    {"keys": {"ops": [["down", "s"], ["down", "a"], ["tiles", 11.0], ["down", "space"], ["up", "a"], ["ms", 200], ["up", "space"], ["ms", 1100], ["down", "space"], ["ms", 200], ["up", "space"], ["tiles", 18.0], ["down", "space"], ["ms", 200], ["up", "space"], ["tiles", 26.0], ["up", "s"], ["down", "a"], ["down", "space"], ["ms", 200], ["up", "space"], ["tiles", 15.0], ["up", "a"]]}},
+    {"keys": {"ops": [["down", "s"], ["down", "a"], ["tiles", 11.0], ["down", "space"], ["up", "a"], ["ms", 200], ["up", "space"], ["ms", 1100], ["down", "space"], ["ms", 200], ["up", "space"], ["tiles", 18.0], ["down", "space"], ["ms", 200], ["up", "space"], ["tiles", 20.0], ["down", "a"], ["tiles", 9.0], ["up", "s"], ["down", "space"], ["ms", 200], ["up", "space"], ["tiles", 8.6], ["up", "a"]]}},
     {"walk": {"tiles": 2.0, "keys": ["s"]}},
+    {"walk": {"tiles": 9.0, "keys": ["a"], "until_prompt": {"least": 0}}},
     {"wait": 1000}
   ]
 }
