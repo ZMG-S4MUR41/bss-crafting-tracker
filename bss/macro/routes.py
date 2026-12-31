@@ -394,6 +394,7 @@ class RouteRunner:
         self._running = []  # names of the routes that are being run, each inside the one before
         self.wall = None  # makes the watch of one walk with stop_at_wall (wall.Wall); without it they are walked in full
         self.stood = False  # whether the last search ended standing against something
+        self.beside_ramp = None  # () -> whether the ramp's side fills the picture's left (circle.beside_ramp)
         self.circle = None  # () -> (right, ahead) in tiles to the cannon's circle, when the picture shows it (circle.find)
         self.failed = None  # the route a step of which failed in the run before
         self.tried = set()  # and all the routes that run had walked by then
@@ -697,14 +698,14 @@ class RouteRunner:
         way is jumped over: the edge of the platform, mostly (2026-12-30)."""
         was = keys = None
         held, tiles, backed, no_way_back, self.stood = self.stood, 0.0, False, False, False  # held: the search before ended against something
-        beside = args.get("beside_route") if held and self.circle else None  # beside the ramp still, when no circle shows either
+        beside = args.get("beside_route")
         for _ in range(args["looks"]):
             if self._stays(args):
                 return
             at = self._circle_in_time()
             if at is None:
-                if backed and beside and beside not in self._running:  # up there it would show from further back
-                    self.log.append(f"held, and no circle from further back either: {beside}")
+                if beside and beside not in self._running and self.beside_ramp and self.beside_ramp():
+                    self.log.append(f"still beside the ramp: {beside}")
                     self._run(beside)
                     self.controller.wait(args.get("settle_ms", self.SETTLE_MS) / 1000)
                     beside, held, backed = None, False, False
@@ -716,7 +717,6 @@ class RouteRunner:
                 if self._leg(self._keys(["s"]), self.BACK, args, []) is True:
                     return
                 continue
-            beside = None
             far = math.hypot(*at)
             if far < self.ON_IT:  # somebody else is on it as well, whose own prompt hides this one
                 self.log.append("on the circle, but no prompt")

@@ -17,6 +17,7 @@ WOOD = 0.18        # so much of what lies round it is the platform's brown wood,
 SLIM = 0.4         # its height for its width, with the camera as it is on the ways (Walker.level)
 TIP = 0.23, 0.17   # it lies askew in the picture: its right end is so far under its upper edge and over its middle, in half lengths
 CUT = 0.08, 0.4    # half as long it is, in widths of the picture, to be worked out from that
+SIDE = 0.8         # so much of the left of the picture is the ramp's wood beside it, at least
 RADIUS = 3.0       # tiles, about
 FEET = 0.42        # the character's feet are so many of its half lengths under the middle of the picture
 _CLASS = {}
@@ -93,3 +94,17 @@ def circle_in(frame):
         return (-1.7 * RADIUS, 0.0) if edge else None  # most of it is behind the list of quests
     _n, x, y, long, broad = best
     return RADIUS * (x - W / 2) / long, RADIUS * (H / 2 + FEET * long - y) / broad
+
+
+def beside_ramp(frame):
+    """Whether the side of the cannon's ramp fills the left of the picture: the character is on the ground beside it, on the
+    hives' side (filmed on 2026-12-31). Left of the character and right of the pinned quests, brown wood in light and shade."""
+    if frame is None:
+        return False
+    wood = seen = 0
+    for i in range(18):
+        for j in range(12):
+            r, g, b = frame.pixel(int(frame.width * (0.155 + 0.0155 * j)), int(frame.height * (0.29 + 0.0286 * i)))
+            seen += 1
+            wood += 30 <= r <= 125 and 1.1 * g < r < 1.6 * g and 1.2 * b < g < 2 * b and r - b >= 15
+    return wood >= SIDE * seen

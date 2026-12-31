@@ -7,7 +7,7 @@ from pathlib import Path
 
 from bss.core.contracts import Frame
 from bss.core.png import load_png
-from bss.macro.circle import RADIUS, circle_in
+from bss.macro.circle import RADIUS, beside_ramp, circle_in
 from bss.macro.routes import RouteFailed
 from tests.test_routes import Prompts, RampAndCannon
 
@@ -42,6 +42,28 @@ class Seen(unittest.TestCase):
         self.assertIsNone(circle_in(None))
 
 
+class BesideTheRamp(unittest.TestCase):
+    """2026-12-31, by day against the hives' wall in the ramp's own shade, a few tiles out, and at night."""
+
+    def frame(self, wood, share=1.0):
+        buf = bytearray()
+        for _y in range(H):
+            for x in range(W):
+                r, g, b = wood if x < share * 0.4 * W else (120, 190, 230)
+                buf += bytes((b, g, r, 255))
+        return Frame(W, H, bytes(buf))
+
+    def test_its_wood_on_the_left(self):
+        for wood in ((44, 35, 20), (85, 69, 46), (90, 68, 44), (104, 82, 57)):
+            self.assertTrue(beside_ramp(self.frame(wood)), wood)
+            self.assertFalse(beside_ramp(self.frame(wood, 0.6)), wood)
+
+    def test_not_the_ground_nor_the_dark(self):
+        for other in ((120, 190, 230), (15, 15, 25), (60, 60, 60), (230, 180, 40), (70, 55, 2), (90, 20, 20)):
+            self.assertFalse(beside_ramp(self.frame(other)), other)
+        self.assertFalse(beside_ramp(None))
+
+
 class WalkedTo(unittest.TestCase):
     def ground(self, scale=1.0, noise=0.0, hold=None, **world):
         ground, chance = RampAndCannon(**world), random.Random(3)
@@ -51,7 +73,7 @@ class WalkedTo(unittest.TestCase):
                 return None  # from the ground or the ramp's foot the platform hides it
             y = ground.AGAINST - 0.5 if ground.against else 0
             return tuple(scale * v + chance.uniform(-noise, noise) for v in (-7 - ground.x, y - ground.y))
-        ground.runner.circle = seen
+        ground.runner.circle, ground.runner.beside_ramp = seen, lambda: 0.4 < ground.x < 1
         return ground
 
     def test_from_anywhere_up_there_however_wrong_the_scale(self):
