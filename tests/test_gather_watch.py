@@ -15,6 +15,7 @@ from bss.macro.ahk import AhkPattern, Hands, LeaveRound
 from bss.macro.engine import Engine, TaskFailed
 from bss.macro.errands import DispenserTask
 from bss.macro.leash import Leash, LeashedHands
+from bss.macro.middle import Found
 from bss.macro.movement import Directions, Walker
 from bss.macro.patterns import get_pattern, run_pattern
 from bss.macro.quests import Objective, Plan, Quest
@@ -81,12 +82,22 @@ class Watch:
         return [c[0] for c in self.calls]
 
 
+class Pinned(Watch):
+    """The same of a quest that is pinned: it can begin before the sprinkler stands."""
+    pinned, little = True, True
+
+    def begin(self):
+        self.note("begin")
+        return True
+
+
 class Stay(unittest.TestCase):
     """Whole gathers in test_leash's pretend field, which really moves with the keys."""
 
     LONG = ("Loop 3 {\nnm_CameraRotation(\"Right\", 2)\nnm_CameraRotation(\"Up\", 2)\nnm_Walk(6, FwdKey)\n"
             "nm_Walk(9, RightKey)\nnm_Walk(6, BackKey)\nnm_Walk(9, LeftKey)\nSleep(4000)\n}\n"
             "nm_CameraRotation(\"Left\", 6)\nnm_CameraRotation(\"Down\", 6)")
+    WATCH = Watch
     LAP = "Loop 9 {\nnm_Walk(8, RightKey)\nnm_Walk(6, FwdKey)\nnm_Walk(8, LeftKey)\nnm_Walk(6, BackKey)\n}"
 
     def stay(self, text=LAP, field="Mushroom", seed=0, setup=None, prepare=None, minutes=10, seen=0.6, **watch):
@@ -98,7 +109,7 @@ class Stay(unittest.TestCase):
         def ready(world, ctx):
             task = world.task
             self.ctx, self.home = ctx, None
-            self.watch = task.watch = Watch(world.clock, lambda: world.held, **watch)
+            self.watch = task.watch = self.WATCH(world.clock, lambda: world.held, **watch)
             task.max_s, task.stay, ctx.deadline = minutes * 60, False, None
             ctx.aim_mouse = lambda: self.watch.calls.append(("aim", world.clock.now(), set(world.held)))
             self.sight = ctx.sprinkler
@@ -107,7 +118,8 @@ class Stay(unittest.TestCase):
             def run(route):
                 if not route.startswith("gtf") and self.home is None:
                     world.advance()
-                    from_sprinkler = spin((world.x - world.sprinkler[0], world.y - world.sprinkler[1]),
+                    stands = world.sprinkler or (0.0, 0.0)
+                    from_sprinkler = spin((world.x - stands[0], world.y - stands[1]),
                                           -(task.setup.turns if task.setup else 0))
                     self.home = types.SimpleNamespace(
                         route=route, at=world.clock.now(), turn=world.turn, tilt=world.tilt, held=set(world.held),
@@ -287,6 +299,70 @@ class Stay(unittest.TestCase):
         n._put = lambda *a, **k: sent.append(a)
         n.event("quest", {"progress": said[0]})
         self.assertEqual(sent, [])
+
+
+
+class AlreadyThere(unittest.TestCase):
+    """2026-12-31: 90,000 pollen were there before the sprinkler was, and it gathered on for 20 s."""
+    WATCH, LAP, stay = Pinned, Stay.LAP, Stay.stay
+    SETUP = {"turns": 2, "sprinkler": "Upper Left", "distance": 6}
+
+    def come(self, at, text=Stay.LAP, sure="", little=True, **kw):
+        def prepare(world, ctx):
+            def look(*_a):
+                world.advance()
+                return Found((-world.x, -world.y), sure)
+            ctx.field_sight, self.watch.little = types.SimpleNamespace(look=look), little
+        return self.stay(text, setup=self.SETUP, prepare=prepare, at=at, **kw)
+
+    def off(self, world):
+        """How far from where the way home begins, with no sprinkler to see it by."""
+        t = world.task
+        goal = [s + a - m for s, a, m in zip(t.spot, spin(t.leave_from, t.setup.turns), t.field_middle)] if t.ahk else (
+            t.leave_from)
+        return math.dist((world.x, world.y), goal if t.ahk else spin(goal, world.turn))
+
+    def test_it_leaves_without_a_sprinkler(self):
+        for at in (0, 5):  # done on the way there, or in the field's middle with the tool
+            for text in (self.LAP, None):
+                w = self.come(at, text)
+                self.assertEqual((w.failed, self.gathered["reason"], self.gathered["cycles"]), (None, DONE, 0), text)
+                self.assertEqual((w.presses, w.sprinkler), (0, None))
+                self.assertLess(self.home.at, at + 12)
+                self.assertLess(self.off(w), 1.5)
+                self.assertEqual((self.home.held, w.task.stayed), (set(), 0.0))
+                self.assertEqual([n for n in self.watch.names if n != "aim"], ["begin", "close"])
+
+    def test_not_for_long(self):
+        """What takes longer is gathered as ever, and the quest isn't shown a second time."""
+        for little in (True, False):
+            w = self.come(90, little=little)
+            self.assertEqual((w.failed, self.gathered["reason"], w.presses), (None, DONE, 1))
+            self.assertGreater(self.gathered["cycles"], 0)
+            self.assertLess(self.home.off, 3)
+            self.assertEqual([n for n in self.watch.names if n != "aim"], ["begin", "close"])
+
+    def test_done_while_the_sprinkler_is_placed(self):
+        seen = 0
+        for at in (2, 2.5, 3, 3.5, 4, 5, 7, 9):
+            w = self.come(at, little=False)
+            self.assertEqual((w.failed, self.gathered["reason"]), (None, DONE))
+            self.assertLess(self.home.at, at + 14)
+            if w.sprinkler and not self.gathered["cycles"]:
+                seen += 1
+                self.assertLess(self.home.off, 3)
+        self.assertGreater(seen, 1)
+
+    def test_not_sure_where_it_stands_it_places_the_sprinkler(self):
+        w = self.come(0, sure="other flowers")
+        self.assertEqual((self.gathered["reason"], self.gathered["cycles"], w.presses), (DONE, 0, 1))
+
+    def test_whatever_goes_wrong_ends_the_looks(self):
+        for error, last in ((StopRequested(), "drop"), (TaskFailed("x"), "close")):
+            def prepare(world, ctx):
+                ctx.field_sight = types.SimpleNamespace(look=mock.Mock(side_effect=error))
+            self.stay(self.LAP, setup=self.SETUP, prepare=prepare)
+            self.assertEqual([n for n in self.watch.names if n != "aim"], ["begin", last])
 
 
 class Boundaries(unittest.TestCase):

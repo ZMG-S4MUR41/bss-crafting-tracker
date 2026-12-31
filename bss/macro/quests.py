@@ -1124,7 +1124,9 @@ class QuestWatch:
 
     LOST = 3       # looks in a row without the objective: scrolled away, closed, covered
     TRIES = 3      # times it is shown again without a good look in between, then it gives up
-    CONFIRM = 1.0  # s from the first look that says done to the one that confirms it
+    CONFIRM = 0.6  # s from the first look that says done to the one that confirms it
+    SOON_S = 1.0   # s from look to look while it is about to be done
+    LITTLE = 1_000_000  # pollen: a few seconds' worth, often there before the sprinkler is (2026-12-31: 90,000)
     SHORT = 60     # s; lost again this soon after it was shown, the list doesn't stay where it was put
     SHORTS = 3     # times in a row that is put right; then it gives up, as each takes a few seconds of gathering
     CALL_S = 30
@@ -1135,6 +1137,7 @@ class QuestWatch:
         self.log = log or (lambda event, **info: None)
         # pins(title): the quest as the list of pinned ones shows it, or None. With it pinned the menu stays closed
         self.pins, self.pinned, self._most = pins, False, 0
+        self.parts = 0           # how many of the quest's objectives were still open when the stay was planned
         self.done = None         # why to leave
         self.call = None         # call(): another reason to leave, or None. Asked in the thread, every CALL_S
         self.called = False      # that was the reason
@@ -1157,28 +1160,38 @@ class QuestWatch:
         self._others = []        # pinned: the lines that stood beside the objective when it was last read surely
         self._places = Counter()  # which boxes the objective was in, and how often
         self._other = None       # what beside() said at the last look
+        self._had = self._pace = None  # (when, how much) at the last good look, and what came in a second since the one before
 
     # -- main thread
 
     def open(self):
         """Show the quest and start looking. False: the menu isn't open, as the quest is pinned or can't be shown."""
+        if self.begin():
+            return False
+        return self._show()
+
+    def begin(self):
+        """open(), but only for a quest that is pinned: whether it is looking now. That needs no click and covers nothing
+        up, so it can look while the field is still being got ready."""
         self._halt(3.0)
         with self._lock:
             self.done, self.lost, self.gave_up, self.progress, self.error = None, False, False, None, None
+            self._had = self._pace = None
             self.called, self.over, self._other = False, None, None
             self._missed = self._finished = self._failed = self._not_there = 0
             self._places.clear()
             self._others = []
         self._shown_at, self._shorts = None, 0
-        self._most = 0
+        self._most = self.parts
         if self._pinned_now():
             self._start()
-            return False
-        return self._show()
+        return self.pinned
 
     def _pinned_now(self):
         quest = self._quietly(lambda: self.pins(self.title)) if self.pins else None
-        self.pinned = bool(quest and self._mine(quest))
+        mine = self._mine(quest) if quest else []
+        # Done on the way there it isn't in the list any more, or all of the quest is
+        self.pinned = bool(quest and (mine or quest.done or self._gone(quest, mine)))
         if self.pinned:
             with self._lock:
                 self._turn += 1
@@ -1304,8 +1317,24 @@ class QuestWatch:
                 self.error = f"{type(e).__name__}: {e}"
             self.saw(quest, turn)
             self.saw_beside(listed, turn)
-            every = self.CONFIRM if self._finished or self._other else self.every
+            every = self.CONFIRM if self._finished or self._other else self.SOON_S if self._soon() else self.every
             stop.wait(max(0.2, every - (self.now() - began)))
+
+    @property
+    def little(self):
+        """Whether it asks for no more than a few seconds of pollen."""
+        o = self.objective
+        have, need = self.progress or (o.have, o.need)
+        return o.kind == "pollen" and bool(need) and need - (have or 0) <= self.LITTLE
+
+    def _soon(self):
+        """Whether it may be done before the next look."""
+        left = self.progress[1] - self.progress[0] if self.progress and None not in self.progress else None
+        return self.little or bool(left is not None and self._pace and left <= self._pace * self.every * 1.5)
+
+    def _gone(self, quest, mine):
+        """What is done isn't in the pinned list any more. All the others have to be there, and well read."""
+        return not (mine or quest.done or quest.unread) and 0 < len(quest.objectives) < self._most
 
     def saw_beside(self, listed, turn=None):
         """Take in the whole pinned list: another quest that two looks in a row say is finished ends the stay, too."""
@@ -1328,8 +1357,7 @@ class QuestWatch:
             mine = self._mine(quest) if quest else []
             if mine and self.pinned and not quest.unread:
                 self._most = max(self._most, len(quest.objectives))
-            # What is done isn't in the pinned list any more. All the others have to be there, and well read
-            gone = self.pinned and quest and not (mine or quest.done or quest.unread) and 0 < len(quest.objectives) < self._most
+            gone = self.pinned and quest and self._gone(quest, mine)
             if not mine and not gone and not (quest and quest.done):
                 self._missed += 1
                 self._finished = 0
@@ -1343,7 +1371,10 @@ class QuestWatch:
                 worst = min(known, key=lambda o: o.have / o.need)
                 before = self.progress if self.pinned and len(known) == 1 else None
                 if not (before and before[1] == worst.need and worst.have < before[0]):  # "4/50" of 14: it never falls
-                    self.progress = worst.have, worst.need
+                    self.progress, now = (worst.have, worst.need), self.now()
+                    if self._had and now > self._had[0]:
+                        self._pace = (worst.have - self._had[1]) / (now - self._had[0])
+                    self._had = now, worst.have
             if left and not quest.done:
                 self._finished = 0
                 return

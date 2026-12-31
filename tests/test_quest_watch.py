@@ -630,7 +630,7 @@ class Thread(unittest.TestCase):
         self.let(4)
         thread.join(5)
         self.assertFalse(thread.is_alive())
-        self.assertEqual((w.done, self.waits[:3]), ("quest objective done", [4.0, 4.0, 1.0]))
+        self.assertEqual((w.done, self.waits[:3]), ("quest objective done", [4.0, 4.0, 0.6]))
         self.assertEqual(self.built, [thread])  # built once, by the thread that uses it
         self.assertEqual(w.error, "ValueError: bad")
         w.close()

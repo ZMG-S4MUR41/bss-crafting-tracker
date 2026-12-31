@@ -144,7 +144,9 @@ class Paces:
         for key, (o, have) in list((self.before or {}).items()):
             if o is done:
                 del self.before[key]
-                self.saw(o, field, left_of(o) or 0, minutes)
+                left = left_of(o) or 0
+                if left >= self.of(o, field) * SHORT_MIN:  # else it was there at once, however long the stay
+                    self.saw(o, field, left, minutes)
 
     def drop(self):
         self.stay = self.before = None

@@ -203,6 +203,13 @@ class Learning(unittest.TestCase):
         self.paces.read([])
         self.assertEqual(self.paces.seen, {"blue petals@Clover": (40, 20)})
 
+    def test_what_was_there_at_once_says_nothing(self):
+        """2026-12-31: 90,000 pollen in a long stay, and the field counted as one where next to nothing comes in."""
+        found = quest("Polar Bear", "Exotic Salad", "Collect 90,000 Pollen from the Pumpkin Patch. 0/90,000")
+        self.paces.begin([found])
+        self.paces.end("Pumpkin", 20, found.objectives[0])
+        self.assertEqual(self.paces.seen, {})
+
     def test_a_stay_that_was_none(self):
         self.paces.begin([quest(*BUCKO)])
         self.paces.drop()

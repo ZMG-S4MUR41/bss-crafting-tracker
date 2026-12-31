@@ -92,6 +92,7 @@ class GatherTask(Task):
     priority = 1
     rest_s = 600   # left out for good, it stood on the pad for the rest of the night after half an hour of trouble
     CENTRED = 8.0  # tiles; see natro_start
+    LITTLE_S = 6   # with the tool alone, for a little pollen (QuestWatch.little); the sprinkler and all takes 20
     SAY_S = 60     # between two lines in the log about how far the objective is
     for_quest = False  # whether this stay is for a quest (QuestTask says so)
     left_for = None    # why the last stay ended
@@ -140,6 +141,7 @@ class GatherTask(Task):
         self.next_search, self.search_wait = 0.0, 60
         self.silent, self.last_bag = 0, None  # rounds in a row without a sign of this field; the bag after the last
         self.arrived, self.home = False, (0.0, 0.0)
+        self.early = False  # the quest is watched already, before the first round
         self.steps = None  # crab.Steps, while the Coconut Crab may come
         self.elsewhere = 0  # rounds in a row the feed named only other fields
         # check(ctx), every check_minutes: a reason to leave the field (a quest objective is done), or None
@@ -224,12 +226,14 @@ class GatherTask(Task):
     def gather(self, ctx):
         """The stay in the field, and the way home."""
         clock = ctx.controller.clock
-        if self.ahk:
-            self.natro_start(ctx)
-        elif self.half:
-            self.built_in_start(ctx)
-        elif self.sprinkler_key:
-            self.place_sprinkler(ctx)
+        self.set_up(ctx)
+        if self.over_already():
+            self.left_for, self.stayed, bag = self.watch.done, 0.0, read_bag(ctx)
+            self.arrived = True
+            note(ctx, "gathered", task=self.name, cycles=0, reason=self.left_for, bag=bag, seconds=0.0)
+            self.close_menu(ctx)
+            self.go_home(ctx, bag)
+            return
         start = clock.now()
         try:
             self.look_out(ctx)
@@ -257,6 +261,53 @@ class GatherTask(Task):
             turn_back(ctx)
             return
         self.go_home(ctx, bag)
+
+    def set_up(self, ctx):
+        """From the end of the way there to the start of the first round. A quest that is pinned is watched all the while:
+        a little pollen is there before the sprinkler is (2026-12-31: 90,000, and it gathered 20 s more)."""
+        self.early = bool(self.watch and hasattr(self.watch, "begin") and self.watch.begin())
+        try:
+            if self.ahk:
+                self.natro_start(ctx)
+            elif self.half:
+                self.built_in_start(ctx)
+            elif self.sprinkler_key:
+                self.place_sprinkler(ctx)
+        except StopRequested:
+            self.leave_menu(ctx)
+            raise
+        except Crab:  # see flee
+            raise
+        except Exception:
+            if self.early:
+                self.watch.close()
+            raise
+
+    def over_already(self):
+        return bool(self.early and self.watch.done)
+
+    def nothing_to_stay_for(self, ctx, x, y):
+        """In the field's middle, before the sprinkler: whether what it came for is there, given a few seconds with the
+        tool when that may do. Then it has walked to where the way home begins, x and y from here."""
+        if not self.early or not self.placed:  # not sure where it stands: the sprinkler will help
+            return False
+        c = ctx.controller
+        if not self.watch.done and self.watch.little:
+            until = c.clock.now() + self.LITTLE_S
+            if self.click:
+                if getattr(ctx, "aim_mouse", None):
+                    ctx.aim_mouse()
+                c.down("lmb")
+            try:
+                while not self.watch.done and c.clock.now() < until:
+                    c.wait(0.25)
+            finally:
+                if self.click:
+                    c.up("lmb")
+        if not self.watch.done:
+            return False
+        self.step(ctx, x, y)
+        return True
 
     def progress(self):
         """(have, of) of the quest's objective as the watch read it last, or None."""
@@ -599,7 +650,7 @@ class GatherTask(Task):
 
     def open_menu(self, ctx):
         self.said, self.say_next = None, 0.0
-        if self.watch:
+        if self.watch and not self.early:
             self.show_menu(ctx, self.watch.open)
 
     def tend_menu(self, ctx):
@@ -1020,7 +1071,10 @@ class GatherTask(Task):
         turn(ctx, self.view)
         ctx.controller.wait(0.2)
         if self.find_middle(ctx):
-            self.step(ctx, *(s - m for s, m in zip(self.spot, self.field_middle)))
+            to_spot = tuple(s - m for s, m in zip(self.spot, self.field_middle))
+            if self.nothing_to_stay_for(ctx, *(a + b for a, b in zip(to_spot, spin(self.leave_from, self.setup.turns)))):
+                return
+            self.step(ctx, *to_spot)
         else:
             self.step(ctx, 0, self.spot[1])
             self.step(ctx, self.spot[0], 0)
@@ -1044,6 +1098,8 @@ class GatherTask(Task):
         self.next_search, self.search_wait = 0.0, 60
         if self.half:
             self.put_on_leash(ctx, r)
+        if self.over_already():
+            return
         self.go(ctx, self.home)
         self.next_round(ctx)
 
@@ -1255,7 +1311,7 @@ class GatherTask(Task):
             return 0.0, 0.0
         self.place_once(ctx)
         self.stands = self.moved
-        if sight is None:
+        if sight is None or self.over_already():
             return 0.0, 0.0
         here, place = self.look_round(ctx, sight)
         sure = "seen" if place else "one already stands here" if self.already else None
@@ -1308,6 +1364,8 @@ class GatherTask(Task):
         if not self.find_middle(ctx, -self.view):
             self.step(ctx, 0, self.field_middle[1])
             self.step(ctx, self.field_middle[0], 0)
+        elif self.nothing_to_stay_for(ctx, *self.leave_from):
+            return
         sight = self.landmark(ctx)
         self.track, now = Track(sight, self.place_and_see(ctx, sight)), ctx.controller.clock.now
         self.track.last_seen = now()  # as in natro_start
@@ -2169,6 +2227,7 @@ class QuestTask(Task):
             watched = plan and self.make_watch and key not in self.doubted
             gather.watch = self.make_watch(plan.quest.title, plan.objective) if watched else None
             if watched:
+                gather.watch.parts = sum(not o.done for o in plan.quest.objectives)
                 gather.watch.call = ends
                 gather.watch.beside = lambda listed: self.finished_beside(ctx, plan, listed)
             if self.upcoming and gather.goes_on:
@@ -2178,7 +2237,7 @@ class QuestTask(Task):
             gather.run(ctx)
             if getattr(gather.watch, "done", None) and not getattr(gather.watch, "called", False):
                 self.doubted.add(key)
-            if self.paces and fights:
+            if self.paces and (fights or getattr(gather, "stayed", None) == 0):
                 self.paces.drop()  # without tool and tokens it tells nothing about how fast things come in
             elif self.paces:
                 done = plan and getattr(gather, "left_for", None) == "quest objective done"

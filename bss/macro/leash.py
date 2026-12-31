@@ -14,7 +14,7 @@ sides are numbered 0 left, 1 near, 2 right, 3 far.
 import math
 
 from bss.macro.ahk import Hands, LeaveRound, Rehearsal
-from bss.macro.coconuts import REACH
+from bss.macro.coconuts import REACH, Coconut
 from bss.macro.course import rejoin
 from bss.macro.petals import Petals
 from bss.macro.movement import MIN_WAIT_S, TAP_S
@@ -568,12 +568,12 @@ class WalkingHands(LeashedHands):
         if self.petals:
             self.course.saw(places, here, t)
             return
-        self.course.saw([(token.kind, at, token.sure) for token, at in places if token.kind != "coconut"], here, t)
+        falling = [(token, at) for token, at in places if isinstance(token, Coconut)]  # there is a token of a coconut, too
+        self.course.saw([(token.kind, at, token.sure) for token, at in places if not isinstance(token, Coconut)], here, t)
         if self.course.coconuts:
             # Only those it can stand under: the cactus beside the Cactus Field looks like one from above (2026-12-27)
-            coconuts = [(at, token.left) for token, at in places if token.kind == "coconut"]
-            self.course.coconuts.saw([(at, left) for at, left in coconuts
-                                      if left is None or self.leash.near(at, REACH)], here, t)
+            self.course.coconuts.saw([(at, token.left) for token, at in falling
+                                      if token.left is None or self.leash.near(at, REACH)], here, t)
 
     def note_buffs(self, buffs, t):
         """What a picture of time t says of the buffs (none, if they weren't read), and how full the bag is."""

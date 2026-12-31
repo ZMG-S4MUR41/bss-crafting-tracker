@@ -259,6 +259,15 @@ class Under(looks.Walking):
         self.assertLess(self.clock.now(), 2.2 + WAIT + 0.4 + 17 / looks.SPEED * 1.1)
         self.assertEqual(self.c.held, set())
 
+    def test_a_token_of_a_coconut_is_a_token(self):
+        """2026-12-31: taken for a falling one it broke off a dozen stays (AttributeError: left)."""
+        h = self.hands()
+        self.shown([], 6, tokens=[("coconut", 3.0, 6.0)])
+        h.walk(20, "w")
+        h.finish()
+        self.assertEqual(self.course.coconuts.seen, 0)
+        self.assertGreater(self.course.report()["seen"], 0)
+
     def test_it_stays_until_the_disc_is_gone(self):
         """However wrong the time was that its colour told."""
         h = self.hands()

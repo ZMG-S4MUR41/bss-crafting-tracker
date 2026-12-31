@@ -489,6 +489,40 @@ class Watch(unittest.TestCase):
         self.assertEqual((w.progress, w.done), ((4, 50), None))
         self.assertEqual(self.opened, [])
 
+    def test_done_before_the_first_look(self):
+        """On the way there: its line isn't in the list any more, or all of the quest is done. The menu stays closed."""
+        petals = menu()[2].objectives[1]
+        before = quests_of(NOW)[1]
+        rest = [o for o in before.objectives if not q._same(o.text, petals.text)]
+        self.assertTrue(rest)
+        gone = q.replace(before, objectives=rest, boxes=len(rest))
+        w = self.watch(gone)
+        self.assertFalse(w.begin())  # not known how many there were: it may be another quest's list
+        w.parts = len(before.objectives)
+        self.assertTrue(w.begin())
+        for done in (None, None, "quest objective done"):
+            w.saw(gone)
+            self.assertEqual(w.done, done)
+        whole = quests_of(lines("#Bucko Bee: Petals", "Complete! Talk to Bucko Bee."))[0]
+        w = self.watch(whole)
+        self.assertFalse(w.open())
+        w.saw(whole), w.saw(whole)
+        self.assertEqual((w.done, w.over, self.opened), ("quest objective done", "Bucko Bee: Petals", []))
+
+    def test_it_looks_more_often_when_it_is_about_to_be_done(self):
+        def pollen(have, need=36_000_000):
+            return q.Quest("Bucko Bee", "Petals", [q.parse_objective(f"Collect {need:,} Pollen from the Rose Field. {have:,}/{need:,}")], 1)
+        for need, haves, soon in ((90_000, (), True), (36_000_000, (), False), (36_000_000, (1_000_000, 5_000_000), False),
+                                  (36_000_000, (28_000_000, 32_000_000), True), (36_000_000, (35_500_000,), True)):
+            now = [0.0]
+            w = self.watch(pollen(0, need))
+            w.objective, w.now = pollen(0, need).objectives[0], lambda: now[0]
+            w.open()
+            for have in haves:
+                now[0] += 4
+                w.saw(pollen(have, need))
+            self.assertEqual(w._soon(), soon, (need, haves))
+
     def test_another_pinned_quest_is_finished(self):
         """The bamboo for one served the other as well. Two looks in a row, and only what may be handed in."""
         w, listed = self.watch(quests_of(NOW)[1]), quests_of(NOW)
