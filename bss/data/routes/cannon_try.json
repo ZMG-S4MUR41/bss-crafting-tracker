@@ -8,6 +8,6 @@
   "steps": [
     {"walk": {"tiles": 3, "keys": ["w"]}},
     {"keys": {"ops": [["down", "space"], ["down", "a"], ["ms", 100], ["up", "space"], ["tiles", 2], ["down", "s"], ["tiles", 8], ["up", "s"], ["down", "w"], ["tiles", 3], ["up", "w"], ["up", "a"]]}},
-    {"search": {"detector": "cannon_prompt", "settle_ms": 400, "legs": [[["a"], 6.5]], "stuck_route": "cannon_jump", "fallback_route": "cannon_back", "on_fail": "reset"}}
+    {"search": {"detector": "cannon_prompt", "settle_ms": 400, "legs": [[["a"], 6.5]], "fallback_route": "cannon_see", "on_fail": "reset"}}
   ]
 }

@@ -1,0 +1,20 @@
+{
+  "name": "cannon_see",
+  "measured": false,
+  "method": "look",
+  "lands": "cannon",
+  "facing": "away_from_hive",
+  "note": "When the cannon's prompt didn't show where it should: the circle in front of the cannon is white with a bright blue ring, and seen from almost anywhere up there. So it looks where that lies, walks there, looks again, and jumps when something holds it. Filmed on 2026-12-30, twice in one trip: the character stood a step beside the circle, held at the edge of the platform, searched past it by distances and walked home, 90 seconds in all. Doesn't the circle show, it goes on with cannon_jump and cannon_back, as before. Never presses E.",
+  "steps": [
+    {
+      "to_circle": {
+        "detector": "cannon_prompt",
+        "looks": 7,
+        "settle_ms": 400,
+        "stuck_route": "cannon_jump",
+        "fallback_route": "cannon_back",
+        "on_fail": "reset"
+      }
+    }
+  ]
+}

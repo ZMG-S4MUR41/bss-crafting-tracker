@@ -61,6 +61,8 @@ class Follows(Case):
             self.live.event(event, info)
             self.assertEqual(at(), expected, event)
         self.assertEqual([t["text"] for t in self.now()["trouble"]], ["Failed: gather Pine Tree (lost)"])
+        self.live.event("fail", {"task": "quests", "error": "lost", "ways": ["route leave_cannon"]})
+        self.assertEqual(self.now()["trouble"][-1]["ways"], ["route leave_cannon"])  # the last steps, to find out why
 
     def test_a_pause_says_why(self):
         self.live.event("paused", {"message": "still paused: a shop is open"})

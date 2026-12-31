@@ -93,7 +93,8 @@ class LiveState:
         elif event not in TROUBLE and event not in ("honey", "handed_in", "back"):
             return False
         if event in TROUBLE:
-            self.trouble.append({"at": round(time.time()), "text": plain(TROUBLE[event](info))[:300]})
+            self.trouble.append({"at": round(time.time()), "text": plain(TROUBLE[event](info))[:300],
+                                 **({"ways": info["ways"]} if info.get("ways") else {})})
         return True
 
     def quests(self, quests):

@@ -37,6 +37,11 @@ def in_short(error):
     return f"{text} ({Path(steps[-1].filename).name}, line {steps[-1].lineno})" if steps else text
 
 
+def last_ways(ctx):
+    """What the routes did last, to tell afterwards where a way went wrong."""
+    return [str(line) for line in list(getattr(getattr(ctx, "runner", None), "log", None) or [])[-14:]]
+
+
 def let_go(ctrl):
     """Every key up. Windows takes no key-ups on a lock screen: the backend keeps them to try again."""
     try:
@@ -195,7 +200,7 @@ class Engine:
                 self.failures[task.name] = 0
             self.failures[task.name] += 1
             n = self.failures[task.name]
-            self.log("fail", task=task.name, error=in_short(e), failures=n)
+            self.log("fail", task=task.name, error=in_short(e), failures=n, ways=last_ways(self.ctx))
             if n >= task.max_failures and task.rest_s:
                 self.next_ready[task.name] = self.clock().now() + task.rest_s
                 self.log("rest", task=task.name, minutes=round(task.rest_s / 60))

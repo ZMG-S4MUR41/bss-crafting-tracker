@@ -101,7 +101,7 @@ FOOD = {"blueberr": ("blue", None), "strawberr": (None, "Strawberry"),  # "Blueb
         "sunflower seed": (None, "Sunflower"), "treat": (None, "Clover")}
 # The kinds of tokens.py that hold the tokens an objective names, seen from above: the first name in it counts, so what
 # is told apart by more than its colour comes first. A kind of its own in tokens.KINDS is asked for by itself.
-TOKEN_KINDS = frozenset(("honey", "blue", "red", "white", "link", "blueberry", "strawberry", "sunflower_seed",
+TOKEN_KINDS = frozenset(("honey", "blue", "red", "white", "link", "royal_jelly", "coconut", "blueberry", "strawberry", "sunflower_seed",
                          "pineapple", "treat", "gumdrop", "ticket", "morph", "balloon", "other"))
 NAMED_TOKENS = (("blueberr", {"blueberry"}), ("strawberr", {"strawberry"}), ("sunflower seed", {"sunflower_seed"}),
                 ("pineapple", {"pineapple"}), ("treat", {"treat"}), ("token link", {"link"}), ("link token", {"link"}),

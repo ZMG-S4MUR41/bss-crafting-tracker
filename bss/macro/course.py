@@ -24,17 +24,18 @@ import math
 from bss.macro.buffbar import LASTS, Buffs
 from bss.macro.coconuts import Coconuts, way
 from bss.macro.outline import field_mix
-from bss.macro.tokens import GROUP, IN_TURN, TURNS
+from bss.macro.tokens import GROUP, WAYS
 
 # What a token is worth. TILES_EACH for every point is the most it may cost, in tiles walked more than the pattern alone
 TILES_EACH = 2.5
 # Honey was 3.5 until 2026-12-30: two of three detours in Pine Tree went to it, and detours were a third of all walking.
-WORTH = {"balloon": 10, "link": 8, "ticket": 6, "gumdrop": 5.5, "morph": 5.5, "treat": 4.5, "blueberry": 4,
-         "strawberry": 4, "sunflower_seed": 4, "pineapple": 4, "honey": 2, "white": 3, "other": 2,
+WORTH = {"balloon": 10, "link": 8, "ticket": 6, "gumdrop": 5.5, "morph": 5.5, "treat": 4.5, "royal_jelly": 4.5, "blueberry": 4,
+         "strawberry": 4, "sunflower_seed": 4, "pineapple": 4, "coconut": 4, "honey": 2, "white": 3, "other": 2,
          # Known by their icons since 2026-12-30. By what the wiki's "Ability Tokens" says of them: gifts and what gives
          # tokens or converts, then much pollen in the whole field, then some round the token, then what only helps in a
-         # fight (Rage, Impale), needs a ball kicked (Fetch) or is for good and mostly full (Tabby Love)
-         "festive_gift": 7, "festive_blessing": 6, "surprise_party": 6, "gumdrop_barrage": 5.5, "pollen_haze": 5.5,
+         # fight (Rage, Impale), needs a ball kicked (Fetch) or is for good and mostly full (Tabby Love). Surprise
+         # Party is as much as a balloon by the user's wish: its balloons drop tokens (2026-12-30)
+         "festive_gift": 7, "festive_blessing": 6, "surprise_party": 10, "gumdrop_barrage": 5.5, "pollen_haze": 5.5,
          "cheer": 5, "buzz_bomb": 5, "inferno": 5, "beamstorm": 5, "glitch": 5, "target_practice": 5, "fuzz_bombs": 4.5,
          "inspire": 4, "glob": 4, "flame_fuel": 3, "scratch": 3, "puppy_love": 3, "map_corruption": 3, "tabby_love": 2,
          "fetch": 1.5, "rage": 1, "impale": 1, "smiley": 2}
@@ -82,10 +83,13 @@ PURSE = 24.0     # tiles; the most that may be saved up for detours, one there a
 EARNS = 1.0      # tiles for the purse from every tile of the pattern: at most about half of the walking is detours
 TOUCH = 0.75     # tiles; walked past that near, it is taken. The game takes them from about 1 tile
 STEP = 2.0       # tiles; so short a detour is worth one unsure glimpse
+BESIDE = 1.0     # tiles more, to pick up another one on the way to a better one
+MIDDLE = 1.2     # tiles; so near the sprinkler only what is sure counts: its own top, white with a golden hexagon, was
+#                  taken for honey, a Surprise Party, Haste and a Token Link (2026-12-31)
 SAME = 1.25      # tiles; two glimpses this close together are of one token
 SURE, UNSURE = 0.9, 0.3  # so sure, one glimpse is enough for any detour; and less than that is no glimpse at all
 FORGET_S = 3.0   # not seen for so long, it is gone
-MISSED, NEAR = 4, (1.5, 8.0)  # so many pictures in a row without it are enough, when it lay that near: closer the
+MISSED, NEAR = 2 * WAYS, (1.5, 8.0)  # so many pictures in a row without it are enough, when it lay that near: closer the
 #                               character hides it, further off it may be outside the picture
 AGAIN_S = 8.0    # so long a place is left alone after a visit, and AGAIN times longer after each more within KEPT_S:
 AGAIN, KEPT_S = 4, 60.0  # what still looks like a token there is a flower
@@ -160,9 +164,11 @@ class Spot:
         self.left_lying = False  # only its value without the buffs would have been worth the way
 
     def glimpse(self, kind, place, sure, t):
-        """The newest place counts: it was seen from the nearest, and the count of steps may have changed."""
+        """The newest place counts: it was seen from the nearest, and the count of steps may have changed. Two half sure
+        glimpses of one token make it surer than either."""
         self.votes[kind] = self.votes.get(kind, 0.0) + sure
-        self.place, self.last, self.sure = place, t, max(self.sure, sure)
+        self.place, self.last = place, t
+        self.sure = max(self.sure, sure, min(SURE, 1 - (1 - min(1.0, self.sure)) * (1 - min(1.0, sure))))
         self.times, self.missed = self.times + 1, 0
 
     @property
@@ -197,7 +203,7 @@ class Course:
         """A picture of time t, taken from `here`: [(kind, place, sure)], all of them seen from the sprinkler."""
         found, new = set(), []
         for kind, place, sure in sorted(tokens, key=lambda token: -token[2]):
-            if sure < UNSURE:
+            if sure < UNSURE or sure < SURE and math.hypot(*place) < MIDDLE:
                 continue
             near = [s for s in self.spots if s not in found and math.dist(s.place, place) <= SAME]
             if near:
@@ -214,9 +220,8 @@ class Course:
         for spot in self.spots:
             if spot not in found and NEAR[0] < math.dist(spot.place, here) < NEAR[1]:
                 spot.missed += 1
-        # Some kinds aren't looked for in every picture (tokens.find, turn)
-        self.spots = [s for s in self.spots + new if t - s.last <= FORGET_S
-                      and s.missed < MISSED * (TURNS if s.kind in IN_TURN else 1)]
+        # Every picture is looked at in one of WAYS ways only (tokens.find, turn), and not all of them see every token
+        self.spots = [s for s in self.spots + new if t - s.last <= FORGET_S and s.missed < MISSED]
         self.been = [b for b in self.been if t - b[3] < KEPT_S or t < b[1]]
 
     def moved(self, by):
@@ -257,7 +262,7 @@ class Course:
         if self.coconuts and self.coconuts.target:
             self.coconuts.tiles += tiles
         elif detour:
-            self.purse, self.tiles = self.purse - tiles, self.tiles + tiles
+            self.purse, self.tiles = max(0.0, self.purse - tiles), self.tiles + tiles
         else:
             self.purse = min(PURSE, self.purse + EARNS * tiles)
         for spot in [s for s in self.spots if s is not self.target and math.dist(s.place, here) <= TOUCH]:
@@ -283,10 +288,15 @@ class Course:
             if off <= TOUCH / 2 and share > passed:
                 continue  # the pattern walks over it anyway
             more = way(here, spot.place) + left(spot.place) - left(here)
-            if more > self.purse or more > STEP and not spot.known:
+            # What a quest needs doesn't wait until there is enough in the purse
+            most = PURSE if self.wanted(spot) else self.purse
+            if more > most or more > STEP and not spot.known:
                 continue
             found.append((spot, more))
-        plain = self._best(found, lambda spot: worth(spot.kind, self.hive, self.wish, field=self.field))
+
+        def fixed(spot):
+            return worth(spot.kind, self.hive, self.wish, field=self.field)
+        plain = self._passing(found, fixed, self._best(found, fixed), here)
         if not known:
             self.instead = plain
             return plain
@@ -295,7 +305,7 @@ class Course:
             then = self.buffs.at(now, way(here, spot.place) / PACE)
             around = [s.kind for s in self.spots if s is not spot and s.known and now - s.last <= FORGET_S]
             return worth(spot.kind, self.hive, self.wish, then, around, self.bag, self.field)
-        best, self.instead = self._best(found, now_worth), plain
+        best, self.instead = self._passing(found, now_worth, self._best(found, now_worth), here), plain
         if plain and not best and not plain.left_lying:
             plain.left_lying = True
             self._changed(1, now, plain, None, known)
@@ -310,6 +320,16 @@ class Course:
             if gain > most:
                 best, most = spot, gain
         return best
+
+    @staticmethod
+    def _passing(found, value, best, here):
+        """The nearest one that lies beside the way to the best one, BESIDE more at most and worth that, or the best one."""
+        def beside(spot):
+            more = way(here, spot.place) + way(spot.place, best.place) - way(here, best.place)
+            return more <= BESIDE and value(spot) * spot.sure > more / TILES_EACH
+        near = [spot for spot, _more in found if best and spot is not best and beside(spot)
+                and way(here, spot.place) < way(here, best.place)]
+        return min(near, key=lambda spot: way(here, spot.place), default=best)
 
     def _changed(self, what, now, plain, best, known):
         self.changed[what] += 1

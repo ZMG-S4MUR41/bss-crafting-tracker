@@ -11,7 +11,7 @@ from unittest import mock
 
 from bss.macro import lookout as lo
 from bss.macro.buffbar import LASTS, Buff
-from bss.macro.course import (AGAIN_S, ASIDE, CHANGES, FORGET_S, HIVES, LINK, MISSED, PURSE, SAY_S, WISH, Course, need,
+from bss.macro.course import (AGAIN_S, ASIDE, CHANGES, FORGET_S, HIVES, LINK, MISSED, PURSE, SAY_S, SURE, WISH, Course, need,
                               rejoin, way, worth)
 from bss.macro.engine import load_fields
 from bss.macro.leash import MARGIN, WalkingHands
@@ -19,7 +19,7 @@ from bss.macro.movement import TILT_UP
 from bss.macro.outline import field_mix
 from bss.macro.sprinkler import spin
 from bss.macro.tasks import BLIND_S, LEVEL_S, GatherTask
-from bss.macro.tokens import IN_TURN, KINDS, TURNS
+from bss.macro.tokens import KINDS
 from tests import test_leash, test_walking_looks as looks
 
 Token = namedtuple("Token", "kind x y sure")  # as tokens.Token
@@ -66,7 +66,9 @@ class Worth(unittest.TestCase):
     def test_a_balloon_first_but_for_what_a_quest_needs(self):
         others = [kind for kind in KINDS if kind != "balloon"]
         for hive in HIVES:
-            self.assertGreater(worth("balloon", hive, None), max(worth(kind, hive, None) for kind in others))
+            self.assertEqual(worth("surprise_party", hive, None), worth("balloon", hive, None))  # its balloons drop tokens
+            self.assertGreater(worth("balloon", hive, None),
+                               max(worth(kind, hive, None) for kind in others if kind != "surprise_party"))
         self.assertGreater(worth("honey", "blue", {"honey"}), worth("balloon", "blue", {"honey"}))
         self.assertGreater(worth("link", "blue", None, {"focus": Buff(0, None)}, ["balloon"]),
                            worth("link", "blue", None, {"focus": Buff(0, None)}, []))  # it takes the balloon's too
@@ -124,8 +126,20 @@ class Worth(unittest.TestCase):
         self.assertEqual(worth("new", "blue", None), worth("other", "blue", None))
 
 
+class Sprinkler(unittest.TestCase):
+    def test_its_own_top_is_no_token(self):
+        """2026-12-31: white with a golden hexagon, it was found 6 times in three minutes, once as a Surprise Party."""
+        course = Course("blue")
+        for i in range(3):
+            course.saw([("surprise_party", (0.4, -0.3), 0.66), ("honey", (3, 0), 0.6)], (4, 4), 0.35 * i)
+        self.assertEqual([s.kind for s in course.spots], ["honey"])
+        course.saw([("link", (0.4, -0.3), 0.98)], (4, 4), 1.1)  # that sure it is one that lies there
+        self.assertEqual({s.kind for s in course.spots}, {"honey", "link"})
+
+
 class Choice(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch("bss.macro.course.MIDDLE", 0))  # no sprinkler in the way
         self.course = Course("blue")
 
     def see(self, *tokens, here=NOWHERE, times=2, t=0.0):
@@ -148,6 +162,29 @@ class Choice(unittest.TestCase):
         self.course = Course("blue")
         self.see(("honey", (0.6, 0)), ("blue", (0, 5)))
         self.assertEqual(self.next(), (0.6, 0))
+
+    def test_one_beside_the_way_to_a_better_one_is_taken_with_it(self):
+        self.see(("blue", (0, 5)), ("honey", (0.8, 2.5)), ("honey", (4, 2.5)))
+        self.assertEqual(self.next(), (0.8, 2.5))
+        self.visit((0.8, 2.5))
+        self.assertEqual(self.next(here=(0.8, 2.5), base=NOWHERE), (0, 5))
+
+    def test_what_a_quest_needs_doesnt_wait_for_the_purse(self):
+        for wish, goes in ((None, None), ({"blue_boost"}, (5, 0))):
+            self.course = Course("blue", wish=wish)
+            self.course.purse = 2.0
+            self.see(("blue_boost", (5, 0)))
+            self.assertEqual(self.next(), goes)
+        self.course.walked(5.0, (5, 0), self.now, True)
+        self.assertEqual(self.course.purse, 0.0)
+
+    def test_two_half_sure_glimpses_are_surer_than_one(self):
+        self.see(("blue", (3, 0), 0.5), times=1)
+        self.assertEqual(self.course.spots[0].sure, 0.5)
+        self.see(("blue", (3, 0), 0.5), times=1, t=0.3)
+        self.assertEqual(self.course.spots[0].sure, 0.75)
+        self.see(("blue", (3, 0), 0.5), times=9, t=0.6)
+        self.assertLessEqual(self.course.spots[0].sure, SURE)
 
     def test_red_only_where_nothing_else_is(self):
         self.see(("red", (0.5, 0.5)))
@@ -206,11 +243,9 @@ class Choice(unittest.TestCase):
         self.now = 1 + FORGET_S
         self.assertIsNone(self.next())
 
-    def test_a_kind_that_is_looked_for_in_some_pictures_only_is_kept_through_the_others(self):
-        self.assertIn("inspire", IN_TURN)
-        self.assertNotIn("blue", IN_TURN)
+    def test_a_token_is_kept_through_the_pictures_that_are_looked_at_in_another_way(self):
         self.see(("inspire", (3, 0)))
-        for i in range(MISSED * TURNS - 1):
+        for i in range(MISSED - 1):
             self.course.saw([], NOWHERE, 0.8 + 0.1 * i)
         self.assertEqual([s.place for s in self.course.spots], [(3, 0)])
         self.course.saw([], NOWHERE, 2.0)
@@ -649,7 +684,9 @@ class Stay(test_leash.Gathering):
             self.assertGreater(cells, 0.9 * bare_cells)
             rounds, bare_rounds = (sum(len(self.ends(w)) for w in ws) for ws in stays)
             self.assertGreater(rounds, 0.5 * bare_rounds)  # as Course.purse has it
-            self.assertLess(self.off(*stays[0]), self.off(*stays[1]) + 0.1)  # a round ends where it did before
+            # A round ends where it did before. Four stays differ by 0.05 from chance alone; in 6 others on 2026-12-30 it was
+            # 0.12 with the tokens and 0.19 without
+            self.assertLess(self.off(*stays[0]), self.off(*stays[1]) + 0.15)
 
     def test_what_a_quest_wants_comes_first(self):
         shares = []

@@ -16,7 +16,7 @@ from bss.macro.course import Course
 from bss.macro.petals import Petals
 from bss.macro.crab import FIELD as CRABS_FIELD, JUMP, WAY_HOME, Crab, Steps, left_alone, way_out
 from bss.macro.died import Died, expected, has_died
-from bss.macro.engine import Task, TaskFailed, let_go
+from bss.macro.engine import Task, TaskFailed, last_ways, let_go
 from bss.macro.leash import CUT_MOST, MARGIN, OFF_MOST, Leash, LeashedHands, Paced, WalkingHands, fit, round_about
 from bss.macro.middle import beside, walk_to_middle
 from bss.macro.movement import Directions
@@ -2646,7 +2646,7 @@ def walk_home(ctx, bag=None, done=0):
     return after_death(ctx, bag)
 
 
-AT_CANNON = ("cannon_try", "cannon_jump", "cannon_back")
+AT_CANNON = ("cannon_try", "cannon_see", "cannon_jump", "cannon_back")
 
 
 def _walk_home(ctx, bag=None, ask_feed=True, done=0):
@@ -2679,7 +2679,7 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
             else:
                 ctx.runner.run(name)
         except (RouteFailed, RouteError) as e:
-            note(ctx, "warn", message=f"walk home {name} failed ({e})")
+            note(ctx, "warn", message=f"walk home {name} failed ({e})", ways=last_ways(ctx))
             indoors = "portal_prompt" in str(e)
             continue
         ctx.state.update(where="hive", field_here=None)
@@ -2701,11 +2701,14 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     # escape moves, scan the row for "Make Honey" (read only, E never pressed) and take that slot. Before all
     # else while the slot isn't known at all (state "slot_unknown"): the other ways search at slot 1.
     scan = ["rescan"] if getattr(ctx, "rescan_slot", None) else []
+    up_there = ctx.detect("cannon_prompt") is True
     # In the Blue HQ, its portal not found, there are no hives to look for (2026-12-24: over two minutes of that).
     tries = [] if indoors or ctx.state.get("facing_unknown") else \
         (scan if ctx.state.get("slot_unknown") else []) + \
         (["home_approach"] if not names and failed not in AT_CANNON and "home_approach" not in tried else []) \
-        + (["leave_cannon"] if failed in AT_CANNON else []) + ["leave_alcove"] + scan + ["unstick"]
+        + (["leave_cannon"] if failed in AT_CANNON and not up_there else []) + ["leave_alcove"] + scan + ["unstick"]
+    if up_there and tries:  # home_approach from up there runs along behind the hives' posts, where no prompt shows (2026-12-31)
+        tries.insert(0, "leave_cannon")
     in_tent = False
     while tries:
         if not in_tent and tries[0] != "leave_cannon" and ctx.detect("in_tent") is True:
@@ -2725,7 +2728,8 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
                 ctx.runner.run("home_approach")
         except (RouteFailed, RouteError) as e:
             first = "" if how in ("home_approach", "rescan") else f"{how}, then "
-            note(ctx, "warn", message=f"{first}{'rescan' if how == 'rescan' else 'home_approach'} failed ({e})")
+            note(ctx, "warn", message=f"{first}{'rescan' if how == 'rescan' else 'home_approach'} failed ({e})",
+                 ways=last_ways(ctx))
             continue
         ctx.state.update(where="hive", field_here=None)
         note(ctx, "home", how=how, bag=bag)

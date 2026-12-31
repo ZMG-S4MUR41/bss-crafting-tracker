@@ -210,7 +210,7 @@ class HiveRow(RecordingBackend):
 
     def value(self, name):
         text = self.prompt()
-        return {"in_tent": False, "hive_prompt": text == "Make Honey", "hive_converting": text.startswith("Stop"),
+        return {"in_tent": False, "cannon_prompt": False, "hive_prompt": text == "Make Honey", "hive_converting": text.startswith("Stop"),
                 "hive_banner": text.startswith("To"), "backpack_pct": self.bag, "backpack_empty": self.bag <= 0,
                 "disconnected": False,
                 "facing_away_from_hive": 0.8 if self.dark and text and self.way == 0 or

@@ -9,6 +9,7 @@ from bss.core.png import load_png
 from bss.macro import tokens
 from bss.macro.camera import OVERHEAD, view
 from bss.macro.course import UNSURE
+from bss.macro.faces import ICONS, SLABS
 from bss.macro.tokens import ABOVE, ACROSS, GROUP, KINDS, SURE, Token, covered, find, place
 
 W, H = 1920, 1009
@@ -27,7 +28,22 @@ AT = {"token_honey": (340, 338), "token_honey_edge": (857, 692), "token_honey_ni
       # 2026-12-29 and 30, those known by their icons
       "token_inspire": (1380, 366), "token_inspire_front": (1369, 577), "token_glob": (972, 125),
       "token_blue_sync": (668, 96), "token_buzz_bomb": (1359, 824), "token_scratch": (714, 509),
-      "token_baby_love": (448, 203)}
+      "token_baby_love": (448, 203),
+      # 2026-12-30, by their whole face
+      "above_party_hat": (567, 356),
+      "above_honey_mark": (1065, 186),
+      "above_honey_mark_level": (480, 103),
+      "token_balloon_dark": (1359, 243),
+      "token_glob_haze": (1048, 158),
+      "token_blue_pulse": (1368, 237),
+      "token_frog_front": (919, 86),
+      "token_boost_flat": (796, 750),
+      "token_boost_thin": (1023, 353),
+      "token_blueberry_night": (1242, 510),
+      "token_frog_haze": (419, 517),
+      "token_red_boost_flat": (509, 475),
+      "token_link_flat": (1115, 45),
+      "token_target": (756, 233)}
 SHOWS = {"token_honey": "honey", "token_honey_edge": "honey", "token_honey_night": "honey",
          "token_blueberry": "blueberry", "token_frog": "frog", "token_blue_boost": "blue_boost",
          "token_red_boost": "red_boost", "token_bomb": "blue_bomb", "token_bomb_night": "blue_bomb",
@@ -36,7 +52,11 @@ SHOWS = {"token_honey": "honey", "token_honey_edge": "honey", "token_honey_night
          "token_balloon": "balloon", "token_balloon_night": "balloon", "token_balloon_edge": "balloon",
          "token_red_bomb": "red_bomb", "token_red_bomb_night": "red_bomb",
          "token_paw": "scratch", "token_scratch": "scratch", "token_inspire": "inspire", "token_inspire_front": "inspire",
-         "token_glob": "glob", "token_blue_sync": "blue_sync", "token_buzz_bomb": "buzz_bomb", "token_melody": "melody"}
+         "token_glob": "glob", "token_blue_sync": "blue_sync", "token_buzz_bomb": "buzz_bomb", "token_melody": "melody",
+         "token_boost_flat": "blue_boost", "token_boost_thin": "blue_boost",
+         "token_blueberry_night": "blueberry", "token_frog_haze": "frog", "token_red_boost_flat": "red_boost",
+         "token_link_flat": "link", "token_target": "target_practice", "token_balloon_dark": "balloon",
+         "token_blue_pulse": "blue_pulse", "token_frog_front": "frog"}
 
 
 def picture(*names, at=None):
@@ -101,6 +121,29 @@ class Real(unittest.TestCase):
                 got = [t for t in find(picture(name)) if t.sure >= SURE and math.dist((t.x, t.y), want) < 0.5]
                 self.assertEqual([t.kind for t in got], [kind])
 
+    def test_all_of_one_colour(self):
+        """2026-12-31, in the glare: a face that is white all over can't be compared, and the whole look was lost over it."""
+        from bss.macro import faces
+        hit, white = 0, b"\xff\xff\xff\xff"
+        for down in range(-20, 21, 5):  # one speck on it, which it is moved off
+            buf = bytearray(white * (W * H))
+            for y in range(300 + down, 302 + down):
+                buf[(y * W + 905) * 4:(y * W + 907) * 4] = GRASS * 2
+            settled = faces._settle(Frame(W, H, bytes(buf)), 900, 300, 0, "white")
+            hit += settled is not None
+        self.assertGreater(hit, 0)
+        self.assertEqual(find(Frame(W, H, white * (W * H))), [])
+
+    def test_gold_without_blue_in_the_middle_is_no_surprise_party(self):
+        """2026-12-31: honey, hats and the sprinkler's own top were taken for one, which is worth a long way."""
+        for name, no in (("token_honey", True), ("token_honey_night", True), ("token_balloon", False)):
+            with self.subTest(name):
+                frame, (right, ahead) = picture(name), middle(name)
+                token = min(find(frame), key=lambda t: math.dist((t.x, t.y), (right, ahead)))
+                far = token.y + tokens.VIEW.here
+                x, y = W / 2 + token.x * tokens.VIEW.scale * H / far, (tokens.VIEW.drop / far + tokens.VIEW.horizon) * H
+                self.assertIs(bool(tokens._looks_only_like(frame, "surprise_party", x, y)), no)
+
     def test_what_is_no_token(self):
         """Numbers, a planter, sprinklers. The gold beams between things are still taken for honey now and then."""
         for name in ("token_number", "above_planter", "above_across", "above_turned"):
@@ -112,6 +155,12 @@ class Real(unittest.TestCase):
         for name in ("above_level", "above_mark"):
             with self.subTest(name):
                 self.assertEqual([t for t in find(picture(name)) if t.kind == "link" or t.sure >= UNSURE], [])
+
+    def test_a_party_hat_and_the_signs_of_marks_are_neither_balloon_nor_honey(self):
+        for name in ("above_party_hat", "above_honey_mark", "above_honey_mark_level", "above_mark"):
+            for turn in (None, *range(tokens.TURNS)):
+                with self.subTest(name, turn=turn):
+                    self.assertEqual([t for t in find(picture(name), turn=turn) if t.sure >= UNSURE], [])
 
     def test_the_messages_of_the_game_are_no_black_token(self):
         self.assertEqual([t for t in find(picture("token_bomb", at=(1500, 180))) if t.sure >= SURE], [])
@@ -127,7 +176,9 @@ class Real(unittest.TestCase):
         self.assertEqual(find(picture()), [])
 
     def test_only_the_kinds_it_names(self):
-        self.assertEqual({look.kind for look in tokens.LOOKS} | set(tokens.WHITES), set(KINDS))
+        known = {look.kind for look in tokens.LOOKS} | set(tokens.WHITES) | {kind for kinds in SLABS.values() for kind in kinds}
+        self.assertEqual(known - set(tokens.MARKS), set(KINDS))
+        self.assertEqual({kind for kinds in SLABS.values() for kind in kinds} - set(ICONS), set())
         self.assertLessEqual(set(tokens.SIGNS), set(KINDS))
         self.assertLessEqual({"frog", "blue_bomb", "blue_boost", "red_boost", "red_bomb", "focus"}, set(GROUP) & set(KINDS))
 
@@ -185,15 +236,14 @@ class Icons(unittest.TestCase):
             with self.subTest(kind):
                 self.assertNotIn(kind, [t.kind for t in find(signed(kind, 3, 1, other=other)) if t.sure >= SURE])
 
-    def test_the_common_ones_in_every_picture_and_the_others_in_one_of_so_many(self):
-        self.assertEqual(tokens.IN_TURN & {"honey", "blue_bomb", "balloon", "link", "buzz_bomb", "scratch"}, set())
-        for name in ("token_honey", "token_buzz_bomb", "token_melody"):
-            for turn in range(tokens.TURNS):
-                with self.subTest(name, turn=turn):
-                    self.assertIn(SHOWS[name], [t.kind for t in find(picture(name), turn=turn) if t.sure >= SURE])
-        self.assertIn("inspire", tokens.IN_TURN)
-        seen = [any(t.kind == "inspire" for t in find(picture("token_inspire"), turn=turn)) for turn in range(tokens.TURNS)]
-        self.assertEqual(sum(seen), 1)
+    def test_every_kind_has_its_turn(self):
+        """Each picture is looked at in one of the ways, and all of the turns together see what one long look sees."""
+        for name in ("token_honey", "token_buzz_bomb", "token_melody", "token_inspire", "token_boost_thin", "token_target"):
+            with self.subTest(name):
+                seen = [t.kind for turn in range(tokens.TURNS) for t in find(picture(name), turn=turn) if t.sure >= SURE]
+                self.assertIn(SHOWS[name], seen)
+        slabs = [slab for turn in range(tokens.WAYS) for slab in tokens.FACES.get(turn, ())]
+        self.assertEqual(sorted(slabs), sorted(SLABS))
 
 
 class Places(unittest.TestCase):

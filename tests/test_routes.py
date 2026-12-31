@@ -525,8 +525,9 @@ class StepSearch(unittest.TestCase):
             runner = RouteRunner(c, Walker(c, lambda: 27), lambda name: True, hive_slot=slot)
             walked, runner.walker.walk = [], lambda tiles, *keys: walked.append((round(tiles, 1), keys))
             runner.run("row_to_pad")
-            self.assertEqual(walked[:2], [(round(9.6 * slot - 5.6, 1), ("d",)), (8, ("s",))])
-            tiles, keys = walked[2]
+            self.assertEqual([keys for _tiles, keys in walked[:3]], [("s",), ("w",), ("a",)])  # first to the ramp's side
+            self.assertEqual(walked[3:5], [(round(9.6 * slot - 5.6, 1), ("d",)), (8, ("s",))])
+            tiles, keys = walked[5]
             self.assertEqual(keys, ("w",))
             self.assertTrue(3.4 < tiles < 4.5, tiles)  # the prompt shows from 3 on; the ramp's foot begins at 4.5
 
@@ -674,6 +675,40 @@ class ToPad(unittest.TestCase):
                     for speed in (25.5, 28.5):
                         ground = self.end(field, off, slot, speed=speed)
                         self.assertNotIn("route home_approach", ground.runner.log)
+
+    def test_short_of_it_it_goes_on(self):
+        """2026-12-31: the Haste had run out on the way from Pine Tree, and the count ended a hive before the own one."""
+        for slot in (4, 5):  # behind the sixth there is nothing to go on to
+            for off in (-8, -12):
+                ground = self.end("pine_tree", off, slot)
+                self.assertNotIn("route hive_from_ramp", ground.runner.log)
+
+    def test_never_behind_the_last_hive(self):
+        for slot in range(1, 7):
+            for name in ("wf_pine_tree", "wf_sunflower"):
+                args = load_route(name)["steps"][-1]["to_pad"]
+                ground = Row(args["from_ramp"], slot)
+                for keys, tiles in ground.runner._pad_legs(args):
+                    if keys == ("d",):
+                        self.assertLessEqual(args["from_ramp"] + tiles, 9.6 * 6 - 5.6 + 5.1)
+                    break
+
+    def test_a_prompt_only_slid_past_is_gone_back_to(self):
+        """2026-12-31: seen while it still slid, gone a moment later, and the way home was taken for done."""
+        ground = Row(9.6 * 5 - 5.6 + 2.6, 5, y=4)  # just past the rim of the own one
+        real, looks = type(ground.runner.detect).__call__, []
+        ground.runner.detect.__class__.__call__ = lambda me, name: not looks.append(name) and (len(looks) == 1 or real(me, name))
+        ground.runner._step_until("x", 0, {}, {"step_tiles": 1, "max_s": 1.5, "both_ways": True}, ("d",), "hive_prompt", "reset")
+        self.assertEqual(ground.at, 5)
+
+    def test_the_last_search_begins_at_the_ramp_wherever_it_is(self):
+        """2026-12-31: from the far end of the row it counted on to the right and ended wedged behind the last hive."""
+        for slot in range(1, 7):
+            for x in (0, 20, 52):
+                ground = Row(x, slot, y=3.2)
+                ground.runner.run("row_to_pad")
+                self.assertEqual(ground.at, slot, (slot, x, ground.x))
+                self.assertNotIn("route home_approach", ground.runner.log)
 
     def test_straight_there(self):
         """Pine Tree to slot 2, 9.6 tiles: 13 s before that at 27 (88 tiles), and the search."""

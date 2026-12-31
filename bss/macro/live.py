@@ -34,6 +34,7 @@ from bss.core.input import FocusLost, high_resolution_timer, make_controller, ro
 from bss.core.ocr_service import OcrService
 from bss.core.vision import load_profile
 from bss.macro import chart
+from bss.macro.circle import circle_in
 from bss.macro.crab import FIELD as CRABS_FIELD, Crab, CrabWatch, left_alone, stand_in
 from bss.macro.detect import Detect
 from bss.macro.died import DeathWatch, Died, expected, shows_death
@@ -1145,6 +1146,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         ctx.blessed = blessed
         ctx.runner = RouteRunner(ctx.controller, ctx.walker, ctx.detect, hive_slot=hive_slot or 1)
         ctx.runner.wall = lambda: Wall(drv.game_frame, ctx.controller.clock.now)
+        ctx.runner.circle = lambda: circle_in(drv.game_frame())
         ctx.runner.tell, ctx.runner.read = ctx.log, lambda: ctx.prompt()
         ctx.state["slot_unknown"] = hive_slot is None
         ctx.rescan_slot = lambda: rescan_slot(ctx, ocr, drv)

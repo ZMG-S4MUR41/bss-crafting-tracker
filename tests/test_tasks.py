@@ -112,6 +112,15 @@ class WalkHome(unittest.TestCase):
         self.assertEqual(walk_home(ctx), "leave_alcove")
         self.assertEqual(ran, ["wf_pine_tree", "leave_cannon", "leave_alcove"])
 
+    def test_at_the_cannon_first_down_from_there(self):
+        """2026-12-31: home_approach from up there ran along behind the hives' posts, where no prompt shows."""
+        for failed in (None, "row_to_pad", "cannon_try"):
+            ctx, ran = self.ctx()
+            ctx.runner.failed = failed
+            ctx.detect = lambda name: name == "cannon_prompt"
+            self.assertEqual(walk_home(ctx), "leave_cannon")
+            self.assertEqual(ran, ["leave_cannon"])
+
     def test_the_tent_by_its_red_wall(self):
         from bss.core.png import load_png
         from bss.macro.detect import in_tent

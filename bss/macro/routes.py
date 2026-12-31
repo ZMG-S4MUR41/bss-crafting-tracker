@@ -84,6 +84,7 @@ STEP_FIELDS = {
                      ("overshoot_back_tiles", "back_tries", "poll_ms", "settle_ms", "on_fail", "step_tiles", "max_tiles",
                       "fallback_route", "both_ways")),
     "search": (("detector", "legs"), ("settle_ms", "stuck_route", "first_free", "fallback_route", "on_fail", "landmarks")),
+    "to_circle": (("detector", "looks"), ("settle_ms", "stuck_route", "fallback_route", "on_fail")),
     "tries": (("route", "back", "times"), ("lost_route", "again_route")),
     "cannon": (("hold", "deploy_after_ms", "glide_ms"), ("post_rotate", "land_ms")),
     "fly": (("actions",), ("land_ms",)),
@@ -257,6 +258,9 @@ def _check_step(kind, args):
                 raise RouteError(f"search: bad leg {leg!r}; use [keys, tiles]")
             _check_move_keys(leg[0], "legs")
         _check_number(args, "settle_ms", minimum=0)
+    elif kind == "to_circle":
+        _check_number(args, "looks", minimum=1, integer=True)
+        _check_number(args, "settle_ms", minimum=0)
     elif kind == "tries":
         _check_number(args, "times", minimum=1, integer=True)
         if not isinstance(args["back"], list) or not all(isinstance(r, str) for r in args["back"]):
@@ -291,7 +295,7 @@ def _check_step(kind, args):
         _check_number(args, "settle_ms", minimum=0)
         for f in ("good", "min_score"):
             _check_number(args, f, minimum=0)
-    if kind in ("strafe_until", "search", "confirm", "orient", "interact"):
+    if kind in ("strafe_until", "search", "to_circle", "confirm", "orient", "interact"):
         if not isinstance(args["detector"], str) or not args["detector"]:
             raise RouteError(f"{kind}: detector must be a name, got {args['detector']!r}")
         if args.get("on_fail", "reset") not in ON_FAIL:
@@ -389,6 +393,8 @@ class RouteRunner:
         self._cache = {}
         self._running = []  # names of the routes that are being run, each inside the one before
         self.wall = None  # makes the watch of one walk with stop_at_wall (wall.Wall); without it they are walked in full
+        self.stood = False  # whether the last search ended standing against something
+        self.circle = lambda: None  # (right, ahead) in tiles to the cannon's circle, when the picture shows it (circle.find)
         self.failed = None  # the route a step of which failed in the run before
         self.tried = set()  # and all the routes that run had walked by then
         self.owed = 0.0  # seconds the look whether the cannon fired took: the flight's first wait is that much shorter
@@ -414,7 +420,7 @@ class RouteRunner:
             elif kind == "tries":
                 for r in filter(None, (args["route"], *args["back"], args.get("lost_route"), args.get("again_route"))):
                     self.check(r, _stack + (name,))
-            elif kind in ("strafe_until", "to_pad", "search"):
+            elif kind in ("strafe_until", "to_pad", "search", "to_circle"):
                 for r in filter(None, (args.get("fallback_route"), args.get("stuck_route"))):
                     self.route(r)  # must exist; it runs at most once, so may loop back
 
@@ -640,7 +646,15 @@ class RouteRunner:
         for leg, (leg_keys, n) in enumerate(legs, 1):
             for k in range(n + 1):
                 if self._seen(detector) is True:
-                    return
+                    self.controller.wait(settle)
+                    if self._seen(detector) is True:
+                        return
+                    # It slid over the rim (2026-12-31, at the hive: gone a moment after it was seen)
+                    self.log.append(f"{detector} gone after stopping; back {size:g}")
+                    self.walker.walk(size, *(OPPOSITE[key] for key in leg_keys))
+                    self.controller.wait(settle)
+                    if self._seen(detector) is True:
+                        return
                 if leg == len(legs) and k == n:
                     break  # it was the last look: no step on from here
                 self.walker.walk(size, *leg_keys)
@@ -667,12 +681,91 @@ class RouteRunner:
                 continue
             if args.get("first_free") and still == [True]:
                 raise RouteFailed(name, i, step, args.get("on_fail", "reset"), f"{args['detector']}: not even near it")
-        again = args.get("stuck_route") if still and still[-1] else None
+        self.stood = bool(still and still[-1])
+        again = args.get("stuck_route") if self.stood else None
         again = again or args.get("fallback_route")
         if again and again not in self._running:
             self.log.append(f"{args['detector']} not seen; going on with {again}")
             return self._run(again)
         raise RouteFailed(name, i, step, args.get("on_fail", "reset"), f"{args['detector']} not found around there")
+
+    ON_IT, HELD = 1.0, 0.3  # tiles: so near its middle it stands on the circle; and with less than that share of the way done it was held
+    BEHIND, BACK = 1.2, 3.0  # tiles: so far behind the character, it goes back first; and so far back when the circle doesn't show
+
+    def _do_to_circle(self, name, i, step, args):
+        """By looking: where the circle is, there; and then once more, until its prompt shows. What holds the character on the
+        way is jumped over: the edge of the platform, mostly (2026-12-30)."""
+        was = keys = None
+        held, tiles, backed, no_way_back, self.stood = self.stood, 0.0, False, False, False  # held: the search before ended against something
+        for _ in range(args["looks"]):
+            if self._stays(args):
+                return
+            at = self._circle_in_time()
+            if at is None:
+                if backed:
+                    break
+                backed, was = True, None  # beside the cannon it is behind the character or that, and shows from further back
+                self.log.append("no circle to be seen; a little back")
+                if self._leg(self._keys(["s"]), self.BACK, args, []) is True:
+                    return
+                continue
+            far = math.hypot(*at)
+            if far < self.ON_IT:  # somebody else is on it as well, whose own prompt hides this one
+                self.log.append("on the circle, but no prompt")
+                self.controller.wait(1.0)
+                was, held = None, False
+                continue
+            if was is not None:
+                held = math.dist(at, was) < self.HELD * tiles
+            before, tiles = keys, min(6.0, 0.9 * far)
+            no_way_back = no_way_back or held and before == ["s"]
+            if at[1] < -self.BEHIND and before != ["s"] and not no_way_back:  # right beside it stand the cannon and its sign, before it nothing
+                keys, tiles = ["s"], min(6.0, -at[1])
+            else:
+                keys = [key for key, v, other in (("w" if at[1] > 0 else "s", abs(at[1]), abs(at[0])),
+                                                  ("d" if at[0] > 0 else "a", abs(at[0]), abs(at[1]))) if v > 0.4 * other]
+            held = held and (before in (None, keys) or before == ["s"])
+            self.log.append(f"the circle is {at[0]:.1f} to the right, {at[1]:.1f} ahead: {''.join(keys)}" + (", with a jump" if held else ""))
+            if held:
+                self._keys_over(keys, tiles)
+                was, held = None, False
+            else:
+                was = at
+                if self._leg(self._keys(keys), tiles, args, []) is True:
+                    return
+        else:
+            if self._stays(args):
+                return
+        again = args.get("stuck_route") if held and keys is None else None
+        again = again or args.get("fallback_route")
+        if again and again not in self._running:
+            self.log.append(f"{args['detector']} not seen; going on with {again}")
+            return self._run(again)
+        raise RouteFailed(name, i, step, args.get("on_fail", "reset"), f"{args['detector']} not found by its circle")
+
+    def _stays(self, args):
+        """Whether its prompt is up, and still is once the character has stopped: at the rim it slid out of it (2026-12-30)."""
+        if self._seen(args["detector"]) is not True:
+            return False
+        self.controller.wait(args.get("settle_ms", self.SETTLE_MS) / 1000)
+        return self._seen(args["detector"]) is True
+
+    def _circle_in_time(self):
+        """Not seen in one picture says little: the camera still follows, bees fly past (2026-12-30: 0.3 s later it was)."""
+        for n in range(5):
+            if n:
+                self.controller.wait(0.2)
+            at = self.circle()
+            if at is not None:
+                return at
+        return None
+
+    def _keys_over(self, keys, tiles):
+        """One jump that way, and on. Another one in the air would open the parachute."""
+        ops = [["down", "space"], *(["down", key] for key in keys), ["ms", 100], ["up", "space"], ["tiles", min(tiles, 3.0)],
+               *(["up", key] for key in keys)]
+        self._do_keys("", 0, {}, {"ops": ops})
+        self.controller.wait(0.4)  # down again
 
     def _leg(self, keys, tiles, args, still, marks=()):
         """One way of a search: True when it stands at the prompt, one of marks when at a prompt with that in its text. Another prompt is run past: with a player at the cannon
@@ -750,6 +843,8 @@ class RouteRunner:
     # -- to_pad
     HIVE = "hive_prompt|hive_banner"
     SLACK = 5  # tiles a walk home can end beside where it should
+    FURTHER = 14  # tiles more along the row, when the own hive doesn't show until there
+    ROW = 9.6 * 6 - 5.6 + 3  # tiles from the ramp's side to the last hive, and some; behind that it can get wedged
     AT_RAMP = 3  # tiles to the left, from where on a view that stands still is the ramp's side
 
     def _pad_legs(self, args):
@@ -764,7 +859,10 @@ class RouteRunner:
         to_ramp = here + 2  # as far as the ramp's side stops it
         if pad < here - self.SLACK:
             return [(("a",), to_ramp), from_the_ramp]
+        # Two tiles short of its prompt all the rest was a search (2026-12-31: the Haste had run out on the way, and that shows
+        # a second or two late), so on, while there are hives
         right = max(0, pad - here) + self.SLACK
+        right = max(right, min(right + self.FURTHER, self.ROW - here))
         return [(("d",), right)] + ([(("a",), right + to_ramp)] if pad <= here + self.SLACK else [])
 
     def _do_to_pad(self, name, i, step, args):

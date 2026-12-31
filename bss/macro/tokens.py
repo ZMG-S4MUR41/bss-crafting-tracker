@@ -8,8 +8,11 @@ balloon are left out. They turn all the time and bees move on, so another look m
 
 KINDS are the ones that can be told apart. Up to 2026-12-27 each had its own colours, measured in pictures; of the others
 there were too few. Since 2026-12-30 the bees' other abilities are known by their icons (SIGNS): the colours are the icon's
-in the shade and in the light, and what is drawn on the slab has to lie where the icon has it, however it is turned. Food
-and other items but for blueberries are still missing.
+in the shade and in the light, and what is drawn on the slab has to lie where the icon has it, however it is turned.
+
+faces.py goes about it the other way round, from how a token has to look from up there, and compares the whole face with all
+icons, food too. The two miss different ones: this one those whose face is in the sun, that one those seen from the edge. So
+both look, in turns.
 
 Token Link has no colour to go by, only a plain grey that walls, snow and white flowers have as well, so it is found by
 its shape: a flat grey oval with short black rays on it. Pollen and Honey Marks look much like it, but have gold on them.
@@ -24,6 +27,7 @@ from typing import NamedTuple
 
 from bss.macro.camera import OVERHEAD, view
 from bss.macro.covered import pins_end
+from bss.macro.faces import SLABS, look as faces_in
 
 KINDS = {"honey": "honey", "frog": "Summon Frog", "blue_bomb": "Blue Bomb", "red_bomb": "Red Bomb",
          "blue_boost": "Blue Boost", "red_boost": "Red Boost", "link": "Token Link", "focus": "Focus",
@@ -35,7 +39,10 @@ KINDS = {"honey": "honey", "frog": "Summon Frog", "blue_bomb": "Blue Bomb", "red
          "festive_blessing": "Festive Blessing", "cheer": "Beesmas Cheer", "surprise_party": "Surprise Party",
          "inferno": "Inferno", "flame_fuel": "Flame Fuel", "target_practice": "Target Practice", "beamstorm": "Beamstorm",
          "fuzz_bombs": "Fuzz Bombs", "pollen_haze": "Pollen Haze", "puppy_love": "Puppy Love", "fetch": "Fetch",
-         "impale": "Impale", "glitch": "Glitch", "map_corruption": "Map Corruption", "smiley": "the smiling token"}
+         "impale": "Impale", "glitch": "Glitch", "map_corruption": "Map Corruption", "smiley": "the smiling token",
+         "strawberry": "strawberry", "pineapple": "pineapple",
+         "sunflower_seed": "sunflower seed", "treat": "treat", "gumdrop": "gumdrop", "ticket": "ticket",
+         "royal_jelly": "royal jelly", "coconut": "coconut"}
 # Finer kinds -> the sort they belong to, for whoever only asks for that (a quest, course.py's fixed values)
 GROUP = {"frog": "blue", "blue_bomb": "blue", "blue_boost": "blue", "blue_pulse": "blue", "red_bomb": "red",
          "red_boost": "red", "focus": "white", "melody": "white", "haste": "white", "baby_love": "white",
@@ -44,6 +51,10 @@ GROUP = {"frog": "blue", "blue_bomb": "blue", "blue_boost": "blue", "blue_pulse"
          **dict.fromkeys(("white_boost", "buzz_bomb", "inspire", "rage", "glob", "gumdrop_barrage", "scratch", "tabby_love",
                           "festive_gift", "festive_blessing", "cheer", "surprise_party", "beamstorm", "fuzz_bombs",
                           "pollen_haze", "puppy_love", "fetch", "impale", "glitch", "map_corruption", "smiley"), "white")}
+LEAST_SURE = 0.05  # less sure than that nothing is told
+MARKS = "honey_mark", "pollen_mark"
+BLUE = 0.09  # of the middle of a Surprise Party, at least
+GOLDEN = "honey", "balloon", "surprise_party", "fetch"
 SURE = 0.5  # what find() is at least this sure of can be walked to
 
 # A token's middle hangs so many tiles above the flowers and is so many tiles across
@@ -184,8 +195,10 @@ _SEEDS = {colour: [look for look in LOOKS if colour in look.seeds] for look in L
 # The colours only the tokens known by their icons have take turns, a part of them in every picture: a token lies there for
 # many pictures, and all of them in each would take twice as long. Whether a colour is common is what costs the time
 _OF_ICONS = [colour for colour, looks in _SEEDS.items() if all(look.kind in SIGNS for look in looks)]
-TURNS = 3
-IN_TURN = {look.kind for colour in _OF_ICONS for look in _SEEDS[colour]}
+# (2026-12-30: and with faces.py there are three ways to look, one for every picture)
+WAYS, TURNS = 3, 6
+_FACES = (("gold", "yellow", "teal", "jade", "pale", "orange", "purple"), ("white", "grey", "black", "green", "red", "blue", "pink"))
+FACES = {turn: _FACES[turn % WAYS - 1] for turn in range(TURNS) if turn % WAYS}  # when faces.py looks, and for what slabs
 
 
 def _seed_tables(colours):
@@ -194,7 +207,7 @@ def _seed_tables(colours):
 
 
 _ALWAYS = [colour for colour in _SEEDS if colour not in _OF_ICONS]
-_SEED_TABLES = {turn: _seed_tables(_ALWAYS + _OF_ICONS[slice(turn, None, TURNS)]) for turn in range(TURNS)}
+_SEED_TABLES = {turn: _seed_tables(_ALWAYS + _OF_ICONS[turn // WAYS::TURNS // WAYS]) for turn in range(0, TURNS, WAYS)}
 _SEED_TABLES[None] = _seed_tables(list(_SEEDS))
 _BIT = [bytes(v >> i & 1 for v in range(256)) for i in range(8)]
 _ANY, _SLAB_ONLY, _SHADE_ONLY = (bytes(v in parts for v in range(256)) for parts in ((1, 2, 3), (1, 2), (2, 3)))
@@ -666,10 +679,63 @@ def _rank(kind, sure):
 
 
 def find(frame, menu_open=False, turn=None):
-    """The tokens in one picture taken from straight above, the surest first. turn: 0 to TURNS - 1, which part of the kinds
-    IN_TURN is looked for besides all the others; None: every one of them."""
+    """The tokens in one picture taken from straight above, the surest first. turn: 0 to TURNS - 1, which of the ways to look
+    is used: by the shades of the face, or by the whole face on some of the slabs (FACES); None: all of them."""
     W, H = frame.width, frame.height
     areas = covered(W, H, menu_open)
+    found = [] if turn in FACES else _by_shades(frame, areas, turn)
+    if turn not in _SEED_TABLES or turn is None:
+        left, top, right, bottom = _feed(W)
+        for disc in faces_in(frame, areas, FACES.get(turn)):
+            if disc.slab == "black" and left < disc.x < right and top < disc.y < bottom:
+                continue
+            here = [t for t in found if math.hypot(disc.x - t[1], disc.y - t[2]) < 0.5 * _size(t[2], H)]
+            if disc.kind in MARKS:  # stands in the field and looks like a token, but isn't one
+                found = [t for t in found if t not in here or t[3] >= SURE]
+            elif not any(t[3] >= SURE for t in here):  # who sees its shades that well knows what it is
+                found = [t for t in found if t not in here]
+                found.append((disc.kind, disc.x, disc.y, max([disc.sure, *(t[3] for t in here)])))
+    found.sort(key=lambda t: _rank(t[0], t[3]), reverse=True)
+    out, kept = [], []
+    for kind, x, y, sure in found:
+        if sure > LEAST_SURE and not any(math.hypot(x - a, y - b) < 0.5 * _size(y, H) for a, b in kept):
+            kept.append((x, y))
+            if not _looks_only_like(frame, kind, x, y):
+                out.append(Token(kind, *place(x, y, W, H), sure))
+    return out
+
+
+def _looks_only_like(frame, kind, x, y):
+    """Whether that is no token but one of the things most often taken for one: a blue bee in a party hat for a balloon, the
+    signs of Honey and Pollen Marks, white and black with gold in the middle, for honey or for Haste. The middle of a Surprise
+    Party is blue and green: the sprinkler, honey from the side and hats, which were taken for it (2026-12-31), have none."""
+    if kind not in GOLDEN and kind not in WHITES:
+        return False
+    W, H, data, size = frame.width, frame.height, frame.bgra, _size(y, frame.height) / 2
+    inside = gold = ring = plain = middle = blue = 0
+    for down in range(-int(1.35 * size), int(1.35 * size) + 1, 3):
+        for right in range(-int(1.35 * size), int(1.35 * size) + 1, 3):
+            far, px, py = math.hypot(right, down) / size, int(x + right), int(y + down)
+            if not (0 <= px < W and 0 <= py < H):
+                continue
+            i = (py * W + px) * 4
+            b, g, r = data[i], data[i + 1], data[i + 2]
+            if far < 0.5:
+                middle, blue = middle + 1, blue + (b > r + 15)
+            if far < 0.8:
+                inside, gold = inside + 1, gold + (r > 1.5 * b + 8 and g > 1.3 * b + 5 and r < 1.7 * g)
+            elif 0.85 < far < 1.35:
+                ring, plain = ring + 1, plain + (max(r, g, b) - min(r, g, b) < 26 and (g > 140 or g < 45))
+    if kind in WHITES:
+        return gold > 0.1 * inside
+    if kind == "surprise_party" and blue < BLUE * middle:
+        return True
+    return plain > 0.42 * ring or kind == "balloon" and gold < 0.31 * inside
+
+
+def _by_shades(frame, areas, turn):
+    """[(kind, x, y, how sure)], x and y in pixels, of the tokens that have a bright side and a face in the shade."""
+    W, H = frame.width, frame.height
     found = []
     looked = {}
     for looks, x, y, _points in _seeds(frame, areas, turn):
@@ -701,10 +767,4 @@ def find(frame, menu_open=False, turn=None):
             found.append(("link", *seen))
         elif slab and (seen := _on_grey(frame, slab)):
             found.append(seen)
-    found.sort(key=lambda t: _rank(t[0], t[3]), reverse=True)
-    out, kept = [], []
-    for kind, x, y, sure in found:
-        if sure > 0 and not any(math.hypot(x - a, y - b) < 0.5 * _size(y, H) for a, b in kept):
-            kept.append((x, y))
-            out.append(Token(kind, *place(x, y, W, H), sure))
-    return out
+    return found

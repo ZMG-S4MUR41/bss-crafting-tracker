@@ -205,7 +205,7 @@ class Stay(test_course.Stay):
             self.assertIsNone(w.failed)
             self.assertEqual(len(w.stand), COUNT.get(kind, 1))
             self.assertLess(w.out, 0.5)
-            self.assertLess(w.average(), 4)
+            self.assertLess(w.average(), 4.5)  # 0.3 to 4.05 in 30 runs
             self.assertGreater(len(w.got), 100)  # it goes for tokens too
             levels = [i["why"] for e, i in w.events if e == "camera" and i["view"] == "level"]
             self.assertEqual(levels[:-1], ["looking where in the field it stands"] * 3)
