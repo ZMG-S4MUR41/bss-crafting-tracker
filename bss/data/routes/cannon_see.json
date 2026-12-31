@@ -11,6 +11,7 @@
         "detector": "cannon_prompt",
         "looks": 7,
         "settle_ms": 400,
+        "beside_route": "cannon_again",
         "stuck_route": "cannon_jump",
         "fallback_route": "cannon_back",
         "on_fail": "reset"

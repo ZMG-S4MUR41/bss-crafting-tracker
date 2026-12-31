@@ -84,7 +84,7 @@ STEP_FIELDS = {
                      ("overshoot_back_tiles", "back_tries", "poll_ms", "settle_ms", "on_fail", "step_tiles", "max_tiles",
                       "fallback_route", "both_ways")),
     "search": (("detector", "legs"), ("settle_ms", "stuck_route", "first_free", "fallback_route", "on_fail", "landmarks")),
-    "to_circle": (("detector", "looks"), ("settle_ms", "stuck_route", "fallback_route", "on_fail")),
+    "to_circle": (("detector", "looks"), ("settle_ms", "beside_route", "stuck_route", "fallback_route", "on_fail")),
     "tries": (("route", "back", "times"), ("lost_route", "again_route")),
     "cannon": (("hold", "deploy_after_ms", "glide_ms"), ("post_rotate", "land_ms")),
     "fly": (("actions",), ("land_ms",)),
@@ -394,7 +394,7 @@ class RouteRunner:
         self._running = []  # names of the routes that are being run, each inside the one before
         self.wall = None  # makes the watch of one walk with stop_at_wall (wall.Wall); without it they are walked in full
         self.stood = False  # whether the last search ended standing against something
-        self.circle = lambda: None  # (right, ahead) in tiles to the cannon's circle, when the picture shows it (circle.find)
+        self.circle = None  # () -> (right, ahead) in tiles to the cannon's circle, when the picture shows it (circle.find)
         self.failed = None  # the route a step of which failed in the run before
         self.tried = set()  # and all the routes that run had walked by then
         self.owed = 0.0  # seconds the look whether the cannon fired took: the flight's first wait is that much shorter
@@ -421,7 +421,7 @@ class RouteRunner:
                 for r in filter(None, (args["route"], *args["back"], args.get("lost_route"), args.get("again_route"))):
                     self.check(r, _stack + (name,))
             elif kind in ("strafe_until", "to_pad", "search", "to_circle"):
-                for r in filter(None, (args.get("fallback_route"), args.get("stuck_route"))):
+                for r in filter(None, (args.get("fallback_route"), args.get("stuck_route"), args.get("beside_route"))):
                     self.route(r)  # must exist; it runs at most once, so may loop back
 
     def run(self, name, first=0, end=None):
@@ -697,11 +697,18 @@ class RouteRunner:
         way is jumped over: the edge of the platform, mostly (2026-12-30)."""
         was = keys = None
         held, tiles, backed, no_way_back, self.stood = self.stood, 0.0, False, False, False  # held: the search before ended against something
+        beside = args.get("beside_route") if held and self.circle else None  # beside the ramp still, when no circle shows either
         for _ in range(args["looks"]):
             if self._stays(args):
                 return
             at = self._circle_in_time()
             if at is None:
+                if backed and beside and beside not in self._running:  # up there it would show from further back
+                    self.log.append(f"held, and no circle from further back either: {beside}")
+                    self._run(beside)
+                    self.controller.wait(args.get("settle_ms", self.SETTLE_MS) / 1000)
+                    beside, held, backed = None, False, False
+                    continue
                 if backed:
                     break
                 backed, was = True, None  # beside the cannon it is behind the character or that, and shows from further back
@@ -709,6 +716,7 @@ class RouteRunner:
                 if self._leg(self._keys(["s"]), self.BACK, args, []) is True:
                     return
                 continue
+            beside = None
             far = math.hypot(*at)
             if far < self.ON_IT:  # somebody else is on it as well, whose own prompt hides this one
                 self.log.append("on the circle, but no prompt")
@@ -752,7 +760,7 @@ class RouteRunner:
 
     def _circle_in_time(self):
         """Not seen in one picture says little: the camera still follows, bees fly past (2026-12-30: 0.3 s later it was)."""
-        for n in range(5):
+        for n in range(5 if self.circle else 0):
             if n:
                 self.controller.wait(0.2)
             at = self.circle()

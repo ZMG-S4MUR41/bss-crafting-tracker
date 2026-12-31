@@ -2646,7 +2646,7 @@ def walk_home(ctx, bag=None, done=0):
     return after_death(ctx, bag)
 
 
-AT_CANNON = ("cannon_try", "cannon_see", "cannon_jump", "cannon_back")
+AT_CANNON = ("cannon_try", "cannon_see", "cannon_again", "cannon_jump", "cannon_back")
 
 
 def _walk_home(ctx, bag=None, ask_feed=True, done=0):
@@ -2683,7 +2683,9 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
             indoors = "portal_prompt" in str(e)
             continue
         ctx.state.update(where="hive", field_here=None)
-        note(ctx, "home", how=name, bag=bag)
+        ways = last_ways(ctx)
+        ways = ways[max((i for i, line in enumerate(ways) if line == f"route {name}"), default=0):]
+        note(ctx, "home", how=name, bag=bag, **({"ways": ways} if any("not seen" in line for line in ways) else {}))
         return name
     # When the last try at the cannon failed too it stands in the lane behind the ramp, not in front of the hives:
     # home_approach found nothing from there in 23 of 23 times, 36 s each, and leave_alcove next did in 20 of them

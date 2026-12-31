@@ -77,6 +77,17 @@ class WalkedTo(unittest.TestCase):
             self.assertTrue(any("with a jump" in str(line) for line in ground.runner.log))
             self.assertLess(ground.clock.now(), 20)
 
+    def test_fallen_back_beside_the_ramp_it_jumps_again(self):
+        """2026-12-31: from down there no circle shows, and it went home first, 45 s in all."""
+        for short in (1, 2):
+            ground = self.ground(short=short)
+            ground.runner.run("hive_to_cannon")
+            self.assertTrue(ground.sees("cannon_prompt"))
+            self.assertIn("route cannon_again", ground.runner.log)
+            if short == 1:
+                self.assertNotIn("route leave_cannon", ground.runner.log)
+                self.assertLess(ground.clock.now(), 16)
+
     def test_hidden_until_it_steps_back(self):
         """2026-12-30: beside the cannon the circle is out of the picture, and every way of the search led nowhere."""
         ground = self.ground()

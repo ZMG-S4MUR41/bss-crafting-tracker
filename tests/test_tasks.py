@@ -121,6 +121,14 @@ class WalkHome(unittest.TestCase):
             self.assertEqual(walk_home(ctx), "leave_cannon")
             self.assertEqual(ran, ["leave_cannon"])
 
+    def test_a_way_home_that_had_to_search_tells_how(self):
+        for lines, told in ((["x", "route wf_rose", "own hive not seen on the way; going on with y"], True), (["route wf_rose"], False)):
+            ctx, _ran = self.ctx()
+            ctx.state["field_here"], ctx.runner.log, said = "Rose", lines, []
+            ctx.log = lambda event, **info: said.append((event, info))
+            self.assertEqual(walk_home(ctx), "wf_rose")
+            self.assertEqual(said[-1][1].get("ways"), lines[1:] if told else None)
+
     def test_the_tent_by_its_red_wall(self):
         from bss.core.png import load_png
         from bss.macro.detect import in_tent

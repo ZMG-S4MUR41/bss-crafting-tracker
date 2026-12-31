@@ -1,0 +1,14 @@
+{
+  "name": "cannon_again",
+  "measured": false,
+  "method": "walk",
+  "note": "The jump onto the ramp once more, when it fell back down beside it: against the ramp's side, back against the hives, 3 tiles out and the jump of cannon_try. Filmed on 2026-12-31: beside the ramp the cannon's circle can't be seen, and looking for it from there and going home first took 45 s. to_circle runs it when the character was held all the way and no circle shows, from 3 tiles further back either (up on the platform it would), and looks again after it. Never presses E.",
+  "lands": "cannon",
+  "facing": "away_from_hive",
+  "steps": [
+    {"walk": {"tiles": 2, "keys": ["a"]}},
+    {"walk": {"tiles": 8, "keys": ["s"]}},
+    {"walk": {"tiles": 3, "keys": ["w"]}},
+    {"keys": {"ops": [["down", "space"], ["down", "a"], ["ms", 100], ["up", "space"], ["tiles", 2], ["down", "s"], ["tiles", 8], ["up", "s"], ["down", "w"], ["tiles", 3], ["up", "w"], ["up", "a"]]}}
+  ]
+}
