@@ -247,6 +247,10 @@ class Walker:
         """From level (Walker.level) to straight above and all the way out, with two presses to spare. 0.3 seconds."""
         self.together(TILT_UP + 2)
 
+    def look_down_from_any(self):
+        """look_down from any tilt. 0.4 seconds."""
+        self.together(TILT_UP + TILT_DOWN + 1)
+
     def look_level(self):
         """From straight above (look_down) back to level, and all the way out. Up a little first, in case a press got
         lost: level is counted from the top. Half a second."""

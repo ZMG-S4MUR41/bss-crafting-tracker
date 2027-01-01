@@ -663,10 +663,13 @@ def field_eyes(sight, haste, bar=None, coconuts=False):
         elif sight.overhead:
             from bss.macro.tokens import TURNS, find
             tokens = find(frame, sight.menu_open, next(turns) % TURNS)
+            if getattr(sight, "dangers", None):  # first of all: what the Coconut Crab does is not to be missed
+                from bss.macro.claws import find as harm
+                tokens = [*harm(frame, sight.menu_open), *tokens]
             if getattr(sight, "rims", None) and sight.rims():
                 from bss.macro.rims import find as by_rim
                 tokens = [*tokens, *by_rim(frame, sight.menu_open)]
-            if coconuts:
+            if coconuts and not getattr(sight, "dangers", None):
                 with contextlib.suppress(Exception):  # the rest matters more
                     from bss.macro.coconuts import find as falling
                     tokens = [*tokens, *falling(frame, sight.menu_open)]

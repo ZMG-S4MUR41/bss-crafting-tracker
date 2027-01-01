@@ -299,8 +299,11 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   When it is beaten the game offers a new Shell Amulet: the macro keeps your old one, or takes the new one if you switch on
   "Replace the old snail amulet" (Collect, Stump Snail; in a terminal `--replace-snail-amulet`). Neither can be undone, and
   this has not been seen in the game yet. If the macro can't read the window it leaves it open for you and stops.
-- **Coconut Crab**: when it comes, the macro runs out of the Coconut field by the way home at once, and for the next 2
-  hours it gathers in other fields: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).
+- **Coconut Crab**: when it comes, the macro stays and collects tokens out of its reach, Impale and Rage first. It keeps
+  moving, stays away from the claws and walks out of the red circles before the coconuts land (`bss/macro/dodge.py`,
+  `claws.py`). With less than two thirds of the health left, or when it can't see enough (camera from above or tokens
+  switched off, petal quests, no pictures), it runs out of the field by the way home and gathers in other fields for the
+  next 2 hours: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).
 - **Planters** (off until you switch it on, on the Macro page, Collect): up to three, each with its field. The macro
   places them near the sprinkler, collects them when they are grown if you like, and then gathers there for 1.5 minutes
   for the drops. One of your own that stands somewhere already: set it to **Leave this one alone**.

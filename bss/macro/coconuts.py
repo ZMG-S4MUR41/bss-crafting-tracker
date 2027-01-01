@@ -4,7 +4,8 @@ long that still takes, and chooses the ones the character can stand under in tim
 Who stands under one gets pollen out of the bag as honey, a stack of Haste, and with the Coconut Clogs Coconut Haste.
 The Coconut Canister drops five of them, half a second apart, with every fifth stack of Inspire and when a mob hurts the
 character (wiki, "Coconut", "Coconut Canister", "Coconut Clogs", 2026-12-27; of harm from these it says nothing). The
-Coconut Crab's hurt; but where that may come the camera stays level (tasks.tend_camera), and then nothing is looked for.
+Coconut Crab's hurt: where that may come the camera stays level (tasks.tend_camera), and beside it only the red discs of
+its own are looked for, to keep away from them (claws.py, dodge.py).
 
 Where one lands a flat green disc lies on the flowers. It comes on thin, is full after some 0.8 seconds and stays so for
 2.3 more; then the coconut is there and the disc is gone. So only while it still gets thicker does its colour say how much

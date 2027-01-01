@@ -1,4 +1,4 @@
-"""Leaves the Coconut field when the Coconut Crab comes.
+"""Notices the Coconut Crab, and leaves the Coconut field when it has to.
 
 It comes out of its cave at the back wall about 4 seconds after the character is in the field, every time, unless the
 player has beaten it in the last 36 hours, and goes back in as soon as the player has left. On 2026-12-23 it was in
@@ -10,8 +10,10 @@ And the player's own health bar, which the game draws only while some of it is l
 any, and the tag can be out of sight.
 
 A thread of its own looks, only from the end of the way in until the way home begins. Whoever waits on the controller
-then gets Crab, with every key let go, and tasks.GatherTask runs out of the field from wherever it stands (Steps,
-way_out). After that the field is left alone for a while. Another player's crab looks the same and counts the same.
+then gets Crab, with every key let go. Since 2027-01-01 a stay that can see tokens from above goes on beside it, out of its
+reach (begin's stays; dodge.py), for as long as no more than a third of the health is gone. Any other one, and that one
+then, runs out of the field from wherever the character stands (tasks.GatherTask.flee; Steps, way_out), and the field is
+left alone for a while. Another player's crab looks the same and counts the same.
 """
 
 import math
@@ -24,6 +26,8 @@ FIELD = "Coconut"
 STAND_IN = "Pumpkin"  # white like Coconut
 AWAY_S = 2 * 3600     # by then the player may have beaten it, or it was another player's
 EVERY = 1.0
+EVERY_BESIDE = 0.4    # and beside it
+LEAST = 0.66          # of the health: with less than that it is time to go. One of its coconuts takes two thirds
 AGAIN_S = 2           # Crab comes once more after that, if whoever got it only carried on
 
 
@@ -123,6 +127,19 @@ def hurt_in(frame):
         all(max(c) - min(c) <= 8 for c in zip(*left))
 
 
+def health_in(frame):
+    """The share of the health that is left, or None while the bar isn't there: then nothing is lost."""
+    if not hurt_in(frame):
+        return None
+    left = 0
+    for x in range(134, 17, -2):
+        r, g, b = frame.pixel(frame.width - x, 19)
+        if max(r, g) - b <= 90:
+            break
+        left += 2
+    return left / 118
+
+
 # -- the way out
 
 class Steps:
@@ -188,40 +205,61 @@ class CrabWatch:
         self.steps = None      # of the stay in the field; None: not there, and nothing is looked at
         self.there = False     # noticed and not dealt with yet
         self.hurt = 0          # looks in a row that showed the player's own health bar
+        self.stays = False     # whether the stay can go on beside the crab
+        self.beside = False    # and does so now: then nobody is told to run
+        self.tag_at = 0.0      # when its tag was last seen, and the health then left: None is all of it
+        self.health = None
         self.until = self.again = 0.0  # until: when the field needn't be left alone any more
         self._lock, self._quit, self._thread = threading.Lock(), threading.Event(), None
 
-    def begin(self, steps):
-        """The character has come into the field; steps: a Steps that begins there."""
+    def begin(self, steps, stays=False):
+        """The character has come into the field; steps: a Steps that begins there. stays: what follows can go on beside
+        the crab (tasks.GatherTask.beside_crab)."""
         with self._lock:
             self.steps, self.there, self.hurt, self.again = steps, False, 0, 0.0
+            self.stays, self.beside, self.health = stays, False, None
 
     def end(self):
         with self._lock:
-            self.steps, self.there = None, False
+            self.steps, self.there, self.beside = None, False, False
+
+    def leave(self, sign):
+        """Away from it after all: for a while nobody goes there."""
+        self.until = self.now() + AWAY_S
+        self.log("crab", field=FIELD, sign=sign, hours=AWAY_S // 3600,
+                 message=f"the Coconut Crab is here: leaving, and staying away for {AWAY_S // 3600} hours")
+
+    def harmed(self):
+        return self.health is not None and self.health < LEAST
 
     def look(self, frame):
         """One look at a picture; None: there wasn't one."""
         tag, hurt = (tag_in(frame), hurt_in(frame)) if frame else (None, False)
         with self._lock:
             self.hurt = self.hurt + 1 if hurt else 0
+            self.tag_at = self.now() if tag else self.tag_at
+            self.health = health_in(frame) if hurt else self.health if frame is None else None
             if not self.steps or self.there or not (tag or self.hurt >= 2):
                 return
-            self.there, self.until = True, self.now() + AWAY_S
-        self.log("crab", field=FIELD, sign="its tag" if tag else "health is being lost", hours=AWAY_S // 3600,
-                 message=f"the Coconut Crab is here: leaving, and staying away for {AWAY_S // 3600} hours")
+            self.there, sign = True, "its tag" if tag else "health is being lost"
+        if self.stays and not self.harmed():
+            self.log("crab_here", field=FIELD, sign=sign,
+                     message="the Coconut Crab is here: staying out of its reach, Impale and Rage first")
+        else:
+            self.stays = False
+            self.leave(sign)
 
     def check(self):
         if not self.steps:
             return
         self.steps.tick()
-        if self.there and self.now() >= self.again:
+        if self.there and not self.beside and self.now() >= self.again:
             self.again = self.now() + AGAIN_S
             raise Crab("the Coconut Crab is here")
 
     def _loop(self):
         grab = None
-        while not self._quit.wait(EVERY):
+        while not self._quit.wait(EVERY_BESIDE if self.beside else EVERY):
             if not self.steps or self.paused():
                 self.hurt = 0
                 continue

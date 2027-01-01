@@ -14,7 +14,7 @@ from bss.macro import onward, pinned
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
 from bss.macro.course import Course
 from bss.macro.petals import Petals
-from bss.macro import snail
+from bss.macro import dodge, snail
 from bss.macro.crab import FIELD as CRABS_FIELD, JUMP, WAY_HOME, Crab, Steps, left_alone, way_out
 from bss.macro.died import Died, expected, has_died
 from bss.macro.engine import Task, TaskFailed, last_ways, let_go
@@ -147,6 +147,7 @@ class GatherTask(Task):
         self.arrived, self.home = False, (0.0, 0.0)
         self.early = False  # the quest is watched already, before the first round
         self.steps = None  # crab.Steps, while the Coconut Crab may come
+        self.put, self.dodging = None, False  # where the sprinkler's key was pressed, as Steps counts; see beside_crab
         self.snails = None  # snail.SnailWatch, in the Stump Snail's field
         self.beside_snail = self.laid_for = False  # whether the leash counts on it being there, and the rounds do
         self.elsewhere = 0  # rounds in a row the feed named only other fields
@@ -205,9 +206,13 @@ class GatherTask(Task):
         ctx.state["field_here"] = self.field
         self.watch_for_crab(ctx)
         try:
-            self.gather(ctx)
-        except Crab:
-            self.flee(ctx)
+            while True:
+                try:
+                    self.gather(ctx)
+                    break
+                except Crab:
+                    if not self.beside_crab(ctx):
+                        break
         finally:
             self.watch_no_more(ctx)
             self.stop_looking(ctx)
@@ -335,13 +340,131 @@ class GatherTask(Task):
         crabs = getattr(ctx, "crabs", None)
         if crabs and self.field == CRABS_FIELD:
             self.steps = Steps(ctx.controller, ctx.walker.speed_fn, self.view, ctx.state.get("turned", 0), self.counted)
-            crabs.begin(self.steps)
+            self.put = None
+            crabs.begin(self.steps, self.can_dodge(ctx))
         snails = getattr(ctx, "snails", None)
         if snails and self.field == snail.FIELD:
             self.snails, self.beside_snail, self.laid_for = snails, False, False
             snails.begin(lambda: self.above)
             if hasattr(ctx, "sprinkler"):
                 ctx.sprinkler.rims = lambda: snails.there
+
+    # -- the Coconut Crab (crab.py, dodge.py)
+    def can_dodge(self, ctx):
+        """Whether it sees enough from above to stay beside the crab: the discs, the tokens and the sprinkler, which says
+        where in the field it is. Petals are no reason to: they'd lead it anywhere."""
+        return bool(self.overhead and self.tokens and "petals" not in self.tokens and self.half and self.landmark(ctx)
+                    and getattr(ctx, "lookout", None))
+
+    def beside_crab(self, ctx):
+        """The crab has come, wherever in the stay that was: on beside it, or out of the field. True when it is gone and
+        the stay can begin anew, from where the way in ends; else the character has gone home."""
+        crabs, clock = ctx.crabs, ctx.controller.clock
+        if not crabs.stays:
+            self.flee(ctx)
+            return False
+        crabs.beside, began = True, clock.now()
+        try:
+            hands, why = self.dodge(ctx)
+        except StopRequested:
+            self.leave_menu(ctx)
+            raise
+        except Died:
+            crabs.leave("the character died")
+            raise
+        finally:
+            self.dodging, ctx.sprinkler.dangers, ctx.sprinkler.rims = False, False, None
+        note(ctx, "crab_stay", reason=why, seconds=round(clock.now() - began, 1), **hands.report())
+        if why == dodge.GONE:
+            hands.go(lambda: self.leash.from_sprinkler((0.0, 0.0)), dodge.CLOSE)
+            hands.press(())
+            self.look_level(ctx, why)
+            self.stop_looking(ctx)
+            turn_back(ctx)
+            ctx.controller.wait(0.2)
+            self.track = self.leash = None
+            self.steps.place = (0.0, 0.0)
+            crabs.begin(self.steps, True)
+            return True
+        self.arrived = True
+        if why in (dodge.HARMED, dodge.BLIND):
+            crabs.leave(why)
+        else:
+            self.left_for, self.stayed, bag = why, clock.now() - began, self.bag_now(ctx)
+            note(ctx, "gathered", task=self.name, cycles=0, reason=why, bag=bag, seconds=round(self.stayed, 1))
+            if why == "bag full":
+                ctx.state["bag_full"] = True
+        self.flee(ctx)
+        return False
+
+    def dodge(self, ctx):
+        """Collects tokens beside the crab until there is a reason not to: (the hands that did, the reason)."""
+        c, steps, view = ctx.controller, self.steps, self.view
+        at = self.put
+        if self.leash:  # a built-in pattern's is in our own way of facing
+            at = self.leash.at if self.ahk else spin(self.leash.at, -view)
+        ctx.state["turned"] = steps.turned % 8  # a turn may have been broken off half way
+        turn(ctx, view - ctx.state["turned"])
+        if at is None:
+            at = self.put = steps.place
+            c.tap(self.sprinkler_key, 0.05)
+            note(ctx, "sprinkler", key=self.sprinkler_key, placed="beside the Coconut Crab")
+        side = "a" if steps.place[0] > (dodge.LEFT + dodge.RIGHT) / 2 else "d"  # not one moment in the same place
+        c.down(side)
+        try:
+            ctx.walker.look_down_from_any()
+        finally:
+            c.up(side)
+        now, place = c.clock.now, steps.place
+        self.track = Track(self.landmark(ctx), (place[0] - at[0], place[1] - at[1]))
+        self.track.last_seen = now()
+        self.leash = Leash(self.half, self.track, now, at, say=lambda event, **info: note(ctx, event, **info),
+                           middle=self.field_middle if self.ahk else spin(self.field_middle, -view))
+        self.dodging = True
+        if not self.lookout:
+            self.look_out(ctx)
+        self.above_from = now()
+        self.seen_from(ctx, above=True)
+        self.course.first(dodge.TOKENS)
+        self.course.coconuts = None  # to stand still under one is no good idea here
+        ctx.sprinkler.dangers, ctx.sprinkler.rims = True, lambda: True
+        began = now()
+
+        def sign(t):
+            ctx.crabs.tag_at = max(ctx.crabs.tag_at, t)
+        hands = dodge.Dodge(ctx.walker, self.track, self.leash, lambda: self.why_leave(ctx, began), self.lookout, self.course,
+                            sign)
+        hands.tag_at = lambda: ctx.crabs.tag_at
+        if self.click:
+            if getattr(ctx, "aim_mouse", None):
+                ctx.aim_mouse()
+            c.down("lmb")
+        try:
+            return hands, hands.stay()
+        finally:
+            hands.press(())
+            if self.click:
+                c.up("lmb")
+
+    def why_leave(self, ctx, began):
+        """Beside the crab: a reason to go, or None."""
+        if ctx.crabs.harmed():
+            return dodge.HARMED
+        now, deadline = ctx.controller.clock.now(), getattr(ctx, "deadline", None)
+        why = self.watch.done if self.watch else None
+        why = why or self.told(ctx)
+        if why == AT_HIVE:
+            self.check_back_at_hive(ctx)  # raises when it is there
+            why = None
+        if why:
+            return why
+        if deadline is not None and now >= deadline:
+            return "run time"
+        bag = self.knows("bag", 30)
+        if now - began >= self.max_s and not (self.stay and hasattr(ctx, "deadline") and bag
+                                              and bag[1] < self.worth_going(ctx)):
+            return "time"
+        return None
 
     def watch_no_more(self, ctx):
         if self.steps:
@@ -400,7 +523,8 @@ class GatherTask(Task):
         if not (self.track and self.leash):
             return None
         place = self.leash.field(self.track.place)
-        return place if self.ahk else spin(place, -self.view)  # a built-in pattern's is in our own way of facing
+        # A built-in pattern's is in our own way of facing
+        return place if self.ahk or self.dodging else spin(place, -self.view)
 
     def flee(self, ctx):
         """Out of the field from wherever the character stands, by the end of the way home that jumps off it. What else
@@ -1376,6 +1500,8 @@ class GatherTask(Task):
             if not said or said() not in old:
                 break
             ctx.controller.wait(1.0)
+        if self.steps and not self.put:
+            self.put = self.steps.place
         if jump:
             jump.press(ctx.controller, self.sprinkler_key)
         else:
