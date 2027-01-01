@@ -6,8 +6,8 @@ visit to the next, and it comes again 4 days after it was beaten. Touching its h
 
 On 2026-12-22 two films show it on three and a half rounds. What is nearest of it was 7.6 to 12.7 tiles from the
 character, which stood about in the field's middle and lost no health. The field goes 13.5 tiles to the sides and 12.5
-ahead. So with the snail there the rounds stay within SAFE tiles of the middle, and Impale and Rage come before all other
-tokens: both are damage. Without it nothing is done here, and the field's own pattern is walked as it is.
+ahead. So with the snail there the rounds stay within SAFE tiles of the middle, it goes no further than REACH from there
+for a token, and Impale and Rage come before all others: both are damage. rims.py finds them from the edge as well. Without it nothing is done here, and the field's own pattern is walked as it is.
 
 Its sign is the bar with its health, which the game draws over its head in two flat colours in any light, in the cave and
 at night too. No other mob lives in this field. A thread of its own looks for it, as for the Coconut Crab (crab.py). Seen
@@ -23,7 +23,8 @@ from bss.macro.crab import _FLOWER, _GREEN, _WANTED, HIGH, STEP, _marks, _table,
 
 FIELD = "Stump"
 TOKENS = {"impale", "rage"}
-SAFE = 5.0       # tiles from the field's middle to each side: 7.1 into a corner
+SAFE = 4.5       # tiles from the field's middle to each side: 6.4 into a corner
+REACH = 6.2      # tiles from it, whichever way, to a token. It is picked up from a tile away, and then it goes back
 EVERY = 1.0
 SIGNS = 2        # looks that showed it, no more than APART seconds from first to last: one alone may be something else
 APART = 12.0

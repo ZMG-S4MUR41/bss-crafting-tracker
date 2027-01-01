@@ -155,6 +155,7 @@ class Leash:
         self.found, self.first = {}, {}  # where the wall of a side was found, and the edge thought of before
         self.lag = LAG
         self.whole = None  # (edges, walls) of the whole field, while only its middle may be walked in (within)
+        self.reach = None  # and then: so far from the middle, whichever way, it may go to a token
         self.sliver = 0.05  # a part of a way shorter than this is left out (ways)
         self.extra = 0.0    # tiles to stay further in while there is doubt about the place (the feed names another field)
         self.began, self.outside = now(), False
@@ -181,9 +182,10 @@ class Leash:
         return {"furthest": tuple(round(v, 1) for v in self.furthest), "edge": tuple(round(v, 1) for v in self.half),
                 "cut": self.cuts}
 
-    def within(self, tiles):
-        """Nowhere further than so many tiles to a side of the field's middle; None: in the whole field again. Who calls
-        this lays the round out afresh before the next one."""
+    def within(self, tiles, reach=None):
+        """Nowhere further than so many tiles to a side of the field's middle; None: in the whole field again. reach: to a
+        token so far, all ways. Who calls this lays the round out afresh before the next one."""
+        self.reach = reach
         if self.whole:
             (self.edges, self.walls), self.whole = self.whole, None
         if tiles is None:
@@ -285,6 +287,9 @@ class Leash:
     def holds(self, p):
         """Whether the character may go to p for a token: where the leash lets it, and never toward a wall that a pattern
         leans on, which may not be there."""
+        if self.reach:
+            doubt = STALE * math.sqrt(max(0.0, self.unseen() - 1))  # pictures come more often than that
+            return math.dist(self.field(p), self.middle) + doubt <= self.reach
         return all(max(low, self.edges[axis] + MARGIN) <= v <= min(high, self.edges[axis + 2] - MARGIN)
                    for axis, (v, (low, high)) in enumerate(zip(self.field(p), self.box(limits=False))))
 

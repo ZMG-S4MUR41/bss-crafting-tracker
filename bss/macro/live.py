@@ -638,6 +638,9 @@ def field_eyes(sight, haste, bar=None, coconuts=False):
         elif sight.overhead:
             from bss.macro.tokens import TURNS, find
             tokens = find(frame, sight.menu_open, next(turns) % TURNS)
+            if getattr(sight, "rims", None) and sight.rims():
+                from bss.macro.rims import find as by_rim
+                tokens = [*tokens, *by_rim(frame, sight.menu_open)]
             if coconuts:
                 with contextlib.suppress(Exception):  # the rest matters more
                     from bss.macro.coconuts import find as falling

@@ -281,8 +281,10 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   was none; in 8 minutes in Pineapple it stood under
   5 of 11, each until after the hit, and Coconut Haste came on with 4 of them.
 - **Stump Snail**: in the Stump field the macro looks for the snail's health bar, for a quest as well as when it only
-  gathers. While the snail is there it stays within 5 tiles of the field's middle, as the snail goes round along the edge and
-  its head hurts, and goes for Impale and Rage before all other tokens (`bss/macro/snail.py`). Once the snail is beaten, or
+  gathers. While the snail is there it stays within 4.5 tiles of the field's middle, as the snail goes round along the edge
+  and its head hurts, and goes for Impale and Rage before all other tokens (`bss/macro/snail.py`), up to 6.2 tiles from
+  the middle. It finds these two by their black and orange rims as well, as from above little else shows of them
+  (`bss/macro/rims.py`); now and then that is another token with such a rim. Once the snail is beaten, or
   when it isn't there, the field's own pattern is walked as usual. Petals of a quest still come before any token.
 - **Coconut Crab**: when it comes, the macro runs out of the Coconut field by the way home at once, and for the next 2
   hours it gathers in other fields: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).

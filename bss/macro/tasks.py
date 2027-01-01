@@ -333,6 +333,8 @@ class GatherTask(Task):
         if snails and self.field == snail.FIELD:
             self.snails, self.beside_snail, self.laid_for = snails, False, False
             snails.begin(lambda: self.above)
+            if hasattr(ctx, "sprinkler"):
+                ctx.sprinkler.rims = lambda: snails.there
 
     def watch_no_more(self, ctx):
         if self.steps:
@@ -341,6 +343,8 @@ class GatherTask(Task):
         if self.snails:
             self.snails.end()
             self.snails = None
+            if hasattr(ctx, "sprinkler"):
+                ctx.sprinkler.rims = None
 
     # -- the Stump Snail (snail.py)
     def mind_snail(self):
@@ -348,7 +352,7 @@ class GatherTask(Task):
         if not self.snails or not self.leash or self.snails.there == self.beside_snail:
             return
         self.beside_snail = self.snails.there
-        self.leash.within(snail.SAFE if self.beside_snail else None)
+        self.leash.within(*((snail.SAFE, snail.REACH) if self.beside_snail else (None,)))
         if self.course and self.beside_snail:
             self.course.first(snail.TOKENS)
         elif self.course:

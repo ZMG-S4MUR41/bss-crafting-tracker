@@ -1,16 +1,18 @@
-"""The Stump Snail: its health bar in recorded pictures, when it counts as there and as gone, and whole stays in a pretend
-Stump field with it."""
+"""The Stump Snail: its health bar in recorded pictures, when it counts as there and as gone, the rims of Impale and Rage,
+and whole stays in a pretend Stump field with it."""
+import math
 import types
 import unittest
 from unittest import mock
 
-from bss.macro import live, settings as st, snail
-from bss.macro.snail import FIELD, LEVEL_S, SAFE, TOKENS, UNSEEN_S, SnailWatch, bar_in
+from bss.macro import live, rims, settings as st, snail
+from bss.macro.snail import FIELD, LEVEL_S, REACH, SAFE, TOKENS, UNSEEN_S, SnailWatch, bar_in
 from tests import test_course, test_crab, test_walking_looks as looks
 
 # Where these parts were in the pictures of 1920x1009
 AT = {"snail_cave": (925, 228), "snail_close": (1500, 385), "snail_night": (820, 236), "planter_grown": (935, 308),
-      "bloom_full": (300, 490)}
+      "bloom_full": (300, 490), "rim_impale": (820, 680), "rim_impale_slanted": (796, 688), "rim_rage": (1064, 804),
+      "rim_rage_slanted": (1100, 772)}
 
 
 def screen(*names, moved=(0, 0)):
@@ -38,6 +40,29 @@ class Bar(unittest.TestCase):
             self.assertIsNone(bar_in(screen(name)), name)
         self.assertIsNone(bar_in(test_crab.screen("puffshroom")))
         self.assertIsNotNone(bar_in(screen("planter_grown", "snail_cave", moved=(0, 200))))
+
+
+class Rims(unittest.TestCase):
+    def test_impale_and_rage_from_the_edge(self):
+        for name, kind, x, y in (("rim_impale", "impale", -2.1, -4.9), ("rim_impale_slanted", "impale", -2.2, -4.7),
+                                 ("rim_rage", "rage", 2.8, -6.7), ("rim_rage_slanted", "rage", 3.5, -6.2)):
+            with self.subTest(name):
+                (token,) = rims.find(screen(name))
+                self.assertEqual(token.kind, kind)
+                self.assertLess(math.dist((token.x, token.y), (x, y)), 0.2)
+                self.assertLess(token.sure, 0.9)  # one look isn't enough
+
+    def test_not_other_bars(self):
+        plain = screen()
+        self.assertEqual(rims.find(plain), [])
+        for w, h, colour in ((50, 14, (60, 120, 240)), (50, 14, (255, 205, 40)), (20, 14, (30, 34, 38)),
+                             (120, 14, (30, 34, 38)), (50, 50, (30, 34, 38)), (50, 14, (150, 150, 150))):
+            with self.subTest(size=(w, h), colour=colour):
+                self.assertEqual(rims.find(plain.with_rect(800, 700, w, h, colour)), [])
+        self.assertEqual([t.kind for t in rims.find(plain.with_rect(800, 700, 50, 14, (30, 34, 38)))], ["impale"])
+
+    def test_not_under_the_character(self):
+        self.assertEqual(rims.find(screen().with_rect(940, 500, 50, 14, (30, 34, 38))), [])
 
 
 class Watch(unittest.TestCase):
@@ -173,7 +198,7 @@ class Stay(unittest.TestCase):
             for above in (True, False):
                 with self.subTest(**how, above=above):
                     w = self.stay((0, 1e9), above=above, minutes=4, **how)
-                    self.assertLess(self.furthest(w, 0, 1e9), SAFE + 1.5)
+                    self.assertLess(self.furthest(w, 0, 1e9), REACH + 0.5)
                     if above or how.get("pattern") != "stationary":  # from level it sees no tokens to go to
                         self.assertGreater(w.tiles, 100)
 
@@ -189,7 +214,7 @@ class Stay(unittest.TestCase):
             with self.subTest(**how):
                 w = self.stay((60, 180), minutes=6, **how)
                 self.assertGreater(self.furthest(w, 0, 60), SAFE + 2)
-                self.assertLess(self.furthest(w, 64, 180), SAFE + 1.5)
+                self.assertLess(self.furthest(w, 64, 180), REACH + 0.5)
                 self.assertGreater(self.furthest(w, 200, 360), SAFE + 2)
 
     def test_impale_and_rage_first(self):
@@ -201,6 +226,20 @@ class Stay(unittest.TestCase):
                           sum(t[0] in TOKENS for near in inside for t in near))
         self.assertGreater(shares[1], 0.8)
         self.assertGreater(shares[1], shares[0] + 0.1)
+
+    def test_the_rims_count_only_while_it_is_there(self):
+        asked = []
+        real = Swarm.advance
+
+        def advance(world):
+            real(world)
+            rims_count = getattr(world.sight, "rims", None) if hasattr(world, "sight") else None
+            if rims_count:
+                asked.append((world.clock.now(), rims_count()))
+        with mock.patch.object(Swarm, "advance", advance):
+            w = self.stay((60, 120), text=self.WIDE, minutes=3)
+        self.assertTrue(asked and all(on == (60 <= t < 120) for t, on in asked))
+        self.assertIsNone(w.sight.rims)  # not in the next field
 
     def test_what_a_quest_needs_stays_first_too(self):
         w = self.stay((0, 20), text=self.WIDE, minutes=2, tokens={"wish": {"blueberry"}})
