@@ -707,9 +707,6 @@ class Commands:
             if stopping.run_is_on():
                 return embed("The macro is running already", "It is paused: /resume lets it go on."
                              if stopping.is_paused() else "")
-            drv = ScreenDriver()
-            if drv.game_window() is None and not drv.minimized():
-                return embed("Roblox isn't open", "Open Bee Swarm Simulator first.", RED)
             if in_use() and not now_too:
                 return self._somebody()
             with self.wishing:

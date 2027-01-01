@@ -55,6 +55,8 @@ DEFAULTS = {
     "move": "cannon",         # cannon | walk
     "speed": 27.0,
     "hive_slot": None,        # None: the macro finds it
+    "private_server": "",     # the link of a private server, joined whenever the game has to be opened; "": a public one.
+                              # A secret, whoever has it can join: never print it (rejoin.server_link)
     "minutes": None,          # the run ends by itself after that long; None: it goes on until the player stops it
     "keys": {"start": "F6", "stop": "F7", "clicker": "F10", "pause": "Pause"},  # not F1 to F4, which Natro uses.
                               # Added later, so last: own_keys() leaves the others theirs

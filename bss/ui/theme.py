@@ -59,7 +59,7 @@ GLYPH = {
     "close": "\ue711", "add": "\ue710", "minus": "\ue738", "up": "\ue70e", "down": "\ue70d", "right": "\ue76c",
     "left": "\ue76b", "stop": "\ue71a", "play": "\ue768", "clock": "\ue823", "warning": "\ue7ba", "info": "\ue946",
     "edit": "\ue70f", "delete": "\ue74d", "settings": "\ue713", "folder": "\ue8b7", "picture": "\ueb9f",
-    "refresh": "\ue72c", "more": "\ue712", "shop": "\ue7bf", "star": "\ue734", "lock": "\ue72e", "message": "\ue8bd",
+    "refresh": "\ue72c", "more": "\ue712", "shop": "\ue7bf", "star": "\ue734", "lock": "\ue72e",
 }
 
 

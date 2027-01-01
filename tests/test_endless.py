@@ -49,7 +49,7 @@ class Run(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.folder, self.clock, self.lines = Path(folder.name), FakeClock(1000), []
+        self.folder, self.clock, self.lines, self.open = Path(folder.name), FakeClock(1000), [], True
         self.bag_first, self.menu = lambda _ctx: None, mock.MagicMock()
         (self.folder / "run_20260101_000000.json").write_text('{"minutes": 60}', encoding="utf-8")
 
@@ -62,7 +62,8 @@ class Run(unittest.TestCase):
         still = lambda *_a, **_k: contextlib.nullcontext(mock.MagicMock())  # noqa: E731
         self.awake = mock.MagicMock()
         with mock.patch.multiple(
-                live, ScreenDriver=mock.MagicMock(), focus_game=lambda drv: True, make_controller=controller,
+                live, ScreenDriver=mock.MagicMock(), focus_game=lambda drv: self.open, game_is_on=lambda *_a: self.open,
+                make_controller=controller,
                 OcrService=still, ShopGuard=still, DeathWatch=still, CrabWatch=still, high_resolution_timer=still,
                 stay_awake=self.awake, Detect=mock.MagicMock(), bring_back=mock.Mock(), take_honey=mock.Mock(),
                 bag_first=self.bag_first,
@@ -81,6 +82,16 @@ class Run(unittest.TestCase):
         self.bag_first = lambda ctx: ctx.state.update(need_convert=True)
         self.go(Work(1000 + 60, does=lambda _task, ctx: seen.append(ctx.state.get("need_convert"))))
         self.assertTrue(seen and seen[0])
+
+    def test_the_game_is_opened_when_it_is_closed(self):
+        self.open, seen = False, []
+        link = "https://www.roblox.com/share?code=0123456789abcdef&type=Server"
+        ctx = self.go(Work(1000 + 60, does=lambda _task, ctx: seen.append((ctx.state.get("away"), ctx.server))),
+                      private_server=link)
+        self.assertEqual(seen[0], (True, "roblox://navigation/share_links?code=0123456789abcdef&type=Server"))
+        self.assertEqual(ctx.result, "stopped")
+        self.assertIn("opening it", " ".join(self.lines))
+        self.assertNotIn("0123456789abcdef", " ".join(self.lines))
 
     def test_it_goes_on_until_it_is_stopped(self):
         ctx = self.go(Work(1000 + 5 * DAY))

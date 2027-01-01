@@ -22,7 +22,7 @@ class Back(unittest.TestCase):
         row.ctx.deadline = 13 * 3600
         seen = row.value
         row.ctx.detect.value = lambda name: row.lost_line if name == "disconnected" else seen(name)
-        self.joins, self.again, self.fronts = [], [], []
+        self.joins, self.again, self.fronts, self.servers = [], [], [], []
         for name, fake in (("rejoin", self.rejoin), ("focus_game", lambda drv: self.fronts.append(row.clock.now())),
                            ("face_hives", lambda *_a, **_k: [4]), ("natro_claim", self.claim)):
             patch = mock.patch.object(live, name, fake)
@@ -33,6 +33,7 @@ class Back(unittest.TestCase):
 
     def rejoin(self, _drv, _ocr, log, sleep, again, **_kw):
         """The real one's times: it gives up after three minutes."""
+        self.servers.append(_kw["server"])
         self.joins.append(round(self.game.clock.now()))
         self.again.append(again)
         for _ in range(60):
@@ -52,6 +53,43 @@ class Back(unittest.TestCase):
 
     def paused(self, row):
         return [(i["failures"], i["again_in"]) for e, i in row.log if e == "not_back"]
+
+    def test_a_private_server_and_now_and_then_a_public_one(self):
+        row = self.row(combs=True)
+        row.ctx.server = "private"
+        row.lost_line, self.online_at = True, 1800
+        self.bring_back(row)
+        self.assertEqual(self.servers, ["private", "private", None, "private", "private", None][:len(self.servers)])
+        self.assertGreater(len(self.servers), 3)
+        self.assertNotIn("private'", str([i for e, i in row.log if e == "rejoin"]))
+
+    def test_the_game_is_opened_and_a_hive_claimed(self):
+        """A run that starts without the game: state["away"] as live.run sets it."""
+        row = self.row()
+        row.window = False
+        row.ctx.state["away"] = True
+        self.bring_back(row)
+        self.assertEqual((len(self.joins), row.ctx.runner.hive_slot, row.ctx.state["away"]), (1, 4, False))
+        self.assertNotIn("disconnected", [e for e, _i in row.log])
+
+    def test_no_hive_yet_at_the_start(self):
+        """The game's arrows point at free hives: one is claimed, without a walk home and without a reset."""
+        row = self.row()
+        row.ctx.state["slot_unknown"] = True
+        with mock.patch.object(live, "walk_home") as home, mock.patch.object(live, "on_pad", lambda _c: False), \
+                mock.patch.object(live, "back_in_game") as joins:
+            live.go_to_hive(row.ctx, None, row.drv)
+            home.assert_not_called()
+            joins.assert_called_once()
+            self.assertTrue(row.ctx.state["away"])
+
+    def test_whether_the_game_is_on(self):
+        frame = object()
+        for window, hud, pages, on in ((None, False, False, False), (1, True, True, True), (1, False, True, False),
+                                       (1, False, False, True)):
+            drv = types.SimpleNamespace(game_window=lambda: window, game_frame=lambda: frame)
+            with mock.patch.object(live, "in_game", lambda _o, _f: hud), mock.patch.object(live, "on_own_pages", lambda: pages):
+                self.assertEqual(live.game_is_on(None, drv), on)
 
     def test_the_internet_is_away_for_half_an_hour(self):
         row = self.row(combs=True)

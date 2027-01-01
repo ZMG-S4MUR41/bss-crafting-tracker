@@ -610,9 +610,7 @@ class Answers(Folder):
         self.assertTrue(self.stop.wait(0))
 
     def test_start_refuses(self):
-        self.window = None
-        self.assertIn("Roblox isn't open", self.do("start"))
-        self.window, self.idle = (1, 0, 0, 900, 900), 3
+        self.idle = 3
         self.assertIn("Somebody is using the computer", self.do("start"))
         self.run_on()
         self.assertIn("is running already", self.do("start"))
@@ -623,7 +621,7 @@ class Answers(Folder):
     def test_start_without_a_tracker(self):
         self.quick(3)
         self.say(over=True)
-        self.window, self.minimised = None, 1  # minimised: the run brings it back up
+        self.window = None  # closed: the run opens it
         self.idle = 3
 
         def started(*_a, **kw):

@@ -60,6 +60,27 @@ def last_joined(folder=None):
     return None
 
 
+LEFT = re.compile(rb"Joining game '[^']*' place (\d+)\b|returnToLuaApp: \(stage:")
+
+
+def on_own_pages(folder=None):
+    """Whether an open Roblox shows its own pages (Home, Charts...) or another game, as its newest log tells. False also
+    when that can't be read: then nobody knows, and a game that is on must not be left. Opening a link writes a small log
+    of its own, without a word about a game: those don't count."""
+    folder = Path(folder or Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "logs")
+    try:
+        logs = sorted(folder.glob("*_Player_*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in logs[:8]:
+            last = None
+            for last in LEFT.finditer(path.read_bytes()):
+                pass
+            if last:
+                return last[1] != str(BSS_PLACE_ID).encode()
+    except OSError:
+        pass
+    return False
+
+
 def links(here):
     """What to open, one after the other, until one ends in another server than here."""
     servers = [s for s in open_servers() if s != here][:LINKS]

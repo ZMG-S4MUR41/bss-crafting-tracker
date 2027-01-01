@@ -119,6 +119,11 @@ presses an item's hotbar slot (only slot 1, the sprinkler), and presses E only o
 - **Travel** is Natro Macro's: its walking paths, and its cannon and parachute flights where it has them
   (`--move walk` to walk). After a disconnect it rejoins and claims a hive Natro's way;
   when that fails it tries again every few minutes for as long as the run goes on.
+- **Opening the game**: when Roblox is closed or shows its own pages at the start, the macro opens Bee Swarm Simulator and claims
+  a free hive. It also claims one when you stand where you spawn without a hive: the game's red arrows to the free hives tell.
+  With the link of a private server under **Settings**, "Joining the game", it joins that one, here and after a disconnect, and
+  a public one only when that doesn't open. Both kinds of links that Roblox gives work. The link is saved only on this computer
+  and never printed. (Opening the game at the start and the private server are not yet tried in the game.)
 - **Where to start it**: at your hive or beside it. The camera turns round once, and the honeycombs tell the macro which
   way it looks (`bss/macro/facing.py`). Started farther away, in a field for instance, it resets first, which empties
   your bag. If the bag is at least 10% full at the start, or can't be read, it makes honey before anything else.

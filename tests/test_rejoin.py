@@ -178,6 +178,28 @@ class PromptBox(unittest.TestCase):
         self.assertEqual(rj.prompt_box_text(broken, frame()), "")
 
 
+class ServerLinks(unittest.TestCase):
+    CODE = "0123456789abcdef0123456789abcdef"
+
+    def test_both_kinds(self):
+        joins, shares = f"{rj.JOIN_LINK}&linkCode={self.CODE}", f"roblox://navigation/share_links?code={self.CODE}&type=Server"
+        for text, link in (
+                (f"https://www.roblox.com/games/1537690962/Bee-Swarm-Simulator?privateServerLinkCode={self.CODE}", joins),
+                (f" roblox.com/de/games/1537690962?a=b&privateServerLinkCode={self.CODE}\n", joins),
+                (f"https://www.roblox.com/share?code={self.CODE}&type=Server", shares),
+                (f"https://www.roblox.com/share-links?type=Server&code={self.CODE}", shares)):
+            self.assertEqual(rj.server_link(text), link)
+
+    def test_others(self):
+        for text, why in (("", "isn't a private"), ("hello", "isn't a private"), (rj.JOIN_LINK, "isn't a private"),
+                          ("https://www.roblox.com/games/1537690962/Bee-Swarm-Simulator", "isn't a private"),
+                          (f"https://www.roblox.com/games/920587237/X?privateServerLinkCode={self.CODE}", "another game"),
+                          (f"https://www.roblox.com/share?code={self.CODE}&type=ExperienceInvite", "doesn't lead"),
+                          ('https://www.roblox.com/share?code=a"&calc&type=Server', "isn't a private")):
+            with self.assertRaisesRegex(ValueError, why):
+                rj.server_link(text)
+
+
 class Rejoin(unittest.TestCase):
     def test_reads_the_dialog_and_finds_the_button(self):
         ocr = FakeOcr(lambda box: DIALOG_LINES if box == "DIALOG" else [])
@@ -225,6 +247,36 @@ class Rejoin(unittest.TestCase):
             ok = rj.rejoin(Driver(), FakeOcr(lambda box: []), log=lambda m: None, launch=launched.append, again=again,
                            sleep=lambda s: state.update(t=state["t"] + s), now=lambda: state["t"])
             self.assertEqual((ok, launched), (False, links))
+
+    def test_roblox_shows_its_own_pages(self):
+        """Its log tells, so there is nothing to wait for."""
+        state, launched = {"t": 0.0}, []
+        ocr = FakeOcr(lambda box: [line("Honey 1"), line("Pollen 0/1")] if box == "HUD" and launched else [])
+        self.assertTrue(rj.rejoin(Driver(), ocr, log=lambda m: None, launch=launched.append, own_pages=lambda: True,
+                                  sleep=lambda s: state.update(t=state["t"] + s), now=lambda: state["t"]))
+        self.assertEqual(launched, [rj.JOIN_LINK])
+        self.assertLess(state["t"], 30)
+
+    def test_a_private_server_instead_of_reconnect(self):
+        drv, state, launched, said = Driver(), {"t": 0.0}, [], []
+        ocr = FakeOcr(lambda box: [line("Honey 1"), line("Pollen 0/1")] if box == "HUD" and launched
+                      else DIALOG_LINES if box == "DIALOG" and not launched else [])
+        self.assertTrue(rj.rejoin(drv, ocr, log=said.append, launch=launched.append, server="roblox://secret",
+                                  sleep=lambda s: state.update(t=state["t"] + s), now=lambda: state["t"]))
+        self.assertEqual((launched, drv.clicks), (["roblox://secret"], []))
+        self.assertNotIn("secret", " ".join(said))
+
+    def test_an_error_does_not_tell_the_link(self):
+        drv, state = Driver(), {"t": 0.0}
+        drv.game_window = lambda: None
+
+        def launch(link):
+            raise OSError(2, "not found", link)
+        with self.assertRaises(RuntimeError) as e:
+            rj.rejoin(drv, FakeOcr(lambda box: []), log=lambda m: None, launch=launch, server="roblox://secret",
+                      sleep=lambda s: state.update(t=state["t"] + s), now=lambda: state["t"])
+        self.assertNotIn("secret", str(e.exception))
+        self.assertTrue(e.exception.__suppress_context__)
 
     def test_gives_up(self):
         drv, state = Driver(), {"t": 0.0}

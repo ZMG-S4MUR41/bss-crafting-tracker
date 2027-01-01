@@ -1073,7 +1073,7 @@ class TheWholeRun(Case):
             return [task]
         self.stop.pause = self.pause
         everything = dict(
-            fakes, ScreenDriver=lambda: drv, focus_game=lambda _drv: True, Hands=lambda: self.player,
+            fakes, ScreenDriver=lambda: drv, focus_game=lambda _drv: True, game_is_on=lambda *_a: True, Hands=lambda: self.player,
             make_controller=lambda stop, armed: Controller(self.keys, self.clock, stop), make_tasks=make_tasks,
             bring_back=bring_back, take_honey=lambda *_a: None, bag_first=lambda _c: None, load_profile=lambda: None, at_hive=lambda _d: False,
             prompt_text=lambda *_a: "", save_run=lambda _s, name: "nowhere", aim=lambda _drv: pointer.append(1))

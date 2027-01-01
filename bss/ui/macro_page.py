@@ -29,6 +29,7 @@ from bss.macro.engine import load_fields
 from bss.macro.memory import cost_text, data as memory_data, items_of
 from bss.macro.outline import field_mix
 from bss.macro.quests import whose
+from bss.macro.rejoin import server_link
 from bss.macro.session import UptimeShown, newest_run, past_runs, uptime
 from bss.macro.tokens import KINDS
 from bss.macro.vicious import FIELDS as VICIOUS_FIELDS
@@ -66,7 +67,7 @@ MEMORY = (("normal", "Memory Match", "Every 2 hours", ""), ("mega", "Mega Memory
           ("winter", "Winter Memory Match", "Every 4 hours", "After Spirit Bear's quest."))
 # The pictures of the parts on the overview's cards; the Stump Snail has its field, Discord a sign
 BOARD_PICTURES = {"Dispensers": "Glue", "Planters": "Blue Clay Planter", "Vicious Bee": "Stinger", "Beesmas": "Snowflake",
-                  "Memory Match": "Memory Match"}
+                  "Memory Match": "Memory Match", "Discord": "Discord"}
 HIVE_SHARES = {"Red": (1, 0, 0), "Blue": (0, 1, 0), "White": (0, 0, 1), "Mixed": (1, 1, 1)}
 VICIOUS_LEVELS = {"Clover": "1-3", "Spider": "2-4", "Cactus": "4-7", "Rose": "5-7", "Mountain Top": "6-8",
                   "Pepper": "9-12"}
@@ -140,6 +141,15 @@ def hook_problem(address):
     """What is wrong with a webhook address, or ""."""
     try:
         webhook.check_address(address)
+    except ValueError as e:
+        return str(e)
+    return ""
+
+
+def link_problem(link):
+    """What is wrong with a private server's link, or ""."""
+    try:
+        server_link(link)
     except ValueError as e:
         return str(e)
     return ""
@@ -285,7 +295,7 @@ class MacroPage:
                    "Camera and tokens": "Gathering", "Import patterns": "Gathering", "Dispensers": "Collect",
                    "Planters": "Collect", "Vicious Bee": "Collect", "Stump Snail": "Collect", "Beesmas": "Collect",
                    "Memory Match": "Collect",
-                   "Commands from Discord": "Discord", "Getting around": "Settings", "Hive balloon": "Settings",
+                   "Commands from Discord": "Discord", "Getting around": "Settings", "Private server": "Settings", "Hive balloon": "Settings",
                    "Time limit": "Settings", "Keys": "Settings", "Autoclicker": "Settings"}
 
     macro_asked = macro_asking = None  # the event with which the Discord bot asks for a start, and who listens to it
@@ -608,12 +618,7 @@ class MacroPage:
         """A part of the other tabs: what is on in it, and the way there."""
         card = Card(cards, outline=EDGE, padx=12, pady=10)
         card.macro_key = ("board", name)
-        if name in BOARD_PICTURES:
-            picture = self.macro_icon(BOARD_PICTURES[name])(card.body)
-        elif name == "Stump Snail":
-            picture = self.macro_stamp("Stump")(card.body)
-        else:
-            picture = self.label(card.body, GLYPH["message"], G(20), POLLEN, width=2)
+        picture = (self.macro_stamp("Stump") if name == "Stump Snail" else self.macro_icon(BOARD_PICTURES[name]))(card.body)
         picture.pack(side="left", padx=(2, 12))
         self.label(card.body, GLYPH["right"], G(8), FAINT).pack(side="right", padx=(8, 2))
         box = tk.Frame(card.body, bg=WAX)
@@ -736,9 +741,34 @@ class MacroPage:
 
     def macro_settings_tab(self, wrap):
         self.macro_travel_block(wrap)
+        self.macro_server_block(wrap)
         self.macro_balloon_block(wrap)
         self.macro_time_block(wrap)
         self.macro_keys_block(wrap)
+
+    def macro_server_block(self, wrap):
+        """The private server to join. As with the webhook, only a link that is one is saved."""
+        self.anchor("Macro", "Private server", self.section(wrap, "Joining the game"))
+        row = self.macro_row(wrap)
+        self.macro_label(row, "Private server link")
+        box = self.macro_secret(row, self.macro["private_server"], "server")
+        self.macro_help(row, "Used when the macro opens Bee Swarm because it is closed, and after a lost connection. If you are "
+                             "in a server already when you start the macro, it stays there. If your server doesn't open, it "
+                             "goes to a public one. Keep the link private: anyone who has it can join.")
+        state = self.macro_text(wrap, "", 0)
+
+        def typed(_=None):
+            text = box.text().strip()
+            why = link_problem(text) if text else ""
+            box.bad(bool(why))
+            state.configure(fg=BERRY if why else MUTED, text=why or (
+                "It joins your private server." if text else "Empty: it joins a public server."))
+            link = "" if why else text
+            if link != self.macro["private_server"]:
+                self.macro_set("private_server", link)
+        for event in ("<KeyRelease>", "<FocusOut>", "<Return>"):
+            box.bind(event, typed, add="+")
+        typed()
 
     def macro_balloon_block(self, wrap):
         self.anchor("Macro", "Hive balloon", self.section(wrap, "At the hive"))
@@ -1358,6 +1388,21 @@ class MacroPage:
 
     # ---- tab: Discord
 
+    def macro_secret(self, row, text, name):
+        """A box for something nobody else should see: dots, until Show is pressed."""
+        box = Entry(row, 30, show="\u2022")
+        box.insert(0, text)
+        box.macro_key = ("entry", name)
+        box.pack(side="left", padx=(0, 8))
+
+        def show():
+            hidden = bool(str(box.cget("show")))
+            box.configure(show="" if hidden else "\u2022")
+            shown.configure(text="Hide" if hidden else "Show")
+        shown = Btn(row, "Show", show, "ghost")
+        shown.pack(side="left")
+        return box
+
     def macro_hook_set(self, **changes):
         self.macro_set("webhook", {**self.macro["webhook"], **changes})
 
@@ -1380,17 +1425,7 @@ class MacroPage:
         switch.pack(anchor="w")
         row = self.macro_row(main)
         self.macro_label(row, "Webhook address")
-        box = Entry(row, 30, show="\u2022")
-        box.insert(0, hook["url"])
-        box.macro_key = ("entry", "webhook")
-        box.pack(side="left", padx=(0, 8))
-
-        def show():
-            hidden = bool(str(box.cget("show")))
-            box.configure(show="" if hidden else "\u2022")
-            shown.configure(text="Hide" if hidden else "Show")
-        shown = Btn(row, "Show", show, "ghost")
-        shown.pack(side="left")
+        box = self.macro_secret(row, hook["url"], "webhook")
         problem = self.macro_text(main, "", 0, BERRY)
 
         def look():
@@ -1557,17 +1592,7 @@ class MacroPage:
         self.macro_follow(state, lambda: dict(zip(("text", "fg"), self.macro_bot_state)))
         row = self.macro_row(main)
         self.macro_label(row, "Bot token")
-        box = Entry(row, 30, show="\u2022")
-        box.insert(0, mine["token"])
-        box.macro_key = ("entry", "token")
-        box.pack(side="left", padx=(0, 8))
-
-        def show():
-            hidden = bool(str(box.cget("show")))
-            box.configure(show="" if hidden else "\u2022")
-            shown.configure(text="Hide" if hidden else "Show")
-        shown = Btn(row, "Show", show, "ghost")
-        shown.pack(side="left")
+        box = self.macro_secret(row, mine["token"], "token")
         problem = self.macro_text(main, "", 0, BERRY)
 
         def look():

@@ -2,8 +2,9 @@
 
 rejoin() handles Roblox's "Disconnected" dialog (idle kick, lost connection, server shutdown):
 it reads the dialog with OCR, clicks its Reconnect button (found by reading the word, so a moved
-button still works), and if there is no button, or Roblox isn't open at all, starts Bee Swarm
-Simulator with a roblox:// link. Then it waits until the game's top bar (honey count) can be read. The link is opened
+button still works), and if there is no button, or Roblox isn't open at all or shows its own pages, starts Bee Swarm
+Simulator with a roblox:// link, or the player's private server (server_link). Then it waits until the game's top bar
+(honey count) can be read. The link is opened
 once at most: when it gives up, the caller tries again later (live.bring_back).
 
 face_hives() turns the camera until the hive wall is in the picture: the game starts it any way round.
@@ -28,6 +29,11 @@ from bss.paths import HERE
 
 BSS_PLACE_ID = 1537690962
 JOIN_LINK = f"roblox://placeId={BSS_PLACE_ID}"
+# The two kinds of links that Roblox gives for a private server. What opens them without a browser is Natro Macro's
+# (RunDeeplink, GPL-3.0)
+GAME_LINK = re.compile(r"roblox\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?games/(\d+)[^\s?]*\?(?:[^\s#]*&)?privateServerLinkCode=([\w-]{8,64})(?![\w-])",
+                       re.IGNORECASE)
+SHARE_LINK = re.compile(r"roblox\.com/share(?:-links)?/?\?([^\s#]+)", re.IGNORECASE)
 
 MAKE_HONEY = HERE / "bss" / "data" / "icons" / "make_honey.json"
 DIALOG = (0.35, 0.33, 0.30, 0.34)  # where Roblox draws its disconnect dialog (fractions of the window)
@@ -42,6 +48,25 @@ SCAN_OUT = 3.6  # tiles out from a hive: "Make Honey" shows 3 to 7.5 out (2026-1
                 # from the posts between the hives, 1.5 tiles farther out, it is 1.5 to 5.5), "Claim Hive" only on the
                 # white pads nearer the hives (missed at 4.5 after the ramp drift, 2026-12-21). And from 4.5 out the
                 # character climbs the ramp when it is pushed against it, so never line up on it from there
+
+
+def server_link(text):
+    """What opens the private server of this link, or ValueError with what is wrong with it. Whoever has such a link can
+    join: it is a secret like the webhook's address, never print or log it."""
+    text = text.strip()
+    game = GAME_LINK.search(text)
+    if game:
+        if int(game[1]) != BSS_PLACE_ID:
+            raise ValueError("That is a private server of another game.")
+        return f"{JOIN_LINK}&linkCode={game[2]}"
+    share = SHARE_LINK.search(text)
+    if share:
+        parts = dict(p.partition("=")[::2] for p in share[1].split("&"))
+        if parts.get("type", "").lower() != "server":
+            raise ValueError("That link doesn't lead to a private server.")
+        if re.fullmatch(r"[\w-]{8,64}", parts.get("code", "")):
+            return f"roblox://navigation/share_links?code={parts['code']}&type=Server"
+    raise ValueError("That isn't a private server link. Copy it from the game's page on Roblox, under Servers.")
 
 
 def _crop(frame, box):
@@ -92,10 +117,12 @@ def in_game(ocr, frame):
 
 
 def rejoin(driver, ocr, log=print, timeout_s=180, sleep=time.sleep, launch=os.startfile, now=time.monotonic,
-           again=False, paused=lambda: False):
+           again=False, paused=lambda: False, own_pages=lambda: False, server=None):
     """Get back into BSS. Returns True when the game has loaded, False on timeout. again: the last call gave up. A
     window that shows neither the game nor the dialog (Roblox's own pages, another message) is then no reason to wait
-    any more: after a minute the link is opened over it. paused(): the run is to be; sleep() sits that out."""
+    any more: after a minute the link is opened over it. paused(): the run is to be; sleep() sits that out.
+    own_pages(): Roblox is known to show its own pages, so there is nothing to wait for. server: a private server's
+    server_link(), opened instead of any public server; Reconnect isn't clicked then, it may lead to another one."""
     start = now()
     clicked = launched = False
     while now() - start < timeout_s:
@@ -112,7 +139,8 @@ def rejoin(driver, ocr, log=print, timeout_s=180, sleep=time.sleep, launch=os.st
             return True
         if paused():  # while that was read: afterwards the picture may be another one
             continue
-        if frame is not None and disconnected(ocr, frame):
+        lost = frame is not None and disconnected(ocr, frame)
+        if lost and not server:
             button = None if clicked else reconnect_button(ocr, frame)
             if button is not None:
                 _, left, top, _, _ = win
@@ -123,9 +151,13 @@ def rejoin(driver, ocr, log=print, timeout_s=180, sleep=time.sleep, launch=os.st
                 sleep(10)
                 continue
         stuck = clicked or again and frame is not None
-        if (frame is None or stuck) and not launched and now() - start > (60 if stuck else 0):
-            launch(JOIN_LINK)  # Roblox closed, or Reconnect didn't bring us back: start the game anew
-            log("rejoin: started Bee Swarm Simulator")
+        at_once = not launched and (lost and bool(server) or frame is not None and own_pages())
+        if (frame is None or stuck or at_once) and not launched and now() - start > (60 if stuck and not at_once else 0):
+            try:  # Roblox closed, or Reconnect didn't bring us back: start the game anew
+                launch(server or JOIN_LINK)
+            except OSError:  # its text has the link in it
+                raise RuntimeError("Windows couldn't open Roblox. Is it installed?") from None
+            log("rejoin: started Bee Swarm Simulator" + (" in your private server" if server else ""))
             launched = True
             sleep(20)
             continue

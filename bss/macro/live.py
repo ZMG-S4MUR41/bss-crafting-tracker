@@ -51,7 +51,7 @@ from bss.macro.middle import FieldSight
 from bss.macro.movement import SpeedModel, Walker
 from bss.macro.routes import RouteFailed, RouteRunner
 from bss.macro.fieldcheck import blessing_in, current_field, feed_lines, feed_rows, fields_here, sprinkler_refusal
-from bss.macro.rejoin import claim_hive, face_hives, natro_claim, prompt_box_text, prompt_text, rejoin
+from bss.macro.rejoin import claim_hive, face_hives, natro_claim, in_game, prompt_box_text, prompt_text, rejoin, server_link
 from bss.macro.guard import ShopGuard, shop_open
 from bss.macro import bot, fruit, pausing, pinned
 from bss.macro.memory import night_eye
@@ -59,7 +59,7 @@ from bss.macro.now import LiveState
 from bss.macro.pausing import MOVED, Hands, same_prompt
 from bss.macro.sprinkler import SprinklerSight, spin
 from bss.macro.wall import Wall
-from bss.macro.hop import HopTask
+from bss.macro.hop import HopTask, on_own_pages
 from bss.macro.snail import SnailWatch
 from bss.macro.stopping import stoppable
 from bss.core.contracts import BrokenOff, StopRequested
@@ -187,6 +187,12 @@ def go_to_hive(ctx, ocr, drv):
     own = on_pad(ctx)
     if own:  # already on the pad: no reset, just face the routes' way
         face_the_routes_way(ctx)
+    elif face_hives(ctx.walker, drv.game_frame, log=lambda m: None, wait=ctx.controller.wait):
+        # It stands where you spawn without a hive, and the game points at the free ones: that it does only for
+        # somebody who has none. No walk home and no reset, which would end in the same place
+        ctx.log("hive", message="you have no hive yet: claiming a free one")
+        ctx.state["away"] = True
+        return back_in_game(ctx, ocr, drv)
     else:
         ctx.log("start", task="walk_home")
         try:
@@ -233,13 +239,18 @@ def back_in_game(ctx, ocr, drv):
         ctx.log("disconnected")
     # A new server starts the camera any way round, and the bag is kept across servers
     ctx.state.update(away=True, where="walking", facing_unknown=True, turned=0, field_here=None, need_convert=True)
+    # The player's private server if there is one; each third try a public one, in case the link has expired
+    server, failed = getattr(ctx, "server", None), ctx.state.get("not_joined", 0)
+    if server and failed % 3 == 2:
+        ctx.log("rejoin", message="your private server didn't open: trying a public one")
+        server = None
     # Roblox needn't be in front now, as controller.wait wants it
     if not rejoin(drv, ocr, log=lambda m: ctx.log("rejoin", message=m), sleep=lambda s: rest(ctx, s),
-                  now=ctx.controller.clock.now, again=ctx.state.get("gave_up", False),
-                  paused=lambda: pause_wanted(ctx)):
-        ctx.state["gave_up"] = True
+                  now=ctx.controller.clock.now, again=failed > 0,
+                  paused=lambda: pause_wanted(ctx), own_pages=on_own_pages, server=server):
+        ctx.state["not_joined"] = failed + 1
         raise RuntimeError("couldn't get back into the game")
-    ctx.state["gave_up"] = False
+    ctx.state["not_joined"] = 0
     if getattr(ctx, "hunt", None):
         ctx.hunt.other_server()
     to_the_front(ctx, drv, 5)  # let the character and camera settle after loading
@@ -257,6 +268,14 @@ def back_in_game(ctx, ocr, drv):
             ctx.runner.run("respawn")  # without a hive the character comes back there
     ctx.log("hive", slot=slot)
     ctx.state.update(need_convert=True, away=False, wandered=False)
+
+
+def game_is_on(ocr, drv):
+    """Whether the character is in Bee Swarm Simulator, at the start of a run. Only what is sure counts as not."""
+    if drv.game_window() is None:
+        return False
+    frame = drv.game_frame()
+    return frame is not None and in_game(ocr, frame) or not on_own_pages()
 
 
 def change_server(ctx, ocr, drv):
@@ -1051,7 +1070,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     if trial:
         trial(None, settings, planter_ways(settings, names), None)  # what speaks against it is said before anything moves
     drv = ScreenDriver()
-    if not focus_game(drv):
+    if not focus_game(drv) and trial:  # a run opens the game by itself
         raise RuntimeError("Roblox isn't open")
     stop = stop or threading.Event()
     before, saved_as, began = past_runs()[0], run_name(), time.time()  # before: read while this run has no file yet
@@ -1097,6 +1116,10 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         write("warn", message="no commands from Discord: the bot couldn't be started")
     for secret in ("webhook", "bot"):  # its address and token: from here on nothing can print them
         settings.pop(secret)
+    try:
+        ctx.server = server_link(settings.pop("private_server"))
+    except ValueError:  # none given
+        ctx.server = None
 
     def log(event, **info):
         write(event, **info)
@@ -1211,10 +1234,13 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
                 return None
             return real_pick()
         engine.pick = pick
+        if not trial and not game_is_on(ocr, drv):
+            log("rejoin", message="Bee Swarm Simulator isn't open: opening it")
+            ctx.state["away"] = True  # bring_back joins and claims a hive
         try:
             while True:
                 try:
-                    if ctx.detect.value("disconnected") is not True:
+                    if not ctx.state.get("away") and ctx.detect.value("disconnected") is not True:
                         close_menu(ctx, menu)
                     bring_back(ctx, ocr, drv)
                     take_honey(ctx, meter, start, "start")

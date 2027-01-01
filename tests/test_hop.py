@@ -52,6 +52,27 @@ class List(unittest.TestCase):
             self.assertEqual(self.ids(data), [], data)
         self.assertEqual(hop.open_servers(mock.Mock(side_effect=OSError("429"))), [])
 
+    def test_whether_roblox_shows_its_own_pages(self):
+        home = "2026-12-29T13:30:00.250Z,63659.250000,44c0,6 [FLog::SingleSurfaceApp] returnToLuaApp: (stage:UGCGame).\n"
+        start = home.replace("UGCGame", "InitializedLuaApp")
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertFalse(hop.on_own_pages(folder))  # nobody knows
+            path = Path(folder) / "0.700_20261229_Player_AB_last.log"
+            for text, own in ((start, True), (start + line(1), False), (start + line(1) + home, True),
+                              (line(1) + home + line(2), False), (line(1) + line(2, place=920587237), True)):
+                path.write_text(text, encoding="utf-8")
+                self.assertEqual(hop.on_own_pages(folder), own, text)
+            older = Path(folder) / "0.700_20261228_Player_CD_last.log"
+            older.write_text(line(1), encoding="utf-8")
+            os.utime(older, (1, 1))
+            path.write_text(start, encoding="utf-8")  # only the newest counts: that is the Roblox that is open
+            self.assertTrue(hop.on_own_pages(folder))
+            path.write_text(start + line(1), encoding="utf-8")
+            os.utime(path, (10, 10))
+            opener = Path(folder) / "0.700_20261230_Player_EF_last.log"  # what opening a link leaves behind
+            opener.write_text("2026-12-30T10:00:00Z,0.35,5b48,6 [FLog::RobloxStarter] Starting module\n", encoding="utf-8")
+            self.assertFalse(hop.on_own_pages(folder))
+
     def test_the_links(self):
         with mock.patch.object(hop, "open_servers", lambda: [server(n) for n in range(1, 9)]):
             got = hop.links(server(2))

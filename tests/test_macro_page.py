@@ -363,6 +363,19 @@ class Page(unittest.TestCase):
             self.assertEqual(self.app.macro, defaults(mode=mode))
         self.saved.assert_not_called()
 
+    def test_the_private_server(self):
+        self.open()
+        box = self.after("Private server link", Entry)
+        self.assertEqual(str(box.cget("show")), "\u2022")
+        self.assertIn("Empty: it joins a public server.", self.texts())
+        link = "https://www.roblox.com/share?code=0123456789abcdef0123456789abcdef&type=Server"
+        self.type(box, link)
+        self.assertEqual(self.app.macro["private_server"], link)
+        self.assertIn("It joins your private server.", self.texts())
+        self.type(box, "https://www.roblox.com/games/1")  # not one: none is saved
+        self.assertEqual(self.app.macro["private_server"], "")
+        self.assertTrue(any("isn't a private server link" in t for t in self.texts()))
+
     def test_every_switch_writes_its_own_setting(self):
         switches = [(g, {"auto_quests": [g]}) for g in GIVERS]
         off = macro_settings.DEFAULTS["dispensers"]
