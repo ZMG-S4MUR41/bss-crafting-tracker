@@ -1,6 +1,7 @@
 """The macro's own settings: bss_macro_settings.json in the project folder, and your gather patterns.
 
-mode "field" gathers in one field; "quests" works through your quests and uses that field in between.
+mode "field" gathers in one field; "quests" works through your quests and uses that field in between; "fruit" gathers
+where the chosen fruits drop (fruit.py).
 fields holds a setup per field (pattern, camera turns, sprinkler spot...), usually imported from Natro.
 Patterns are .ahk files in bss_patterns/; importing one reads and rehearses it first (see ahk.py).
 """
@@ -14,6 +15,7 @@ from dataclasses import asdict, dataclass, fields as dataclass_fields
 from pathlib import Path
 
 from bss.core.hotkey import VK_KEYS
+from bss.macro import fruit
 from bss.macro.ahk import SIZES, AhkError, AhkPattern
 from bss.macro.leash import MARGIN, fit
 from bss.macro.outline import field_size
@@ -39,7 +41,8 @@ SPARE_KEYS = ("F6", "F7", "F10", "F5", "Insert", "Home", "Pause")
 MS_TO_TILES = 18 / 4 / 1000  # Natro's sprinkler distances are walking times at movespeed 18
 
 DEFAULTS = {
-    "mode": "field",          # field | quests
+    "mode": "field",          # field | quests | fruit
+    "fruits": ["blueberry"],  # mode fruit: which ones (fruit.FRUITS), each in its best field, see fruit.py
     "field": "Sunflower",
     "quest_order": "tasks",   # tasks: mobs that are back, then the quest with the least work left, pollen before the rest
                               # (easiest.in_turn; until 2026-12-29 "easiest" was one of its own); list: by "quests"
@@ -189,8 +192,9 @@ def load(path=None):
                                            if g in s[k]["groups"] and isinstance(on, bool)})
             else:
                 s[k] = v
-    for k in ("quests", "rotation", "auto_quests"):
+    for k in ("quests", "rotation", "auto_quests", "fruits"):
         s[k] = [x for x in s[k] if isinstance(x, str)]
+    s["fruits"] = fruit.chosen(s["fruits"])
     s["quest_steps"] = own_steps(s["quest_steps"])
     s["sprinkler_key"] = safe_sprinkler_key(s["sprinkler_key"])
     s["keys"] = own_keys(s["keys"])

@@ -14,6 +14,7 @@ from bss.macro import onward, pinned
 from bss.macro.ahk import AhkPattern, Hands, LeaveRound
 from bss.macro.course import Course
 from bss.macro.petals import Petals
+from bss.macro import snail
 from bss.macro.crab import FIELD as CRABS_FIELD, JUMP, WAY_HOME, Crab, Steps, left_alone, way_out
 from bss.macro.died import Died, expected, has_died
 from bss.macro.engine import Task, TaskFailed, last_ways, let_go
@@ -63,6 +64,7 @@ nm_Walk(1.5, FwdKey)
 nm_Walk(4.5, BackKey, RightKey)"""
 
 
+STAND_S = 10.0  # a round of the built-in pattern that only stands
 FULL_BAG = 99  # percent; of what the bag holds, which goes on filling past it for a moment
 RESET_BAG = 20  # percent: with so much in it honey is made before a trip that ends in a reset, which empties the bag
 
@@ -143,6 +145,8 @@ class GatherTask(Task):
         self.arrived, self.home = False, (0.0, 0.0)
         self.early = False  # the quest is watched already, before the first round
         self.steps = None  # crab.Steps, while the Coconut Crab may come
+        self.snails = None  # snail.SnailWatch, in the Stump Snail's field
+        self.beside_snail = self.laid_for = False  # whether the leash counts on it being there, and the rounds do
         self.elsewhere = 0  # rounds in a row the feed named only other fields
         # check(ctx), every check_minutes: a reason to leave the field (a quest objective is done), or None
         self.check, self.check_s = check, check_minutes * 60
@@ -325,11 +329,50 @@ class GatherTask(Task):
         if crabs and self.field == CRABS_FIELD:
             self.steps = Steps(ctx.controller, ctx.walker.speed_fn, self.view, ctx.state.get("turned", 0), self.counted)
             crabs.begin(self.steps)
+        snails = getattr(ctx, "snails", None)
+        if snails and self.field == snail.FIELD:
+            self.snails, self.beside_snail, self.laid_for = snails, False, False
+            snails.begin(lambda: self.above)
 
     def watch_no_more(self, ctx):
         if self.steps:
             self.steps = None
             ctx.crabs.end()
+        if self.snails:
+            self.snails.end()
+            self.snails = None
+
+    # -- the Stump Snail (snail.py)
+    def mind_snail(self):
+        """Once it is there: at once no further out than is safe, and its tokens first. Once it is gone: as before."""
+        if not self.snails or not self.leash or self.snails.there == self.beside_snail:
+            return
+        self.beside_snail = self.snails.there
+        self.leash.within(snail.SAFE if self.beside_snail else None)
+        if self.course and self.beside_snail:
+            self.course.first(snail.TOKENS)
+        elif self.course:
+            self.course.wish = self.tokens.get("wish")
+
+    def lay_out_again(self, ctx):
+        """Between two rounds: the next ones go round where there is room for them now."""
+        self.mind_snail()
+        if self.beside_snail == self.laid_for:
+            return
+        if self.ahk:
+            self.ahk, self.size, self.reps = self.own_pattern  # plain sweeps may have taken its place
+            self.lay_out(ctx, self.rehearsed())
+            goal = self.home
+        else:
+            self.lay_out_built_in()
+            goal = self.goal()
+        self.held_back = []
+        self.leash.new_round()
+        if self.lookout and not self.lookout.asleep():
+            self.begin_from(goal)
+        else:
+            self.go(ctx, goal)
+            self.next_round(ctx)
 
     def counted(self):
         """Where in the field the rounds' own count has the character, on the arrival view; None before there is one."""
@@ -370,6 +413,7 @@ class GatherTask(Task):
         while True:
             if not self.knows("disconnected") and ctx.detect("disconnected") is True:
                 raise TaskFailed("disconnected")
+            self.lay_out_again(ctx)
             self.tend_camera(ctx)
             why = self.one_cycle(ctx)
             cycles += 1
@@ -463,6 +507,8 @@ class GatherTask(Task):
         if self.tokens and self.overhead and self.lookout:
             petals = self.tokens.get("petals")
             self.course = Course(**self.tokens) if petals is None else Petals(petals)
+            if self.beside_snail:
+                self.course.first(snail.TOKENS)
         if hasattr(ctx, "sprinkler"):  # what its pictures are looked through for
             ctx.sprinkler.petals = getattr(self.course, "colours", None)
 
@@ -498,6 +544,9 @@ class GatherTask(Task):
             if now >= self.above_from and not out.asleep():
                 self.look_down(ctx)
             return False
+        if self.snails and self.snails.doubtful():
+            self.look_level(ctx, "looking for the Stump Snail", again_in=snail.LEVEL_S + 2)
+            return True
         why = "no pictures come" if out.asleep() else "the sprinkler isn't seen from above" \
             if self.track.sight and min(now - self.above_from, self.track.unseen(now)) > BLIND_S else None
         if why:
@@ -706,6 +755,7 @@ class GatherTask(Task):
         of where the character stands. Where trees or walls hold it back that is only good after a glimpse of the
         sprinkler in the last few seconds; else the round is finished first, whose end is known (hold_place). A pattern
         that leans on the field's edges counts steps into them that weren't walked: a glimpse just now, then."""
+        self.mind_snail()
         why = self.watch.done if self.watch else None
         why = why or self.told(ctx)
         if not why or why == AT_HIVE:
@@ -1084,13 +1134,9 @@ class GatherTask(Task):
         x, y = self.place_and_see(ctx, sight)  # where the character is, seen from the sprinkler
         # A round goes round some point beside its start: begin so that this point is the sprinkler spot. A
         # pattern that spends its time further off than CENTRED walks into a wall first and must be let.
-        r = self.ahk.rehearse(size=self.size, reps=self.reps, invert_fb=self.setup.invert_fb,
-                              invert_lr=self.setup.invert_lr)
-        mx, my = r.middle
-        self.lap = (r.x, r.y)  # from a round's start to its end, with nothing in the way
-        self.held_back = []  # how far short of that things in the way leave it, from the last two rounds seen
-        self.centred = math.hypot(mx, my) <= self.CENTRED
-        self.home = (-mx, -my) if self.centred else (0.0, 0.0)
+        self.own_pattern = self.ahk, self.size, self.reps
+        r = self.rehearsed()
+        self.held_back = []  # how far short of its end things in the way leave a round, from the last two rounds seen
         self.track, self.leash = Track(sight, (x, y)), None
         # The game just let the sprinkler stand here, so this is a field and there it is: as good as a glimpse.
         # (2026-12-22, Stump: given up 20 s later because no pollen showed yet.)
@@ -1102,6 +1148,16 @@ class GatherTask(Task):
             return
         self.go(ctx, self.home)
         self.next_round(ctx)
+
+    def rehearsed(self):
+        """A round of the pattern with nothing in the way, and where it begins."""
+        r = self.ahk.rehearse(size=self.size, reps=self.reps, invert_fb=self.setup.invert_fb,
+                              invert_lr=self.setup.invert_lr)
+        mx, my = r.middle
+        self.lap = (r.x, r.y)  # from a round's start to its end
+        self.centred = math.hypot(mx, my) <= self.CENTRED
+        self.home = (-mx, -my) if self.centred else (0.0, 0.0)
+        return r
 
     def find_middle(self, ctx, turned=0, refused=False):
         """Walk to the field's middle as the picture shows it (middle.py). A way in may end 20 tiles from where it did the
@@ -1157,6 +1213,12 @@ class GatherTask(Task):
         self.leash = Leash(self.half, self.track, ctx.controller.clock.now, at, turns,
                            say=lambda event, **info: note(ctx, event, **info), middle=self.field_middle)
         self.leash.edge_between(refused, tuple(a + b for a, b in zip(at, spin(self.first, turns))))
+        self.mind_snail()
+        self.lay_out(ctx, r)
+
+    def lay_out(self, ctx, r):
+        """Where the rounds go, by the edges the leash has now."""
+        at, turns, self.laid_for = self.leash.at, self.setup.turns, self.beside_snail
         if self.centre:
             self.go_round(ctx, at)
         elif self.centred:  # beside an edge nobody knew of, a round goes round a point further in
@@ -1373,12 +1435,18 @@ class GatherTask(Task):
         self.leash = Leash(self.half, self.track, now, at, say=lambda event, **info: note(ctx, event, **info),
                            middle=self.field_middle)
         self.leash.edge_between(refused, tuple(a + b for a, b in zip(at, self.first)))
+        self.mind_snail()
+        self.lay_out_built_in()
+        self.go(ctx, self.goal())
+        self.leash.new_round()
+
+    def lay_out_built_in(self):
+        """Where the rounds of a built-in pattern go, by the edges the leash has now."""
+        at, self.laid_for = self.leash.at, self.beside_snail
         x0, y0, x1, y1 = bounding_box(self.moves)
         wide, long = (x1 - x0) / 2, (y1 - y0) / 2
         x, y = fit(at, (-wide, -long, wide, long), (0.0, 0.0), 0, self.leash.edges)  # beside an edge: further in
         self.aside = x - at[0], y - at[1]
-        self.go(ctx, self.goal())
-        self.leash.new_round()
 
     def place_sprinkler(self, ctx):
         mx, my = self.middle
@@ -1431,7 +1499,10 @@ class GatherTask(Task):
         elif self.leash:
             hands = self.hands(ctx)
             try:
-                run_pattern(hands, self.directions, self.moves)
+                if self.moves:
+                    run_pattern(hands, self.directions, self.moves)
+                else:
+                    hands.rest(STAND_S)
             finally:
                 hands.finish()  # WalkingHands keep the last step's keys down until the next one
             if self.lookout:
@@ -1443,6 +1514,8 @@ class GatherTask(Task):
             self.leash.new_round()
         else:
             leave = [lambda: self.leave_now(ctx)] if self.watch else []
+            if not self.moves:
+                ctx.controller.wait(STAND_S)
             why = run_pattern(ctx.walker, self.directions, self.moves, *leave)
             if why:
                 raise LeaveRound(why)

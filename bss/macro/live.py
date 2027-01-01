@@ -53,13 +53,14 @@ from bss.macro.routes import RouteFailed, RouteRunner
 from bss.macro.fieldcheck import blessing_in, current_field, feed_lines, feed_rows, fields_here, sprinkler_refusal
 from bss.macro.rejoin import claim_hive, face_hives, natro_claim, prompt_box_text, prompt_text, rejoin
 from bss.macro.guard import ShopGuard, shop_open
-from bss.macro import bot, pausing, pinned
+from bss.macro import bot, fruit, pausing, pinned
 from bss.macro.memory import night_eye
 from bss.macro.now import LiveState
 from bss.macro.pausing import MOVED, Hands, same_prompt
 from bss.macro.sprinkler import SprinklerSight, spin
 from bss.macro.wall import Wall
 from bss.macro.hop import HopTask
+from bss.macro.snail import SnailWatch
 from bss.macro.stopping import stoppable
 from bss.core.contracts import BrokenOff, StopRequested
 from bss.macro import quests as questlog
@@ -522,6 +523,8 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
     route_to = field_route(field, settings["move"], names)
     if route_to not in names:
         raise ValueError(f"no route {route_to}.json yet")
+    if wish is None and settings["mode"] == "fruit":
+        wish = fruit.wish(settings["fruits"], field)
     setup = macro_settings.setup_for(settings, field)
     if pattern:  # asked for this one: keep the rest of the field's setup
         base = setup or macro_settings.FieldSetup()
@@ -687,7 +690,7 @@ def feed_look(ocr):
 
 
 def crab_eyes():
-    """crab.CrabWatch's grab(), made on its thread."""
+    """crab.CrabWatch's and snail.SnailWatch's grab(), made on its thread."""
     return ScreenDriver().game_frame
 
 
@@ -968,9 +971,9 @@ def mobs_from_before(ctx):
     ctx.state["mob_visits"] = {key: at - since for key, at in ctx.errands.mobs(ctx.now()).items()}
 
 
-def wire_watches(ctx, deaths, crabs, hide_menu, vicious=None):
+def wire_watches(ctx, deaths, crabs, hide_menu, vicious=None, snails=None):
     """Whoever waits on the controller hears from them. hide_menu closes the quest menu, if it is open."""
-    ctx.deaths, ctx.crabs, ctx.hide_menu, ctx.vicious = deaths, crabs, hide_menu, vicious
+    ctx.deaths, ctx.crabs, ctx.hide_menu, ctx.vicious, ctx.snails = deaths, crabs, hide_menu, vicious, snails
 
     def interrupt():
         deaths.check()  # first: who has died needn't run from anything any more
@@ -1033,7 +1036,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
     """Run with the given settings (see settings.py; default: the saved ones) until it is stopped, or until the time is
     up if they have a limit. The run's time is its controller's clock. trial(ctx, settings, ways, make_gather): a task to
     do once instead of all others, see planters.py's commands."""
-    settings = {**macro_settings.DEFAULTS, **(settings or macro_settings.load())}
+    settings = fruit.settled({**macro_settings.DEFAULTS, **(settings or macro_settings.load())})
     field, hive_slot = settings["field"], settings["hive_slot"]
     speed, minutes = settings["speed"], settings["minutes"]
     fields = load_fields()
@@ -1125,6 +1128,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             ShopGuard(read_prompt, stop, log=log, paused=paused) as guard, \
             DeathWatch(lambda: death_look(field_ocr, ctx.controller.clock), log=log, pause=pause) as deaths, \
             CrabWatch(crab_eyes, log=log, now=ctx.controller.clock.now, paused=paused) as crabs, \
+            SnailWatch(crab_eyes, log=log, now=ctx.controller.clock.now, paused=paused) as snails, \
             ViciousWatch(lambda: feed_reader(field_ocr), paused=paused) as vicious:
         ctx.guard = guard
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
@@ -1157,7 +1161,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         mobs_from_before(ctx)
         menu = questlog.QuestMenu(CheckedMouse(drv, lambda: before_click(ctx)), ocr, ctx.controller.wait,
                                   log=lambda m: write("warn", message=m), always_close=True)
-        wire_watches(ctx, deaths, crabs, menu.hide, vicious)
+        wire_watches(ctx, deaths, crabs, menu.hide, vicious, snails)
         # spare_ocr is free then: the quest watch only reads during a stay in a field
         ctx.feed_watch = lambda drops: FeedWatch(lambda: feed_look(spare_ocr), drops, ctx.controller.clock.now, paused)
 

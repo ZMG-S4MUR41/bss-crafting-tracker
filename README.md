@@ -142,6 +142,11 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   givers you switch on (`--auto-quests`) always count, whatever they are called: the next one takes the place of the one
   on your list. It gathers in `--field` only while there is nothing to do for any quest, for example until a mob is back,
   and the log says what it waits for.
+- **Fruit farm**: "Farm fruit" on the Overview (`--mode fruit --fruits "blueberry, pineapple"`) gathers where the chosen
+  fruits drop most often and goes for their tokens before all others: blueberries in Pine Tree, strawberries in
+  Strawberry, pineapples in Pineapple and sunflower seeds in Sunflower. With several it takes turns, each for its field's
+  own minutes. Which field is best comes from the drop chances on the game's wiki (`bss/macro/fruit.py`). The camera looks
+  down and tokens come first there whatever the switches say, as it is about nothing else.
 - **Fastest first** (`--quest-order tasks`, the default; seen in the game on 2026-12-29): the macro
   works on all your quests side by side, part by part, so that they get finished as soon as possible. Mobs that are back
   come first, with ants and field boosters: such a visit takes 45 seconds, and while it gathers their next cooldown runs.
@@ -249,7 +254,8 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   out. Only the Supreme Saturator can be found in the picture. With any other the macro goes by its steps, and every 3
   minutes, and before the way home, it looks round for where in the field it stands, which takes a few seconds.
   Only the Supreme Saturator has been tried in the game.
-- **Camera and tokens**: while it gathers the camera looks down on the field from above, like a map. The macro walks to the
+- **Camera and tokens** ("Tokens first" on the Overview, in every way of working, and with every pattern, also those that
+  stand still): while it gathers the camera looks down on the field from above, like a map. The macro walks to the
   tokens it sees there first, the most useful one for the quest it works on or else for a hive of your colour in that
   field, and then goes on with the pattern. On the Gathering tab you choose the colour (blue, red, white or mixed) and can switch
   off either; in a terminal it is `--hive red`, `--no-tokens` and `--level-camera`. With the camera level it sees no
@@ -267,13 +273,17 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   Love, Festive Gift and Blessing, Beesmas Cheer, Surprise Party, Inferno, Flame Fuel, Target Practice, Beamstorm, Impale,
   Fetch, Glitch and Map Corruption, and less often Fuzz Bombs, Pollen Haze and Puppy Love. Many of these were tried only with
   their icons put into pictures of the game, as not every hive makes them. Others (bear morphs, Tornado, Rain
-  Cloud, Triangulate, Mind Hack, food but for blueberries) it leaves alone.
+  Cloud, Triangulate, Mind Hack) it leaves alone.
 - **Falling coconuts**: seen from above, the green circle where one will land shows some 3 seconds before. The macro walks
   there when it can be in time and stays until the circle is gone, so until it has landed: that turns pollen from your bag into honey and gives Haste.
   Only a token that a quest needs comes first. The switch is "Catch falling coconuts" beside the tokens, in a terminal
   `--no-coconuts` (`bss/macro/coconuts.py`). In 1,271 recorded pictures it found 33 circles and, looking down, nothing that
   was none; in 8 minutes in Pineapple it stood under
   5 of 11, each until after the hit, and Coconut Haste came on with 4 of them.
+- **Stump Snail**: in the Stump field the macro looks for the snail's health bar, for a quest as well as when it only
+  gathers. While the snail is there it stays within 5 tiles of the field's middle, as the snail goes round along the edge and
+  its head hurts, and goes for Impale and Rage before all other tokens (`bss/macro/snail.py`). Once the snail is beaten, or
+  when it isn't there, the field's own pattern is walked as usual. Petals of a quest still come before any token.
 - **Coconut Crab**: when it comes, the macro runs out of the Coconut field by the way home at once, and for the next 2
   hours it gathers in other fields: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).
 - **Planters** (off until you switch it on, on the Macro page, Collect): up to three, each with its field. The macro

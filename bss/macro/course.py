@@ -270,6 +270,14 @@ class Course:
                 self._count(spot, 2)
             self._visited(spot, now)
 
+    def first(self, kinds):
+        """These kinds too are gone for before all others."""
+        self.wish = {*(self.wish or ()), *kinds}
+
+    def stood(self, tiles):
+        """The pattern stood still for as long as so many tiles take: that fills the purse as walking does."""
+        self.purse = min(PURSE, self.purse + EARNS * tiles)
+
     def next(self, now, here, base, ahead, may):
         """The token to walk to from `here`, or None. The pattern goes on from base by `ahead` (0, 0: from base, nobody
         knows where to). may(place): whether the character may go there."""

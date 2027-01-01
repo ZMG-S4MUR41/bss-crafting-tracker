@@ -22,7 +22,7 @@ from bss.macro.quests import Quest, rank
 from bss.macro.session import uptime
 from bss.ui.macro_page import (BEESMAS, DISPENSERS, FIXED_TIME, GIVERS, LEAVE_ALONE, LOG_LINES, LOOK_AFTER, MEMORY, NECTAR_OF,
                                NEWS, OWN_TIME, PLANTERS, move_quest, board, newest_chart, summary, tidy)
-from bss.ui.widgets import B, BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry, walk
+from bss.ui.widgets import B, BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry, Switch, walk
 
 REAL_LOAD, REAL_PICTURE = macro_settings.load, chart.picture
 ADDRESS = "https://discord.com/api/webhooks/123456789012345678/" + "t0ken" * 12
@@ -63,6 +63,7 @@ class Tidy(unittest.TestCase):
 
     def test_good_settings_stay_as_they_are(self):
         for s in ({}, {"field": "Rose"}, {"field": "Rose", "rotation": ["Rose", "Clover"], "mode": "quests"},
+                  {"mode": "fruit", "fruits": ["blueberry", "sunflower_seed"]},
                   {"auto_quests": ["Bucko Bee", "Riley Bee"], "quest_minutes": 12, "ant_quests": True}):
             self.assertEqual(self.tidy(**s), defaults(**s))
 
@@ -349,7 +350,7 @@ class Page(unittest.TestCase):
                 if isinstance(w, tk.Checkbutton):
                     if w.cget("text") not in [name for _key, name, _text in NEWS]:  # they do nothing while it is off
                         on = w.cget("text") in ("Sprinkler in the middle of the field",  # they use nothing up
-                                                "Camera looks down on the field", "Go for tokens first",
+                                                "Camera looks down on the field", "Go for tokens first", "Tokens first",
                                                 "Make honey only with a full backpack",
                                                 "Choose by the buffs that are on", "Catch falling coconuts",
                                                 "Convert the hive balloon too", "Add the chart to honey reports",
@@ -1225,9 +1226,40 @@ class Page(unittest.TestCase):
         self.app.go_back()
         self.assertEqual(self.shown(), "Collect")
 
+    def test_the_fruit_farm(self):
+        self.open(mode="fruit", rotation=["Rose", "Clover"], field="Rose")
+        self.assertIn("Farms blueberries in Pine Tree.", self.texts())
+        self.named("Pineapples", Switch)[0].invoke()
+        self.redrawn()
+        self.assertEqual(self.app.macro["fruits"], ["blueberry", "pineapple"])
+        self.assertIn("Farms blueberries in Pine Tree and pineapples in Pineapple, in turn.", self.texts())
+        self.assertIn("in Pineapple", self.texts())  # the Gathering tab
+        self.assertNotIn("Add a field", self.texts())
+        self.assertEqual((self.app.macro["field"], self.app.macro["rotation"]), ("Rose", ["Rose", "Clover"]))
+        for name in ("Blueberries", "Pineapples"):  # the last one stays
+            self.named(name, Switch)[0].invoke()
+            self.redrawn()
+        self.assertEqual(self.app.macro["fruits"], ["pineapple"])
+        self.assertTrue(self.named("Pineapples", Switch)[0].var.get())
+
+    def test_tokens_first_in_every_way_of_working(self):
+        for mode, first in (("field", "The best for a blue hive"), ("quests", "What the quest needs, then the best for a"),
+                            ("fruit", "Blueberries, then the best for a blue hive")):
+            with self.subTest(mode):
+                self.open(mode=mode, overhead=True, tokens={**defaults()["tokens"], "on": True})
+                self.app.macro_tab_frame("Overview")
+                self.assertTrue([t for t in self.texts() if t.startswith(first)])
+                self.assertTrue([h for h in self.helps() if h.startswith("With every pattern.")])
+        self.open(mode="field", overhead=False)
+        switch = self.named("Tokens first", Switch)[0]
+        self.assertFalse(switch.var.get())  # with a level camera it sees none
+        switch.invoke()
+        self.redrawn()
+        self.assertTrue(self.app.macro["overhead"] and self.app.macro["tokens"]["on"])
+
     def test_choosing_the_mode_with_the_cards(self):
         self.open()
-        for text, mode in (("Work on quests, and gather in between", "quests"), ("Only gather", "field"),
+        for text, mode in (("Work on quests", "quests"), ("Only gather", "field"), ("Farm fruit", "fruit"),
                            ("Only gather", "field")):
             self.named(text, tk.Radiobutton)[0].invoke()
             self.redrawn()

@@ -154,6 +154,7 @@ class Leash:
         self.walls = set()  # sides the pattern lines up on
         self.found, self.first = {}, {}  # where the wall of a side was found, and the edge thought of before
         self.lag = LAG
+        self.whole = None  # (edges, walls) of the whole field, while only its middle may be walked in (within)
         self.sliver = 0.05  # a part of a way shorter than this is left out (ways)
         self.extra = 0.0    # tiles to stay further in while there is doubt about the place (the feed names another field)
         self.began, self.outside = now(), False
@@ -179,6 +180,22 @@ class Leash:
         """For the log: how far from the middle the round got, of how far the field goes, and the steps cut."""
         return {"furthest": tuple(round(v, 1) for v in self.furthest), "edge": tuple(round(v, 1) for v in self.half),
                 "cut": self.cuts}
+
+    def within(self, tiles):
+        """Nowhere further than so many tiles to a side of the field's middle; None: in the whole field again. Who calls
+        this lays the round out afresh before the next one."""
+        if self.whole:
+            (self.edges, self.walls), self.whole = self.whole, None
+        if tiles is None:
+            return
+        self.whole = self.edges, self.walls
+        half = tiles + MARGIN  # box keeps so far away from an edge
+        self.edges, self.walls, self.limits, self.lag = list(self.edges), set(), None, LAG
+        for axis in (0, 1):
+            low, high = self.whole[0][axis], self.whole[0][axis + 2]
+            if high - low > 2 * half:
+                middle = min(high - half, max(low + half, self.middle[axis]))
+                self.edges[axis], self.edges[axis + 2] = middle - half, middle + half
 
     # -- what is known of the edges
     def lean(self, box, start):
@@ -237,8 +254,9 @@ class Leash:
         seen = self.track.last_seen
         return self.now() - (self.began if seen is None else seen)
 
-    def box(self):
-        """((left, right), (near, far)): how far the character may go right now."""
+    def box(self, limits=True):
+        """((left, right), (near, far)): how far the character may go right now. limits: without them where a token may
+        be gone to, as they only keep the pattern round the sprinkler."""
         since = STALE * math.sqrt(max(0.0, self.unseen())) + MISREAD * math.dist(self.sure, self.field(self.track.place))
         tighter = self.extra + min(STALE_MOST, since)
         maybe = self.track.maybe(self.now())  # it may stand there instead: then that place stays in the field too
@@ -255,7 +273,7 @@ class Leash:
                     more = tighter + self.past(other) + max(0.0, maybe[axis] * (1 if side > 1 else -1))
                     margins.append(max(min(MARGIN, room), min(MARGIN + more, room)))
             low, high = low + margins[0], high - margins[1]
-            if self.limits:
+            if self.limits and limits:
                 low, high = max(low, min(high, self.limits[0][axis])), min(high, max(low, self.limits[1][axis]))
             out.append((low, high))
         return out
@@ -268,13 +286,13 @@ class Leash:
         """Whether the character may go to p for a token: where the leash lets it, and never toward a wall that a pattern
         leans on, which may not be there."""
         return all(max(low, self.edges[axis] + MARGIN) <= v <= min(high, self.edges[axis + 2] - MARGIN)
-                   for axis, (v, (low, high)) in enumerate(zip(self.field(p), self.box())))
+                   for axis, (v, (low, high)) in enumerate(zip(self.field(p), self.box(limits=False))))
 
     def near(self, p, within):
         """The place nearest to p that the character may go to (holds), if it is that near; else None."""
         q = self.field(p)
         to = [max(low, self.edges[axis] + MARGIN, min(v, high, self.edges[axis + 2] - MARGIN))
-              for axis, (v, (low, high)) in enumerate(zip(q, self.box()))]
+              for axis, (v, (low, high)) in enumerate(zip(q, self.box(limits=False)))]
         return self.from_sprinkler(to) if math.dist(q, to) <= within else None
 
     def off_by(self, p):
@@ -455,6 +473,8 @@ class WalkingHands(LeashedHands):
     Nor is it told that one step runs into the next without letting go of the keys, and that from straight above (above)
     the camera isn't turned at all: a press turns it by 45 degrees, so with other keys the same way is walked at once.
     (2026-12-30, in Pine Tree: a tenth of the time stood still for these two, 120 turns and 430 pauses in 5 minutes.)"""
+
+    STAND = 0.25  # seconds of a wait between two looks for tokens
 
     def __init__(self, walker, track, leash, leave, lookout, course=None, above=False):
         super().__init__(walker, track, leash, leave)
@@ -790,8 +810,7 @@ class WalkingHands(LeashedHands):
             return
         if not moving:
             self.press(())
-            self.heed()
-            self.walker.cover(tiles)
+            self.rest(tiles * 4 / self.walker.speed_fn())
             return
         while tiles > 1e-9:
             part = min(tiles, PART)
@@ -819,12 +838,21 @@ class WalkingHands(LeashedHands):
             self.track.mark(self.counted)
 
     def rest(self, seconds):
-        while seconds > self.REST:
+        """The pattern stands still for so long. Tokens are gone to all the same, and the way there and back is part of that
+        time. (Until 2027-01-01 none was: a pattern that only stands got 1 in 100 of them.)"""
+        now = self.c.clock.now
+        until = now() + seconds
+        while True:
             self.heed()
-            self.c.wait(self.REST)
-            seconds -= self.REST
-        self.heed()
-        self.c.wait(seconds)
+            if self.course and not self.lookout.asleep() and self.fetch():
+                self.press(())
+            left = until - now()
+            if left <= 1e-6:
+                return
+            part = min(left, self.STAND if self.course else self.REST)
+            self.c.wait(part)
+            if self.course:
+                self.course.stood(part * self.walker.speed_fn() / 4)
 
     def finish(self):
         self.press(())

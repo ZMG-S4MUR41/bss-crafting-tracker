@@ -344,6 +344,12 @@ class Petals:
         for one in self.done:
             one[0] = one[0][0] + by[0], one[0][1] + by[1]
 
+    def first(self, kinds):
+        """As course.Course: petals come before any token."""
+
+    def stood(self, tiles):
+        """As course.Course: there is no purse for petals."""
+
     def walked(self, tiles, here, now, detour):
         self.tiles += tiles * detour
         for one in [f for f in self.falling if f.sure and math.dist(f.place, here) <= TOUCH]:

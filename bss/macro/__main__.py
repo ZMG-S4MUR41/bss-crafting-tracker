@@ -1,6 +1,6 @@
 """Command line for the macro. Only run and quests touch the game.
 
-    python -m bss.macro run [--mode field|quests] [--field Sunflower] [--minutes 60] ...
+    python -m bss.macro run [--mode field|quests|fruit] [--field Sunflower] [--minutes 60] ...
     python -m bss.macro quests                      read your quests and show what it would do
     python -m bss.macro import-pattern FILE|FOLDER  add your own .ahk gather patterns
     python -m bss.macro import-natro FOLDER         patterns and field setups from your Natro folder
@@ -19,6 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from bss.macro import dryrun  # noqa: E402
+from bss.macro.fruit import FRUITS  # noqa: E402
 from bss.macro.patterns import PATTERNS, SIZES  # noqa: E402
 from bss.macro.settings import HIVES, QUEST_ORDERS, SPRINKLERS  # noqa: E402
 
@@ -37,7 +38,10 @@ def main(argv=None):
     d.add_argument("--size", default="M", choices=list(SIZES))
     d.add_argument("--reps", type=int, default=3)
     r = sub.add_parser("run", help="run the macro on the real game (F7 stops it, or minimise Roblox)")
-    r.add_argument("--mode", choices=("field", "quests"), help="gather in one field, or work through quests")
+    r.add_argument("--mode", choices=("field", "quests", "fruit"), help="gather in one field, work through "
+                                                                        "quests, or farm fruit")
+    r.add_argument("--fruits", help="with --mode fruit: blueberry, strawberry, pineapple, sunflower_seed; each in the field "
+                                     "that drops most of it")
     r.add_argument("--field", help="the field to gather in (with --mode quests: in between quests)")
     r.add_argument("--fields", help='gather in these in turn, each with its own minutes, e.g. '
                                     '"Pine Tree:45, Rose:10" (saved nowhere)')
@@ -106,6 +110,8 @@ def main(argv=None):
                            ("hive_slot", args.slot), ("speed", args.speed), ("bloom_field", args.bloom_field)):
             if value is not None:
                 settings[key] = value
+        if args.fruits:
+            settings["fruits"] = names_from(args.fruits, FRUITS)
         settings["only_listed"] = args.only_listed or settings["only_listed"]
         settings["feed_blueberries"] = args.feed_blueberries or settings["feed_blueberries"]
         settings["ant_quests"] = args.ant_quests or settings["ant_quests"]

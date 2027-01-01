@@ -23,12 +23,14 @@ from tkinter import filedialog, messagebox
 from bss.core.clicker import AutoClicker, not_over_the_game
 from bss.core.hotkey import VK_KEYS, HotKey, cue
 from bss.macro import settings as macro_settings
-from bss.macro import bot, chart, stopping, webhook
+from bss.macro import bot, chart, course, fruit, stopping, webhook
 from bss.macro.ahk import SIZES
 from bss.macro.engine import load_fields
 from bss.macro.memory import cost_text, data as memory_data, items_of
+from bss.macro.outline import field_mix
 from bss.macro.quests import whose
 from bss.macro.session import UptimeShown, newest_run, past_runs, uptime
+from bss.macro.tokens import KINDS
 from bss.macro.vicious import FIELDS as VICIOUS_FIELDS
 from bss.paths import HERE
 from bss.ui import theme
@@ -113,9 +115,10 @@ def tidy(s, fields):
     if len(turns) < 2:
         turns = [s["field"] if s["field"] in fields else (turns + [defaults["field"]])[0]]
     s["field"], s["rotation"] = turns[0], turns if len(turns) > 1 else []
-    for key, known in (("mode", ("field", "quests")), ("move", MOVES), ("bloom_field", fields)):
+    for key, known in (("mode", ("field", "quests", "fruit")), ("move", MOVES), ("bloom_field", fields)):
         if s[key] not in known:
             s[key] = defaults[key]
+    s["fruits"] = fruit.chosen(s["fruits"])
     s["auto_quests"] = [g for g in GIVERS if g in s["auto_quests"]]
     for slot in s["planters"]["slots"]:
         slot["planter"] = slot["planter"] if slot["planter"] in PLANTERS else ""
@@ -201,12 +204,34 @@ def summary(s):
         else:
             text = f"Works only on {words(only)}" + (order if order and (givers or listed[1:]) else "")
         return f"{text}{first}, and gathers in {s['field']}{' in between' if only or not s['only_listed'] else ''}."
+    if s["mode"] == "fruit":
+        farm = [f"{fruit.FRUITS[f]} in {fruit.best_field(f)}" for f in fruit.chosen(s["fruits"])]
+        return f"Farms {words(farm)}{', in turn' if farm[1:] else ''}."
     if len(turns) > 4:
         return f"Gathers in {len(turns)} fields in turn, in each for its own time."
     if turns:
         rest = [f"{f} for {minutes(f):g}" for f in turns[1:]]
         return f"Gathers in {words([f'{turns[0]} for {lasts(minutes(turns[0]))}', *rest])}, in turn."
     return f"Gathers in {s['field']} for {lasts(minutes(s['field']))} at a time."
+
+
+def tokens_first(s):
+    """Which tokens it goes for first, in a few words; "": none."""
+    s = fruit.settled(s)
+    if not (s["overhead"] and s["tokens"]["on"]):
+        return ""
+    first = {"quests": "What the quest needs, then the", "fruit": f"{fruit.names(s).capitalize()}, then the"}.get(s["mode"], "The")
+    return f"{first} best for a {s['tokens']['hive']} hive"
+
+
+def token_order(s, most=12):
+    """The tokens that count most with these settings, the best first."""
+    s = fruit.settled(s)
+    field = None if s["mode"] == "quests" else s["field"]
+    wish = fruit.wish(s["fruits"], field) if s["mode"] == "fruit" else None
+    mix = field_mix(field) if field else None
+    worth = {name: course.worth(kind, s["tokens"]["hive"], wish, field=mix) for kind, name in KINDS.items()}
+    return [name[0].upper() + name[1:] for name in sorted(worth, key=lambda name: -worth[name])][:most]
 
 
 def board(s):
@@ -292,7 +317,7 @@ class MacroPage:
         self.macro_bot_busy, self.macro_bot_buttons, self.macro_bot_job = False, (), None
         self.macro_bot_changed = -BOT_BEGINS_S
         self.macro_bot_start = self.root.after(BOT_MS, self.macro_bot_begin)
-        self.macro_setup_field = self.macro["field"]
+        self.macro_setup_field = self.macro_fields()[0]
         self.macro_minute_vars = {}  # field -> the number its boxes on the page share
         self.macro_tab = "Overview"
         self.macro_frames = {}  # tab -> its frame, once it was opened
@@ -388,8 +413,9 @@ class MacroPage:
                        ", and never accepts or turns in quests.")
 
     def macro_fields(self):
-        """The fields to gather in, in turn."""
-        return list(self.macro["rotation"]) or [self.macro["field"]]
+        """The fields to gather in, in turn; on the fruit farm those of the fruits."""
+        s = fruit.settled(self.macro)
+        return list(s["rotation"]) or [s["field"]]
 
     def macro_set_fields(self, fields, redraw=True):
         self.macro["field"] = fields[0]
@@ -540,18 +566,23 @@ class MacroPage:
         def pick(value):
             mode.set(value)
             if value != self.macro["mode"]:
+                self.macro["mode"] = value
+                self.macro_setup_field = self.macro_fields()[0]  # whose pattern the Gathering tab shows
                 self.macro_set("mode", value, True)
         cards = tk.Frame(wrap, bg=BG)
         cards.pack(fill="x", pady=(0, 10))
-        for i, (value, title) in enumerate((("quests", "Work on quests, and gather in between"), ("field", "Only gather"))):
+        for i, (value, title) in enumerate((("quests", "Work on quests"), ("field", "Only gather"), ("fruit", "Farm fruit"))):
             cards.columnconfigure(i, weight=1, uniform="mode")
             card = Card(cards, outline=HONEY if value == self.macro["mode"] else EDGE, padx=14, pady=8)
-            card.grid(row=0, column=i, sticky="nsew", padx=(0, 6) if i == 0 else (6, 0))
+            card.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 6, 0 if i == 2 else 6))
             radio = Radio(card.body, title, mode, lambda v=value: pick(v), font=S(11), value=value)
             radio.configure(takefocus=0)  # Tab stops at the card
             radio.pack(anchor="w")
             card.clickable(lambda v=value: pick(v))
             card.macro_key = ("mode", value)
+        if self.macro["mode"] == "fruit":
+            self.macro_fruits(wrap)
+        self.macro_tokens_first(wrap)
         for name in board(self.macro):
             row = tk.Frame(wrap, bg=BG, pady=5)
             row.pack(fill="x")
@@ -562,6 +593,46 @@ class MacroPage:
             clickable(row, lambda n=name: self.macro_go(n), BG, WAX)
             tk.Frame(wrap, bg=EDGE, height=1).pack(fill="x")
         self.macro_intro_label = self.macro_follow(self.macro_text(wrap, "", 14), lambda: {"text": self.macro_intro()})
+
+    def macro_fruits(self, wrap):
+        """Which fruits to farm: one at least."""
+        chosen = self.macro["fruits"]
+
+        def pick(name, on):
+            fruits = [f for f in fruit.FRUITS if (on if f == name else f in chosen)]
+            if fruits:
+                self.macro["fruits"] = fruits
+                self.macro_setup_field = self.macro_fields()[0]
+            else:
+                self.set_status("One fruit has to stay on.")
+            self.macro_set("fruits", self.macro["fruits"], True)
+        row = self.macro_row(wrap)
+        for name, many in fruit.FRUITS.items():
+            self.macro_switch(row, many.capitalize(), name in chosen,
+                              lambda on, n=name: pick(n, on)).pack(side="left", padx=(8, 12))
+        self.macro_help(row, "Each is farmed in the field that drops most of it: " + ", ".join(
+            f"{many} in {fruit.best_field(name)}" for name, many in fruit.FRUITS.items()) + ". With several it takes turns; "
+            "how long it stays in each is on the Gathering tab.")
+
+    def macro_tokens_first(self, wrap):
+        """Whether it goes for tokens first, and for which: the same in every way of working."""
+        farm, on = self.macro["mode"] == "fruit", bool(tokens_first(self.macro))
+
+        def switch(value):
+            if value:  # with the camera level none are seen
+                self.macro["overhead"] = True
+            self.macro_set("tokens", {**self.macro["tokens"], "on": value}, True)
+        row = self.macro_row(wrap)
+        if farm:  # that is what it is about
+            self.label(row, "Tokens first", S(11), width=16, anchor="w").pack(side="left", padx=(8, 0))
+        else:
+            self.macro_switch(row, "Tokens first", on, switch).pack(side="left", padx=(8, 16))
+        if on:
+            self.macro_follow(self.label(row, "", B(10), MUTED), lambda: {"text": tokens_first(self.macro)}).pack(side="left")
+            self.macro_help(row, f"With every pattern. The {'usual ' if self.macro['mode'] == 'quests' else ''}order: "
+                                 f"{', '.join(token_order(self.macro))}, then the rest. Buffs that are on change it a little.")
+        link = Btn(row, "Change", lambda: self.macro_go("Camera and tokens"), "quiet", font=B(10))
+        link.pack(side="right", padx=(0, 4))
 
     def macro_state(self, name):
         """What a part of the page is set to, for the overview and beside its name where it is folded in."""
@@ -647,7 +718,7 @@ class MacroPage:
         row = self.macro_row(wrap)
         self.macro_switch(row, "Convert the hive balloon too", self.macro["balloon"],
                           lambda on: self.macro_set("balloon", on)).pack(side="left")
-        one_field = self.macro["mode"] == "field" and len(self.macro_fields()) == 1
+        one_field = self.macro["mode"] != "quests" and len(self.macro_fields()) == 1
         self.macro_help(row, ("After making honey, but at most every 40 minutes, it stays" if full else
                               "At most every 40 minutes it stays") + " at the hive up to 10 minutes longer, until the balloon "
                              "is used up. That brings the Balloon Blessing. A finished quest is handed in first, "
@@ -708,6 +779,20 @@ class MacroPage:
                               "It stays in this field, and comes home to make honey when the time is up or the bag is "
                               "full. If the bag is still almost empty by then, it stays out.", 16)
 
+    def macro_fruit_block(self, wrap, _fields):
+        """The fields of the chosen fruits, each with its own time."""
+        for i, name in enumerate(self.macro["fruits"]):
+            field = fruit.best_field(name)
+            row = self.macro_row(wrap, line=i > 0)
+            self.macro_label(row, fruit.FRUITS[name].capitalize())
+            self.label(row, f"in {field}", B(11), width=14, anchor="w").pack(side="left")
+            self.macro_minutes(row, "for", field, "minutes", end=12)
+            self.label(row, "with", B(11)).pack(side="left", padx=(0, 4))
+            self.macro_follow(Btn(row, "", lambda f=field: self.macro_show_pattern(f), "quiet", font=B(11),
+                                  tip="How it gathers there: further down."),
+                              lambda f=field: {"text": self.macro_pattern_name(f)}).pack(side="left")
+        self.macro_text(wrap, "The fruits are chosen on the Overview. Each one's field is where it drops most often.", 16)
+
     def macro_pattern_name(self, field):
         name = read_setup(self.macro, field).pattern
         return name if len(name) < 20 else name[:18] + "\u2026"
@@ -743,10 +828,12 @@ class MacroPage:
     def macro_gather_tab(self, wrap):
         fields = list(load_fields())
         self.anchor("Macro", "Where it gathers", self.section(wrap, "Where it gathers", first=True))
-        (self.macro_between_block if self.macro["mode"] == "quests" else self.macro_field_block)(wrap, fields)
+        {"quests": self.macro_between_block, "fruit": self.macro_fruit_block}.get(
+            self.macro["mode"], self.macro_field_block)(wrap, fields)
         self.macro_pattern_block(wrap, fields)
         self.macro_tokens_block(self.macro_fold(wrap, "Camera and tokens", lambda: {"text": (
-            "From above, tokens first" if self.macro["tokens"]["on"] else "From above") if self.macro["overhead"] else "Level"}))
+            "From above, tokens first" if tokens_first(self.macro) else "From above")
+            if fruit.settled(self.macro)["overhead"] else "Level"}))
         box = self.macro_fold(wrap, "Import patterns", lambda: {"text": "From Natro, or your own"})
         self.macro_text(box, "Natro patterns (.ahk) work as they are. Each one is checked first: it may only move, jump, turn "
                              "the camera and place the sprinkler.", 0)
@@ -1140,22 +1227,27 @@ class MacroPage:
 
     def macro_tokens_block(self, wrap):
         """How it looks at the field while it gathers, and what it picks up there."""
-        above, tokens = self.macro["overhead"], self.macro["tokens"]
+        s = fruit.settled(self.macro)
+        above, tokens, farm = s["overhead"], s["tokens"], s["mode"] == "fruit"
 
         def change(**changes):
             self.macro_set("tokens", {**self.macro["tokens"], **changes}, redraw="on" in changes)
-        self.macro_switch(self.macro_row(wrap), "Camera looks down on the field", above,
-                          lambda on: self.macro_set("overhead", on, redraw=True)).pack(side="left")
-        self.macro_text(wrap, "In every field. It then sees the field from above, like a map." if above else
-                        "The camera stays level. The macro can't see tokens that way, so it doesn't go for them.", 0,
-                        padx=(54, 0))
-        if not above:
-            return
-        self.macro_switch(self.macro_row(wrap), "Go for tokens first", tokens["on"],
-                          lambda on: change(on=on)).pack(side="left")
-        self.macro_text(wrap, "It walks to the most useful token it sees, then goes on with the pattern."
-                        if tokens["on"] else "It stays with the pattern and gets only the tokens on its way.", 0,
-                        padx=(54, 0))
+        if farm:
+            self.macro_text(wrap, "On the fruit farm the camera always looks down on the field, and the fruits' tokens always "
+                                  "come first.", 0)
+        else:
+            self.macro_switch(self.macro_row(wrap), "Camera looks down on the field", above,
+                              lambda on: self.macro_set("overhead", on, redraw=True)).pack(side="left")
+            self.macro_text(wrap, "In every field. It then sees the field from above, like a map." if above else
+                            "The camera stays level. The macro can't see tokens that way, so it doesn't go for them.", 0,
+                            padx=(54, 0))
+            if not above:
+                return
+            self.macro_switch(self.macro_row(wrap), "Go for tokens first", tokens["on"],
+                              lambda on: change(on=on)).pack(side="left")
+            self.macro_text(wrap, "It walks to the most useful token it sees, then goes on with the pattern."
+                            if tokens["on"] else "It stays with the pattern and gets only the tokens on its way.", 0,
+                            padx=(54, 0))
         if tokens["on"]:
             self.macro_choice(self.macro_row(wrap), "Your hive's colour", tokens["hive"].capitalize(),
                               [hive.capitalize() for hive in macro_settings.HIVES],

@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from bss.core.contracts import StopRequested
-from bss.macro import chart as honey_chart
+from bss.macro import chart as honey_chart, fruit
 from bss.macro.session import hunted, lasted, short, uptime
 
 GROUPS = ("run", "honey", "quests", "fields", "collected", "problems")
@@ -223,11 +223,12 @@ def send_test(address, ping_id="", send=post):
 
 def about(settings):
     """What a run with these settings does, in a few sentences."""
+    settings = fruit.settled(settings)
     turns, beesmas = settings["rotation"], settings["beesmas"]
     where = ", ".join(turns[:-1]) + " and " + turns[-1] + ", in turn" if len(turns) > 1 else settings["field"]
     quests = "quests, those of Beesmas too" if beesmas["quests"] else "quests"
     out = [f"Works on {quests}, and gathers in {settings['field']} in between." if settings["mode"] == "quests"
-           else f"Gathers in {where}."]
+           else f"Gathers {fruit.names(settings)} in {where}." if settings["mode"] == "fruit" else f"Gathers in {where}."]
     collects = [name.replace("_", " ") for name, on in (*settings["dispensers"].items(), *beesmas.items())
                 if on and name != "quests"]
     if collects:
