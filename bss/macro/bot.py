@@ -735,8 +735,9 @@ class Commands:
             return run and run["now"].get("pid") != before and run
 
         def told():
+            run = begun()  # first: a run that says so can hear the wish as well
             self._grant()
-            return begun() or program and program.poll() is not None or \
+            return run or program and program.poll() is not None or \
                 by_tracker and self.granted and (self.wanted == "stop" or stopping.is_paused())
         # That wish is not to be forgotten. But a tracker that hasn't begun by now doesn't: the next run is another one
         if not until(told, 30) and program and self.wanted and not self.granted:
