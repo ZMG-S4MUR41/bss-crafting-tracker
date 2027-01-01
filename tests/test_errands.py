@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from bss.core.contracts import Controller, FakeClock, Frame, RecordingBackend, StopRequested
-from bss.macro import errands
+from bss.macro import errands, settings as macro_settings
 from bss.macro.engine import TaskFailed
 from bss.macro.errands import (DispenserTask, ErrandState, MOST_RETRY_S, NO_GUMDROP_S, RETRY_S, ant_challenge, boost, choice_open,
                                collect, find_dialog, judge, offers, read_wait, talk)
@@ -962,6 +962,72 @@ class Glue(Case):
             collect(rig.ctx, "glue")
         self.assertEqual(rig.drags, [])
         self.assertEqual(self.left(rig, "glue"), 0)  # nothing was used
+
+
+class SnailAmulet(Case):
+    """The Stump Snail is beaten: a choice is open, and after Replace the game asks once more."""
+    CHOICE = [line("Diamond Shell Amulet", 150, 100), line("Keep Old", 80, 392), line("Replace", 260, 392)]
+    SURE = [line("Are you sure you want to replace your old amulet?", 60, 200), line("Yes", 90, 300), line("No", 280, 300)]
+    KEEP, REPLACE, YES = (370, 400), (540, 400), (355, 388)
+
+    def offer(self, on, choice=None, sure=None, deaf=0, asks=True):
+        """deaf: so many clicks get lost. asks: the game asks once more."""
+        rig = self.rig({}, settings={"replace_snail_amulet": on})
+        choice, sure = self.CHOICE if choice is None else choice, self.SURE if sure is None else sure
+        rig.amulet, rig.window, rig.taken, lost = choice, "choice", None, [deaf]
+
+        def near(at, button):
+            return abs(at[0] - button[0]) < 40 and abs(at[1] - button[1]) < 15
+
+        def click(*_a):
+            at = rig.clicks[-1]
+            if lost[0]:
+                lost[0] -= 1
+            elif rig.window == "choice" and near(at, self.KEEP):
+                rig.window, rig.taken = None, "old"
+            elif rig.window == "choice" and near(at, self.REPLACE):
+                rig.window, rig.taken = ("sure", None) if asks else (None, "new")
+            elif rig.window == "sure" and near(at, self.YES):
+                rig.window, rig.taken = None, "new"
+            else:
+                self.fail(f"clicked {at} with {rig.window} open")
+            rig.amulet = {"choice": choice, "sure": sure, None: None}[rig.window]
+        rig.on_click = click
+        rig.frames = lambda: amulet_frame() if rig.window else Frame.solid(W, H, GRASS)
+        rig.answered = errands.snail_amulet(rig.ctx)
+        return rig
+
+    def test_the_old_one_is_kept_unless_switched_on(self):
+        for on in (False, None, 1, "yes"):
+            rig = self.offer(on)
+            self.assertEqual((rig.answered, rig.taken, len(rig.clicks)), (True, "old", 1), on)
+        self.assertIs(macro_settings.DEFAULTS["replace_snail_amulet"], False)
+
+    def test_replaced(self):
+        for how, clicks in (({}, 2), ({"deaf": 1}, 3), ({"asks": False}, 1)):
+            rig = self.offer(True, **how)
+            self.assertEqual((rig.answered, rig.taken, len(rig.clicks)), (True, "new", clicks), how)
+            self.assertNotIn("needs_you", rig.ctx.state)
+
+    def test_what_cannot_be_read_is_left_to_the_player(self):
+        keep, new = self.CHOICE[1:]
+        for choice in ([], [keep], [new], [keep, line("Rep1ace", 260, 392)], [line("Replace", 80, 392), line("Keep Old", 260, 392)],
+                       [keep, line("Do you want to replace it", 260, 392)]):
+            rig = self.offer(True, choice=choice)
+            self.assertEqual((rig.answered, rig.clicks), (False, []), choice)
+            self.assertIn("Stump Snail", rig.ctx.state["needs_you"])
+        rig = self.offer(False, choice=[new])
+        self.assertEqual((rig.answered, rig.clicks), (False, []))
+        self.assertIn("Stump Snail", rig.ctx.state["needs_you"])
+
+    def test_yes_only_to_that_question(self):
+        for sure in ([line("Buy 5 Tickets?", 60, 200), *self.SURE[1:]], self.SURE[:1], [self.SURE[0], self.SURE[2]]):
+            rig = self.offer(True, sure=sure)
+            self.assertEqual((rig.answered, rig.taken, rig.clicks), (False, None, rig.clicks[:1]), sure)
+
+    def test_no_other_kind_is_replaced(self):
+        rig = self.offer(True, choice=[line("Gold Ant Amulet", 150, 100), *self.CHOICE[1:]])
+        self.assertEqual((rig.answered, rig.taken), (True, "old"))
 
 
 class Ants(Case):

@@ -7,10 +7,12 @@ visit to the next, and it comes again 4 days after it was beaten. Touching its h
 On 2026-12-22 two films show it on three and a half rounds. What is nearest of it was 7.6 to 12.7 tiles from the
 character, which stood about in the field's middle and lost no health. The field goes 13.5 tiles to the sides and 12.5
 ahead. So with the snail there the rounds stay within SAFE tiles of the middle, it goes no further than REACH from there
-for a token, and Impale and Rage come before all others: both are damage. rims.py finds them from the edge as well. Without it nothing is done here, and the field's own pattern is walked as it is.
+for a token, and Impale and Rage come before all others: both are damage. rims.py finds them from the edge as well. Without
+it nothing is done here, and the field's own pattern is walked as it is.
 
 Its sign is the bar with its health, which the game draws over its head in two flat colours in any light, in the cave and
-at night too. No other mob lives in this field. A thread of its own looks for it, as for the Coconut Crab (crab.py). Seen
+at night too. When it is beaten the game offers a new Shell Amulet, in a window with a red and a green button: the
+watch sees that as well, and errands.snail_amulet answers it. No other mob lives in this field. A thread of its own looks for it, as for the Coconut Crab (crab.py). Seen
 from straight above only what is beside the character is in the picture, not what is far ahead of it or behind; so when
 it hasn't been seen for longer than a round takes, the camera looks level for a while before it counts as gone. Health
 lost in this field is a sign as well: nothing else there takes any.
@@ -113,6 +115,8 @@ class SnailWatch:
     def __init__(self, make_grab, log=lambda event, **info: None, now=time.perf_counter, paused=lambda: False):
         self.make_grab, self.log, self.now, self.paused = make_grab, log, now, paused
         self.on = self.there = False
+        self.choice = False  # the window with the new amulet is open
+        self._open = 0       # so many looks in a row showed it
         self.signs = []      # when it was seen, the last SIGNS times
         self.level = 0.0     # seconds looked with the camera level since then
         self.above = lambda: False
@@ -123,10 +127,19 @@ class SnailWatch:
         """The character has come into the field. above(): whether the camera looks straight down."""
         with self._lock:
             self.on, self.there, self.signs, self.level, self._looked, self.above = True, False, [], 0.0, None, above
+            self.choice, self._open = False, 0
 
     def end(self):
         with self._lock:
-            self.on = self.there = False
+            self.on = self.there = self.choice = False
+
+    def beaten(self):
+        """The choice was answered: it is gone, without looking for it any further."""
+        with self._lock:
+            was, self.there, self.choice, self._open, self.signs = self.there, False, False, 0, []
+        if was:
+            self.log("snail", field=FIELD, here=False, sign="a new amulet",
+                     message="the Stump Snail is beaten: the whole field again")
 
     def unseen(self):
         """Seconds without a sign of it; 0 while it isn't there."""
@@ -138,7 +151,11 @@ class SnailWatch:
 
     def look(self, frame):
         """One look at a picture; None: there wasn't one."""
+        from bss.macro.errands import choice_open  # which needs half of the macro
         now = self.now()
+        self._open = self._open + 1 if frame and choice_open(frame) else 0
+        if self.on and self._open >= SIGNS:
+            self.choice = True
         sign = "its health bar" if frame and bar_in(frame) else "health is being lost" if frame and hurt_in(frame) else None
         with self._lock:
             since, self._looked = now - (self._looked if self._looked is not None else now), now

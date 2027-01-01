@@ -57,6 +57,8 @@ def main(argv=None):
     r.add_argument("--feed-blueberries", action="store_true",
                    help="feed your bees the blueberries that a quest of Bucko Bee asks for")
     r.add_argument("--ant-quests", action="store_true", help="use an Ant Pass for quests that need ants")
+    r.add_argument("--replace-snail-amulet", action="store_true",
+                   help="when the Stump Snail is beaten, replace your Shell Amulet with the new one (can't be undone)")
     r.add_argument("--vicious", action="store_true", help="hunt the Vicious Bee at night (the character can die)")
     r.add_argument("--quest-minutes", type=float, help="longest stay in a field for a quest (default: the field's own)")
     r.add_argument("--quests", help='work on these first, e.g. "Brown Bear, Riley Bee: Extraction" (with '
@@ -115,6 +117,7 @@ def main(argv=None):
         settings["only_listed"] = args.only_listed or settings["only_listed"]
         settings["feed_blueberries"] = args.feed_blueberries or settings["feed_blueberries"]
         settings["ant_quests"] = args.ant_quests or settings["ant_quests"]
+        settings["replace_snail_amulet"] = args.replace_snail_amulet or settings["replace_snail_amulet"]
         settings["vicious"]["on"] = args.vicious or settings["vicious"]["on"]
         settings["overhead"] = settings["overhead"] and not args.level_camera
         settings["pin_quests"] = settings["pin_quests"] and not args.no_pins

@@ -286,6 +286,9 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   the middle. It finds these two by their black and orange rims as well, as from above little else shows of them
   (`bss/macro/rims.py`); now and then that is another token with such a rim. Once the snail is beaten, or
   when it isn't there, the field's own pattern is walked as usual. Petals of a quest still come before any token.
+  When it is beaten the game offers a new Shell Amulet: the macro keeps your old one, or takes the new one if you switch on
+  "Replace the old snail amulet" (Collect, Stump Snail; in a terminal `--replace-snail-amulet`). Neither can be undone, and
+  this has not been seen in the game yet. If the macro can't read the window it leaves it open for you and stops.
 - **Coconut Crab**: when it comes, the macro runs out of the Coconut field by the way home at once, and for the next 2
   hours it gathers in other fields: your next one in turn, another quest's, or else Pumpkin (`bss/macro/crab.py`).
 - **Planters** (off until you switch it on, on the Macro page, Collect): up to three, each with its field. The macro

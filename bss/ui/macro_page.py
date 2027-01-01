@@ -246,6 +246,7 @@ def board(s):
                      + (", collected when grown" if s["planters"]["collect"] else "")) if many else "",
         "Vicious Bee": (f"At night, at most every {lasts(s['vicious']['every_minutes'])}" if found else "No field is chosen")
         if s["vicious"]["on"] else "",
+        "Stump Snail": "Takes the new amulet" if s["replace_snail_amulet"] else "",
         "Beesmas": ", ".join(quests + (machines if len(machines) < 5 else [f"{len(machines)} machines"])),
         "Memory Match": ", ".join(key.capitalize() for key, *_ in MEMORY if s["memory_match"]["games"][key]),
         "Discord": ", ".join(name for name, on in (("Sends messages", s["webhook"]["on"]), ("Answers commands", s["bot"]["on"]))
@@ -276,7 +277,8 @@ class MacroPage:
     MACRO_PARTS = {"Honey per hour": "Overview", "Which quests first": "Quests", "Quest givers": "Quests", "Ants": "Quests",
                    "Feeding": "Quests", "What to do first": "Quests", "Where it gathers": "Gathering", "Gather patterns": "Gathering",
                    "Camera and tokens": "Gathering", "Import patterns": "Gathering", "Dispensers": "Collect",
-                   "Planters": "Collect", "Vicious Bee": "Collect", "Beesmas": "Collect", "Memory Match": "Collect",
+                   "Planters": "Collect", "Vicious Bee": "Collect", "Stump Snail": "Collect", "Beesmas": "Collect",
+                   "Memory Match": "Collect",
                    "Commands from Discord": "Discord", "Getting around": "Settings", "Hive balloon": "Settings",
                    "Time limit": "Settings", "Keys": "Settings", "Autoclicker": "Settings"}
 
@@ -583,7 +585,9 @@ class MacroPage:
         if self.macro["mode"] == "fruit":
             self.macro_fruits(wrap)
         self.macro_tokens_first(wrap)
-        for name in board(self.macro):
+        for name, does in board(self.macro).items():
+            if name == "Stump Snail" and not does:  # no news here: it does the usual
+                continue
             row = tk.Frame(wrap, bg=BG, pady=5)
             row.pack(fill="x")
             row.macro_key = ("board", name)
@@ -637,7 +641,7 @@ class MacroPage:
     def macro_state(self, name):
         """What a part of the page is set to, for the overview and beside its name where it is folded in."""
         text = board(self.macro)[name]
-        return {"text": text or "Off", "fg": CREAM if text else FAINT}
+        return {"text": text or ("Keeps your amulet" if name == "Stump Snail" else "Off"), "fg": CREAM if text else FAINT}
 
     def macro_how(self):
         """What to know before the start, and how to pause and stop it."""
@@ -1005,6 +1009,12 @@ class MacroPage:
                                    CREAM if key == "glue" else MUTED)
         self.macro_planters_block(self.macro_part(wrap, "Planters"))
         self.macro_vicious_block(self.macro_part(wrap, "Vicious Bee"))
+        row = self.macro_row(self.macro_part(wrap, "Stump Snail"))
+        self.macro_switch(row, "Replace the old snail amulet with the new one", self.macro["replace_snail_amulet"],
+                          lambda on: self.macro_set("replace_snail_amulet", on)).pack(side="left")
+        self.macro_help(row, "When the snail is beaten, the game offers a new Shell Amulet. Off, the macro keeps the one you "
+                             "have and the new one is gone. On, it takes the new one, even if it is worse. Neither can be "
+                             "undone.")
         box = self.macro_part(wrap, "Beesmas")
         self.macro_text(box, "A machine works only once you have finished the quest it is named after. It never uses one that "
                              "asks for anything.", 0, pady=(0, 8))

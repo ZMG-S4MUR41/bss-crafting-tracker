@@ -6,7 +6,9 @@ import unittest
 from unittest import mock
 
 from bss.macro import live, rims, settings as st, snail
+from bss.macro.errands import KEEP_RED, REPLACE_GREEN
 from bss.macro.snail import FIELD, LEVEL_S, REACH, SAFE, TOKENS, UNSEEN_S, SnailWatch, bar_in
+from bss.macro.tasks import AMULET
 from tests import test_course, test_crab, test_walking_looks as looks
 
 # Where these parts were in the pictures of 1920x1009
@@ -128,6 +130,22 @@ class Watch(unittest.TestCase):
         self.looks(self.snail, 5)
         self.assertFalse(self.w.there or self.said)
 
+    def test_a_new_amulet_is_offered(self):
+        """Once the buttons showed twice in a row; whoever answers it says so, and then the snail is gone at once."""
+        offer = self.nothing.with_rect(800, 600, 150, 40, KEEP_RED).with_rect(980, 600, 150, 40, REPLACE_GREEN)
+        self.looks(self.snail, 2)
+        for frame, seconds, seen in ((offer, 1, False), (self.nothing, 1, False), (offer, 1, False), (offer, 1, True)):
+            self.looks(frame, seconds)
+            self.assertIs(self.w.choice, seen)
+        self.w.beaten()
+        self.assertFalse(self.w.choice or self.w.there)
+        self.assertEqual([i["here"] for _e, i in self.said], [True, False])
+        self.looks(offer, 2)
+        self.w.end()
+        self.assertFalse(self.w.choice)
+        self.looks(offer, 3)
+        self.assertFalse(self.w.choice)
+
     def test_a_run_has_it(self):
         self.assertLessEqual({"SnailWatch", "wire_watches"}, set(live.run.__wrapped__.__code__.co_names))
         ctx = types.SimpleNamespace(controller=types.SimpleNamespace())
@@ -136,10 +154,18 @@ class Watch(unittest.TestCase):
 
 
 class Snails:
-    """A watch that knows when the snail is there: from..to, in seconds."""
+    """A watch that knows when the snail is there: from..to, in seconds. offer_at: then it is beaten."""
+    offer_at = None
 
     def __init__(self, now, *times):
-        self.now, self.times, self.begun = now, times, 0
+        self.now, self.times, self.begun, self.answered = now, times, 0, False
+
+    @property
+    def choice(self):
+        return self.offer_at is not None and self.now() >= self.offer_at and not self.answered
+
+    def beaten(self):
+        self.answered, self.times = True, ()
 
     def begin(self, above):
         self.begun += 1
@@ -240,6 +266,25 @@ class Stay(unittest.TestCase):
             w = self.stay((60, 120), text=self.WIDE, minutes=3)
         self.assertTrue(asked and all(on == (60 <= t < 120) for t, on in asked))
         self.assertIsNone(w.sight.rims)  # not in the next field
+
+    def test_the_new_amulet_is_answered_between_two_rounds(self):
+        for settled in (True, False):
+            with self.subTest(settled=settled):
+                asked = []
+
+                def answer(ctx):
+                    self.assertNotIn("lmb", ctx.controller.held)
+                    asked.append(ctx.controller.clock.now())
+                    return settled
+                with mock.patch.object(Snails, "offer_at", 60), mock.patch("bss.macro.errands.snail_amulet", answer):
+                    w = self.stay((0, 1e9), text=self.WIDE, minutes=4)
+                self.assertEqual(len(asked), 1)
+                self.assertLess(asked[0], 90)
+                (left,) = [i for e, i in w.events if e == "gathered"]
+                self.assertEqual(left["reason"] == AMULET, not settled)
+                self.assertEqual(w.clock.now() < 100, not settled)  # with the choice open it goes nowhere
+                if settled:
+                    self.assertGreater(self.furthest(w, 100, 240), SAFE + 2)  # the whole field again
 
     def test_what_a_quest_needs_stays_first_too(self):
         w = self.stay((0, 20), text=self.WIDE, minutes=2, tokens={"wish": {"blueberry"}})

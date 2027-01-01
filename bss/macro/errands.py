@@ -1522,27 +1522,35 @@ class _Watch:
 
 
 def see_amulet(ctx, frame):
-    """(whether an amulet choice shows, the middle of its Keep button or None, what was read). Only a word read
-    exactly as "Keep" ("Keep Old") counts, in a line with nothing but the buttons' own words."""
+    """(whether an amulet choice shows, the middle of its Keep button or None, what was read)."""
+    shows, keep, _replace, text = amulet_buttons(ctx, frame)
+    return shows, keep, text
+
+
+def amulet_buttons(ctx, frame):
+    """(whether an amulet choice shows, the middle of Keep or None, that of Replace or None, what was read). Only a word
+    read exactly as "Keep" ("Keep Old") or "Replace" counts, in a line with nothing but the buttons' own words."""
     W = frame.width
     left = max(0, W // 2 - 250)  # Natro's strip
     lines = _lines(ctx, frame, left, 0, min(500, W), frame.height)
     key = lambda t: re.sub(r"[^a-z]", "", t.lower())  # noqa: E731
-    keeps, replace = [], False
+    keeps, replaces, replace = [], [], False
     for _text, words in lines:
         names = [key(w[0]) for w in words]
         replace = replace or any("replace" in n for n in names)
         if any(n not in ("", "keep", "keepold", "old", "replace", "new", "amulet") for n in names):
             continue  # a sentence, not a button
         keeps += [w for w, n in zip(words, names) if n in ("keep", "keepold")]
-    spot = None
-    if keeps:
-        _t, x, y, w, h = max(keeps, key=lambda k: k[2])  # buttons are at the bottom
-        spot = int(x + w / 2), int(y + h / 2)
-    return bool(keeps or replace), spot, " | ".join(t for t, _w in lines)
+        replaces += [w for w, n in zip(words, names) if n == "replace"]
+
+    def lowest(found):  # buttons are at the bottom
+        if found:
+            _t, x, y, w, h = max(found, key=lambda k: k[2])
+            return int(x + w / 2), int(y + h / 2)
+    return bool(keeps or replace), lowest(keeps), lowest(replaces), " | ".join(t for t, _w in lines)
 
 
-def keep_amulet(ctx, looks=10):
+def keep_amulet(ctx, looks=10, after="The Ant Challenge is over"):
     """Click Keep, reading it anew before every click, until the choice is gone. If it can't be read nothing is
     clicked: the choice stays open for the player (state "needs_you")."""
     unread = clicks = 0
@@ -1565,10 +1573,72 @@ def keep_amulet(ctx, looks=10):
             ctx.click(*spot)
             clicks += 1
         ctx.controller.wait(1.0)
-    ctx.state["needs_you"] = ("The Ant Challenge is over and an amulet choice is open that I couldn't answer. "
+    return _amulet_open(ctx, after, text)
+
+
+def _amulet_open(ctx, after, text):
+    ctx.state["needs_you"] = (f"{after} and an amulet choice is open that I couldn't answer. "
                               "Choose Keep or Replace yourself, then start the macro again.")
     note(ctx, "warn", message=ctx.state["needs_you"], read=text[:200])
     return False
+
+
+SNAIL_BEATEN = "The Stump Snail is beaten"
+_OTHER_AMULET = re.compile(r"\b(ant|beetle|stick ?bug|star|moon|cog) amulet")
+
+
+def snail_amulet(ctx):
+    """The choice that opens in the Stump field when the snail is beaten: the old Shell Amulet is kept, or replaced if the
+    player has switched that on. False: it couldn't be answered and stays open."""
+    if ctx.settings.get("replace_snail_amulet") is True:
+        return replace_amulet(ctx)
+    return keep_amulet(ctx, after=SNAIL_BEATEN)
+
+
+def replace_amulet(ctx, looks=14, tries=3):
+    """Click Replace, and Yes when the game asks once more. It can't be undone. So both buttons have to be read in the same
+    place twice in a row, and another kind of amulet is never replaced: that one is kept. What can't be read isn't clicked."""
+    last, clicks, text = None, 0, ""
+    for _ in range(looks):
+        frame = ctx.frame()
+        if frame is None:
+            ctx.controller.wait(0.7)
+            continue
+        shows, keep, new, text = amulet_buttons(ctx, frame)
+        if not shows and not choice_open(frame):
+            note(ctx, "amulet", replaced=clicks > 0, clicks=clicks)
+            return True
+        if _OTHER_AMULET.search(text.lower()):
+            return keep_amulet(ctx, after=SNAIL_BEATEN)
+        now = (keep, new) if keep and new and new[0] > keep[0] and abs(new[1] - keep[1]) <= 20 else None
+        if not (now and last and all(math.dist(a, b) <= 6 for a, b in zip(now, last))):
+            last = now
+            ctx.controller.wait(0.5)
+            continue
+        if clicks == tries:
+            break
+        note(ctx, "amulet", message="clicking Replace", read=text[:200])
+        ctx.click(*new)
+        clicks, last = clicks + 1, None
+        _say_yes(ctx)
+    return _amulet_open(ctx, SNAIL_BEATEN, text)
+
+
+def _say_yes(ctx, looks=8):
+    """To the question whether to replace the amulet, once it was read twice alike."""
+    last = None
+    for _ in range(looks):
+        ctx.controller.wait(0.4)
+        now = see_question(ctx)
+        if not (now and now.yes and now.no and re.search(r"replace|amulet|sure", now.text.lower())):
+            last = None
+            continue
+        if last and math.dist(now.yes, last.yes) <= 6:
+            note(ctx, "amulet", message="clicking Yes", read=now.text[:200])
+            ctx.click(*now.yes)
+            ctx.controller.wait(1.0)
+            return
+        last = now
 
 
 # ------------------------------------------------------------------ the engine's task

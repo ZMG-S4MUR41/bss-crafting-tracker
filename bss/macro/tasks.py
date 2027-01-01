@@ -31,6 +31,7 @@ from bss.macro.sprinkler_types import HOLD_LEAST_S, SEEN, STEPS, TRIES, Jump, gr
 AT_HIVE = "back at the hive"  # why a round is broken off, see GatherTask.told
 HOP = "another server was asked for"  # it ends a stay as well: hop.py
 NIGHT = "it got dark"  # and a stay, see GatherTask.dark
+AMULET = "a new amulet is offered"  # and a choice that only the player can make now: amulet_settled
 BALLOON_AGAIN_S = 2700  # the Balloon Blessing runs out after about an hour: home for one after 45 minutes
 BALLOON_REST_S = 2400   # and no stay for one sooner than 40 minutes after the last, whatever else goes home
 BLESSING_OLD_S = 9000   # the last blessing so long ago (2.5 hours): then the balloon comes before a finished quest
@@ -247,6 +248,8 @@ class GatherTask(Task):
             note(ctx, "gathered", task=self.name, cycles=cycles, reason=reason, bag=bag,
                  seconds=round(clock.now() - start, 1))
             self.close_menu(ctx)
+            if reason != AMULET and not self.amulet_settled(ctx):  # it was beaten in the last round
+                reason = AMULET
             self.look_level(ctx, "leaving")
         except StopRequested:  # stopped, or Roblox isn't in front: no click any more, the menu stays as it is
             self.leave_menu(ctx)
@@ -258,6 +261,9 @@ class GatherTask(Task):
             self.clear_menu(ctx)
             raise
         self.stop_looking(ctx)
+        if reason == AMULET:  # stays here with it, and the run ends (live.py, pick)
+            turn_back(ctx)
+            return
         if reason == "bag full":
             ctx.state["bag_full"] = True  # the tool may make some honey of it on the way home
         if reason == "run time" and bag is not None and bag < self.worth_going(ctx):
@@ -358,6 +364,16 @@ class GatherTask(Task):
         elif self.course:
             self.course.wish = self.tokens.get("wish")
 
+    def amulet_settled(self, ctx):
+        """When the snail is beaten a new amulet is offered: answered between two rounds. False: it couldn't be."""
+        if not (self.snails and getattr(self.snails, "choice", False)):
+            return True
+        from bss.macro.errands import snail_amulet
+        if not snail_amulet(ctx):
+            return False
+        self.snails.beaten()
+        return True
+
     def lay_out_again(self, ctx):
         """Between two rounds: the next ones go round where there is room for them now."""
         self.mind_snail()
@@ -417,6 +433,8 @@ class GatherTask(Task):
         while True:
             if not self.knows("disconnected") and ctx.detect("disconnected") is True:
                 raise TaskFailed("disconnected")
+            if not self.amulet_settled(ctx):
+                return cycles, AMULET, read_bag(ctx)
             self.lay_out_again(ctx)
             self.tend_camera(ctx)
             why = self.one_cycle(ctx)

@@ -146,6 +146,7 @@ class Summary(unittest.TestCase):
 
     def test_the_board(self):
         self.assertEqual(set(board(defaults(mode="quests")).values()), {""})  # nothing is on by itself
+        self.assertEqual(self.does("Stump Snail", replace_snail_amulet=True), "Takes the new amulet")
         off = macro_settings.DEFAULTS["dispensers"]
         self.assertEqual(self.does("Dispensers", dispensers={d: True for d in off}),
                          "Blueberries, Strawberries, Glue, Ant Pass, Wealth Clock")
@@ -373,6 +374,7 @@ class Page(unittest.TestCase):
                      for key, text in [("quests", "Beesmas quests"), *(b[:2] for b in BEESMAS)]]
         switches += [("Use an Ant Pass for quests that need ants", {"ant_quests": True}),
                      ("Feed blueberries for Bucko Bee's quests", {"feed_blueberries": True}),
+                     ("Replace the old snail amulet with the new one", {"replace_snail_amulet": True}),
                      ("Leave every other quest alone", {"only_listed": True})]
         self.open(mode="quests")
         pins = self.named("Pin quests to the screen", tk.Checkbutton)[0]

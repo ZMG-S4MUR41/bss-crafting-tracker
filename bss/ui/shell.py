@@ -95,7 +95,7 @@ class Shell:
         "Scan": ("Scan key", "Last scan", "Scan history", "Item pictures"),
         "Macro": ("Overview", "Honey per hour", "Which quests first", "What to do first", "Quest givers", "Ants", "Feeding",
                   "Gathering", "Where it gathers", "Gather patterns", "Camera and tokens", "Import patterns", "Collect", "Dispensers",
-                  "Planters", "Vicious Bee", "Beesmas", "Memory Match", "Discord", "Commands from Discord", "Settings",
+                  "Planters", "Vicious Bee", "Stump Snail", "Beesmas", "Memory Match", "Discord", "Commands from Discord", "Settings",
                   "Getting around", "Hive balloon", "Time limit", "Keys", "Autoclicker", "Log"),
     }
 
