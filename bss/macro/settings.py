@@ -90,7 +90,7 @@ DEFAULTS = {
     # blacklist (its ids) is never matched on purpose
     "memory_match": {"games": dict.fromkeys(MEMORY_GAMES, False), "blacklist": []},
     "ant_quests": False,      # quests that need ants: use an Ant Pass for the Ant Challenge
-    "feed_blueberries": False,  # quests of Bucko Bee that ask for it: feed the bees as many blueberries as are missing
+    "feed_berries": False,  # quests of Bucko Bee and Riley Bee that ask for it: feed the bees as many berries as are missing
     "replace_snail_amulet": False,  # the Stump Snail is beaten and a new Shell Amulet offered: take it, for good. False:
                               # the old one is kept
     "hive_bees": 25,          # Natro has a shorter way to some places with more than 25 bees
@@ -160,6 +160,8 @@ def load(path=None):
     if saved is None:
         saved = _read(backup_of(path))
     if saved is not None:
+        if "feed_blueberries" in saved:  # its name up to 2027-01-01, when it was only for Bucko Bee
+            saved.setdefault("feed_berries", saved["feed_blueberries"])
         for k, v in saved.items():
             if k not in s or not _fits(v, DEFAULTS[k], k):
                 continue

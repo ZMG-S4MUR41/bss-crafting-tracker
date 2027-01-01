@@ -187,7 +187,7 @@ class Keys(Window):
 
     def choose(self, box, key):
         box.var.set(key)
-        box.event_generate("<<ComboboxSelected>>")
+        box.event_generate("<<Chosen>>")
         self.root.update()
 
     def boxes(self):

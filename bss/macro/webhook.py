@@ -416,7 +416,7 @@ class Notifier:
         elif action == "ant" and worked:
             self._put(embed("Fought the Ant Challenge", plain(self.quest or ""), GREEN))
         elif action == "feed" and worked:
-            self._put(embed("Fed the bees their blueberries", plain(self.quest or ""), GREEN))
+            self._put(embed("Fed the bees for a quest", plain(self.quest or ""), GREEN))
 
     def _on_handed_in(self, info):
         if "quests" in self.groups:

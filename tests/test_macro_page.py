@@ -10,7 +10,6 @@ import tkinter as tk
 import unittest
 import uuid
 from pathlib import Path
-from tkinter import ttk
 from unittest import mock
 
 from bss.core.contracts import FakeClock
@@ -21,7 +20,7 @@ from bss.macro.memory import GAMES, items_of
 from bss.macro.quests import Quest, rank
 from bss.macro.session import uptime
 from bss.ui.macro_page import (BEESMAS, DISPENSERS, FIXED_TIME, GIVERS, LEAVE_ALONE, LOG_LINES, LOOK_AFTER, MEMORY, NECTAR_OF,
-                               NEWS, OWN_TIME, PLANTERS, move_quest, board, newest_chart, summary, tidy)
+                               NEWS, OWN_TIME, PLANTERS, VICIOUS_LEVELS, move_quest, board, newest_chart, summary, tidy)
 from bss.ui.widgets import B, BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry, Switch, walk
 
 REAL_LOAD, REAL_PICTURE = macro_settings.load, chart.picture
@@ -302,8 +301,9 @@ class Page(unittest.TestCase):
 
     def pick(self, box, value):
         self.assertIn(value, box.cget("values"))
+        box.winfo_id()  # a window that was never shown gets no events before this
         box.set(value)
-        box.event_generate("<<ComboboxSelected>>")
+        box.event_generate("<<Chosen>>")
         self.redrawn()
 
     def leave(self, box):
@@ -356,7 +356,7 @@ class Page(unittest.TestCase):
                                                 "Choose by the buffs that are on", "Catch falling coconuts",
                                                 "Convert the hive balloon too", "Add the chart to honey reports",
                                                 "Collect them when they are grown", "Pin quests to the screen",
-                                                ) or ", level " in w.cget("text")
+                                                ) or w.cget("text") in VICIOUS_LEVELS
                         self.assertEqual(w.var.get(), on, w.cget("text"))
                 elif isinstance(w, Entry):
                     self.leave(w)  # tabbed through, not changed
@@ -373,7 +373,7 @@ class Page(unittest.TestCase):
         switches += [(text, {"beesmas": {**off, key: True}})
                      for key, text in [("quests", "Beesmas quests"), *(b[:2] for b in BEESMAS)]]
         switches += [("Use an Ant Pass for quests that need ants", {"ant_quests": True}),
-                     ("Feed blueberries for Bucko Bee's quests", {"feed_blueberries": True}),
+                     ("Feed berries for Bucko Bee and Riley Bee", {"feed_berries": True}),
                      ("Replace the old snail amulet with the new one", {"replace_snail_amulet": True}),
                      ("Leave every other quest alone", {"only_listed": True})]
         self.open(mode="quests")
@@ -399,7 +399,7 @@ class Page(unittest.TestCase):
         self.assertIn("With 25 bees in your hive (Settings) it leaves out Mountain Top and Pepper.", self.texts())
         for text, change in (("Hunt at night", {"on": True}),
                              ("Break off work on other quests for it", {"during_quests": True}),
-                             ("Rose, level 5-7", {"fields": {**off["fields"], "Rose": False}})):
+                             ("Rose", {"fields": {**off["fields"], "Rose": False}})):
             box = self.named(text, tk.Checkbutton)[0]
             box.invoke()
             self.assertEqual(self.app.macro["vicious"], {**off, **change}, text)
@@ -1175,7 +1175,7 @@ class Page(unittest.TestCase):
     def test_scrolling_past_a_choice_does_not_change_it(self):
         self.open()
         for w in list(self.widgets()):
-            if isinstance(w, ttk.Combobox):
+            if isinstance(w, Choice):
                 w.winfo_id()
                 w.event_generate("<MouseWheel>", delta=-120)
         self.redrawn()
@@ -1278,8 +1278,8 @@ class Page(unittest.TestCase):
         self.assertIn("Your list is empty and no quest giver is switched on, so it works on none.", self.texts())
         for name in ("Blueberries", "Glue", "Bucko Bee", "Use an Ant Pass for quests that need ants"):
             self.named(name, tk.Checkbutton)[0].invoke()
-        self.assertEqual([w.cget("text") for w in self.widgets(self.keyed(("board", "Dispensers")))][::2],
-                         ["Dispensers", "Blueberries, Glue"])
+        said_there = [w.cget("text") for w in self.widgets(self.keyed(("board", "Dispensers"))) if isinstance(w, tk.Label)]
+        self.assertEqual(said_there[-2:], ["Dispensers", "Blueberries, Glue"])
         for words in ("one Gumdrop each time", "one Ant Pass each time", "only for the quest givers you switched on: Bucko Bee."):
             self.assertIn(words, intro.cget("text"))
         self.pick(self.after("Field in between", Choice), "Clover")

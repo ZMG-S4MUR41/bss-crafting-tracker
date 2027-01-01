@@ -35,8 +35,8 @@ from bss.macro.vicious import FIELDS as VICIOUS_FIELDS
 from bss.paths import HERE
 from bss.ui import theme
 from bss.ui.widgets import (
-    B, BERRY, BG, CREAM, EDGE, FAINT, FIELD, G, GLYPH, H, HONEY, LEAF, MUTED, PAGE_PAD, PAGE_WIDTH, S, WAX, Btn, Card,
-    Choice, Entry, Radio, Segments, Switch, Words, clickable, counted, hint, walk,
+    B, BERRY, BG, CREAM, EDGE, FAINT, FIELD, G, GLYPH, H, HONEY, LEAF, MUTED, PAGE_PAD, PAGE_WIDTH, POLLEN, S, WAX, Btn, Card,
+    Choice, Entry, Segments, Switch, Tile, Tiles, Words, clickable, counted, hint, pollen_cell, walk,
 )
 
 LOG_LINES = 300
@@ -64,6 +64,10 @@ MEMORY = (("normal", "Memory Match", "Every 2 hours", ""), ("mega", "Mega Memory
           ("extreme", "Mega Memory Match", "Every 8 hours", ""),
           ("night", "Night Bell", "Every 8 hours", "Over 11 jumps: this one can fail."),
           ("winter", "Winter Memory Match", "Every 4 hours", "After Spirit Bear's quest."))
+# The pictures of the parts on the overview's cards; the Stump Snail has its field, Discord a sign
+BOARD_PICTURES = {"Dispensers": "Glue", "Planters": "Blue Clay Planter", "Vicious Bee": "Stinger", "Beesmas": "Snowflake",
+                  "Memory Match": "Memory Match"}
+HIVE_SHARES = {"Red": (1, 0, 0), "Blue": (0, 1, 0), "White": (0, 0, 1), "Mixed": (1, 1, 1)}
 VICIOUS_LEVELS = {"Clover": "1-3", "Spider": "2-4", "Cactus": "4-7", "Rose": "5-7", "Mountain Top": "6-8",
                   "Pepper": "9-12"}
 # As the game names them; the last three are used up by planting, the others come back when they are collected
@@ -76,6 +80,8 @@ NECTARS = {"Comforting": ("Dandelion", "Bamboo", "Pine Tree"), "Refreshing": ("C
            "Motivating": ("Stump", "Spider", "Mushroom", "Rose"),
            "Invigorating": ("Pepper", "Mountain Top", "Clover", "Cactus")}
 NECTAR_OF = {field: nectar for nectar, some in NECTARS.items() for field in some}
+FRUIT_PICTURES = {"blueberry": "Blueberry", "strawberry": "Strawberry", "pineapple": "Pineapple",
+                  "sunflower_seed": "Sunflower Seed"}
 NO_PLANTER, NO_FIELD = "None", "Choose a field"
 LOOK_AFTER, LEAVE_ALONE = "The macro looks after it", "Leave this one alone"
 OWN_TIME, FIXED_TIME = "The field's own time", "A fixed time"
@@ -391,7 +397,7 @@ class MacroPage:
         quests = self.macro["mode"] == "quests"
         givers = self.macro["auto_quests"] if quests else []
         glue, ants = self.macro["dispensers"]["glue"], quests and self.macro["ant_quests"]
-        berries = quests and self.macro["feed_blueberries"]
+        berries = quests and self.macro["feed_berries"]
         once = [f"a {p}" for p in dict.fromkeys(planted(self.macro)) if p in PLANTED_ONCE]
         beesmas = quests and self.macro["beesmas"]["quests"]
         hands_in = " It also hands in finished Beesmas quests, but none that costs you something." if beesmas else ""
@@ -403,7 +409,7 @@ class MacroPage:
                      "It never spends honey or tickets, and uses up items only where you switched it on: ")
                     + words(games + [w for w, on in (("one Gumdrop each time it gets glue", glue),
                                              ("one Ant Pass each time it fights ants", ants),
-                                             ("the blueberries Bucko Bee asks for", berries)) if on]
+                                             ("the berries Bucko Bee and Riley Bee ask for", berries)) if on]
                             + [f"{p} each time it places one" for p in once]))
         if givers:
             return (text + ". It turns in and accepts quests only for the "
@@ -560,43 +566,63 @@ class MacroPage:
             label = self.macro_follow(Words(card.body, font=font, fg=fg, most=PAGE_WIDTH), look)
             label.pack(fill="x", pady=(above, 0))
             setattr(self, f"macro_{name}_label", label)
-        self.macro_honey_block(wrap)
 
         self.section(wrap, "What it does")
         mode = tk.StringVar(master=wrap, value=self.macro["mode"])
 
-        def pick(value):
-            mode.set(value)
+        def pick():
+            value = mode.get()
             if value != self.macro["mode"]:
                 self.macro["mode"] = value
                 self.macro_setup_field = self.macro_fields()[0]  # whose pattern the Gathering tab shows
                 self.macro_set("mode", value, True)
-        cards = tk.Frame(wrap, bg=BG)
-        cards.pack(fill="x", pady=(0, 10))
-        for i, (value, title) in enumerate((("quests", "Work on quests"), ("field", "Only gather"), ("fruit", "Farm fruit"))):
-            cards.columnconfigure(i, weight=1, uniform="mode")
-            card = Card(cards, outline=HONEY if value == self.macro["mode"] else EDGE, padx=14, pady=8)
-            card.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 6, 0 if i == 2 else 6))
-            radio = Radio(card.body, title, mode, lambda v=value: pick(v), font=S(11), value=value)
-            radio.configure(takefocus=0)  # Tab stops at the card
-            radio.pack(anchor="w")
-            card.clickable(lambda v=value: pick(v))
+        cards = Tiles(wrap, most=3, least=210)
+        cards.pack(fill="x")
+        for value, title, picture, look in (
+                ("quests", "Work on quests", self.macro_icon("Black Bear"),
+                 lambda: {"text": f"For {words(self.macro['auto_quests'])}" if 0 < len(self.macro["auto_quests"]) < 4 else
+                          f"For {len(self.macro['auto_quests'])} quest givers" if self.macro["auto_quests"] else
+                          "For the quests you have"}),
+                ("field", "Only gather", self.macro_stamp(self.macro["field"]),
+                 lambda: {"text": f"In {words(self.macro['rotation'] or [self.macro['field']])}"}),
+                ("fruit", "Farm fruit", self.macro_icon("Strawberry"),
+                 lambda: {"text": fruit.names(self.macro).capitalize()})):
+            card = Tile(cards, title, mode, pick, picture, look()["text"], value, S(12))
             card.macro_key = ("mode", value)
+            self.macro_follow(card.note, look)
+        cards.lay()
         if self.macro["mode"] == "fruit":
             self.macro_fruits(wrap)
         self.macro_tokens_first(wrap)
+        self.macro_honey_block(wrap)
+        self.section(wrap, "On the way")
+        cards = Tiles(wrap, most=3, least=250)
+        cards.pack(fill="x")
         for name, does in board(self.macro).items():
-            if name == "Stump Snail" and not does:  # no news here: it does the usual
-                continue
-            row = tk.Frame(wrap, bg=BG, pady=5)
-            row.pack(fill="x")
-            row.macro_key = ("board", name)
-            self.label(row, name, S(11), width=16, anchor="w").pack(side="left", padx=(8, 0))
-            self.label(row, GLYPH["right"], G(8), FAINT).pack(side="right", padx=8)
-            self.macro_follow(self.macro_text(row, "", 0, side="left", expand=True), lambda n=name: self.macro_state(n))
-            clickable(row, lambda n=name: self.macro_go(n), BG, WAX)
-            tk.Frame(wrap, bg=EDGE, height=1).pack(fill="x")
+            if name != "Stump Snail" or does:  # no news here: it does the usual
+                self.macro_board_card(cards, name)
+        cards.lay()
         self.macro_intro_label = self.macro_follow(self.macro_text(wrap, "", 14), lambda: {"text": self.macro_intro()})
+
+    def macro_board_card(self, cards, name):
+        """A part of the other tabs: what is on in it, and the way there."""
+        card = Card(cards, outline=EDGE, padx=12, pady=10)
+        card.macro_key = ("board", name)
+        if name in BOARD_PICTURES:
+            picture = self.macro_icon(BOARD_PICTURES[name])(card.body)
+        elif name == "Stump Snail":
+            picture = self.macro_stamp("Stump")(card.body)
+        else:
+            picture = self.label(card.body, GLYPH["message"], G(20), POLLEN, width=2)
+        picture.pack(side="left", padx=(2, 12))
+        self.label(card.body, GLYPH["right"], G(8), FAINT).pack(side="right", padx=(8, 2))
+        box = tk.Frame(card.body, bg=WAX)
+        box.pack(side="left", fill="x", expand=True)
+        self.label(box, name, S(11), anchor="w").pack(fill="x")
+        state = Words(box, font=B(9))
+        state.pack(fill="x")
+        self.macro_follow(state, lambda: self.macro_state(name))
+        card.clickable(lambda: self.macro_go(name))
 
     def macro_fruits(self, wrap):
         """Which fruits to farm: one at least."""
@@ -610,13 +636,17 @@ class MacroPage:
             else:
                 self.set_status("One fruit has to stay on.")
             self.macro_set("fruits", self.macro["fruits"], True)
-        row = self.macro_row(wrap)
+        head = tk.Frame(wrap, bg=BG)
+        head.pack(fill="x", pady=(10, 6))
+        self.label(head, "Which fruit", S(11)).pack(side="left", padx=(2, 0))
+        self.macro_help(head, "Each is farmed in the field that drops most of it. With several it takes turns; how long it "
+                              "stays in each is on the Gathering tab.")
+        cards = Tiles(wrap, most=4, least=190)
+        cards.pack(fill="x")
         for name, many in fruit.FRUITS.items():
-            self.macro_switch(row, many.capitalize(), name in chosen,
-                              lambda on, n=name: pick(n, on)).pack(side="left", padx=(8, 12))
-        self.macro_help(row, "Each is farmed in the field that drops most of it: " + ", ".join(
-            f"{many} in {fruit.best_field(name)}" for name, many in fruit.FRUITS.items()) + ". With several it takes turns; "
-            "how long it stays in each is on the Gathering tab.")
+            self.macro_tile(cards, many.capitalize(), name in chosen, lambda on, n=name: pick(n, on),
+                            self.macro_icon(FRUIT_PICTURES[name]), f"In {fruit.best_field(name)}")
+        cards.lay()
 
     def macro_tokens_first(self, wrap):
         """Whether it goes for tokens first, and for which: the same in every way of working."""
@@ -849,14 +879,13 @@ class MacroPage:
     # ---- tab: quests
 
     def macro_quests_tab(self, wrap):
-        main, side = self.macro_columns(wrap, needs=1008)  # two givers side by side need this much
-        self.macro_order_block(main)
-        self.macro_steps_block(main)
-        self.macro_giver_block(side)
+        self.macro_giver_block(wrap)
+        self.macro_order_block(wrap)
+        self.macro_steps_block(wrap)
 
     def macro_order_block(self, wrap):
         order = self.macro["quests"]
-        head = self.section(wrap, "Which quests first?", first=True)
+        head = self.section(wrap, "Which quests first?")
         self.anchor("Macro", "Which quests first", head)
         known = dict(self.macro_quests)
         read = Btn(head, "Reading\u2026" if self.macro_busy else "Read my quests from the game", self.macro_read_quests,
@@ -976,37 +1005,35 @@ class MacroPage:
                               "Quests that need feeding or crafting stay for you, but for what you switch on below.")
         self.macro_text(wrap, "The macro turns in what is done for them and takes the next quest. Taking a quest can't be "
                               "undone in the game.", 0)
-        grid = tk.Frame(wrap, bg=BG)
-        grid.pack(anchor="w", pady=(8, 0))
-        for i, giver in enumerate(GIVERS):
-            cell = tk.Frame(grid, bg=BG)
-            cell.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 10 if i % 2 == 0 else 0), pady=2)
-            self.icon(cell, giver, 28).pack(side="left", padx=(0, 4))
-            self.macro_switch(cell, giver, giver in self.macro["auto_quests"], lambda on, g=giver: give(g, on)).pack(
-                side="left")
+        cards = Tiles(wrap, most=3, least=210)
+        cards.pack(fill="x", pady=(12, 0))
+        for giver in GIVERS:
+            self.macro_tile(cards, giver, giver in self.macro["auto_quests"], lambda on, g=giver: give(g, on),
+                            self.macro_icon(giver))
+        cards.lay()
         head = self.section(wrap, "Ants and feeding")
         self.anchor("Macro", "Ants", head)
         self.anchor("Macro", "Feeding", head)
-        row = self.macro_row(wrap)
-        self.icon(row, "Ant Pass", 28).pack(side="left", padx=(0, 4))
-        self.macro_switch(row, "Use an Ant Pass for quests that need ants", self.macro["ant_quests"],
-                          lambda on: self.macro_set("ant_quests", on)).pack(side="left")
-        self.macro_text(wrap, "Uses up one Ant Pass each time. If you are offered a new amulet, it keeps the one you have.", 0,
-                        padx=(86, 0))
-        row = self.macro_row(wrap)
-        self.icon(row, "Blueberry", 28).pack(side="left", padx=(0, 4))
-        self.macro_switch(row, "Feed blueberries for Bucko Bee's quests", self.macro["feed_blueberries"],
-                          lambda on: self.macro_set("feed_blueberries", on)).pack(side="left")
-        self.macro_text(wrap, "Gives one of your bees exactly as many as the quest still needs.", 0, padx=(86, 0))
+        cards = Tiles(wrap, most=2, least=300)
+        cards.pack(fill="x")
+        self.macro_tile(cards, "Use an Ant Pass for quests that need ants", self.macro["ant_quests"],
+                        lambda on: self.macro_set("ant_quests", on), self.macro_icon("Ant Pass"),
+                        "Uses up one Ant Pass each time. If you are offered a new amulet, it keeps the one you have.")
+        self.macro_tile(cards, "Feed berries for Bucko Bee and Riley Bee", self.macro["feed_berries"],
+                        lambda on: self.macro_set("feed_berries", on), self.macro_icon("Strawberry"),
+                        "Gives one of your bees exactly as many blueberries or strawberries as the quest still needs.")
+        cards.lay()
 
     # ---- the other tabs
 
     def macro_collect_tab(self, wrap):
         """Everything it does on the way. Each part is folded in, with what is on in it beside its name."""
         box = self.macro_part(wrap, "Dispensers")
-        for i, (key, text, every) in enumerate(DISPENSERS):
-            self.macro_collect_row(box, "dispensers", key, text, PICTURES[key], every, TO_KNOW.get(key, ""), i > 0,
-                                   CREAM if key == "glue" else MUTED)
+        cards = self.macro_cards(box)
+        for key, text, every in DISPENSERS:
+            self.macro_collect_card(cards, "dispensers", key, text, PICTURES[key], every, TO_KNOW.get(key, ""),
+                                    CREAM if key == "glue" else MUTED)
+        cards.lay()
         self.macro_planters_block(self.macro_part(wrap, "Planters"))
         self.macro_vicious_block(self.macro_part(wrap, "Vicious Bee"))
         row = self.macro_row(self.macro_part(wrap, "Stump Snail"))
@@ -1018,12 +1045,13 @@ class MacroPage:
         box = self.macro_part(wrap, "Beesmas")
         self.macro_text(box, "A machine works only once you have finished the quest it is named after. It never uses one that "
                              "asks for anything.", 0, pady=(0, 8))
-        self.macro_collect_row(box, "beesmas", "quests", "Beesmas quests", "Gumdrops", "",
-                               ("Half of the time in the fields." if self.macro["quest_order"] == "list" else
-                                "In one order with the others.") + " Hands in finished ones where it knows the way.",
-                               False, MUTED)
+        cards = self.macro_cards(box)
+        self.macro_collect_card(cards, "beesmas", "quests", "Beesmas quests", "Gumdrops", "",
+                                ("Half of the time in the fields." if self.macro["quest_order"] == "list" else
+                                 "In one order with the others.") + " Hands in finished ones where it knows the way.")
         for key, text, picture, every, gives in BEESMAS:
-            self.macro_collect_row(box, "beesmas", key, text, picture, every, gives, True, MUTED)
+            self.macro_collect_card(cards, "beesmas", key, text, picture, every, gives)
+        cards.lay()
         self.macro_memory_block(self.macro_part(wrap, "Memory Match"))
 
     def macro_memory_block(self, wrap):
@@ -1033,28 +1061,27 @@ class MacroPage:
         chosen = self.macro["memory_match"]
         self.macro_text(wrap, "Every game costs what it says here, each time. It pays only for the ones you switch on, and "
                               "not if the price in the game is another one.", 0, CREAM, pady=(0, 8))
-        for i, (key, picture, every, note) in enumerate(MEMORY):
-            self.macro_collect_row(
-                wrap, "memory_match", key, key.capitalize(), picture, every,
-                f"Costs {cost_text(key)}. {note}".strip(), i > 0, value=chosen["games"][key],
-                change=lambda on, k=key: change(True, games={**self.macro["memory_match"]["games"], k: on}))
+        cards = self.macro_cards(wrap)
+        for key, picture, every, note in MEMORY:
+            self.macro_collect_card(
+                cards, "memory_match", key, key.capitalize(), picture, every, f"Costs {cost_text(key)}. {note}".strip(), CREAM,
+                chosen["games"][key], lambda on, k=key: change(True, games={**self.macro["memory_match"]["games"], k: on}))
+        cards.lay()
         games = [key for key, *_ in MEMORY if chosen["games"][key]]
         if not games:
             return
         self.label(wrap, "What not to match for", S(11)).pack(anchor="w", pady=(16, 0))
         self.macro_text(wrap, "It never matches these on purpose. Two tiles it hasn't seen yet can still turn out to be "
                               "such a pair.", 2)
-        grid = tk.Frame(wrap, bg=BG)
-        grid.pack(anchor="w", pady=(8, 0))
+        cards = Tiles(wrap, most=4, least=190, gap=8)
+        cards.pack(fill="x", pady=(10, 0))
         items = memory_data()["items"]
-        for i, item in enumerate(sorted({item for key in games for item in items_of(key)}, key=lambda i: items[i]["name"])):
-            cell = tk.Frame(grid, bg=BG)
-            cell.grid(row=i // 3, column=i % 3, sticky="w", padx=(0, 10), pady=2)
-            self.icon(cell, items[item]["icon"] or items[item]["shown_as"], 28).pack(side="left", padx=(0, 4))
-            switch = self.macro_switch(cell, items[item]["name"], item in chosen["blacklist"], lambda on, i=item: change(
-                blacklist=[k for k in items if (on if k == i else k in self.macro["memory_match"]["blacklist"])]))
-            switch.pack(side="left")
-            switch.macro_key = ("leave", item)  # there is a switch for Glue above
+        for item in sorted({item for key in games for item in items_of(key)}, key=lambda i: items[i]["name"]):
+            card = self.macro_tile(cards, items[item]["name"], item in chosen["blacklist"], lambda on, i=item: change(
+                blacklist=[k for k in items if (on if k == i else k in self.macro["memory_match"]["blacklist"])]),
+                self.macro_icon(items[item]["icon"] or items[item]["shown_as"], 28), font=B(10), pady=4)
+            card.macro_key = ("leave", item)  # there is a card for Glue above
+        cards.lay()
         self.macro_follow(self.macro_text(wrap, "", 4, CREAM), self.macro_memory_empty)
 
     def macro_memory_empty(self):
@@ -1071,7 +1098,9 @@ class MacroPage:
         self.macro_text(wrap, "When it gets dark, it looks through these fields until it finds the bee, and fights it. Your "
                               "character can die in the fight. That costs only time and the pollen in the bag.", 0,
                         pady=(0, 8))
-        self.macro_collect_row(wrap, "vicious", "on", "Hunt at night", "Stinger", "", "Gives Stingers.", False, MUTED)
+        cards = self.macro_cards(wrap)
+        self.macro_collect_card(cards, "vicious", "on", "Hunt at night", "Stinger", "", "Gives Stingers.")
+        cards.lay()
         row = self.macro_row(wrap)
         self.macro_number(row, "At most every", self.macro["vicious"]["every_minutes"],
                           lambda v: change(every_minutes=v), "minutes", low=5, high=1440, whole=True)
@@ -1079,14 +1108,13 @@ class MacroPage:
                         expand=True)
         self.macro_switch(self.macro_row(wrap), "Break off work on other quests for it",
                           self.macro["vicious"]["during_quests"], lambda on: change(during_quests=on)).pack(side="left")
-        grid = tk.Frame(wrap, bg=BG)
-        grid.pack(anchor="w", pady=(8, 0))
-        for i, (field, level) in enumerate(VICIOUS_LEVELS.items()):
-            cell = tk.Frame(grid, bg=BG)
-            cell.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 10), pady=2)
-            self.macro_switch(
-                cell, f"{field}, level {level}", self.macro["vicious"]["fields"][field],
-                lambda on, f=field: change(fields={**self.macro["vicious"]["fields"], f: on})).pack(side="left")
+        cards = Tiles(wrap, most=3, least=190)
+        cards.pack(fill="x", pady=(8, 0))
+        for field, level in VICIOUS_LEVELS.items():
+            self.macro_tile(cards, field, self.macro["vicious"]["fields"][field],
+                            lambda on, f=field: change(fields={**self.macro["vicious"]["fields"], f: on}),
+                            self.macro_stamp(field), f"Level {level}").macro_key = ("vicious", field)
+        cards.lay()
         self.macro_follow(self.macro_text(wrap, "", 4), self.macro_vicious_bees)
 
     def macro_vicious_bees(self):
@@ -1095,20 +1123,19 @@ class MacroPage:
         few = [f for f, (more_than, _way) in VICIOUS_FIELDS.items() if bees <= more_than]
         return {"text": f"With {bees} bees in your hive (Settings) it leaves out {words(few)}." if few else ""}
 
-    def macro_collect_row(self, wrap, group, key, text, picture, every, note, line, fg=CREAM, value=None, change=None):
-        """One thing to collect, or the like: its switch, how often it is ready and a few words about it. value and
-        change: for a switch that isn't simply group's key."""
-        row = self.macro_row(wrap, line=line)
-        self.icon(row, picture, 28).pack(side="left", padx=(0, 12))
-        name = tk.Frame(row, bg=BG, width=200, height=33)
-        name.pack(side="left")
-        name.pack_propagate(False)
-        self.macro_switch(name, text, self.macro[group][key] if value is None else value, change or (
-            lambda on: self.macro_set(group, {**self.macro[group], key: on})), S(11)).pack(side="left")
-        if every:
-            self.label(row, every, B(10), MUTED, width=16, anchor="w").pack(side="left")
-        if note:
-            self.label(row, note, B(10), fg).pack(side="left")
+    def macro_cards(self, wrap):
+        cards = Tiles(wrap, most=3, least=250)
+        cards.pack(fill="x")
+        return cards
+
+    def macro_collect_card(self, cards, group, key, text, picture, every, note, fg=MUTED, value=None, change=None):
+        """One thing to collect, or the like: how often it is ready and a few words about it. value and change: for a switch
+        that isn't simply group's key."""
+        card = self.macro_tile(cards, text, self.macro[group][key] if value is None else value, change or (
+            lambda on: self.macro_set(group, {**self.macro[group], key: on})), self.macro_icon(picture),
+            f"{every}. {note}".strip() if every else note)
+        card.note.configure(fg=fg)
+        return card
 
     def macro_planters_block(self, wrap):
         """Up to three planters: which, where, and whose they are (planters.py)."""
@@ -1130,10 +1157,6 @@ class MacroPage:
         for i, slot in enumerate(p["slots"]):
             row = self.macro_row(wrap, line=i > 0)
             self.label(row, str(i + 1), H(11), HONEY, width=2, anchor="w").pack(side="left", padx=(0, 8))
-            picture = tk.Frame(row, bg=BG, width=28, height=28)  # empty as long as none is chosen
-            picture.pack(side="left", padx=(0, 10))
-            if slot["planter"]:
-                self.icon(picture, slot["planter"].removeprefix("The "), 28).pack()
             for key, value, values, take, width in (
                     ("planter", slot["planter"] or NO_PLANTER, [NO_PLANTER, *PLANTERS],
                      lambda v, i=i: set_slot(i, True, planter="" if v == NO_PLANTER else v), 20),
@@ -1141,7 +1164,7 @@ class MacroPage:
                     ("leave", LEAVE_ALONE if slot["leave"] else LOOK_AFTER, [LOOK_AFTER, LEAVE_ALONE],
                      lambda v, i=i: set_slot(i, leave=v == LEAVE_ALONE), 22)):
                 self.macro_choice(row, None, value, values, take, width, ("planters", i, key)).pack(padx=(0, 12))
-            self.macro_follow(self.macro_text(wrap, "", 0, padx=(30, 0), pady=(0, 6)),
+            self.macro_follow(self.macro_text(wrap, "", 0, padx=(30, 0), pady=(2, 6)),
                               lambda i=i: self.macro_planter_note(i))
         self.macro_follow(self.macro_text(wrap, "", 8, HONEY), self.macro_planters_twice)
 
@@ -1401,17 +1424,15 @@ class MacroPage:
         self.macro_follow(said, lambda: dict(zip(("text", "fg"), self.macro_hook_said)))
 
         self.section(main, "What to send")
-        for i, (key, name, text) in enumerate(NEWS):
-            row = self.macro_row(main, line=i > 0)
-            cell = tk.Frame(row, bg=BG, width=190, height=28)
-            cell.pack(side="left")
-            cell.pack_propagate(False)
-            self.macro_switch(cell, name, hook["groups"][key], lambda on, k=key: self.macro_hook_set(
-                groups={**self.macro["webhook"]["groups"], k: on}), S(11)).pack(side="left")
-            if key == "honey":
-                self.macro_number(row, "", hook["every_minutes"], lambda v: self.macro_hook_set(every_minutes=v),
-                                  "minutes apart", low=5, high=1440, end=12).macro_key = ("number", "report")
-            self.macro_text(row, text, 0, side="left", expand=True)
+        cards = Tiles(main, most=2, least=230)
+        cards.pack(fill="x")
+        for key, name, text in NEWS:
+            self.macro_tile(cards, name, hook["groups"][key], lambda on, k=key: self.macro_hook_set(
+                groups={**self.macro["webhook"]["groups"], k: on}), note=text)
+        cards.lay()
+        self.macro_number(self.macro_row(main), "Honey reports every", hook["every_minutes"],
+                          lambda v: self.macro_hook_set(every_minutes=v), "minutes", low=5, high=1440).macro_key = (
+            "number", "report")
         self.macro_switch(main, "Add the chart to honey reports", hook["chart"],
                           lambda on: self.macro_hook_set(chart=on)).pack(anchor="w", pady=(8, 0))
 
@@ -1767,6 +1788,7 @@ class MacroPage:
         if c is None or not c.winfo_exists() or d is None or c.winfo_width() < 200:
             return
         c.delete("all")
+        chart.HEAD, chart.BODY = theme.HEAD_FAMILY, theme.BODY_FAMILY
         self.macro_chart_picture = tk.PhotoImage(master=c, data=webhook.png(chart.picture(d, c.winfo_width(), CHART_HEIGHT, CHART_SIZE)))
         c.create_image(0, 0, image=self.macro_chart_picture, anchor="nw")
         self.macro_chart_point()
@@ -1892,7 +1914,7 @@ class MacroPage:
     def macro_choice(self, parent, text, value, values, command, width=16, key=None):
         if text:
             self.macro_label(parent, text)
-        box = Choice(parent, values, value, command, width)
+        box = Choice(parent, values, value, command, width, pictures=self.macro_picture)
         box.macro_key = key or ("choice", text)
         box.pack(side="left", padx=(0, 24))
         return box
@@ -1944,6 +1966,30 @@ class MacroPage:
         switch = Switch(parent, text, var, lambda: command(var.get()), font=font)
         switch.macro_key = ("switch", text)
         return switch
+
+    def macro_tile(self, cards, text, on, command, picture=None, note="", font=None, pady=10):
+        """A switch as a card."""
+        var = tk.BooleanVar(master=cards, value=on)
+        card = Tile(cards, text, var, lambda: command(var.get()), picture, note, font=font, pady=pady)
+        card.macro_key = ("switch", text)
+        return card
+
+    def macro_icon(self, name, size=40):
+        return lambda parent: self.icon(parent, name, size)
+
+    def macro_stamp(self, field):
+        """A field's picture: the sticker of its stamp."""
+        return self.macro_icon(f"{field} Stamp")
+
+    def macro_picture(self, value):
+        """What a drop-down shows beside a choice: a field's stamp, a planter, a quest giver, a colour; or None."""
+        if value in load_fields():
+            return self.icons.get(f"{value} Stamp", 24)
+        if value in HIVE_SHARES:
+            return pollen_cell(self.root, HIVE_SHARES[value])
+        if value in PLANTERS or value in macro_settings.STEP_GIVERS:
+            return self.icons.get(value.removeprefix("The "), 24)
+        return None
 
     def macro_movers(self, row, name, first, last, move, remove):
         """Up, down and Remove at the end of a row of a list."""

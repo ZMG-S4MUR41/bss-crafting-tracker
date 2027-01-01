@@ -34,7 +34,7 @@ from bss.ui.widgets import (
 SIDE = 236   # width of the sidebar
 TURN = 0.25  # seconds: the wheel turned again within this is still the same turn
 QUIET = 0.8  # seconds without a key, a click or the wheel before pages are built ahead
-TYPED_IN = (tk.Entry, ttk.Entry, tk.Spinbox)  # a drop-down is a ttk.Entry too
+TYPED_IN = (tk.Entry, ttk.Entry, tk.Spinbox)
 
 
 def slug(page):
@@ -126,9 +126,8 @@ class Shell:
         self.palette = Palette(self)
 
         root.bind_all("<MouseWheel>", self.on_wheel)
-        for kind in ("TCombobox", "TSpinbox"):  # it would change the choice while you only scroll past it
-            root.unbind_class(kind, "<MouseWheel>")
-        for kind in ("TEntry", "TCombobox", "TSpinbox", "Entry", "Spinbox", "Text"):
+        root.unbind_class("TSpinbox", "<MouseWheel>")  # it would change the number while you only scroll past it
+        for kind in ("TEntry", "TSpinbox", "Entry", "Spinbox", "Text"):
             root.unbind_class(kind, "<Control-k>")  # Tk deletes the rest of the number with it; here it is the search
         for i, page in enumerate(self.PAGES, 1):
             root.bind_all(f"<Control-Key-{i}>", self.shortcut(lambda p=page: self.go_to(p)))
@@ -232,7 +231,7 @@ class Shell:
         brand.pack(fill="x")
         for x, y, level in ((30, 30, 1), (47, 30, 1), (38.5, 45, 0.55)):
             brand.create_image(x, y, image=hexagon(brand, 9, mix(COMB, HONEY, 0.28), COMB, 1, level))
-        brand.create_text(66, 29, text="Crafting Tracker", font=H(14), fill=CREAM, anchor="w")
+        brand.create_text(66, 29, text="Crafting Tracker", font=H(13), fill=CREAM, anchor="w")
         brand.create_text(66, 48, text="Bee Swarm Simulator", font=B(9), fill=FAINT, anchor="w")
 
         self.nav = {}
@@ -707,7 +706,7 @@ class Shell:
         if not w.winfo_exists():
             return
         w.focus_set()
-        if typed and not isinstance(w, ttk.Combobox):
+        if typed:
             if w.get() != typed[0]:
                 w.delete(0, "end")
                 w.insert(0, typed[0])

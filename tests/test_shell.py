@@ -472,15 +472,15 @@ class Scrolling(Case):
             self.rest()
         self.assertEqual((c.get(), self.app.picked, sf.offset), ("Clover", [], 100))
         sf.jump(0)
-        self.root.tk.call("ttk::combobox::Post", c)
+        c.open()
         self.root.update()
         self.assertTrue(self.app.grabbed())
         self.wheel(c)
         self.wheel(sf.inner)
-        self.root.tk.call("event", "generate", f"{c}.popdown.f.l", "<MouseWheel>", "-delta", -120)
+        c.listing.canvas.event_generate("<MouseWheel>", delta=-120)
         self.rest()
         self.assertEqual((c.get(), self.app.picked, sf.offset), ("Clover", [], 0))
-        self.root.tk.call("ttk::combobox::Unpost", c)
+        c.close()
         self.root.update()
         self.assertFalse(self.app.grabbed())
 
@@ -672,7 +672,9 @@ class Scrolling(Case):
             self.key("<Up>")
             self.key("<End>")
             self.rest()
-            self.assertEqual(self.offset(), 0, w)
+            if w is self.app.spin:  # there it goes to the end of the number
+                self.assertEqual(self.offset(), 0, w)
+            self.page().scroll.jump(0)
             self.key("<Next>")
             self.rest()
             self.assertGreater(self.offset(), 300, w)
@@ -1596,11 +1598,16 @@ class Parts(Case):
         self.focus(c)
         c.event_generate("<Down>")  # opens the list
         self.root.update()
-        lst = f"{c}.popdown.f.l"
         for key in ("<Down>", "<Return>"):
-            self.root.tk.call("event", "generate", lst, key)
+            c.listing.canvas.event_generate(key)
         self.root.update()
-        self.assertEqual((c.get(), picked), ("Clover", ["Clover"]))
+        self.assertEqual((c.get(), picked, c.listing), ("Clover", ["Clover"], None))
+        c.open()
+        self.root.update()
+        c.listing.canvas.event_generate("<Key-r>")  # to what begins with it
+        c.listing.canvas.event_generate("<Escape>")
+        self.root.update()
+        self.assertEqual((c.get(), picked, c.listing), ("Clover", ["Clover"], None))
 
     def test_stepper(self):
         told = []

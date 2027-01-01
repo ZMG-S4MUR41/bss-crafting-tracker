@@ -2,6 +2,7 @@
 
     Btn        button: primary (one a page), secondary, danger, quiet (a link), ghost (an icon), tab
     Card       a surface with round corners; put things in .body; .clickable(command) makes all of it a button
+    Tile       a card that is a switch, or one of several; Tiles puts them in as many columns as fit
     Entry      text box            Choice   drop-down            Stepper  a number with - and +
     Check, Switch, Radio           Segments one choice out of a few, side by side (also used as tabs)
     Pill       a small coloured note                Bar      progress
@@ -24,7 +25,7 @@ from bss.paths import ICON_DIR, ICON_SIZES
 from bss.tracker.planning import ICON_NAMES, ITEM_COLORS
 from bss.ui import theme
 from bss.ui.theme import (  # noqa: F401  (pages take these from here too)
-    B, BERRY, BG, COMB, CREAM, EDGE, FAINT, FIELD, G, GLYPH, H, HONEY, HONEY_DIM, HONEY_HI, INK, LEAF, LINE, MUTED,
+    B, BERRY, BERRY_RED, BG, COMB, CREAM, EDGE, FAINT, FIELD, G, GLYPH, H, HONEY, HONEY_DIM, HONEY_HI, INK, LEAF, LINE, MUTED,
     PAGE_PAD, PAGE_WIDTH, POLLEN, RADIUS, S, TONE, WAX, WAX_HI, clip_below, hex_points, hexagon, mix, round_rect, shade,
 )
 
@@ -446,7 +447,7 @@ class Segments(tk.Frame):
 # ---------------------------------------------------------------- things to fill in
 
 def _field_style(widget, kind, bg):
-    """The ttk style of a round text box or drop-down on this colour, made the first time it is needed. The border
+    """The ttk style of a round text box on this colour, made the first time it is needed. The border
     is a picture that ttk stretches from its middle, with the colour behind it in its corners: see-through ones take
     twice as long to draw."""
     root = widget._root()
@@ -459,18 +460,6 @@ def _field_style(widget, kind, bg):
     if "elements" not in done:
         done.add("elements")
         style.theme_use("clam")
-        arrow = theme.shapes(widget, ("chevron",), 14, 8, [([1, 1.8, 2.4, 0.6, 7.7, 5.4, 6.3, 6.8], MUTED),
-                                                           ([13, 1.8, 11.6, 0.6, 6.3, 5.4, 7.7, 6.8], MUTED)])
-        style.element_create("Hive.chevron", "image", arrow, border=0, sticky="")
-        for k, v in (("background", WAX_HI), ("foreground", CREAM), ("selectBackground", HONEY_DIM),
-                     ("selectForeground", HONEY_HI), ("borderWidth", 0), ("highlightThickness", 0),
-                     ("font", B(11)), ("activeStyle", "none")):
-            root.option_add(f"*TCombobox*Listbox.{k}", v)
-        style.layout("Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
-            ("Vertical.Scrollbar.thumb", {"expand": 1, "sticky": "nswe"})]})])  # a list's bar, without arrows
-        style.configure("Vertical.TScrollbar", background=LINE, troughcolor=WAX_HI, bordercolor=WAX_HI,
-                        lightcolor=LINE, darkcolor=LINE, gripcount=0, relief="flat", arrowsize=10)
-        style.map("Vertical.TScrollbar", background=[("active", MUTED)], lightcolor=[], darkcolor=[])
     if base not in done:
         done.add(base)
         # Large enough to need no repeating: ttk fills the middle with copies of it, and many small ones are slow
@@ -480,15 +469,11 @@ def _field_style(widget, kind, bg):
                              ("focus", pics["focus"]), ("active", pics["over"]), border=9, padding=0, width=20,
                              height=20, sticky="nsew")
     inside = [("Entry.padding", {"sticky": "nsew", "children": [("Entry.textarea", {"sticky": "nsew"})]})]
-    if kind == "TCombobox":
-        inside = [("Combobox.padding", {"sticky": "nsew", "children": [
-            ("Hive.chevron", {"side": "right", "sticky": ""}), ("Combobox.textarea", {"sticky": "nsew"})]})]
     for style_name, fg in ((name, CREAM), (f"Hint.{name}", FAINT)):
         style.layout(style_name, [(f"{base}.field", {"sticky": "nsew", "children": inside})])
         style.configure(style_name, background=bg, foreground=fg, insertcolor=HONEY, insertwidth=2, padding=(10, 7),
                         selectbackground=HONEY_DIM, selectforeground=CREAM, borderwidth=0, relief="flat")
-        style.map(style_name, foreground=[("disabled", FAINT), ("readonly", fg)],
-                  selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", CREAM)], background=[])
+        style.map(style_name, foreground=[("disabled", FAINT)], background=[])
     done.add(name)
     return name
 
@@ -563,20 +548,227 @@ class Entry(ttk.Entry):
     focus = focus_set
 
 
-class Choice(ttk.Combobox):
-    """Drop-down with fixed choices. command(value) when one is picked. The wheel scrolls the page, it never
-    changes the choice."""
+def elided(widget, text, font, most):
+    """The text, cut short with an ellipsis where it is wider than this."""
+    if theme.measure(widget, text, font) <= most:
+        return text
+    while text and theme.measure(widget, text + "\u2026", font) > most:
+        text = text[:-1]
+    return text.rstrip() + "\u2026"
 
-    def __init__(self, parent, values, value, command, width=16, bg=None, font=None):
+
+class Choice(tk.Canvas):
+    """Drop-down with fixed choices. command(value) when one is picked. pictures(value): a picture of 20 pixels to show
+    beside it, or None. The wheel scrolls the page, it never changes the choice."""
+
+    HIGH, SIDE, ARROW = 36, 12, 30
+    PICTURE = 30  # the room of a picture, with the space behind it
+
+    def __init__(self, parent, values, value, command, width=16, bg=None, font=None, pictures=None):
+        self.values, self.command, self.words, self.pictures = list(values), command, font or B(11), pictures
+        self.pictured = bool(pictures) and any(pictures(v) for v in self.values)
+        self.wide = (width * theme.measure(parent, "0", self.words) + self.SIDE + self.ARROW
+                     + (self.PICTURE if self.pictured else 0))
+        self.over = self.focused = self.wrong = False
+        self.listing = None
+        super().__init__(parent, width=self.wide, height=self.HIGH, bg=bg or surface(parent), highlightthickness=0, bd=0,
+                         takefocus=1, cursor="hand2")
         self.var = tk.StringVar(master=parent, value=value)
-        self.on = bg or surface(parent)
-        super().__init__(parent, textvariable=self.var, values=list(values), state="readonly", width=width,
-                         font=font or B(11), style=_field_style(parent, "TCombobox", self.on))
-        self.bind("<<ComboboxSelected>>", lambda e: (self.selection_clear(), command(self.var.get())))
+        self.var.trace_add("write", lambda *_: self.winfo_exists() and self._draw())
+        self.bind("<Button-1>", lambda e: self.open())
+        for key in ("<Return>", "<space>", "<Down>"):
+            self.bind(key, lambda e: (self.open(), "break")[1])
+        self.bind("<Enter>", lambda e: self._state(over=True))
+        self.bind("<Leave>", lambda e: self._state(over=False))
+        self.bind("<FocusIn>", lambda e: self._state(focused=True))
+        self.bind("<FocusOut>", lambda e: self._state(focused=False))
+        self.bind("<<Chosen>>", lambda e: self.command(self.get()))
+        self._draw()
 
-    def restyle(self, bg):
-        self.on = bg
-        self.configure(style=_field_style(self, "TCombobox", bg))
+    def get(self):
+        return self.var.get()
+
+    def set(self, value):
+        self.var.set(value)
+
+    def cget(self, key):
+        return tuple(self.values) if key == "values" else super().cget(key)
+
+    def bad(self, on=True):
+        """Show that this choice can't work."""
+        self._state(wrong=on)
+
+    def _state(self, **change):
+        self.__dict__.update(change)
+        self._draw()
+
+    def _draw(self):
+        is_open = self.listing is not None
+        line = (BERRY if self.wrong else HONEY if is_open else POLLEN if self.focused else LINE if self.over
+                else mix(EDGE, LINE, 0.35))
+        fill = WAX_HI if self.over or is_open else WAX
+        self.delete("all")
+        self.create_image(0, 0, anchor="nw", image=round_rect(
+            self, self.wide, self.HIGH, 8, fill, line, 2 if self.wrong or is_open or self.focused else 1))
+        x, middle = self.SIDE, self.HIGH // 2
+        if self.pictured:
+            picture = self.pictures(self.get())
+            if picture:  # "Choose one" has none, and no gap for it
+                self.create_image(x + 10, middle, image=picture)
+                x += self.PICTURE
+        self.create_text(x, middle, anchor="w", fill=CREAM, font=self.words,
+                         text=elided(self, self.get(), self.words, self.wide - x - self.ARROW))
+        down = [([1, 1.8, 2.4, 0.6, 7.7, 5.4, 6.3, 6.8]), ([13, 1.8, 11.6, 0.6, 6.3, 5.4, 7.7, 6.8])]
+        up = [[v if i % 2 == 0 else 7.4 - v for i, v in enumerate(p)] for p in down]
+        color = HONEY if self.over or is_open else MUTED
+        self.create_image(self.wide - 18, middle, image=theme.shapes(
+            self, ("chevron", is_open, color), 14, 8, [(p, color) for p in (up if is_open else down)]))
+
+    def open(self):
+        if self.listing is None and self.values:
+            self.focus_set()
+            self.listing = Listing(self)
+            self._draw()
+
+    def close(self, value=None):
+        """Put the list away. value: that one was picked."""
+        if self.listing is not None:
+            listing, self.listing = self.listing, None
+            listing.destroy()
+            if self.winfo_exists():
+                self.focus_force()
+                self._draw()
+        if value is not None:
+            self.set(value)
+            later(self, lambda: self.winfo_exists() and self.event_generate("<<Chosen>>"))
+
+
+class Listing(tk.Toplevel):
+    """The open list of a Choice, a window of its own in front of everything. The pointer or Up and Down go through it,
+    letters jump to what begins with them, Enter or a click picks, Escape or a click elsewhere leaves it as it was."""
+
+    ROW, PAD, MOST = 34, 6, 10  # pixels; rows shown at a time
+
+    def __init__(self, choice):
+        super().__init__(choice, bg=WAX, highlightthickness=1, highlightbackground=LINE)
+        self.choice, self.values = choice, choice.values
+        self.shown = min(self.MOST, len(self.values))
+        self.at = self.values.index(choice.get()) if choice.get() in self.values else 0
+        self.first = max(0, min(self.at - self.shown // 2, len(self.values) - self.shown))
+        self.typed, self.typed_at = "", 0.0
+        longest = max(theme.measure(self, v, choice.words) for v in self.values)
+        self.wide = max(choice.wide - 2, min(460, longest + 62 + (choice.PICTURE if choice.pictured else 0)))
+        self.high = self.shown * self.ROW + 2 * self.PAD
+        self.withdraw()
+        self.overrideredirect(True)
+        self.attributes("-topmost", True)
+        c = self.canvas = tk.Canvas(self, width=self.wide, height=self.high, bg=WAX, highlightthickness=0, bd=0,
+                                    cursor="hand2")
+        c.pack()
+        x, y = choice.winfo_rootx(), choice.winfo_rooty() + choice.HIGH + 4
+        if y + self.high > self.winfo_vrooty() + self.winfo_vrootheight() - 50:  # no room under it, with the taskbar
+            y = choice.winfo_rooty() - self.high - 6
+        self.geometry(f"+{x}+{y}")
+        self._draw()
+        self.update_idletasks()
+        theme.round_window(self, LINE)
+        self.deiconify()
+        self.lift()
+        c.bind("<Motion>", lambda e: self._go(self._row(e.y), False))
+        c.bind("<ButtonRelease-1>", self._click)
+        c.bind("<MouseWheel>", self._wheel)
+        self.bind("<Button-1>", self._outside)
+        self.bind("<FocusOut>", lambda e: self.after(60, self._left))
+        for key, step in (("Up", -1), ("Down", 1), ("Prior", 1 - self.shown), ("Next", self.shown - 1),
+                          ("Home", -len(self.values)), ("End", len(self.values))):
+            c.bind(f"<{key}>", lambda e, step=step: self._go(self.at + step))
+        for key in ("<Return>", "<space>"):
+            c.bind(key, lambda e: (choice.close(self.values[self.at]), "break")[1])
+        for key in ("<Escape>", "<Tab>"):
+            c.bind(key, lambda e: (choice.close(), "break")[1])
+        c.bind("<Key>", self._letter)
+        self.pressed = False  # the click that opened it may be let go over it
+        c.bind("<Button-1>", lambda e: setattr(self, "pressed", True))
+        try:
+            self.grab_set()
+        except tk.TclError:  # another program has it
+            pass
+        c.focus_force()
+
+    def _row(self, y):
+        return self.first + max(0, min(self.shown - 1, (y - self.PAD) // self.ROW))
+
+    def _draw(self):
+        c, choice = self.canvas, self.choice
+        c.delete("all")
+        now = choice.get()
+        bar = len(self.values) > self.shown
+        for i in range(self.first, self.first + self.shown):
+            value, y = self.values[i], self.PAD + (i - self.first) * self.ROW
+            if i == self.at:
+                c.create_image(self.PAD, y, anchor="nw", image=round_rect(
+                    c, self.wide - 2 * self.PAD - (8 if bar else 0), self.ROW, 6, HONEY_DIM if value == now else WAX_HI))
+            x, middle = self.PAD + 9, y + self.ROW // 2
+            if choice.pictured:
+                picture = choice.pictures(value)
+                if picture:
+                    c.create_image(x + 10, middle, image=picture)
+                x += choice.PICTURE
+            c.create_text(x, middle, anchor="w", font=choice.words, fill=HONEY_HI if value == now else CREAM,
+                          text=elided(c, value, choice.words, self.wide - x - 40))
+            if value == now:
+                c.create_text(self.wide - self.PAD - (26 if bar else 18), middle, text=GLYPH["check"], font=G(10), fill=HONEY)
+        if bar:
+            whole = self.high - 2 * self.PAD
+            size = max(24, whole * self.shown // len(self.values))
+            y = self.PAD + (whole - size) * self.first // (len(self.values) - self.shown)
+            c.create_image(self.wide - 9, y, anchor="nw", image=round_rect(c, 4, size, 2, LINE))
+
+    def _go(self, row, follow=True):
+        """To this row. follow: the list moves along, so that it shows."""
+        row = max(0, min(len(self.values) - 1, row))
+        first = self.first
+        if follow:
+            first = max(row - self.shown + 1, min(first, row))
+        if (row, first) != (self.at, self.first):
+            self.at, self.first = row, first
+            self._draw()
+        return "break"
+
+    def _wheel(self, event):
+        self.first = max(0, min(len(self.values) - self.shown, self.first + (-3 if event.delta > 0 else 3)))
+        self.at = self._row(event.y)
+        self._draw()
+        return "break"
+
+    def _letter(self, event):
+        if not event.char or not event.char.isprintable():
+            return None
+        now = time.perf_counter()
+        self.typed = (self.typed if now - self.typed_at < 1 else "") + event.char.lower()
+        self.typed_at = now
+        found = next((i for i, v in enumerate(self.values) if v.lower().startswith(self.typed)), None)
+        if found is not None:
+            self._go(found)
+        return "break"
+
+    def _inside(self, event):
+        x, y = event.x_root - self.winfo_rootx(), event.y_root - self.winfo_rooty()
+        return 0 <= x < self.winfo_width() and 0 <= y < self.winfo_height()
+
+    def _click(self, event):
+        if self.pressed and self._inside(event):
+            self.choice.close(self.values[self._row(event.y)])
+        return "break"
+
+    def _outside(self, event):
+        if not self._inside(event):
+            self.choice.close()
+
+    def _left(self):
+        """Another program is in front now."""
+        if self.winfo_exists() and not str(self.tk.call("focus")):
+            self.choice.close()
 
 
 class Stepper(tk.Frame):
@@ -648,6 +840,15 @@ def _mark(widget, kind, on, over=False):
                       ([7.4, 12.7, 6.1, 11.2, 12.7, 4.6, 14.2, 6.0], INK)]
         else:
             layers = [(rp(0, 0, 18, 18, 5), edge), (rp(1.5, 1.5, 16.5, 16.5, 3.5), FIELD)]
+    elif kind == "none":  # a tile shows it in its own way
+        return theme.shapes(widget, ("mark", "none"), 1, 1, [])
+    elif kind == "cell":
+        size = (22, 22)
+        layers = [(hx(11, 11, 10.8), honey if on else edge)]
+        if on:
+            layers += [([6.2, 11.6, 7.7, 10.1, 10.5, 12.9, 9.0, 14.5], INK), ([9.0, 14.5, 7.7, 13.0, 14.4, 6.9, 15.8, 8.3], INK)]
+        else:
+            layers.append((hx(11, 11, 9.0), WAX))
     elif kind == "switch":
         size, cx = (47, 20), 26 if on else 10
         layers = [(rp(0, 0, 36, 20, 10), honey if on else edge)]
@@ -696,6 +897,87 @@ class Switch(_Marked, tk.Checkbutton):
 class Radio(_Marked, tk.Radiobutton):
     """One of several, each with a sentence (value=...). For short ones use Segments."""
     KIND = "radio"
+
+
+class _TileSwitch(Switch):
+    KIND = "none"
+
+
+class _TileRadio(Radio):
+    KIND = "none"
+
+
+class Tile(Card):
+    """A card that is a switch, or with value= one of several: a picture, its name, a few words about it, and a cell of the
+    honeycomb that is filled while it is chosen. picture(parent) makes the widget with the picture."""
+
+    CHOSEN = mix(WAX, HONEY_DIM, 0.55)
+
+    def __init__(self, parent, text, variable, command=None, picture=None, note="", value=None, font=None, pady=10):
+        super().__init__(parent, outline=EDGE, padx=12, pady=pady)
+        self.var, self.value = variable, value
+        if picture:
+            picture(self.body).pack(side="left", padx=(2, 10))
+        self.cell = tk.Label(self.body, bg=WAX, bd=0, padx=0, pady=0)
+        self.cell.pack(side="right", padx=(8, 0))
+        words = tk.Frame(self.body, bg=WAX)
+        words.pack(side="left", fill="x", expand=True)
+        make, more = (_TileSwitch, {}) if value is None else (_TileRadio, {"value": value})
+        self.button = make(words, text, variable, command, font=font or S(11), **more)
+        self.button.configure(takefocus=0, pady=0)  # Tab stops at the card
+        self.button.pack(anchor="w")
+        words.bind("<Configure>", lambda e: self.button.configure(wraplength=max(60, e.width - 12)))
+        self.note = None
+        if note:
+            self.note = Words(words, note, B(9))
+            self.note.pack(fill="x", padx=(7, 0))  # under the name's first letter
+        variable.trace_add("write", lambda *_: self.winfo_exists() and self.show())
+        self.show()
+        self.clickable(self.button.invoke)
+
+    def show(self):
+        on = bool(self.var.get()) if self.value is None else self.var.get() == self.value
+        self.paint(self.CHOSEN if on else WAX, HONEY if on else EDGE)
+        self.cell.configure(image=_mark(self, "cell", on))
+
+
+class Tiles(tk.Frame):
+    """Cards side by side, all as wide as each other: up to `most` in a row, fewer where one would get narrower than
+    `least`. Call lay() when they are in it."""
+
+    def __init__(self, parent, most=3, least=220, gap=10, bg=None):
+        super().__init__(parent, bg=bg or surface(parent))
+        self.most, self.least, self.gap, self.columns = most, least, gap, 0
+        self.bind("<Configure>", lambda e: self.lay(e.width))
+
+    def lay(self, width=0):
+        n = max(1, min(self.most, (width + self.gap) // (self.least + self.gap))) if width > 1 else self.most
+        n = 2 if (n, len(self.winfo_children())) == (3, 4) else n  # not three and one
+        if n == self.columns:
+            return
+        for c in range(max(n, self.columns)):
+            self.columnconfigure(c, weight=int(c < n), uniform="tiles" if c < n else "")
+        self.columns = n
+        for i, tile in enumerate(self.winfo_children()):
+            c = i % n
+            tile.grid(row=i // n, column=c, sticky="nsew", pady=(0, self.gap),
+                      padx=(round(self.gap * c / n), round(self.gap * (n - 1 - c) / n)))
+
+
+def pollen_cell(widget, shares, size=20):
+    """A cell of the honeycomb filled with the colours of a field's flowers: shares of red, blue and white. None given (a
+    field without flowers of ours): an earthen one."""
+    if not shares:
+        return theme.shapes(widget, ("pollen", None, size), size, size, [(hex_points(size / 2, size / 2, size / 2), "#8f7350")])
+    parts = sorted(zip(shares, (BERRY_RED, POLLEN, CREAM)))  # the most of it at the bottom
+    whole = hex_points(size / 2, size / 2, size / 2)
+    layers, level = [(whole, parts[0][1])], 0.0
+    for (share, _color), (_next, color) in zip(parts, parts[1:]):
+        level += share / sum(shares)
+        below = clip_below(whole, size * level)
+        if len(below) >= 6:
+            layers.append((below, color))
+    return theme.shapes(widget, ("pollen", tuple(shares), size), size, size, layers)
 
 
 # ---------------------------------------------------------------- scrolling

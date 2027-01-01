@@ -120,7 +120,8 @@ ELSEWHERE = ("in robo bears challenge", "hive combo", "in the hub field", "polle
 ANTS = ("ants", "fire ants", "army ants", "flying ants", "giant ants")
 ANY_MOB = "any mob"  # in quest_fields.json: where to fight when it doesn't matter what
 TRIPS = ("feed", "ant", "booster")  # kinds that are no gathering: feeding.py, errands.py
-FEEDS_FOR = "Bucko Bee"  # whose quests the bees are fed for (settings: feed_blueberries)
+FEEDS_FOR = ("Bucko Bee", "Riley Bee")  # whose quests the bees are fed for (settings: feed_berries)
+BERRIES = {"blueberr": "Blueberry", "strawberr": "Strawberry"}  # and what with
 _COLOURED = "(pollen|abl|boost|bomb|flower|fleld|goo|bloom)"  # what has a colour, by the shape of its first letters
 _GOO = re.compile(r"\b([gc6][o0]{2}|g[o0]\w|g\w[o0])(\b|from)", re.I)
 
@@ -200,11 +201,12 @@ def _talk_to(text):
 class Objective:
     text: str
     # pollen | mob | petals | tokens | goo | ant (ants, Ant Field, Ant Challenge) | booster | vicious (a hunt at night,
-    # vicious.py) | feed (blueberries to the bees) | other (left to you)
+    # vicious.py) | feed (berries to the bees) | other (left to you)
     kind: str = "other"
     field: str = None
     colour: str = None  # booster: blue, red or mountain
     mob: str = None
+    food: str = None  # feed: Blueberry or Strawberry
     have: int = None
     need: int = None
     done: bool = False
@@ -332,8 +334,9 @@ def parse_objective(text):
     pollen, petals = _has("pollen", shape, 1), "petal" in shape or "bloom" in shape or _has("bloom petal", shape, 2)
     goo = not pollen and _verb(text) and _GOO.search(task)
     o.field = field_of(task) if pollen or petals or goo else next((n for key, n in _FIELDS if key in squashed), None)
-    if _has("feed blueberr", shape[:14], 1) and _has("to your bees", shape, 2):  # Bitterberries are 3 off
-        o.kind, o.field = "feed", None
+    berry = next((name for b, name in BERRIES.items() if _has(f"feed {b}", shape[:len(b) + 6], 1)), None)
+    if berry and _has("to your bees", shape, 2):  # Bitterberries are 3 off
+        o.kind, o.field, o.food = "feed", None, berry
         return o
     colour = colour_of(task)
     plain = colour if colour in ("red", "blue", "white") else None
@@ -1691,7 +1694,12 @@ def _to_giver(quests, settings, errands, wall):
 
 def feeds(q, o, settings=None):
     """Whether the macro feeds the bees for this. settings: and it is switched on."""
-    return o.kind == "feed" and q.turn_in_to == FEEDS_FOR and (settings is None or settings["feed_blueberries"])
+    return o.kind == "feed" and q.turn_in_to in FEEDS_FOR and (settings is None or settings["feed_berries"])
+
+
+def feed_errand(food):
+    """Its name in errands.ErrandState: with too few of one berry, the other can still be fed."""
+    return f"feed:{food}"
 
 
 def left_to_feed(o):
@@ -1714,8 +1722,8 @@ def _step(q, o, settings, now, visited, data, blocked, errands, wall, first=None
     if o.kind == "feed":
         if not feeds(q, o, settings):
             return Wait(q.title, f"needs you: {o.text}")
-        return Plan(None, why, q, o, action="feed") if errands.due("feed", wall) else \
-            Wait(q.title, "feeding the bees again", "feed")
+        return Plan(None, why, q, o, action="feed") if errands.due(feed_errand(o.food), wall) else \
+            Wait(q.title, "feeding the bees again", feed_errand(o.food))
     if o.kind == "booster":
         name = f"booster:{o.colour}"
         return Plan(None, why, q, o, action="booster", colour=o.colour) if errands.due(name, wall) else \

@@ -32,14 +32,21 @@ HONEY_HI = "#ffd468"
 HONEY_DIM = "#3f3413"   # a surface with honey behind it: a chosen tab or chip
 INK = "#14181a"         # text on honey
 POLLEN = "#86ccff"      # links, keyboard focus, blue pollen
-BERRY = "#ff9298"       # short, not enough, an error; red pollen
+BERRY = "#ff9298"       # short, not enough, an error
+BERRY_RED = "#f0616b"   # red pollen
 LEAF = "#97e08c"        # done, enough
 TONE = {"good": LEAF, "bad": BERRY, "muted": MUTED}
 
 # ---------------------------------------------------------------- type
 
-HEAD_FAMILY = "Bahnschrift SemiBold"   # headings and every number that matters: the lettering of a scoreboard
+# The first of each that is installed (setup_fonts). Montserrat is what Roblox's own lettering looks like most; without
+# it headings are in Bahnschrift, which every Windows 10 and 11 has
+HEADS = ("Montserrat SemiBold", "Bahnschrift SemiBold", "Bahnschrift", "Segoe UI Semibold")
+BODIES = ("Segoe UI Variable Text", "Segoe UI")
+STRONGS = ("Segoe UI Variable Text Semibold", "Segoe UI Semibold")
+HEAD_FAMILY = "Bahnschrift SemiBold"   # headings and every number that matters
 BODY_FAMILY = "Segoe UI"
+STRONG_FAMILY = "Segoe UI Semibold"
 ICON_FAMILY = "Segoe Fluent Icons"
 RADIUS = 10             # cards; buttons and boxes 7; pills are round
 PAGE_PAD = 36           # left and right of a page
@@ -52,7 +59,7 @@ GLYPH = {
     "close": "\ue711", "add": "\ue710", "minus": "\ue738", "up": "\ue70e", "down": "\ue70d", "right": "\ue76c",
     "left": "\ue76b", "stop": "\ue71a", "play": "\ue768", "clock": "\ue823", "warning": "\ue7ba", "info": "\ue946",
     "edit": "\ue70f", "delete": "\ue74d", "settings": "\ue713", "folder": "\ue8b7", "picture": "\ueb9f",
-    "refresh": "\ue72c", "more": "\ue712", "shop": "\ue7bf", "star": "\ue734", "lock": "\ue72e",
+    "refresh": "\ue72c", "more": "\ue712", "shop": "\ue7bf", "star": "\ue734", "lock": "\ue72e", "message": "\ue8bd",
 }
 
 
@@ -67,7 +74,7 @@ def B(size=10, weight="normal"):
 
 def S(size=10):
     """Body text with more weight: names, buttons."""
-    return ("Segoe UI Semibold", size, "normal")
+    return (STRONG_FAMILY, size, "normal")
 
 
 def G(size=11):
@@ -76,11 +83,11 @@ def G(size=11):
 
 
 def setup_fonts(root):
-    """Fall back where a family isn't installed. H, B and G read the names from this module."""
-    global HEAD_FAMILY, ICON_FAMILY
+    """Fall back where a family isn't installed. H, B, S and G read the names from this module."""
+    global HEAD_FAMILY, BODY_FAMILY, STRONG_FAMILY, ICON_FAMILY
     families = set(tkfont.families(root))
-    HEAD_FAMILY = next((f for f in ("Bahnschrift SemiBold", "Bahnschrift", "Segoe UI Semibold") if f in families),
-                       "Segoe UI")
+    HEAD_FAMILY, BODY_FAMILY, STRONG_FAMILY = (next((f for f in some if f in families), "Segoe UI")
+                                               for some in (HEADS, BODIES, STRONGS))
     ICON_FAMILY = next((f for f in ("Segoe Fluent Icons", "Segoe MDL2 Assets") if f in families), "Segoe UI Symbol")
 
 
@@ -323,6 +330,17 @@ def hexagon(widget, r, fill=WAX, outline=None, line=2, level=0.0, liquid=HONEY, 
                         layers.append(([v if k % 2 == 0 else -v for k, v in enumerate(band)], surface))
         return _picture(root, w, h, _paint(w, h, layers))
     return kept(widget, ("hex", r, fill, outline, line, level, liquid, surface), make)
+
+
+def round_window(window, line):
+    """Windows 11: round corners and a border of this colour for a window without a title bar."""
+    try:
+        r, g, b = rgb(line)
+        for what, value in ((33, 2), (34, r | g << 8 | b << 16)):
+            v = ctypes.c_int(value)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(int(window.wm_frame(), 16)), what, ctypes.byref(v), 4)
+    except (OSError, AttributeError, ValueError, ctypes.ArgumentError, tk.TclError):
+        pass  # not Windows, or an older one: square ones
 
 
 def tint_title_bar(root):

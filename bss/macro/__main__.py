@@ -54,8 +54,8 @@ def main(argv=None):
     r.add_argument("--memory-match", help="play these when ready: normal (25,000 honey a game), mega (500,000), night "
                                            "(5 million), extreme (25 million), winter (100 snowflakes)")
     r.add_argument("--memory-blacklist", help='what not to match for there, e.g. "treat, sunflower_seed"')
-    r.add_argument("--feed-blueberries", action="store_true",
-                   help="feed your bees the blueberries that a quest of Bucko Bee asks for")
+    r.add_argument("--feed-berries", action="store_true",
+                   help="feed your bees the blueberries or strawberries that a quest of Bucko Bee or Riley Bee asks for")
     r.add_argument("--ant-quests", action="store_true", help="use an Ant Pass for quests that need ants")
     r.add_argument("--replace-snail-amulet", action="store_true",
                    help="when the Stump Snail is beaten, replace your Shell Amulet with the new one (can't be undone)")
@@ -115,7 +115,7 @@ def main(argv=None):
         if args.fruits:
             settings["fruits"] = names_from(args.fruits, FRUITS)
         settings["only_listed"] = args.only_listed or settings["only_listed"]
-        settings["feed_blueberries"] = args.feed_blueberries or settings["feed_blueberries"]
+        settings["feed_berries"] = args.feed_berries or settings["feed_berries"]
         settings["ant_quests"] = args.ant_quests or settings["ant_quests"]
         settings["replace_snail_amulet"] = args.replace_snail_amulet or settings["replace_snail_amulet"]
         settings["vicious"]["on"] = args.vicious or settings["vicious"]["on"]

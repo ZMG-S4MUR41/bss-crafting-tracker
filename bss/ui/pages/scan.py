@@ -328,7 +328,7 @@ class ScanPage:
         self.scan_key = Choice(row, VK_KEYS, self.hotkey_var.get(), self._choose_key, width=8)
         self.scan_key.pack(side="right")
         if not self.hotkey_ok:
-            self.scan_key.state(["invalid"])
+            self.scan_key.bad()
         state = Words(box, "Works while the game is in front." if self.hotkey_ok else
                       "This key is taken by another app. Choose a different one.", B(10),
                       LEAF if self.hotkey_ok else BERRY)

@@ -14,7 +14,7 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from bss.macro.engine import load_fields
-from bss.macro.quests import (ANY_MOB, TRIPS, Quest, feeds, _amount, _counting, _has, _hunting, _shape, _task, fields_for,
+from bss.macro.quests import (ANY_MOB, TRIPS, Quest, feed_errand, feeds, _amount, _counting, _has, _hunting, _shape, _task, fields_for,
                               load_data, of_beesmas)
 
 GATHERED = "pollen", "goo", "petals", "tokens"
@@ -236,7 +236,7 @@ class _Reckoner:
     def trips(self, o):
         """The same for the Ant Challenge and the boosters."""
         if o.kind == "feed":
-            return self.wait("feed") + FEED_MIN, FEED_MIN
+            return self.wait(feed_errand(o.food)) + FEED_MIN, FEED_MIN
         left = left_of(o) or 1
         if o.kind == "ant":
             times = left if _has("ant challenge", _shape(_task(o.text)), 1) else math.ceil(left / ANTS)

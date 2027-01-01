@@ -15,23 +15,24 @@ from tests.test_planters import CELLS, H, PAGES, W, line, wall
 from tests.test_planters import Rig as Menu
 from bss.tracker import inventory_grid as grid
 
-TITLE = "Bucko Bee: Picnic"
-BERRY = next(b for b in CELLS[1] if grid.item_in(PAGES[1], b) == "Blueberry")
+BERRY = {food: next(b for b in CELLS[1] if grid.item_in(PAGES[1], b) == food) for food in ("Blueberry", "Strawberry")}
+GIVER = {"Blueberry": "Bucko Bee", "Strawberry": "Riley Bee"}
 FEED, CANCEL = (W // 2 - 70, H // 2), (W // 2 - 70, H // 2 + 60)  # where the words stand in the window
 
 
 class Rig(Menu):
-    def __init__(self, need=45, have=0, on=True):
+    def __init__(self, need=45, have=0, on=True, food="Blueberry"):
         super().__init__(slots=())
+        self.food, self.title = food, f"{GIVER[food]}: Picnic"
         self.need, self.have, self.fed, self.typed = need, have, [], []
         self.box, self.value, self.end, self.focus, self.takes_keys = False, "", False, False, True
         self.hits, self.most, self.counts, self.shows = 1, 23580, True, lambda text: text
         self.cancels = 0
-        self.ctx.settings = {"feed_blueberries": on}
+        self.ctx.settings = {"feed_berries": on}
         self.ctx.type_digits = self.type_digits
 
     def name_of(self, box):
-        return "Blueberry" if self.page and box == BERRY else super().name_of(box)
+        return self.food if self.page and box == BERRY[self.food] else super().name_of(box)
 
     def drag(self, x1, y1, x2, y2, sure=None):
         self.c.check_stop()
@@ -82,7 +83,7 @@ class Rig(Menu):
         k = 2 if crop.width == 1280 else 1
         if crop.width // k == 640:
             left, top = W // 2 - 320, H // 2 - 200
-            lines = [line("How many Blueberries?", 150, 100)]
+            lines = [line(f"How many {feeding.many(self.food).title()}?", 150, 100)]
             for text, at in (("Feed", FEED), ("Cancel", CANCEL)):
                 lines.append(line(text, at[0] - left - 9 * len(text) // 2, at[1] - top - 8))
             lines = [] if not self.box else [{**l, "words": [{**w, **{n: w[n] * k for n in "xywh"}} for w in l["words"]]}
@@ -93,16 +94,16 @@ class Rig(Menu):
     def read(self, ctx, title):
         assert not self.box and not self.menu, "the pinned quests are under it"
         n = min(self.have, self.need)
-        text = f"Feed {self.need} Blueberries to your Bees. " + ("Complete!" if n == self.need else f"{n}/{self.need}")
-        return [Quest("Bucko Bee", "Picnic", [parse_objective(text)], 1)]
+        text = f"Feed {self.need} {feeding.many(self.food).title()} to your Bees. " + ("Complete!" if n == self.need else f"{n}/{self.need}")
+        return [Quest(GIVER[self.food], "Picnic", [parse_objective(text)], 1)]
 
     def go(self):
         with mock.patch.object(feeding, "number_in", self.number):
-            self.worked = feeding.feed(self.ctx, TITLE, self.read)
+            self.worked = feeding.feed(self.ctx, self.title, self.food, self.read)
         return self
 
     def left(self):
-        return round(self.errands.wait_left("feed", self.ctx.now()))
+        return round(self.errands.wait_left(f"feed:{self.food}", self.ctx.now()))
 
 
 class Feeding(unittest.TestCase):
@@ -122,6 +123,10 @@ class Feeding(unittest.TestCase):
             self.assertTrue(rig.worked)
             self.assertEqual((rig.fed, rig.drags), ([need - have], ["Blueberry"]))
             self.assertEqual((rig.have, rig.menu, rig.ctx.state["turned"], rig.left()), (need, False, 0, 0))
+
+    def test_strawberries_for_riley_bee(self):
+        rig = self.rig(need=25, have=5, food="Strawberry").go()
+        self.assertEqual((rig.worked, rig.fed, rig.drags), (True, [20], ["Strawberry"]))
 
     def test_off_until_it_is_switched_on(self):
         rig = self.rig(on=False).go()
@@ -177,10 +182,13 @@ class Feeding(unittest.TestCase):
         rig.names = lambda box, name: "Bitterberry" if name == "Blueberry" else name
         self.nothing_fed(rig.go())
         self.assertEqual(rig.drags, [])
-        for name in ("Blueberry", "Blueberries", "B1ueberry", "Biueberry"):
-            self.assertTrue(feeding.is_food(name), name)
-        for name in ("Bitterberry", "Neonberry", "Strawberry", "Blue Extract", "", None):
-            self.assertFalse(feeding.is_food(name), name)
+        for food, names in (("Blueberry", ("Blueberry", "Blueberries", "B1ueberry", "Biueberry")),
+                            ("Strawberry", ("Strawberry", "Strawberries", "5trawberry"))):
+            for name in names:
+                self.assertTrue(feeding.is_food(name, food), name)
+            other = {"Blueberry": "Strawberry", "Strawberry": "Blueberry"}[food]
+            for name in ("Bitterberry", "Neonberry", other, "Blue Extract", "", None):
+                self.assertFalse(feeding.is_food(name, food), name)
 
     def test_a_quest_that_does_not_count_it_is_not_fed_at_once_again(self):
         rig = self.rig()
@@ -196,7 +204,7 @@ class Feeding(unittest.TestCase):
         rig, n = self.rig(), iter(range(100))
         read = lambda ctx, title: [Quest("Bucko Bee", "Picnic", [parse_objective(
             f"Feed 45 Blueberries to your Bees. {next(n)}/45")], 1)]
-        rig.worked = feeding.feed(rig.ctx, TITLE, read)
+        rig.worked = feeding.feed(rig.ctx, rig.title, rig.food, read)
         self.nothing_fed(rig)
 
     def test_stopped_with_the_box_open(self):

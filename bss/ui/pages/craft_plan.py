@@ -215,7 +215,7 @@ class CraftPlanPage:
             every = "Both goals" if len(self.chosen) == 2 else f"All {len(self.chosen)} goals"
             now = self.goal_var.get() if self.goal_var.get() in self.chosen else every
             Choice(tools, [every] + self.chosen, now, lambda v: self.set_goal(ALL_GOALS if v == every else v),
-                   width=17, font=B(10)).pack(side="left")
+                   width=17, font=B(10), pictures=lambda v: self.icons.get(v, 24)).pack(side="left")
         head = None
         if self.chosen:
             top = tk.Frame(page, bg=BG)

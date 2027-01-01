@@ -571,7 +571,7 @@ def trips_for(ctx, read=None):
     from bss.macro import errands, feeding
     return {"turn_in": lambda ctx, plan: errands.talk(ctx, plan.giver, plan.quest and plan.quest.name),
             "ant": lambda ctx, plan: errands.ant_challenge(ctx),
-            "feed": lambda ctx, plan: feeding.feed(ctx, plan.quest.title, read),
+            "feed": lambda ctx, plan: feeding.feed(ctx, plan.quest.title, plan.objective.food, read),
             "booster": lambda ctx, plan: errands.boost(ctx, plan.colour) == "collected"}
 
 

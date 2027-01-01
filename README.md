@@ -56,7 +56,7 @@ items, Ctrl+F filters the page, Alt+Left/Right go back and forward, Page Up/Down
 | `bss_tracker.py` | Starts the tracker |
 | `bss/` | The tracker's code (see Code layout below) |
 | `bss_ocr.ps1` | Windows OCR script. It's the only copy: edit it here, nothing rewrites it |
-| `bss_icons/` | Item pictures, 24, 40 and 80 px |
+| `bss_icons/` | Pictures of items and fields (their stamps), 24, 40 and 80 px |
 | `tools/get_icons.py` | Downloads missing item pictures from the wiki |
 | `tests/` | Tests (`python -m unittest`) |
 | `old/` | Earlier versions, kept for reference. Run them from there, not from the main folder |
@@ -180,8 +180,9 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
 - **Auto-quests** (done once in the game, with Bucko Bee: gathered, turned in, next quest taken): `--auto-quests "Bucko Bee, Riley Bee"` walks to those givers when
   their quest is done, turns it in and takes the next one. Black, Brown and Polar Bear and Honey Bee work the same.
   Quests that need crafting or planters stay for you, and it says so.
-- **Feeding** (done in the game on 2026-12-29: the 45 a quest asked for): `--feed-blueberries`, or the switch under **Quests** on the Macro page,
-  feeds one of your bees the blueberries that a quest of Bucko Bee asks for: exactly as many as are still missing. The number is
+- **Feeding** (done in the game on 2026-12-29: the 45 a quest asked for): `--feed-berries`, or the card under **Quests** on the Macro page,
+  feeds one of your bees the blueberries that a quest of Bucko Bee asks for, or the strawberries of Riley Bee (the same way,
+  but not seen in the game yet): exactly as many as are still missing. The number is
   read back from the game's box before it clicks Feed; if it isn't right, it cancels. Off until you switch it on, as it uses them up.
 - **Dispensers** (blueberry, strawberry and ant pass checked in the game; glue only the way there; the way to
   the Wealth Clock and its prompt too, but not yet collected): `--dispensers "blueberry, strawberry, ant pass, wealth clock"` collects them when they are ready. The
@@ -383,5 +384,5 @@ The plan is to replace them with routes from a recorder of our own.
 The ways home end differently from Natro's: along the hive row only until your own hive's prompt shows, and not to the
 ramp first and back. A few long pushes against a wall end once the picture shows that the character stands.
 
-Recipes and item pictures come from the [Bee Swarm Simulator Wiki](https://bee-swarm-simulator.fandom.com/).
+Recipes, item pictures and the field stamps come from the [Bee Swarm Simulator Wiki](https://bee-swarm-simulator.fandom.com/).
 Bee Swarm Simulator is a Roblox game by Onett; this project isn't affiliated with it.

@@ -33,11 +33,18 @@ NAMES = ["Gummy Boots", "Tide Popper", "Honey", "Blue Extract", "Red Extract", "
          "Honeyday Candles", "Samovar", "Gummy Beacon",
          *(f"{kind} Planter" for kind in ("Plastic", "Candy", "Red Clay", "Blue Clay", "Tacky", "Pesticide",
                                           "Heat-Treated", "Hydroponic", "Petal", "Paper", "Ticket", "Festive"))]
+# A field's picture is the sticker of its stamp
+STAMPS = {**{f: f"{f} Field" for f in ("Sunflower", "Dandelion", "Mushroom", "Blue Flower", "Clover", "Strawberry", "Spider",
+                                       "Bamboo", "Stump", "Cactus", "Rose", "Mountain Top", "Coconut")},
+          "Pineapple": "Pineapple Patch", "Pumpkin": "Pumpkin Patch", "Pepper": "Pepper Patch",
+          "Pine Tree": "Pine Tree Forest"}
+NAMES += [f"{field} Stamp" for field in STAMPS]
 WIKI_FILE = {"Planter of Plenty": "The_Planter_Of_Plenty.png",  # wiki file names that differ from the item name
              "Black Bear": "Black.png", "Brown Bear": "Brown.png", "Polar Bear": "Polar.png", "Honey Bee": "HoneyBee.png",
              "Mother Bear": "MotherBearTrans.png", "Panda Bear": "Panda.png", "Science Bear": "Science.png",
              "Spirit Bear": "SpiritBear.png", "Onett": "Onett2023.png",
-             "Mega Memory Match": "MegaMemoryMatch.png"}
+             "Mega Memory Match": "MegaMemoryMatch.png",
+             **{f"{field} Stamp": f"Hivesticker_{name.lower().replace(' ', '_')}_stamp.png" for field, name in STAMPS.items()}}
 # The part to use, as shares of the trimmed picture: a whole bear, or a bee with both wings, is too small at 24 pixels
 PART = {"Black Bear": (0, 0, 0.77, 0.56), "Brown Bear": (0.16, 0, 0.88, 0.52), "Polar Bear": (0.12, 0, 0.92, 0.485),
         "Mother Bear": (0, 0, 0.80, 0.405), "Panda Bear": (0.08, 0, 0.92, 0.55), "Science Bear": (0.09, 0, 0.90, 0.51),

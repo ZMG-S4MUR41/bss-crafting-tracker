@@ -1,9 +1,10 @@
-"""Feeds the bees the blueberries that a quest of Bucko Bee asks for ("Feed 45 Blueberries to your Bees."): as many as are
-still missing, not one more. Off until it is switched on (settings: feed_blueberries), as it uses them up.
+"""Feeds the bees the berries that a quest of Bucko Bee or Riley Bee asks for ("Feed 45 Blueberries to your Bees.", "Feed 25
+Strawberries to your Bees."): as many as are still missing, not one more. Off until it is switched on (settings:
+feed_berries), as it uses them up. Blueberries were fed in the game on 2026-12-29; strawberries not yet.
 
-    python -m bss.macro.feeding look      at your hive: opens the game's box for a blueberry, says what it reads, cancels
+    python -m bss.macro.feeding look      at your hive: opens the game's box for a berry, says what it reads, cancels
 
-One blueberry is dragged out of the item menu onto a bee in the hive; the game then asks how many. The number is typed as
+One berry is dragged out of the item menu onto a bee in the hive; the game then asks how many. The number is typed as
 text and not with the number keys, which would use what lies on the hotbar should the box not have the keyboard. A 1 stands
 in the box when it opens (2026-12-29), and the game corrects what is typed at once: no leading 0, never more than there are.
 So first 00 is typed: the 1 has to become 10 or 100, else the box hasn't the keyboard. That is erased and the number typed.
@@ -23,12 +24,10 @@ from pathlib import Path
 from bss.core.contracts import StopRequested
 from bss.macro.engine import TaskFailed
 from bss.macro.errands import MOST_RETRY_S, RETRY_S, _lines, close_items, open_items
-from bss.macro.quests import _slips, feeds, left_to_feed
+from bss.macro.quests import BERRIES, _slips, feed_errand, feeds, left_to_feed
 from bss.macro.tasks import note, on_pad, orient_at_hive, turn, turn_back, walk_home
 from bss.tracker import inventory_counts, inventory_grid
 
-FOOD = "Blueberry"
-ERRAND = "feed"       # its name in errands.ErrandState
 SHORT_S = 3600        # with too few of them: until it looks again
 SPOTS = ((0.5, 0.27), (0.46, 0.33), (0.54, 0.33), (0.5, 0.2), (0.5, 0.41))  # of the window, where the hive's bees are
 BOX = 320, 200, 200   # pixels to each side of the window's middle, above it and below it: where the box opens
@@ -184,35 +183,40 @@ def type_number(ctx, box, amount):
 
 # ------------------------------------------------------------------ the item menu
 
-def is_food(name):
-    """Whether the name beside the pointer is the blueberry's: none of the other berries is as near to it."""
+def many(food):
+    """"blueberries"."""
+    return food.lower().removesuffix("y") + "ies"
+
+
+def is_food(name, food):
+    """Whether the name beside the pointer is this berry's: none of the others is as near to it."""
     letters = re.sub(r"[^a-z]", "", (name or "").lower())
-    return bool(letters) and min(_slips(n, letters) for n in ("blueberry", "blueberries")) <= 1
+    return bool(letters) and min(_slips(n, letters) for n in (food.lower(), many(food))) <= 1
 
 
-def find_food(ctx):
+def find_food(ctx, food):
     """(its cell, the page, how many there are or None) in the open item menu, by its picture and its name; or None."""
     from bss.macro.planters import name_shown, pages
     for page in pages(ctx):
         for cell in page.cells:
-            if inventory_grid.item_in(page.crop, cell) == FOOD and is_food(name_shown(ctx, cell)):
+            if inventory_grid.item_in(page.crop, cell) == food and is_food(name_shown(ctx, cell), food):
                 read = inventory_counts.read(page.crop, cell)
                 return cell, page, read[0] if read else None
     return None
 
 
-def open_box(ctx, cell, page):
+def open_box(ctx, food, cell, page):
     """Drag one onto the bees until the game asks how many: the Box, or None. A drag that hits none uses nothing up."""
     from bss.macro.planters import middle_of, name_beside, name_shown, shot, unmoved
     at = middle_of(cell)
     for sx, sy in SPOTS:
         frame = ctx.frame()
-        if frame is None or not is_food(name_shown(ctx, cell)):
+        if frame is None or not is_food(name_shown(ctx, cell), food):
             return None
 
         def sure():
             """Asked with nothing left to wait for: in a pause the player may have scrolled the list."""
-            if not is_food(name_beside(ctx, at)) or not unmoved(page, shot(ctx)):
+            if not is_food(name_beside(ctx, at), food) or not unmoved(page, shot(ctx)):
                 return False
             ctx.state["feed_open"] = True  # or will be: should it be broken off now, errands.tidy looks
             return True
@@ -251,49 +255,53 @@ def tidy_up(ctx):
 
 
 def missing(ctx, title, read):
-    """How many this quest still asks for, read twice alike just now; None: can't be told."""
+    """(the berry, how many of it this quest still asks for), read twice alike just now; None: can't be told."""
     seen = []
     for _ in range(3):
         quest = next((q for q in read(ctx, title) or () if q.title == title), None)
         found = [o for o in quest.objectives if feeds(quest, o)] if quest else []
         if len(found) == 1:
-            seen.append(0 if found[0].done else left_to_feed(found[0]))
-            if len(seen) > 1 and seen[-1] is not None and seen[-1] == seen[-2]:
+            seen.append((found[0].food, 0 if found[0].done else left_to_feed(found[0])))
+            if len(seen) > 1 and seen[-1][1] is not None and seen[-1] == seen[-2]:
                 return seen[-1]
         ctx.controller.wait(0.5)
     return None
 
 
-def feed(ctx, title, read):
-    """What the quest still asks for, to a bee in the own hive. read(ctx, title) -> quests. True: the quest says it has it."""
+def feed(ctx, title, food, read):
+    """What the quest still asks for of this berry, to a bee in the own hive. read(ctx, title) -> quests. True: the quest says
+    it has it."""
+    errand = feed_errand(food)
+
     def later(why, wait=None, **info):
         """Not again at once, and later each time: it goes home for that."""
-        fails = ctx.state["feed_fails"] = ctx.state.get("feed_fails", 0) + 1
-        ctx.errands.mark(ERRAND, ctx.now(), wait=wait or min(MOST_RETRY_S, RETRY_S * 2 ** (fails - 1)))
+        fails = ctx.state[f"{errand} fails"] = ctx.state.get(f"{errand} fails", 0) + 1
+        ctx.errands.mark(errand, ctx.now(), wait=wait or min(MOST_RETRY_S, RETRY_S * 2 ** (fails - 1)))
         note(ctx, "fed", worked=False, message=f"feeding: {why}", **info)
         return False
-    if ctx.settings.get("feed_blueberries") is not True:
+    if ctx.settings.get("feed_berries") is not True:
         return later("switched off")
-    ctx.errands.mark(ERRAND, ctx.now(), wait=RETRY_S)  # first: whatever goes wrong, not again at once
+    ctx.errands.mark(errand, ctx.now(), wait=RETRY_S)  # first: whatever goes wrong, not again at once
     face_the_hive(ctx)
     clicked = False
     try:
-        amount = missing(ctx, title, read)
-        if amount is None:
+        asked = missing(ctx, title, read)
+        if asked is None or asked[0] != food:
             return later("how many are missing couldn't be read twice alike")
+        amount = asked[1]
         if amount:
             if not open_items(ctx):
                 return later("the item menu couldn't be opened")
-            found = find_food(ctx)
+            found = find_food(ctx, food)
             if not found:
-                return later("no blueberries were found in the item menu")
+                return later(f"no {many(food)} were found in the item menu")
             cell, page, have = found
             if have is not None and have < amount:
-                return later(f"{amount} blueberries are asked for and you have {have}", SHORT_S)
-            box = open_box(ctx, cell, page)
+                return later(f"{amount} {many(food)} are asked for and you have {have}", SHORT_S)
+            box = open_box(ctx, food, cell, page)
             if not box:
                 return later("the game didn't ask how many")
-            note(ctx, "feeding", amount=amount, have=have, text=box.text)
+            note(ctx, "feeding", food=food, amount=amount, have=have, text=box.text)
             if not type_number(ctx, box, amount):
                 return later("the number couldn't be entered, so nothing was fed")
             ctx.click(*box.feed)  # once: a second click could feed them twice
@@ -303,24 +311,24 @@ def feed(ctx, title, read):
         stopped = isinstance(sys.exc_info()[1], StopRequested)
         if not stopped:  # else no click any more; what is open is remembered
             tidy_up(ctx)
-    left = missing(ctx, title, read) if clicked else 0
-    if left:
-        return later(f"{amount} were fed, but the quest still asks for {left}")
+    left = missing(ctx, title, read) if clicked else (food, 0)
+    if left and left[1]:
+        return later(f"{amount} were fed, but the quest still asks for {left[1]}")
     if left is None:
         return later(f"{amount} were fed; the quest couldn't be read after it")
-    ctx.errands.mark(ERRAND, ctx.now(), wait=0)
-    ctx.state["feed_fails"] = 0
-    note(ctx, "fed", worked=True, amount=amount, food=FOOD, quest=title)
+    ctx.errands.mark(errand, ctx.now(), wait=0)
+    ctx.state[f"{errand} fails"] = 0
+    note(ctx, "fed", worked=True, amount=amount, food=food, quest=title)
     return True
 
 
-def show_box(ctx):
+def show_box(ctx, food):
     """For "look": what it makes of the game's box. Feeds nothing."""
     face_the_hive(ctx)
     try:
-        found = open_items(ctx) and find_food(ctx)
+        found = open_items(ctx) and find_food(ctx, food)
         note(ctx, "look", food=found and found[0], count=found and found[2])
-        box = found and open_box(ctx, *found[:2])
+        box = found and open_box(ctx, food, *found[:2])
         note(ctx, "look", box=box or None, number=box and number_in(ctx, box))
         if box:
             note(ctx, "look", typed=type_number(ctx, box, 45), number=number_in(ctx, box))
@@ -331,8 +339,9 @@ def show_box(ctx):
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(prog="python -m bss.macro.feeding", description="Try the feeding out; nothing is fed")
-    ap.add_argument("command", choices=("look",), help="open the game's box for a blueberry, type a number into it, cancel")
-    ap.parse_args(argv)
+    ap.add_argument("command", choices=("look",), help="open the game's box for a berry, type a number into it, cancel")
+    ap.add_argument("food", nargs="?", choices=tuple(BERRIES.values()), default="Blueberry")
+    args = ap.parse_args(argv)
     from bss.macro import live, settings as macro_settings
     settings = macro_settings.load()
     settings["webhook"]["on"] = settings["bot"]["on"] = False  # a look is no news for Discord
@@ -349,7 +358,7 @@ def main(argv=None):
 
         def run(self, ctx):
             self.over = True
-            show_box(ctx)
+            show_box(ctx, args.food)
             ctx.controller.stop.set()
     ctx = live.run(settings, trial=lambda *a, **k: Look())
     print("ended:", getattr(ctx, "result", "stopped"))
