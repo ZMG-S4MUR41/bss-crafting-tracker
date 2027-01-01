@@ -11,7 +11,8 @@ from unittest import mock
 
 from bss.macro import lookout as lo
 from bss.macro.buffbar import LASTS, Buff
-from bss.macro.course import (AGAIN_S, ASIDE, CHANGES, FORGET_S, HIVES, LINK, MISSED, PURSE, SAY_S, SURE, WISH, Course, need,
+from bss.macro.bubbles import STAR_S
+from bss.macro.course import (AGAIN_S, ASIDE, B_AGAIN_S, B_MISSED, CHANGES, FORGET_S, HIVES, LINK, MISSED, PURSE, SAY_S, SURE, WISH, Course, need,
                               rejoin, way, worth)
 from bss.macro.engine import load_fields
 from bss.macro.leash import MARGIN, WalkingHands
@@ -285,6 +286,80 @@ class Choice(unittest.TestCase):
 
 
 FRESH, ENDING, HALF = Buff(10, 14.0), Buff(10, 2.0), Buff(5, 14.0)
+
+
+class Bubbles(unittest.TestCase):
+    """Only for a blue hive, in a stay for pollen, while its Pop Star is on."""
+
+    def course(self, star=True, hive="blue", pollen=True, **kw):
+        course = Course(hive, pollen=pollen, **kw)
+        course.buffed({"pop_star": star}, 0.0)
+        return course
+
+    def next(self, course, *tokens, t=0.0):
+        course.saw(tokens, NOWHERE, t)
+        return course.next(t, NOWHERE, NOWHERE, NOWHERE, anywhere)
+
+    def test_when(self):
+        ball = ("bubble", (4.0, 0.0), 1.0)
+        self.assertEqual(self.next(self.course(), ball).kind, "bubble")
+        self.assertIsNone(self.next(self.course(star=False), ball))
+        self.assertIsNone(self.next(self.course(pollen=False), ball))
+        for hive in ("red", "white", "mixed"):
+            self.assertIsNone(self.next(self.course(hive=hive), ball))
+        self.assertIsNone(self.next(Course("blue", pollen=True), ball))
+
+    def test_a_moment_after_it_was_seen_last(self):
+        course = self.course()
+        self.assertTrue(course.starry(STAR_S))
+        self.assertIsNone(self.next(course, ("bubble", (4.0, 0.0), 1.0), t=STAR_S + 0.1))
+
+    def test_a_golden_one_before_another_and_the_best_tokens_before_both(self):
+        golden, plain = ("gold_bubble", (0.0, 4.0), 1.0), ("bubble", (0.0, -4.0), 1.0)
+        self.assertEqual(self.next(self.course(), plain, golden).kind, "gold_bubble")
+        for kind in ("balloon", "blue_bomb", "blue_boost"):
+            self.assertEqual(self.next(self.course(), golden, (kind, (4.0, 0.0), 1.0)).kind, kind)
+        self.assertEqual(self.next(self.course(wish={"white"}), golden, ("focus", (5.0, 0.0), 1.0)).kind, "focus")
+
+    def test_less_where_no_flowers_are_blue(self):
+        for kind in ("bubble", "gold_bubble"):
+            rose, pine = (worth(kind, "blue", None, field=field_mix(f)) for f in ("Rose", "Pine Tree"))
+            self.assertLess(rose, 0.6 * pine)
+
+    def test_a_token_under_a_bubble_is_something_else(self):
+        course = self.course()
+        self.next(course, ("bubble", (4.0, 0.0), 1.0), ("blue_bomb", (4.2, 0.0), 1.0))
+        self.assertEqual(sorted(s.kind for s in course.spots), ["blue_bomb", "bubble"])
+
+    def test_a_new_one_may_come_where_one_burst(self):
+        course, ball = self.course(), ("bubble", (4.0, 0.0), 1.0)
+        course.set_out(self.next(course, ball))
+        course.arrived(0.0)
+        self.assertIsNone(self.next(course, ball, t=1.0))
+        self.assertEqual(self.next(course, ("blue_bomb", (4.0, 0.0), 1.0), t=1.0).kind, "blue_bomb")
+        course.buffed({"pop_star": True}, B_AGAIN_S + 0.1)
+        self.assertLess(B_AGAIN_S, AGAIN_S)
+        self.next(course, ball, t=B_AGAIN_S + 0.1)
+        self.assertIn("bubble", [s.kind for s in course.spots])
+
+    def test_burst_it_is_soon_given_up(self):
+        course = self.course()
+        self.next(course, ("bubble", (4.0, 0.0), 1.0))
+        for n in range(B_MISSED):
+            course.saw([], NOWHERE, 0.3 * (n + 1))
+        self.assertEqual(course.spots, [])
+
+    def test_the_stars_are_counted(self):
+        course = self.course()
+        for t in (1.0, 40.0, 60.0, 61.0):
+            course.buffed({"pop_star": t != 40.0}, t)
+        self.assertEqual(course.report()["pop_stars"], 2)
+        self.assertNotIn("pop_stars", self.course(star=False).report())
+
+    def test_the_buffs_are_read_as_before(self):
+        course = self.course(buffs=True)
+        course.buffed({"pop_star": True, "focus": Buff(3, 9.0)}, 1.0)
+        self.assertEqual(course.buffs.at(1.0), {"focus": Buff(3, 9.0)})
 
 
 class ByBuffs(unittest.TestCase):
@@ -636,6 +711,44 @@ class Buffed(Meadow):
         return self.stacks.get(name, 0) / self.looked
 
 
+class Starry(Buffed):
+    """A Pop Star for 45 of every 100 seconds; then a bubble every second and a half, there for 4 seconds."""
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        self.balls, self.burst, self.blown, self.next_ball = [], 0, 0, 0.0
+
+    def star(self, t):
+        return t % 100 < 45
+
+    def advance(self):
+        super().advance()
+        now, luck = self.clock.now(), self.luck
+        while self.next_ball <= now:
+            self.next_ball += luck.expovariate(1 / 1.5)
+            if self.star(now):
+                self.balls.append((luck.choice(("bubble", "bubble", "gold_bubble")), self.x + luck.gauss(0, 5),
+                                   self.y + luck.gauss(0, 5), now + 4))
+                self.blown += 1
+        for ball in list(self.balls):
+            if math.dist(ball[1:3], (self.x, self.y)) <= 1.6:
+                self.burst += 1
+                self.balls.remove(ball)
+            elif ball[3] < now:
+                self.balls.remove(ball)
+
+    def tokens_seen(self):
+        out = super().tokens_seen()
+        if self.sight and self.sight.overhead and self.sight.bubbles():
+            for kind, x, y, _until in self.balls:
+                dx, dy = spin((x - self.x, y - self.y), -self.turn)
+                if abs(dx) < 9 and abs(dy) < 7 and self.luck.random() < 0.6:
+                    out.append(Token(kind, dx + self.luck.gauss(0, 0.2), dy + self.luck.gauss(0, 0.2), 0.94))
+        return out
+
+    def buffs_seen(self, t):
+        return ({**super().buffs_seen(t)[0], "pop_star": self.star(t) and self.sight.bubbles()},)
+
+
 class Stay(test_leash.Gathering):
     """Whole gathers. LAP comes back to where it begins; WIDE is as wide as the field."""
     LAP = "nm_Walk(4, RightKey)\nnm_Walk(6, FwdKey)\nnm_Walk(8, LeftKey)\nloop 2 {\nnm_Walk(3, BackKey)\n" \
@@ -715,6 +828,25 @@ class Stay(test_leash.Gathering):
             self.assertRegex(self.said(w, "tokens")[0]["by_buffs"], r"^[1-9]\d* others gone to, \d+ left$")
             self.assertEqual(self.said(was, "tokens_by_buffs"), [])
             self.assertTrue(1 <= len(self.said(w, "tokens_by_buffs")) <= 1 + w.clock.now() / SAY_S)
+
+    def test_bubbles_while_the_pop_star_is_on(self):
+        """In a stay for pollen more of them burst than by chance, and the pattern goes on; in any other stay none is gone to."""
+        shares, cells = [], []
+        for pollen in (False, True):
+            def prepare(world, ctx, pollen=pollen):
+                world.task.pollen = pollen
+            burst = blown = often = 0
+            for seed in range(3):
+                w = self.stay(self.WIDE, seed=seed, tokens={"buffs": True}, meadow=Starry, prepare=prepare, home=True)
+                self.assertIsNone(w.failed)
+                self.assertLess(w.out, 0.5)
+                said = self.said(w, "tokens")[0]
+                self.assertEqual(("pop_stars" in said, "bubble" in said["kinds"]), (pollen, pollen))
+                burst, blown, often = burst + w.burst, blown + w.blown, often + len(w.cells)
+            shares.append(burst / blown)
+            cells.append(often)
+        self.assertGreater(shares[1], 1.25 * shares[0])
+        self.assertGreater(cells[1], 0.85 * cells[0])
 
     def test_no_way_for_a_boost_that_is_full_and_fresh(self):
         """Nothing but Blue Boost, and the bar says all the time that it is full and has just come."""

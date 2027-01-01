@@ -43,6 +43,7 @@ JOIN = 2.5     # tiles beside its start that a round's first stretch makes up fo
 CLOSE = 0.3    # tiles from a token, or from the way back to the pattern, that count as there
 LEGS = 30      # stretches at most on the way to one of them: each ends with a picture, so after some 10 seconds
 AT_TOKEN = 0.5  # and from a token that is walked to: the game takes them from about 1 tile
+AT_BUBBLE = 1.0  # and from the middle of a bubble, which reaches 2 tiles round it and bursts when it is touched
 ON_WAY = 0.75   # and on the way back to the pattern's: from there its next stretch leads on to where it should end
 GLIDE_S = 0.1   # a pattern's pause of up to so long with nothing held is left out: Natro's patterns have 20 to 35 ms after
 #                 every step and turn, to let a key go. The next step's keys simply take over
@@ -563,8 +564,8 @@ class WalkingHands(LeashedHands):
                 self.how_late(before, gone)
                 self.put_right(before, gone)
                 self.moved_tokens([a - b for a, b in zip(track.place, before)])
+            self.note_buffs(buffs, t)  # first: whether the Pop Star is on says whether bubbles count
             self.note_tokens(tokens, t)
-            self.note_buffs(buffs, t)
             if self.course and self.course.coconuts and stacks:
                 self.course.coconuts.haste(stacks[1], t)
         if track.turn_lost:  # maybe (Track.check_turns): turn more slowly from now on, as before 2026-12-23
@@ -699,7 +700,7 @@ class WalkingHands(LeashedHands):
                 course.set_out(token)
                 self.say_why()
                 self.go(lambda: token.place if course.there() and leash.holds(token.place) and not better() else None,
-                        AT_TOKEN)
+                        AT_BUBBLE if token.ball else AT_TOKEN)
                 if better():
                     course.put_off()
                     continue

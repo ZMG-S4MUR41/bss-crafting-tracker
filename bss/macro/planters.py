@@ -689,6 +689,7 @@ class PlanterTask(Task):
         c, state, watch, field = ctx.controller, ctx.state, ctx.vicious, slot.field
         view = natro_field(field)[0]
         gather = self.make_gather(field, self.gather_minutes or 1)
+        gather.pollen = False  # it is there for what the planter dropped
         spot = tuple(gather.spot) if gather.ahk else field_middle(field)
         state["where"] = "arriving"
         ctx.runner.run(self.ways[field])

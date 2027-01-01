@@ -97,6 +97,7 @@ class GatherTask(Task):
     CENTRED = 8.0  # tiles; see natro_start
     LITTLE_S = 6   # with the tool alone, for a little pollen (QuestWatch.little); the sprinkler and all takes 20
     SAY_S = 60     # between two lines in the log about how far the objective is
+    pollen = True      # whether this stay is for pollen: not for fruits, mobs, petals, tokens or what a planter dropped
     for_quest = False  # whether this stay is for a quest (QuestTask says so)
     left_for = None    # why the last stay ended
     placed = False     # whether the picture was sure of the field it stands in (find_middle)
@@ -528,11 +529,13 @@ class GatherTask(Task):
         self.course = None
         if self.tokens and self.overhead and self.lookout:
             petals = self.tokens.get("petals")
-            self.course = Course(**self.tokens) if petals is None else Petals(petals)
+            self.course = Course(**self.tokens, pollen=self.pollen) if petals is None else Petals(petals)
             if self.beside_snail:
                 self.course.first(snail.TOKENS)
         if hasattr(ctx, "sprinkler"):  # what its pictures are looked through for
             ctx.sprinkler.petals = getattr(self.course, "colours", None)
+            bubbles = getattr(self.course, "bubbles", False)
+            ctx.sprinkler.bubbles = lambda: bubbles and not self.beside_snail
 
     def stop_looking(self, ctx):
         if self.above:  # left without a key: whoever walks next from here levels it (face_by_hives, natro_start)
@@ -2317,6 +2320,7 @@ class QuestTask(Task):
             if self.ways and plan is not None:
                 gather.may_go_on = self.stays_out
             gather.for_quest = plan is not None
+            gather.pollen = plan is None or plan.objective.kind == "pollen"
             gather.goes_on = plan is not None and plan.objective.kind != "mob"
             key = self._key(plan.quest, plan.objective) if plan else None
             watched = plan and self.make_watch and key not in self.doubted

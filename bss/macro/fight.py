@@ -14,6 +14,7 @@ FIGHT_S = QuestTask.FIGHT_S  # from the end of the way in until the way home beg
 class FightTask(GatherTask):
     """GatherTask's ways, and between them only the fight."""
 
+    pollen = False
     SIDE = 4.0    # tiles of each step, all of them near the middle
     STOP_S = 0.6  # between two of them
     LAST_S = 1.3  # no other step so shortly before the time is up

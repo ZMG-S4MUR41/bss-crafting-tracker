@@ -1316,7 +1316,8 @@ class MacroPage:
                               [hive.capitalize() for hive in macro_settings.HIVES],
                               lambda v: change(hive=v.lower()), 8)
             self.macro_text(wrap, "Decides with the flowers of the field which tokens are the most useful: a Blue Bomb does "
-                                  "little in Rose. Those a quest needs come before them.", 0)
+                                  "little in Rose. Those a quest needs come before them. While it gathers pollen, a blue "
+                                  "hive also goes for bubbles as long as your Pop Star is on.", 0)
             self.macro_switch(self.macro_row(wrap), "Choose by the buffs that are on", tokens["buffs"],
                               lambda on: change(buffs=on)).pack(side="left")
             self.macro_text(wrap, "A Blue Boost matters more when yours is about to end than when it is full. Off, every "

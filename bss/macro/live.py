@@ -577,12 +577,15 @@ def gather_task(settings, field, names, fields, pattern=None, size=None, reps=No
     elif settings["overhead"] and chosen["on"]:  # with the camera level none are seen
         extra["tokens"] = {"hive": chosen["hive"], "wish": wish, "buffs": chosen["buffs"],
                            "coconuts": chosen["coconuts"], "field": field}
-    return kind(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
+    task = kind(field, route_to, f"wf_{key}" if f"wf_{key}" in names else None, pattern=setup.pattern,
                 size=size or setup.size, reps=reps or setup.reps,
                 until_pct=until_pct or (FULL_BAG if settings["full_bag"] else setup.until_pct),
                 max_minutes=minutes or setup.minutes, sprinkler_key=sprinkler_key, sprinkler_type=sprinkler_type,
                 field_info=info, click=click, check=check, stay=stay, overhead=settings["overhead"],
                 **extra)
+    if settings["mode"] == "fruit":  # there it is about the fruits
+        task.pollen = False
+    return task
 
 
 def trips_for(ctx, read=None):
@@ -643,10 +646,13 @@ def field_eyes(sight, haste, bar=None, coconuts=False):
     """lookout.Lookout's look() -> (places the character may stand in, its Haste, the tokens round it), or None without a
     picture. Made on its thread. sight: the run's SprinklerSight, which knows whether the quest menu is open and whether
     the camera is straight above: only from there are tokens looked for. bar: a buffbar.BuffBar; then the buffs that are
-    on come last, as long as tokens are looked for. coconuts: the falling ones (coconuts.py) come with the tokens."""
+    on come last, as long as tokens are looked for, and with sight.bubbles() whether the Pop Star is; while it is, the bubbles
+    come with the tokens. coconuts: the falling ones (coconuts.py) come with the tokens."""
     drv, turns = ScreenDriver(), itertools.count()
+    star_at = None
 
     def look():
+        nonlocal star_at
         frame = drv.game_frame()
         if frame is None:
             return None
@@ -666,6 +672,14 @@ def field_eyes(sight, haste, bar=None, coconuts=False):
                     tokens = [*tokens, *falling(frame, sight.menu_open)]
             with contextlib.suppress(Exception):  # where it stands and its Haste matter more
                 buffs = (bar.read(frame),) if bar else ()
+            if getattr(sight, "bubbles", None) and sight.bubbles():
+                from bss.macro import bubbles
+                with contextlib.suppress(Exception):
+                    now, star = time.perf_counter(), bubbles.pop_star(frame)
+                    buffs = ({**(buffs[0] if buffs else {}), "pop_star": star},)
+                    star_at = now if star else star_at
+                    if star_at is not None and now - star_at <= bubbles.STAR_S:
+                        tokens = [*tokens, *bubbles.find(frame, sight.menu_open)]
         return sight.places(frame), haste.read(frame), tokens, *buffs
     return look
 

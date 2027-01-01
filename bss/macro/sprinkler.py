@@ -418,6 +418,7 @@ class SprinklerSight:
         self.looks, self.gap, self.enough = looks, gap, enough
         self.menu_open = self.overhead = False
         self.rims = None  # says whether black and orange tokens count by their rims alone (rims.py)
+        self.bubbles = None  # bubbles() says whether those are looked for while the Pop Star is on (bubbles.py)
         self.petals = None  # the colours of petals that are looked for instead of tokens (petals.py)
 
     def look(self, expected, max_drift=MAX_DRIFT):

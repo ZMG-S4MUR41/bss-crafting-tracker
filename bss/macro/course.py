@@ -21,6 +21,7 @@ nothing, whatever the hive. FLOWERS says for which tokens the field's flowers co
 
 import math
 
+from bss.macro.bubbles import BUBBLES, STAR_S
 from bss.macro.buffbar import LASTS, Buffs
 from bss.macro.coconuts import Coconuts, way
 from bss.macro.outline import field_mix
@@ -38,7 +39,10 @@ WORTH = {"balloon": 10, "link": 8, "ticket": 6, "gumdrop": 5.5, "morph": 5.5, "t
          "festive_gift": 7, "festive_blessing": 6, "surprise_party": 10, "gumdrop_barrage": 5.5, "pollen_haze": 5.5,
          "cheer": 5, "buzz_bomb": 5, "inferno": 5, "beamstorm": 5, "glitch": 5, "target_practice": 5, "fuzz_bombs": 4.5,
          "inspire": 4, "glob": 4, "flame_fuel": 3, "scratch": 3, "puppy_love": 3, "map_corruption": 3, "tabby_love": 2,
-         "fetch": 1.5, "rage": 1, "impale": 1, "smiley": 2}
+         "fetch": 1.5, "rage": 1, "impale": 1, "smiley": 2,
+         # No tokens, but walked to like them while a blue hive's Pop Star is on (bubbles.py): each popped is 1 % more blue
+         # pollen for the rest of it, and pollen at once; a golden one brings more. Below a Blue Bomb and a Blue Boost
+         "bubble": 4.5, "gold_bubble": 6}
 HIVES = {"blue": {"blue": 7, "blueberry": 5, "red": 1},
          "red": {"red": 7, "strawberry": 5, "blue": 1},
          "white": {"white": 7, "pineapple": 5, "sunflower_seed": 5, "blue": 2, "red": 2},
@@ -60,7 +64,7 @@ CHANGES = {"blue_boost": ("blue_boost", 0.2, 1.35), "red_boost": ("red_boost", 0
 # Tokens", 2026-12-29). So these go by the flowers of the field. Not in here: Focus, which is for all pollen, and Summon Frog,
 # of which the wiki says nothing like that
 FLOWERS = {"blue_bomb": "blue", "blue_boost": "blue", "blue": "blue", "red_bomb": "red", "red_boost": "red", "red": "red",
-           "white_boost": "white", "blue_sync": "blue", "red_sync": "red"}
+           "white_boost": "white", "blue_sync": "blue", "red_sync": "red", "bubble": "blue", "gold_bubble": "blue"}
 # Without any flower of its colour such a token is worth so many times what it is to the hive: it still counts for what every
 # so many tokens call, as the Pop Star. From so large a share of them on it is worth all of that, and at least so much
 # even to a hive of the other colour. An opinion, as the values above
@@ -93,6 +97,9 @@ MISSED, NEAR = 2 * WAYS, (1.5, 8.0)  # so many pictures in a row without it are 
 #                               character hides it, further off it may be outside the picture
 AGAIN_S = 8.0    # so long a place is left alone after a visit, and AGAIN times longer after each more within KEPT_S:
 AGAIN, KEPT_S = 4, 60.0  # what still looks like a token there is a flower
+# The same for a bubble: it is a ball some 4 tiles across that bursts when it is touched, a new one may come where one was,
+# and every picture is looked through for them
+B_TOUCH, B_MISSED, B_AGAIN_S = 1.3, 3, 2.5
 
 
 def need(buff, name):
@@ -141,7 +148,7 @@ def worth(kind, hive, wish, buffs=None, around=None, bag=None, field=None):
         full = min(1.0, max(0.0, (bag - FULL[0]) / (FULL[1] - FULL[0])))
         if kind in ("honey", "honey_mark"):
             fixed *= 1 + (HONEY_THEN - 1) * full
-        elif group in ("blue", "red", "white"):
+        elif group in ("blue", "red", "white", *BUBBLES):
             fixed *= 1 + (POLLEN_THEN - 1) * full
     return fixed
 
@@ -161,6 +168,7 @@ class Spot:
         self.place, self.last = place, t
         self.votes, self.sure, self.times, self.missed = {}, 0.0, 0, 0
         self.counted = None  # the kind it was put down as in Course.counts
+        self.ball = False  # a bubble: what lies under it is something else
         self.left_lying = False  # only its value without the buffs would have been worth the way
 
     def glimpse(self, kind, place, sure, t):
@@ -184,16 +192,19 @@ class Spot:
 class Course:
     """hive: "blue" | "red" | "white" | "mixed". wish: the kinds a quest needs, or None. One for a stay in a field.
     buffs: whether the ones that are on count as well (buffed, bag). coconuts: whether it goes for falling ones too.
-    field: the field's name, for its flowers."""
+    field: the field's name, for its flowers. pollen: whether the stay is for pollen: only then does a blue hive go for
+    bubbles, while its Pop Star is on."""
 
-    def __init__(self, hive="blue", wish=None, buffs=False, coconuts=False, field=None):
+    def __init__(self, hive="blue", wish=None, buffs=False, coconuts=False, field=None, pollen=False):
+        self.bubbles = pollen and hive == "blue"
+        self.stars, self.star_at = 0, None  # how many Pop Stars there were, and when one was seen last
         self.hive, self.wish, self.field = hive, wish, field_mix(field) if field else None
         self.coconuts = Coconuts() if coconuts else None
         self.buffs, self.bag = Buffs() if buffs else None, None
         self.instead, self.changed = None, [0, 0]  # what hive and field say now; how often they said something else:
         #                                            [gone to another one, one left lying]
         self.news, self.say_next = None, 0.0  # for the log, see told
-        self.spots, self.been = [], []  # been: [place, left alone until, visits, the last one]
+        self.spots, self.been = [], []  # been: [place, left alone until, visits, the last one, a bubble?]
         self.purse, self.tiles = PURSE, 0.0
         self.target = None
         self.counts = {}  # kind -> [seen, gone to, taken on the pattern's way]
@@ -205,13 +216,17 @@ class Course:
         for kind, place, sure in sorted(tokens, key=lambda token: -token[2]):
             if sure < UNSURE or sure < SURE and math.hypot(*place) < MIDDLE:
                 continue
-            near = [s for s in self.spots if s not in found and math.dist(s.place, place) <= SAME]
+            ball = kind in BUBBLES
+            if ball and not self.starry(t):
+                continue
+            near = [s for s in self.spots if s.ball == ball and s not in found and math.dist(s.place, place) <= SAME]
             if near:
                 spot = min(near, key=lambda s: math.dist(s.place, place))
-            elif self._left_alone(place, t) or any(math.dist(s.place, place) <= SAME for s in found):
+            elif self._left_alone(place, t, ball) or any(s.ball == ball and math.dist(s.place, place) <= SAME for s in found):
                 continue
             else:
                 spot = Spot(place, t)
+                spot.ball = ball
                 new.append(spot)
             spot.glimpse(kind, place, sure, t)
             found.add(spot)
@@ -221,7 +236,7 @@ class Course:
             if spot not in found and NEAR[0] < math.dist(spot.place, here) < NEAR[1]:
                 spot.missed += 1
         # Every picture is looked at in one of WAYS ways only (tokens.find, turn), and not all of them see every token
-        self.spots = [s for s in self.spots + new if t - s.last <= FORGET_S and s.missed < MISSED]
+        self.spots = [s for s in self.spots + new if t - s.last <= FORGET_S and s.missed < (B_MISSED if s.ball else MISSED)]
         self.been = [b for b in self.been if t - b[3] < KEPT_S or t < b[1]]
 
     def moved(self, by):
@@ -233,16 +248,21 @@ class Course:
         if self.coconuts:
             self.coconuts.moved(by)
 
-    def _left_alone(self, place, now):
-        return any(now < until and math.dist(at, place) <= SAME for at, until, _n, _last in self.been)
+    def starry(self, t):
+        """Whether the player's Pop Star is on, as far as the pictures tell."""
+        return self.bubbles and self.star_at is not None and t - self.star_at <= STAR_S
+
+    def _left_alone(self, place, now, ball=False):
+        return any(now < until and was == ball and math.dist(at, place) <= SAME for at, until, _n, _last, was in self.been)
 
     def _visited(self, spot, now):
         """Not again to that place for a while, whether or not there was anything."""
         self.spots = [s for s in self.spots if s is not spot]
-        old = next((b for b in self.been if math.dist(b[0], spot.place) <= SAME), None)
+        old = next((b for b in self.been if b[4] == spot.ball and math.dist(b[0], spot.place) <= SAME), None)
         visits = old[2] + 1 if old else 1
         self.been = [b for b in self.been if b is not old]
-        self.been.append([spot.place, now + AGAIN_S * AGAIN ** (min(visits, 4) - 1), visits, now])
+        again = (B_AGAIN_S if spot.ball else AGAIN_S) * AGAIN ** (min(visits, 4) - 1)
+        self.been.append([spot.place, now + again, visits, now, spot.ball])
 
     def _count(self, spot, what=0):
         if not spot.counted:
@@ -251,7 +271,13 @@ class Course:
         self.counts[spot.counted][what] += bool(what)
 
     def buffed(self, read, t):
-        """The buffs a picture of time t showed (buffbar.BuffBar.read)."""
+        """The buffs a picture of time t showed (buffbar.BuffBar.read), with "pop_star" if that was looked for."""
+        if read and "pop_star" in read:
+            read = dict(read)
+            if read.pop("pop_star"):
+                if self.star_at is None or t - self.star_at > 2 * STAR_S:
+                    self.stars += 1
+                self.star_at = t
         if self.buffs:
             self.buffs.saw(read, t)
 
@@ -265,7 +291,7 @@ class Course:
             self.purse, self.tiles = max(0.0, self.purse - tiles), self.tiles + tiles
         else:
             self.purse = min(PURSE, self.purse + EARNS * tiles)
-        for spot in [s for s in self.spots if s is not self.target and math.dist(s.place, here) <= TOUCH]:
+        for spot in [s for s in self.spots if s is not self.target and math.dist(s.place, here) <= (B_TOUCH if s.ball else TOUCH)]:
             if spot.known:
                 self._count(spot, 2)
             self._visited(spot, now)
@@ -293,7 +319,7 @@ class Course:
             off = math.dist(spot.place, back)
             if now - spot.last > FORGET_S or off > ASIDE or not may(spot.place):
                 continue
-            if off <= TOUCH / 2 and share > passed:
+            if off <= (B_TOUCH if spot.ball else TOUCH) / 2 and share > passed:
                 continue  # the pattern walks over it anyway
             more = way(here, spot.place) + left(spot.place) - left(here)
             # What a quest needs doesn't wait until there is enough in the purse
@@ -390,5 +416,7 @@ class Course:
         more = {"by_buffs": "{} others gone to, {} left".format(*self.changed)} if self.buffs else {}
         if self.coconuts:
             more["coconuts"] = self.coconuts.report()
+        if self.stars:
+            more["pop_stars"] = self.stars
         return {"seen": seen, "gone_to": gone, "on_the_way": passed, "tiles": round(self.tiles),
                 "kinds": {kind: f"{c[1] + c[2]} of {c[0]}" for kind, c in sorted(self.counts.items())}, **more}

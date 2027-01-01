@@ -280,6 +280,10 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   Fetch, Glitch and Map Corruption, and less often Fuzz Bombs, Pollen Haze and Puppy Love. Many of these were tried only with
   their icons put into pictures of the game, as not every hive makes them. Others (bear morphs, Tornado, Rain
   Cloud, Triangulate, Mind Hack) it leaves alone.
+- **Bubbles**: with a blue hive, while the macro gathers pollen and your Pop Star is on, it also walks to the bubbles
+  nearby, golden ones first. The Pop Star is read off the buff bar, and the rest of the time bubbles are not looked for. In
+  stays for mobs, petals, tokens, fruits or what a planter dropped it leaves them alone. Balloons are told apart by their
+  colour and the bar that hangs in front of them (`bss/macro/bubbles.py`). Tried on recorded pictures only so far.
 - **Falling coconuts**: seen from above, the green circle where one will land shows some 3 seconds before. The macro walks
   there when it can be in time and stays until the circle is gone, so until it has landed: that turns pollen from your bag into honey and gives Haste.
   Only a token that a quest needs comes first. The switch is "Catch falling coconuts" beside the tokens, in a terminal
