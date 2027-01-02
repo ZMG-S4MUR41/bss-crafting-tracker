@@ -245,6 +245,11 @@ python -m bss.macro import-natro "C:\path\to\NatroMacro"
   honey first when the way home will be a reset, as after most quest givers and machines (`tasks.RESET_BAG`). Less than that is lost
   there, and so is what is in the bag when the character dies. With the switch
   "Make honey only with a full backpack" off, it makes honey after every stay (`tasks.FULL_BAG`).
+- **Somewhere wrong on the way to a field**: the macro resets and goes again from the hive, instead of looking for a way out on
+  foot. It tells by the red walls of the Ticket Shop's tent, by the game refusing the sprinkler there and close by (as in a
+  tunnel), by the message feed naming another field, and by a cannon it can't find twice in a row. Where it only fights mobs and sees
+  no field, neither the feed nor the bag saying anything for 20 seconds counts as well. With 20 % or more in the bag it tries one way
+  on foot first. (`tasks.off_course`; not yet tried in the game.)
 - **Hive balloon**: when the bag is empty after making honey the macro stays at the hive until the balloon over it is used up too, because
   only then does the game give the Balloon Blessing. That takes up to 10 minutes longer; what is left after that stays in
   the balloon for the next visit. A quest that is ready to be handed in ends that stay, unless the last blessing was over

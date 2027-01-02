@@ -436,11 +436,14 @@ class Gathering(unittest.TestCase):
         self.assertGreater(w.reached[2] - w.reached[0], 10)
 
     def test_a_path_that_ends_off_the_field(self):
-        for start in ((0.0, 14.0), (18.5, 0.0), (-18.0, -13.0)):
-            w = gather(self.settings("Mushroom", "nm_Walk(8, RightKey)\nnm_Walk(6, FwdKey)\nnm_Walk(8, LeftKey)\n"
-                                                 "nm_Walk(6, BackKey)"), "Mushroom", 4, start=start)
+        lap = "nm_Walk(8, RightKey)\nnm_Walk(6, FwdKey)\nnm_Walk(8, LeftKey)\nnm_Walk(6, BackKey)"
+        for start in ((0.0, 14.0), (18.5, 0.0)):
+            w = gather(self.settings("Mushroom", lap), "Mushroom", 4, start=start)
             self.assertIsNone(w.failed, start)
             self.assertLess(w.out, 0.5, start)
+        # Past its corner no step close by leads into it, and the picture doesn't show the field: a reset (test_off_course)
+        w = gather(self.settings("Mushroom", lap), "Mushroom", 4, start=(-18.0, -13.0))
+        self.assertIn("not in Mushroom", w.failed)
 
     def test_a_built_in_pattern_goes_round_the_middle(self):
         w = gather(self.settings("Blue Flower"), "Blue Flower", 5)  # its size is only estimated

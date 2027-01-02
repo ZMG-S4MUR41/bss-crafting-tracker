@@ -68,6 +68,7 @@ nm_Walk(4.5, BackKey, RightKey)"""
 STAND_S = 10.0  # a round of the built-in pattern that only stands
 FULL_BAG = 99  # percent; of what the bag holds, which goes on filling past it for a moment
 RESET_BAG = 20  # percent: with so much in it honey is made before a trip that ends in a reset, which empties the bag
+NO_FIELD = "no field seen"  # what middle.py says when no picture shows enough of one
 
 
 class GatherTask(Task):
@@ -101,6 +102,7 @@ class GatherTask(Task):
     for_quest = False  # whether this stay is for a quest (QuestTask says so)
     left_for = None    # why the last stay ended
     placed = False     # whether the picture was sure of the field it stands in (find_middle)
+    unseen = False     # whether it showed no field at all. Not enough to say that it isn't one: 28 of 29 times it was
     stayed = None      # and how many seconds it was in the field, without the ways
     ASTRAY_S = 12  # seconds the feed has to name only other fields: near an edge it does so for a moment
     above, course = False, None  # whether the camera is straight above; what is known of the tokens, during a stay
@@ -224,7 +226,7 @@ class GatherTask(Task):
         if way and not self.hopped:
             walk_home(ctx)
         if not self.hopped:
-            ctx.runner.run(self.route_to)
+            to_field(ctx, self.route_to, self.field)
         elif way["by"]:
             ctx.state["field_here"] = None  # until it is seen to be there
             turn_back(ctx)
@@ -793,7 +795,7 @@ class GatherTask(Task):
             note(ctx, "field", here=names[0])
         elif when - self.other_since >= self.ASTRAY_S:
             ctx.state["field_here"] = names[0]
-            raise TaskFailed(f"landed in {names[0]}, not {self.field}")
+            raise off_course(ctx, f"landed in {names[0]}, not {self.field}")
 
     def carry_on(self, ctx, fresh=15):
         """hold_place with a lookout: the count is as good as it gets, so there is nothing to stand still for, and the
@@ -940,7 +942,7 @@ class GatherTask(Task):
         if quiet and self.elsewhere < 2:
             return
         ctx.state["field_here"] = names[0]
-        raise TaskFailed(f"landed in {names[0]}, not {self.field}")
+        raise off_course(ctx, f"landed in {names[0]}, not {self.field}")
 
     def check_gathering(self, ctx, looks=5, gap=1.5):
         """Fail when nothing says the character is in a field: the sprinkler isn't in sight, the feed names
@@ -962,7 +964,7 @@ class GatherTask(Task):
                 ctx.controller.wait(gap)
         if not self.arrived:
             ctx.state["field_here"] = None  # the way home mustn't start from a field it never reached
-        raise TaskFailed(f"no pollen coming in: not in {self.field}")
+        raise off_course(ctx, f"no pollen coming in: not in {self.field}")
 
     def landmark(self, ctx):
         """What finds the player's sprinkler in the picture, or None: only the Supreme Saturator's look is known, and
@@ -1153,7 +1155,7 @@ class GatherTask(Task):
         self.go(ctx, self.home)
         self.next_round(ctx)
         if not found and not self.still_gathering(ctx):
-            raise TaskFailed(f"sprinkler lost, and nothing says this is {self.field}")
+            raise off_course(ctx, f"sprinkler lost, and nothing says this is {self.field}")
 
     def look_where(self, ctx):
         """Between two rounds, for sprinklers whose look isn't known, and for none at all: every FIELD_S look where in the
@@ -1168,7 +1170,7 @@ class GatherTask(Task):
         self.go(ctx, self.home if self.ahk else self.goal())
         self.next_round(ctx)
         if not found and not self.still_gathering(ctx):
-            raise TaskFailed(f"nothing says this is {self.field}")
+            raise off_course(ctx, f"nothing says this is {self.field}")
 
     def place_by_field(self, ctx):
         """Put the count of steps right by what the picture shows of the field and what is round it (middle.py): the
@@ -1341,7 +1343,7 @@ class GatherTask(Task):
         off, looks, why = walk_to_middle(look, step, counted, beside(self.field) if refused else None)
         if self.steps:
             self.steps.place = middle
-        self.placed = not why
+        self.placed, self.unseen = not why, why.startswith(NO_FIELD)
         if why:
             note(ctx, "warn", task=self.name, message=f"not sure where the middle of {self.field} is ({why}): walked "
                                                       f"{off}, the sprinkler may stand off it")
@@ -1350,7 +1352,9 @@ class GatherTask(Task):
             if self.field not in names:
                 # Home from there: it got stuck at that field's edge (looking for the hives from there took four minutes)
                 ctx.state["field_here"] = names[0] if names else self.hopped
-                raise onward.Astray(f"not seen to be in {self.field} after the walk from the field beside it")
+                why = f"not seen to be in {self.field} after the walk from the field beside it"
+                off_course(ctx, why)
+                raise onward.Astray(why)
         else:
             note(ctx, "middle", field=self.field, was_off=off, looks=looks, counted=tuple(round(v, 1) for v in counted))
         return True
@@ -1406,9 +1410,10 @@ class GatherTask(Task):
     def place_once(self, ctx, step=8.0, further=11.0, first=(0.0, 0.0), press=None):
         """Place the sprinkler: one press. Only when the game itself refuses because the character isn't in a
         field (the way in can end on the grass beside it) look round once more, knowing that, and press again where that
-        led. Refused there too, move over and press again, first close by and then in a circle further out. No field is
-        less than 17 tiles wide, so a step doesn't lead past its middle. A refused press places nothing, so there is
-        never more than one.
+        led. Refused there too, move over and press again close by. In a circle further out only when the picture was sure
+        of the field: in 465 visits (until 2027-01-01) that never found one, and who ended in a tunnel would walk about
+        in there. No field is less than 17 tiles wide, so a step doesn't lead past its middle. A refused press places
+        nothing, so there is never more than one.
         first: where from the spot to begin; press: what to do instead of the one press. Both for place_group."""
         at, looked = (0.0, 0.0), False
         self.refused, self.already = [], False
@@ -1416,8 +1421,10 @@ class GatherTask(Task):
         slant = further * math.sqrt(0.5)
         circle = ((slant, slant), (0.0, further), (-slant, slant), (-further, 0.0), (-slant, -slant), (0.0, -further),
                   (slant, -slant), (further, 0.0))
-        places = [(first[0] + x, first[1] + y) for x, y in (*near, *circle)]
-        while places:
+        places, far = [[(first[0] + x, first[1] + y) for x, y in some] for some in (near, circle)]
+        while places or self.placed and far:
+            if not places:
+                places, far = far, []
             x, y = places.pop(0)
             self.step(ctx, x - at[0], y - at[1])
             at = (x, y)
@@ -1428,6 +1435,8 @@ class GatherTask(Task):
                      moved=self.moved)
                 self.arrived = True  # in a field, so the way home starts from it
                 return
+            if ctx.detect("in_tent") is True:
+                break
             if not looked and self.back_to_spot(ctx):
                 places.insert(0, at)
                 at = (0.0, 0.0)
@@ -1435,7 +1444,7 @@ class GatherTask(Task):
                 self.refused.append(at)
             looked = True
         ctx.state["field_here"] = None
-        raise TaskFailed(f"not in {self.field}: the game won't let a sprinkler be placed here")
+        raise off_course(ctx, f"not in {self.field}: the game won't let a sprinkler be placed here")
 
     def back_to_spot(self, ctx):
         """Refused where the sprinkler should go: look round again and walk to where that is. False if it can't look."""
@@ -2329,6 +2338,7 @@ class QuestTask(Task):
         except (RouteFailed, RouteError) as e:
             note(ctx, "warn", message=f"on the way from {here} to {plan.field}: {e}")
             ctx.state["field_here"] = None
+            off_course(ctx, f"the way from {here} to {plan.field} went wrong")
             walk_home(ctx, bag=at["bag"])
             ctx.state["need_convert"] = True
             return None
@@ -2877,6 +2887,29 @@ def honey_first(ctx):
             note(ctx, "warn", message=f"not converted before the reset: {e}")
 
 
+def off_course(ctx, why):
+    """The character isn't where the way to a field should have taken it, or nobody knows where it is: the next way home
+    (_walk_home) is a reset, then. Returns the failure to raise."""
+    ctx.state["off_course"] = why
+    return TaskFailed(why)
+
+
+def to_field(ctx, route, field):
+    """The way from the hive to a field. When it breaks off, or ends in the Ticket Shop's tent or still at the hive, the
+    character is anywhere but there (off_course). Another wrong place looks like none: the game tells, which refuses the
+    sprinkler there, or the feed, which names another field or none."""
+    ctx.state.pop("off_course", None)
+    try:
+        ctx.runner.run(route)
+    except RouteFailed:
+        off_course(ctx, f"the way to {field} went wrong")
+        raise
+    if ctx.detect("in_tent") is True:
+        raise off_course(ctx, f"in the Ticket Shop's tent, not {field}")
+    if getattr(ctx.detect, "prompt_up", bool)() and at_hive(ctx.detect):  # the prompt of a planter shows in a field, too
+        raise off_course(ctx, f"still at the hive, not in {field}")
+
+
 @expected  # a reset says "You died!" too
 def reset_to_hive(ctx, attempts=3):
     """Run the reset_to_hive route, trying again on failure; afterwards the player is at the hive."""
@@ -2905,7 +2938,7 @@ def after_death(ctx, bag=None, respawn_s=10):
     when no direction stands out. Without its pad seen it may still be in the field: _walk_home looks for the hives."""
     c = ctx.controller
     c.release_all()
-    ctx.state.update(where="walking", facing_unknown=True, turned=0, field_here=None, converting=False)
+    ctx.state.update(where="walking", facing_unknown=True, turned=0, field_here=None, converting=False, off_course=None)
     for _ in range(respawn_s):  # 3 to 7 seconds; at once when it was noticed late
         c.wait(1)
         if at_hive(ctx.detect):
@@ -2941,8 +2974,12 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     the message feed): that field's walk-home route, which ends by finding "Make Honey" on the row and
     falls back to home_approach (line up on the hive walls and the ramp, look again). done: how many of that
     route's steps are walked already.
+    Ended somewhere wrong on the way to a field (state["off_course"]), a reset at once, as the user asked on 2027-01-02:
+    from the Ticket Shop's tent or beside the wrong field the ways home took two to four minutes. With RESET_BAG or more
+    in the bag, one of them is tried first.
     With the camera facing any way (state["facing_unknown"]) the hives tell which, when it is near them."""
     failed, tried = getattr(ctx.runner, "failed", None), getattr(ctx.runner, "tried", ())
+    astray = ctx.state.pop("off_course", None)
     turn_back(ctx)  # a pattern may have turned the camera
     on_pad, field = at_hive(ctx.detect), ctx.state.get("field_here")
     if ctx.state.get("facing_unknown") and face_by_hives(ctx, near=on_pad):
@@ -2950,6 +2987,10 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
     if on_pad and not ctx.state.get("facing_unknown"):
         ctx.state["where"] = "hive"
         return "already"
+    if astray and bag is None:
+        bag = read_bag(ctx)
+    if astray and (bag is None or bag < RESET_BAG):
+        return reset_home(ctx, bag, astray)
     if field is None and ask_feed and getattr(ctx, "field_here", None):
         field = ctx.field_here()
     # Facing any way (see below) a field's way home is a blind walk too: 2026-12-22, started in Sunflower, it
@@ -2995,8 +3036,9 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
         + (["leave_cannon"] if failed in AT_CANNON and not up_there else []) + ["leave_alcove"] + scan + ["unstick"]
     if up_there and tries:  # home_approach from up there runs along behind the hives' posts, where no prompt shows (2026-12-31)
         tries.insert(0, "leave_cannon")
-    in_tent = False
-    while tries:
+    in_tent, most = False, len(tries) + 2 if not astray else 0 if names else 1
+    while tries and most:
+        most -= 1
         if not in_tent and tries[0] != "leave_cannon" and ctx.detect("in_tent") is True:
             in_tent = True  # the others all begin backwards, deeper into it; leave_cannon goes out through its door first
             tries.insert(0, "leave_cannon")
@@ -3020,8 +3062,11 @@ def _walk_home(ctx, bag=None, ask_feed=True, done=0):
         ctx.state.update(where="hive", field_here=None)
         note(ctx, "home", how=how, bag=bag)
         return how
-    why = "camera direction unknown" if ctx.state.get("facing_unknown") else \
-        "lost" if not names else "walk home failed"
+    return reset_home(ctx, bag, astray or ("camera direction unknown" if ctx.state.get("facing_unknown") else
+                                           "lost" if not names else "walk home failed"))
+
+
+def reset_home(ctx, bag, why):
     note(ctx, "home", how="reset", bag=bag, why=why)
     reset_to_hive(ctx)
     ctx.state["field_here"] = None

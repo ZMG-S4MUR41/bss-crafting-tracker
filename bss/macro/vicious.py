@@ -28,7 +28,7 @@ from bss.macro.leash import MARGIN
 from bss.macro.middle import walk_to_middle
 from bss.macro.quests import _shape, _slips
 from bss.macro.settings import field_half, field_middle, natro_field
-from bss.macro.tasks import note, turn, walk_home
+from bss.macro.tasks import note, to_field, turn, walk_home
 
 # The fields, the easy and near ones first: (how many bees a hive must have more than; the way through: how often there
 # and back, how wide, tiles from one line to the next)
@@ -368,7 +368,7 @@ class HuntTask(Task):
     def out(self, ctx, field):
         c, state, watch, view = ctx.controller, ctx.state, ctx.vicious, natro_field(field)[0]
         state["where"] = "arriving"
-        ctx.runner.run(self.ways[field])
+        to_field(ctx, self.ways[field], field)
         state.update(where="field", field_here=field)
         turn(ctx, view)
         result = "nothing"

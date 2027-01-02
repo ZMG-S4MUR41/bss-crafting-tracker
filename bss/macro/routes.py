@@ -834,14 +834,16 @@ class RouteRunner:
                 self._run(args.get("again_route") or args["route"] if n > 1 else args["route"])
                 break
             except RouteFailed as e:
-                if n == args["times"]:
+                # To a field: a reset is the quicker way out of there (tasks.to_field)
+                to_field = bool(self._running) and self.route(self._running[0]).get("lands") == "field"
+                if n == args["times"] or to_field and (n > 1 or self.detect("in_tent") is True):
                     raise
                 self.tell("again", route=name, tries=n, message=f"{e.reason}; back, and once more")
                 for k, r in enumerate(args["back"]):
                     try:
                         self._run(r)
                     except RouteFailed:
-                        if k or "lost_route" not in args:
+                        if k or "lost_route" not in args or to_field:
                             raise
                         self._run(args["lost_route"])
         ways = [line[6:] for line in self.log[began:] if line.startswith("route ")][1:]

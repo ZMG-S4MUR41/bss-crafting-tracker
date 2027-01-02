@@ -36,7 +36,7 @@ from bss.macro.errands import (LIST, MOST_RETRY_S, PATIENCE_S, RETRY_S, TRIP_S, 
 from bss.macro.fieldcheck import feed_lines
 from bss.macro.quests import _ALIKE, _slips
 from bss.macro.settings import field_middle, natro_field
-from bss.macro.tasks import note, turn, turn_back, walk_home
+from bss.macro.tasks import note, to_field, turn, turn_back, walk_home
 from bss.macro.vicious import HuntTask, edges
 from bss.tracker import inventory_grid
 
@@ -692,7 +692,7 @@ class PlanterTask(Task):
         gather.pollen = False  # it is there for what the planter dropped
         spot = tuple(gather.spot) if gather.ahk else field_middle(field)
         state["where"] = "arriving"
-        ctx.runner.run(self.ways[field])
+        to_field(ctx, self.ways[field], field)
         state.update(where="field", field_here=field)
         turn(ctx, view)
         steps = Steps(c, ctx.walker.speed_fn, view, state.get("turned", 0))

@@ -6,7 +6,7 @@ from bss.core.contracts import StopRequested
 from bss.macro.crab import Crab
 from bss.macro.engine import TaskFailed
 from bss.macro.sprinkler import spin
-from bss.macro.tasks import GatherTask, QuestTask, note, read_bag, turn
+from bss.macro.tasks import GatherTask, QuestTask, note, off_course, read_bag, turn
 
 FIGHT_S = QuestTask.FIGHT_S  # from the end of the way in until the way home begins
 
@@ -17,6 +17,7 @@ class FightTask(GatherTask):
     pollen = False
     SIDE = 4.0    # tiles of each step, all of them near the middle
     STOP_S = 0.6  # between two of them
+    SILENT_S = 20  # so long after coming to a place that doesn't look like a field something has to say that it is one
     LAST_S = 1.3  # no other step so shortly before the time is up
     enough = None  # (how many were beaten before, how many guard this field): then there is nothing left to wait for
     others = False  # whether another quest asks for another mob that guards this field: those get OTHERS_S more
@@ -78,9 +79,15 @@ class FightTask(GatherTask):
     def fight(self, ctx, until):
         """Small steps round the middle until the quest's part is done, all that were there are beaten, or time is up."""
         c = ctx.controller
+        look_at, bag = (c.clock.now() + self.SILENT_S, read_bag(ctx)) if self.unseen else (None, None)
         while True:
             if ctx.detect("disconnected") is True:
                 raise TaskFailed("disconnected")
+            if look_at and c.clock.now() >= look_at:
+                look_at = None
+                if self.nothing_here(ctx, bag):
+                    ctx.state["field_here"] = None
+                    raise off_course(ctx, f"nothing says this is {self.field}")
             for axis, way in ((1, 1), (0, 1), (1, -1), (0, -1)):  # ahead, right, back, left
                 why = self.over(c.clock.now())
                 if why:
@@ -92,6 +99,15 @@ class FightTask(GatherTask):
                 self.at[axis] += tiles
                 c.wait(self.STOP_S)
             self.tend_menu(ctx)
+
+    def nothing_here(self, ctx, bag):
+        """No sprinkler is placed here that the game could refuse. But in a field the bees bring in pollen: the feed names
+        the field and the bag fills. Neither, and none beaten: a tunnel, a shop or a path. When one of them can't be told,
+        it may be the field."""
+        names, now, count = getattr(ctx, "fields_here", lambda: None)(), read_bag(ctx), self.progress()
+        if names is None or names or None in (bag, now) or now > bag:
+            return False
+        return not (count and self.enough and self.enough[0] is not None and count[0] > self.enough[0])
 
     def over(self, at):
         if self.watch and self.watch.done:

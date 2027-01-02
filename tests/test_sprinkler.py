@@ -417,7 +417,7 @@ class Rounds(unittest.TestCase):
             state={}, log=lambda e, **i: self.events.append((e, i)), field_here=lambda: here,
             # what the game says after each press
             sprinkler_refused=lambda: refused[len(self.taps) - 1] if 0 < len(self.taps) <= len(refused) else None,
-            detect=types.SimpleNamespace(value=lambda n: 0.0),
+            detect=type("Detect", (), {"value": lambda self, n: 0.0, "__call__": lambda self, n: False})(),
             controller=types.SimpleNamespace(tap=lambda k, s: self.taps.append(k), wait=lambda s: None,
                                              clock=FakeClock()),
             walker=types.SimpleNamespace(walk=walk, rotate=lambda n: None, level=lambda: None,
@@ -571,19 +571,21 @@ class Rounds(unittest.TestCase):
 class PlaceOnce(unittest.TestCase):
     """The game says so when a sprinkler can't stand where you are; only then move over and press again."""
 
-    def place(self, answers):
-        """answers: what the game says after each press (None: placed)."""
+    def place(self, answers, sure=False):
+        """answers: what the game says after each press (None: placed). sure: the picture showed the field."""
         at, taps, said = [0.0, 0.0], [], []
 
         def tap(key, s):
             taps.append(tuple(at))
             said[:] = [answers[len(taps) - 1]]
         ctx = types.SimpleNamespace(
-            state={}, log=None, sprinkler_refused=lambda: said[0] if said else None,
+            state={}, log=None, sprinkler_refused=lambda: said[0] if said else None, detect=lambda name: False,
             controller=types.SimpleNamespace(tap=tap, wait=lambda s: said.clear() if s == 1.0 else None),
             walker=types.SimpleNamespace(walk=lambda t, k: at.__setitem__(
                 0 if k in "ad" else 1, at[0 if k in "ad" else 1] + t * (1 if k in "dw" else -1))))
-        GatherTask("Cactus", "gtf_cactus").place_once(ctx)
+        task = GatherTask("Cactus", "gtf_cactus")
+        task.placed = sure
+        task.place_once(ctx)
         return taps
 
     def test_once(self):
@@ -594,10 +596,12 @@ class PlaceOnce(unittest.TestCase):
 
     def test_nowhere_near_a_field(self):
         with self.assertRaises(TaskFailed):
-            self.place(["field"] * 13)
+            self.place(["field"] * 5)
+        with self.assertRaises(TaskFailed):
+            self.place(["field"] * 13, sure=True)
 
     def test_further_out_when_not_close_by(self):
-        taps = self.place(["field"] * 6 + [None])
+        taps = self.place(["field"] * 6 + [None], sure=True)
         self.assertEqual(len(taps), 7)
         for x, y in taps[5:]:  # in a circle, slantwise too
             self.assertAlmostEqual(math.hypot(x, y), 11, delta=0.3)

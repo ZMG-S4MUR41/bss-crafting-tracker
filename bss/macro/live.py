@@ -11,8 +11,9 @@ It goes on until the player stops it, for days if need be, or until the time lim
 is only what nobody should go on with: an open shop, a question only the player can answer (needs_you), or Roblox put
 away. Anything else that goes wrong is tried again, later each time.
 
-It never resets by choice (a reset empties the bag): on the hive pad it only turns the camera the way
-the routes expect; elsewhere it walks home (tasks.walk_home), and resets only when lost. Without
+It doesn't reset when it can walk (a reset empties the bag): on the hive pad it only turns the camera the way
+the routes expect; elsewhere it walks home (tasks.walk_home), and resets only when lost, or when the way to a field
+ended somewhere else (tasks.off_course). Without
 --slot it finds your hive itself by walking the hive row once.
 
 If Roblox disconnects (the 20-minute idle kick, a lost connection, a server shutdown) it reconnects,

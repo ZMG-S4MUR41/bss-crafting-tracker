@@ -84,7 +84,7 @@ class Placing(unittest.TestCase):
                                              down=lambda k: self.held.update({k: clock.now()}), up=self.held.pop),
             walker=types.SimpleNamespace(walk=walk, rotate=lambda n: None, level=lambda: None, zoom_out=lambda: None,
                                          level_out=lambda: None),
-            sprinkler=mock.Mock())  # a look of the Saturator's sight would be a tuple out of nothing
+            detect=lambda name: False, sprinkler=mock.Mock())  # a look of the Saturator's sight would be a tuple out of nothing
         self.when = -99
         self.task = GatherTask("Mushroom", "gtf_mushroom", setup=setup or FieldSetup(pattern="x"),
                                ahk=AhkPattern(self.LAP), sprinkler_type=kind, **kw)
@@ -141,7 +141,7 @@ class Placing(unittest.TestCase):
         self.assertEqual(self.task.stands, (0.0, 8.0))
         with self.assertRaises(TaskFailed):
             self.start("silver", ["field"] * 99)
-        self.assertEqual(len(self.pressed), 2 + 13)
+        self.assertEqual(len(self.pressed), 2 + 5)  # not far and wide: that is no field (test_off_course)
 
     def test_at_the_fields_edge_they_go_further_in(self):
         for turns in (0, 1, 2, -3):
