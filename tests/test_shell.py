@@ -191,6 +191,9 @@ class Window(Shell):
     def build_scan(self, page):
         self.column(page, "Scan", 2)
 
+    def build_hive_builder(self, page):
+        self.column(page, "Hive builder", self.rows)
+
     def build_macro(self, page):
         _wrap, rows = self.column(page, "Macro", self.rows)
         self.picked = []
@@ -1266,7 +1269,7 @@ class Search(Case):
         self.assertEqual(p.entry.get(), "")
         self.assertEqual(self.names()[0], "Scan")  # opened from here before
         self.assertEqual(p.at, 0)
-        for key, at in (("<Down>", 1), ("<Tab>", 2), ("<Up>", 1), ("<Shift-Tab>", 0), ("<Up>", 6), ("<Down>", 0)):
+        for key, at in (("<Down>", 1), ("<Tab>", 2), ("<Up>", 1), ("<Shift-Tab>", 0), ("<Up>", len(app.PAGES) - 1), ("<Down>", 0)):
             p.entry.event_generate(key)
             self.assertEqual(p.at, at, key)
             self.assertIs(app.focused(), p.entry)

@@ -43,10 +43,16 @@ double-click shortcut, point a Windows shortcut at `pythonw.exe` with `bss_track
   shapes of their digits.
 - **Macro**: choose whether the macro gathers in one field or works on your quests first, put quests in
   order, import gather patterns, and start it (see below).
+- **Hive builder**: put your bees in the 50 slots, with what is gifted, mutations and their level, for a blue, red, white
+  or mixed hive of any size. It shows which of the 204 Hive Combos work (the same outlines as in the game), rates the hive from 0 to 100
+  and lists what to improve, the most worthwhile first and with its points: missing bees and which to replace, what to gift, which combos
+  only need bees moved, and which slots to swap for that. Below are the combos with their shapes and 15 guide hives
+  to open, from 25 bees to finished. 100 stands for the best hive the guides know for that colour; beequips, amulets
+  and gear aren't counted. Hive Combos came on December 25, 2026, so the guides, and with them the rating, will still change.
 
 Scrolling works with a mouse wheel or a two-finger trackpad swipe.
 
-Keyboard: Ctrl+1 to Ctrl+7 switch pages (in the sidebar's order), Ctrl+K searches pages, goals, quest givers and
+Keyboard: Ctrl+1 to Ctrl+8 switch pages (in the sidebar's order), Ctrl+K searches pages, goals, quest givers and
 items, Ctrl+F filters the page, Alt+Left/Right go back and forward, Page Up/Down, Home and End scroll.
 
 ## Files
@@ -345,6 +351,7 @@ Screen positions were measured on a 1920x1009 window.
 | `bss/paths.py` | Where files live (project folder, save file, pictures, scans, OCR script) |
 | `bss/tracker/data.py` | Recipes, goals, quests, quest lines, shops, default inventory |
 | `bss/tracker/planning.py` | Crafting maths: plan, shopping, craft order, gather rates, time to goal |
+| `bss/tracker/hive.py`, `bss/data/hive.json` | The Hive builder: bees, combos and guide hives; which combos work, the rating, the advice |
 | `bss/tracker/ocr_parse.py` | Turning OCR text into items and counts; merging the screens of a scan |
 | `bss/tracker/inventory_grid.py`, `inventory_counts.py` | The inventory in Grid View: which item a cell shows, and its count |
 | `bss/tracker/inventory_scan.py` | Opening, scrolling and screenshotting the in-game inventory |
@@ -397,4 +404,6 @@ The ways home end differently from Natro's: along the hive row only until your o
 ramp first and back. A few long pushes against a wall end once the picture shows that the character stands.
 
 Recipes, item pictures and the field stamps come from the [Bee Swarm Simulator Wiki](https://bee-swarm-simulator.fandom.com/).
+What the Hive Combos need and do, and the guide hives, are from [bssmeta.org](https://bssmeta.org/), [cixgaming.com](https://cixgaming.com/)
+and the same wiki; the rating and the advice are worked out here.
 Bee Swarm Simulator is a Roblox game by Onett; this project isn't affiliated with it.

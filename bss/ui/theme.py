@@ -55,7 +55,7 @@ PAGE_WIDTH = 1180       # content gets no wider than this
 # Glyphs of Segoe Fluent Icons (Windows 11) and Segoe MDL2 Assets (Windows 10)
 GLYPH = {
     "goals": "\ue7c1", "inventory": "\ue7b8", "quests": "\ue73a", "plan": "\ue8fd", "recipes": "\ue82d",
-    "scan": "\ue722", "macro": "\ue768", "back": "\ue72b", "forward": "\ue72a", "search": "\ue721", "check": "\ue73e",
+    "scan": "\ue722", "macro": "\ue768", "hive": "\u2b22", "back": "\ue72b", "forward": "\ue72a", "search": "\ue721", "check": "\ue73e",
     "close": "\ue711", "add": "\ue710", "minus": "\ue738", "up": "\ue70e", "down": "\ue70d", "right": "\ue76c",
     "left": "\ue76b", "stop": "\ue71a", "play": "\ue768", "clock": "\ue823", "warning": "\ue7ba", "info": "\ue946",
     "edit": "\ue70f", "delete": "\ue74d", "settings": "\ue713", "folder": "\ue8b7", "picture": "\ueb9f",

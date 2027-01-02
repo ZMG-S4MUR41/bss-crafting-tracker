@@ -84,10 +84,10 @@ class Shell:
 
     GROUPS = (("Track", ("Goals", "Inventory", "Quests")),
               ("Craft", ("Craft plan", "Recipes")),
-              ("In the game", ("Scan", "Macro")))
+              ("In the game", ("Scan", "Macro", "Hive builder")))
     PAGES = tuple(p for _name, pages in GROUPS for p in pages)
     ICONS = {"Goals": "goals", "Inventory": "inventory", "Quests": "quests", "Craft plan": "plan",
-             "Recipes": "recipes", "Scan": "scan", "Macro": "macro"}
+             "Recipes": "recipes", "Scan": "scan", "Macro": "macro", "Hive builder": "hive"}
     # Parts of long pages you can search for and jump to. A page says where they are with anchor()
     SECTIONS = {
         "Goals": ("Next in the Blender", "What are you going for?"),
@@ -97,6 +97,7 @@ class Shell:
                   "Gathering", "Where it gathers", "Gather patterns", "Camera and tokens", "Import patterns", "Collect", "Dispensers",
                   "Planters", "Vicious Bee", "Stump Snail", "Beesmas", "Memory Match", "Discord", "Commands from Discord", "Settings",
                   "Getting around", "Private server", "Hive balloon", "Time limit", "Keys", "Autoclicker", "Log"),
+        "Hive builder": ("Hive rating", "What to improve", "Hive Combos", "Guide hives"),
     }
 
     def shell_init(self):

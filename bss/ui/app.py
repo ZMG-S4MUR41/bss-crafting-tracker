@@ -15,6 +15,7 @@ from tkinter import filedialog, messagebox
 from bss.core.hotkey import HotKey, VK_KEYS
 from bss.core.ocr import recheck_counts, run_ocr, run_ocr_many
 from bss.paths import MAX_SCREENS, SAVE_FILE, SCAN_DIR
+from bss.tracker import hive
 from bss.tracker.data import (
     ALL_GOALS,
     COUNTERS,
@@ -33,6 +34,7 @@ from bss.ui import theme
 from bss.ui.macro_page import MacroPage
 from bss.ui.pages.craft_plan import CraftPlanPage
 from bss.ui.pages.goals import GoalsPage
+from bss.ui.pages.hive_builder import HivePage
 from bss.ui.pages.inventory import InventoryPage
 from bss.ui.pages.quests import QuestsPage
 from bss.ui.pages.recipes import RecipesPage
@@ -44,7 +46,8 @@ from bss.ui.widgets import Icons, tip_for
 KEYS_AGAIN_MS = 10_000
 
 
-class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPage, ScanPage, MacroPage):
+class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPage, ScanPage, MacroPage,
+          HivePage):
     """The window. What is on screen is in shell.py and in the page modules; here are your numbers, scanning,
     saving, and what comes in from other threads (events)."""
 
@@ -64,6 +67,7 @@ class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPag
         self.quest_ticks = quests["done"]  # set of "giver|questline|quest" ticked off
         self.quest_mark = quests["mark"]  # the last of the macro's quests that is in these numbers (handed_in.py)
         self.history = settings.pop("_history", [])  # [{"t": epoch seconds, "inv": {item: count}}], oldest first
+        self.hive = hive.checked(settings.pop("_hive", None))  # the hive on the Hive builder page
         self.quest_giver = "Black Bear"
         self.buy_gumdrops_var = tk.BooleanVar(value=settings.get("buy_gumdrops", False))
         self.rj_price = settings.get("rj_price", RJ_SHOP_CAP)  # what the Royal Jelly Shop charges you now
@@ -336,6 +340,7 @@ class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPag
                     except (KeyError, TypeError, ValueError, AttributeError):
                         continue  # skip a damaged entry, keep the rest
                 settings["_history"] = history[-HISTORY_KEEP:]
+                settings["_hive"] = saved.get("hive")
                 if settings.get("hotkey") not in VK_KEYS:
                     settings.pop("hotkey", None)
                 if settings.get("mode") not in ("whole", "one"):
@@ -380,7 +385,7 @@ class App(Shell, GoalsPage, InventoryPage, CraftPlanPage, RecipesPage, QuestsPag
             self.save_job = None
         data = {"inventory": self.inv, "goals": self.chosen,
                 "quests": {"counts": self.quest_counts, "done": sorted(self.quest_ticks), "mark": self.quest_mark},
-                "goal": self.goal_var.get(), "history": self.history[-HISTORY_KEEP:],
+                "goal": self.goal_var.get(), "history": self.history[-HISTORY_KEEP:], "hive": self.hive,
                 "settings": {"hotkey": self.hotkey_var.get(), "minimize": self.minimize_var.get(),
                              "mode": self.mode_var.get(), "steps": self.scroll_steps(),
                              "buy_gumdrops": self.buy_gumdrops_var.get(), "rj_price": self.rj_price,
