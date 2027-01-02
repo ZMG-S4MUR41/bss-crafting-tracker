@@ -455,6 +455,30 @@ class Page(unittest.TestCase):
         self.assertEqual(self.bees(), {13: "tadpole", 30: "music"})
         self.root.update()
 
+    def test_the_trays_name_what_the_pointer_is_on(self):
+        app, tray = self.app, self.app.hive_basket
+
+        def said(tray):
+            return " ".join(tray.itemcget(i, "text") for i in tray.find_withtag("name"))
+        self.assertIn("Basic Bee, common", said(tray))
+        x, y, _w = tray.boxes["tadpole"]
+        tray.event_generate("<Motion>", x=x + 36, y=y + 25)
+        self.assertIn("Tadpole Bee, mythic", said(tray))
+        self.assertIsNone(tray.thing_at(x + 1, y + 1))  # the corner beside the slanted side is not its own
+        tray.event_generate("<Leave>")
+        self.assertIn("Basic Bee, common", said(tray))
+        self.assertEqual(set(tray.boxes), set(H.BEES))
+        for b, (x, y, _w) in tray.boxes.items():  # they fit into each other, and none lies on another
+            self.assertEqual(tray.thing_at(x + 36, y + 25), b)
+            self.assertLessEqual(x + tray.W, tray.winfo_width())
+        self.from_tray(tray, "tadpole", 3)()
+        app.hive_refresh()
+        self.assertIn("1 in your hive", said(tray))
+        app.hive_set_tool("wear")
+        self.root.update()
+        app.hive_beequips.choose("pinecone")
+        self.assertIn("at most 2 in a hive", said(app.hive_beequips))
+
     def test_dragging_beequips(self):
         app, slots = self.app, self.app.hive["slots"]
         app.hive_set_tool("wear")

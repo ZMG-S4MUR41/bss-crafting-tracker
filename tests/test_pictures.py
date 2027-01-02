@@ -18,7 +18,7 @@ class PicturesTest(unittest.TestCase):
                 self.assertTrue((ICON_DIR / f"{name.replace(' ', '_')}_{size}.png").exists(), f"{name} {size}")
 
     def test_the_hive_builder_has_all_bees_and_beequips(self):
-        for names, sizes in (((f"Hive_{b}" for b in BEES), (32, 88)), ((f"Beequip_{q}" for q in BEEQUIPS), (24, 32))):
+        for names, sizes in (((f"Hive_{b}" for b in BEES), (40, 50)), ((f"Beequip_{q}" for q in BEEQUIPS), (24, 32))):
             for name in names:
                 for size in sizes:
                     self.assertTrue((ICON_DIR / f"{name}_{size}.png").exists(), f"{name} {size}")

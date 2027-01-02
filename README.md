@@ -406,7 +406,8 @@ The ways home end differently from Natro's: along the hive row only until your o
 ramp first and back. A few long pushes against a wall end once the picture shows that the character stands.
 
 Recipes, item pictures and the field stamps come from the [Bee Swarm Simulator Wiki](https://bee-swarm-simulator.fandom.com/).
-The pictures of bees, beequips and the bears' stickers are from [bssmeta.org](https://bssmeta.org/) and [bssmvalues.com](https://bssmvalues.com/).
+The faces of the bees are from [hiveutils](https://github.com/hiveutils/hiveutils.github.io) (MIT, see `third_party/hiveutils/`), the
+pictures of beequips and the bears' stickers from [bssmeta.org](https://bssmeta.org/) and [bssmvalues.com](https://bssmvalues.com/).
 What the Hive Combos need and do, the guide hives and who wears which beequip are from bssmeta.org and the players' guides it
 links to, [cixgaming.com](https://cixgaming.com/) and the same wiki; the rating and the advice are worked out here.
 Bee Swarm Simulator is a Roblox game by Onett; this project isn't affiliated with it.

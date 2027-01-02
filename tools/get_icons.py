@@ -2,8 +2,8 @@
 
     python tools/get_icons.py bss_icons [Name ...] [Name=WikiFile.png ...] [Name=address or file ...]
 
-Items come from the wiki's image server, the bees of the Hive builder from bssmeta.org, stickers and the other beequips from
-bssmvalues.com.
+Items come from the wiki's image server, the faces of the bees from hiveutils.github.io, beequips from bssmeta.org, stickers and the
+other beequips from bssmvalues.com.
 
 Only pictures that aren't there yet are made; naming one makes it again. Needs Pillow (the tracker itself
 doesn't): a picture is scaled to fit by its longer side, so a tall one (Tide Popper) stays in its frame.
@@ -50,21 +50,24 @@ WIKI_FILE = {"Planter of Plenty": "The_Planter_Of_Plenty.png",  # wiki file name
              "Mega Memory Match": "MegaMemoryMatch.png",
              **{f"{field} Stamp": f"Hivesticker_{name.lower().replace(' ', '_')}_stamp.png" for field, name in STAMPS.items()}}
 META, VALUES = "https://bssmeta.org/assets/img", "https://bssmvalues.com/images"
+FACES = "https://raw.githubusercontent.com/hiveutils/hiveutils.github.io/main/img/bee"  # MIT licence
 # A bear is its hive sticker. Panda Bear has none
 STICKERS = {"Black Bear": "uplooking_bear", "Brown Bear": "shy_brown_bear", "Mother Bear": "sitting_mother_bear",
             "Polar Bear": "chef_hat_polar_bear", "Science Bear": "panicked_science_bear",
             "Spirit Bear": "sideways_spirit_bear"}
-WEBP = ("bomber", "cobalt", "demon", "fire", "frosty", "rascal")
 OTHERS = {"lump-of-coal": "Lump_of_Coal.png", "demon-talisman": "demon_talisman_1782076177517_45407b06.webp",
           **{b: f"{b.replace('-', '_').title()}.png" for b in (
               "bandage", "bang-snap", "bottle-cap", "bubble-light", "camo-bandana", "electric-candle", "icicles", "pink-eraser",
               "single-mitten", "thimble", "thumbtack", "warm-scarf")}}
-HIVE = {f"Hive {b}": f"{META}/bees/{b}.{'webp' if b in WEBP else 'png'}" for b in BEES}
+HIVE = {f"Hive {b}": f"{FACES}/{b}.webp" for b in BEES}
+# The pictures are white; the game colours them by the bee's colour. Two have white eyes there too
+TINT = {f"Hive {b}": "#ffffff" if b in ("looker", "carpenter") else {"blue": "#2f8fe6", "red": "#f8452b", "white": "#17140f"}[x["color"]]
+        for b, x in BEES.items()}
 WORN = {f"Beequip {b}": f"{VALUES}/{OTHERS[b]}" if b in OTHERS else f"{META}/beequips/{b}.png" for b in BEEQUIPS}
 WIKI_FILE.update({name: f"{VALUES}/Hivesticker_{s}.webp" for name, s in STICKERS.items()}, **HIVE, **WORN)
 NAMES += [*HIVE, *WORN]
 SLOT = 88, 62, 20     # a slot of the Hive builder: wide, high, how far its slanted sides reach in
-SIZES_OF = {**dict.fromkeys(HIVE, (32, SLOT[0])), **dict.fromkeys(WORN, (24, 32)),  # as the Hive builder shows them
+SIZES_OF = {**dict.fromkeys(HIVE, (40, 50)), **dict.fromkeys(WORN, (24, 32)),  # as the Hive builder shows them
             **dict.fromkeys(STICKERS, (24, 32, 40, 80))}
 # The part to use, as shares of the trimmed picture: a whole bear, or a bee with both wings, is too small at 24 pixels
 PART = {"Panda Bear": (0.08, 0, 0.92, 0.55), "Onett": (0.28, 0, 0.72, 0.245),
@@ -106,18 +109,16 @@ def fitted(picture, size):
     return out
 
 
-def in_slot(picture):
-    """A bee as large as its slot allows, without what would stick out of it."""
+def face(picture, color, size):
+    """A bee's face as on its hive slot: in the colour of the bee, and without what would stick out of the slot."""
+    r, g, b, alpha = picture.resize((size, size), Image.LANCZOS).split()
+    tint = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+    parts = [part.point(lambda v, c=c: v * c // 255) for part, c in zip((r, g, b), tint)]
     w, h, slant = SLOT
-    k = min((w - 6) / picture.width, h / picture.height)
-    small = picture.resize([round(n * k) for n in picture.size], Image.LANCZOS)
-    out, big = Image.new("RGBA", (w, h)), 4
-    out.paste(small, ((w - small.width) // 2, (h - small.height) // 2))
-    mask = Image.new("L", (w * big, h * big))
-    corners = ((2, h / 2), (slant + 1, 2), (w - slant - 1, 2), (w - 2, h / 2), (w - slant - 1, h - 2), (slant + 1, h - 2))
-    ImageDraw.Draw(mask).polygon([(x * big, y * big) for x, y in corners], fill=255)
-    out.putalpha(ImageChops.multiply(out.getchannel("A"), mask.resize((w, h), Image.LANCZOS)))
-    return out
+    x0, y0, big, mask = (w - size) / 2, (h - size) / 2, 4, Image.new("L", (size * 4, size * 4))
+    corners = ((5, h / 2), (slant + 3, 5), (w - slant - 3, 5), (w - 5, h / 2), (w - slant - 3, h - 5), (slant + 3, h - 5))
+    ImageDraw.Draw(mask).polygon([((x - x0) * big, (y - y0) * big) for x, y in corners], fill=255)
+    return Image.merge("RGBA", (*parts, ImageChops.multiply(alpha, mask.resize((size, size), Image.LANCZOS))))
 
 
 def main(folder, *wanted):
@@ -131,7 +132,13 @@ def main(folder, *wanted):
         if name not in again and all(p.exists() for p in paths.values()):
             return
         try:
-            picture = trim(download(files.get(name) or name.replace(" ", "_") + ".png"))
+            picture = download(files.get(name) or name.replace(" ", "_") + ".png")
+            if name in TINT:  # not trimmed: a face has its place in the slot
+                for size, path in paths.items():
+                    face(picture, TINT[name], size).save(path, optimize=True)
+                print(f"{name:18} ok")
+                return
+            picture = trim(picture)
             if name in PART:
                 w, h = picture.size
                 x0, y0, x1, y1 = PART[name]
@@ -139,7 +146,7 @@ def main(folder, *wanted):
             if name in LIGHTER:
                 picture = ImageEnhance.Brightness(picture).enhance(LIGHTER[name])
             for size, path in paths.items():
-                (in_slot(picture) if size == SLOT[0] else fitted(picture, size)).save(path, optimize=True)
+                fitted(picture, size).save(path, optimize=True)
             print(f"{name:18} ok")
         except Exception as e:  # one missing picture shouldn't stop the others
             print(f"{name:18} FAILED {e}")

@@ -1,13 +1,12 @@
 """The Hive builder: put your bees in the 50 slots, see what the hive is worth, and what to do next.
 
 The comb is drawn as in the game: five columns, the 2nd and the 4th half a slot higher, each slot in the colour of its
-bee's rarity. Bees and beequips are dragged from their trays into the hive, from slot to slot, and out of it. You can also
+bee's rarity with the bee's face on it, and a yellow line round a gifted one. Bees and beequips are dragged from their trays into the hive, from slot to slot, and out of it. You can also
 choose one and click the slots; what a click does is chosen over the tray (a bee, a beequip, gifted, a mutation, take out),
 and a right click takes out. Everything else follows from the hive and is drawn again a moment after the last change.
 """
 
 import copy
-import math
 import tkinter as tk
 
 from bss.tracker import hive as hives
@@ -27,11 +26,11 @@ COMB_W = STEP * (hives.ACROSS - 1) + WIDE + 2 * EDGE_ROOM
 COMB_H = HIGH * 10 + HIGH // 2 + 2 * EDGE_ROOM
 FILL = {"blue": "#1d4f86", "red": "#86303c", "white": "#566166"}
 # A slot has the colour of its bee's rarity, as in the game
-CELL = {rarity: mix(color, BG, 0.14) for rarity, color in (
-    ("Common", "#a8703c"), ("Rare", "#c3ccd0"), ("Epic", "#e3bd34"), ("Legendary", "#4fc3d6"), ("Mythic", "#a98ae6"),
-    ("Event", "#67bd57"))}
-EMPTY = mix(BG, EDGE, 0.45)
-RIM = ("#ffd34d", "#ff8f6b", "#a5e887", "#7fd6ff", "#ff9de0", "#ffffff", "#c9a7ff", "#5fe0c0", "#ffb03b", "#e4f06a")
+CELL = {"Common": "#b8783f", "Rare": "#e9edf0", "Epic": "#ecbf1c", "Legendary": "#5fdfe6", "Mythic": "#c4adf2", "Event": "#83cb6e"}
+FRAME, GIFT = "#a86a0c", "#fff45c"  # the comb itself, and the line round a gifted bee
+EMPTY = mix(BG, FRAME, 0.1)
+# A combo's bees have a rim of its own colour: none that looks like the comb or a gifted bee
+RIM = ("#ff7a9c", "#4fd67c", "#58a9ff", "#ffffff", "#c07bff", "#ff8f6b", "#2fd3c0", "#ff9de0", "#a5e887", "#9fb4ff")
 SHORT = {"Ability Rate": "Ability", "Convert Amount": "Convert", "Critical Chance": "Critical",
          "Gather Amount": "Gather", "Instant Conversion": "Instant", "Movespeed": "Speed"}
 TOOLS = (("put", "Bees"), ("wear", "Beequips"), ("gift", "Gifted"), ("mutate", "Mutation"), ("out", "Take out"))
@@ -57,11 +56,11 @@ NOW = {
 }
 
 
-def hex_points(x, y, inset=0.0):
+def hex_points(x, y, inset=0.0, size=(WIDE, HIGH, SLANT)):
     """A slot's outline, its left top corner at x, y."""
-    a = inset * 1.1
-    return [x + a, y + HIGH / 2, x + SLANT + a * 0.45, y + inset, x + WIDE - SLANT - a * 0.45, y + inset,
-            x + WIDE - a, y + HIGH / 2, x + WIDE - SLANT - a * 0.45, y + HIGH - inset, x + SLANT + a * 0.45, y + HIGH - inset]
+    a, (w, h, slant) = inset * 1.1, size
+    return [x + a, y + h / 2, x + slant + a * 0.45, y + inset, x + w - slant - a * 0.45, y + inset,
+            x + w - a, y + h / 2, x + w - slant - a * 0.45, y + h - inset, x + slant + a * 0.45, y + h - inset]
 
 
 def corner(slot):
@@ -69,11 +68,29 @@ def corner(slot):
     return EDGE_ROOM + x * STEP, EDGE_ROOM + y * HIGH // 2
 
 
-def cell_picture(widget, fill, rim, line):
-    layers = [(hex_points(0, 0, 1), rim), (hex_points(0, 0, 1 + line), fill)]
-    if line > 3:  # a dark line between the two, or a gold rim is lost on a yellow slot
-        layers.insert(1, (hex_points(0, 0, line - 0.5), BG))
-    return theme.shapes(widget, ("slot", fill, rim, line), WIDE, HIGH, layers)
+def cell_picture(widget, fill, rim, line, gifted=False, size=(WIDE, HIGH, SLANT)):
+    """An empty slot. A rim of more than 3 pixels has a dark line on its inside, or it is lost on a slot of its colour."""
+    layers, at = [(0.5, rim)], line + 0.5
+    if line > 3:
+        layers.append((line - 0.5, BG))
+    if gifted:
+        layers.append((at, GIFT))
+        at += 2.5
+    layers.append((at, fill))
+    return theme.shapes(widget, ("slot", fill, rim, line, gifted), *size[:2],
+                        [(hex_points(0, 0, inset, size), color) for inset, color in layers])
+
+
+def slot_picture(widget, icons, bee):
+    """A bee's slot with its face as one picture, for the pointer to take along."""
+    def make(root):
+        whole = tk.PhotoImage(master=root, width=WIDE, height=HIGH)
+        root.tk.call(whole, "copy", cell_picture(widget, CELL[BEES[bee]["rarity"]], FRAME, 3))
+        face = icons.get(f"Hive {bee}", 50)
+        if face:
+            root.tk.call(whole, "copy", face, "-to", (WIDE - face.width()) // 2, (HIGH - face.height()) // 2)
+        return whole
+    return theme.kept(widget, ("whole slot", bee), make)
 
 
 def short_name(bee):
@@ -337,34 +354,34 @@ class Comb(tk.Canvas):
             s = None  # it is at the pointer
         beequip = what if kind == "beequip" else self.beequip
         fill = CELL[BEES[s["bee"]]["rarity"]] if s else EMPTY
+        rim, line = self.rims.get(k), 4
         if k == self.over and not kind:
             fill = mix(fill, CREAM, 0.16)
-        rim, line = self.rims.get(k), 4
+            rim, line = rim or mix(FRAME, CREAM, 0.6), line if rim else 3
         if k == self.at and self.focus_on and not kind:
             rim, line = POLLEN, 4
         if k == self.target:
             rim, line = (LEAF if self.fits else BERRY), 5
         self.create_image(x, y, anchor="nw", tags=tag,
-                          image=cell_picture(self, fill, rim or mix(fill if s else BG, BG if s else LINE, 0.4), line if rim else 2))
+                          image=cell_picture(self, fill, rim or (FRAME if s else mix(BG, FRAME, 0.4)), line if rim else 3,
+                                             bool(s and s["gifted"])))
         mid, center = y + HIGH // 2, x + WIDE // 2
         if not s:
-            self.create_text(center, mid, text=GLYPH["add"], font=G(10), fill=mix(EMPTY, LINE, 0.7), tags=tag)
+            self.create_text(center, mid, text=GLYPH["add"], font=G(10), fill=mix(EMPTY, FRAME, 0.55), tags=tag)
             return
-        picture = self.icons.get(f"Hive {s['bee']}", 88)
+        picture = self.icons.get(f"Hive {s['bee']}", 50)
         if picture:
-            self.create_image(x, y, anchor="nw", image=picture, tags=tag)
+            self.create_image(center, mid, image=picture, tags=tag)
         else:
             self.create_text(center, mid, text=short_name(s["bee"]), font=S(9), fill=INK, tags=tag)
         if s["mutation"]:
             text = SHORT.get(s["mutation"], s["mutation"])
             wide = theme.measure(self, text, S(8)) + 12
-            self.create_image(center, y + HIGH - 11, tags=tag, image=round_rect(self, wide, 15, 7, COMB))
-            self.create_text(center, y + HIGH - 11, text=text, font=S(8), fill=CREAM, tags=tag)
-        if s["gifted"]:
-            self.create_image(x + SLANT + 7, y + 13, image=star(self), tags=tag)
+            self.create_image(center, y + HIGH - 9, tags=tag, image=round_rect(self, wide, 14, 7, COMB))
+            self.create_text(center, y + HIGH - 9, text=text, font=S(8), fill=CREAM, tags=tag)
         if s["beequip"] and not (kind == "beequip" and source == k):
             shown = self.icons.get(f"Beequip {s['beequip']}", 24)
-            at = x + WIDE - SLANT - 4, y + 15
+            at = x + WIDE - 15, mid
             self.create_image(*at, image=round_rect(self, 28, 28, 14, mix(WAX, LINE, 0.55), COMB, 2), tags=tag)
             if shown:
                 self.create_image(*at, image=shown, tags=tag)
@@ -373,32 +390,19 @@ class Comb(tk.Canvas):
                 self, ("slot veil",), WIDE, HIGH, hex_points(0, 0, 1), BG, 0.72))
 
 
-def star(widget):
-    """The mark of a gifted bee: a gold star with a dark edge."""
-    def points(r):
-        return [(10 + r * (1 if i % 2 == 0 else 0.5) * math.sin(math.pi * i / 5),
-                 10.5 - r * (1 if i % 2 == 0 else 0.5) * math.cos(math.pi * i / 5)) for i in range(10)]
-    layers = []
-    for r, color in ((9.6, COMB), (7, HONEY)):
-        p = points(r)
-        layers.append(([v for i in range(1, 10, 2) for v in p[i]], color))  # the middle
-        layers += [([*p[i - 1], *p[i], *p[(i + 1) % 10]], color) for i in range(0, 10, 2)]
-    return theme.shapes(widget, ("gifted star",), 20, 20, layers)
-
-
 class Tray(tk.Canvas):
-    """Pictures with names to choose from or to drag into the hive, in groups; the number beside a name is how many are
-    in the hive. groups: [(title, [things])].  look(thing) -> (name, picture, colour).  about(thing): the hover note.
+    """Pictures to choose from or to drag into the hive, in groups, without names: what the pointer is on, or else the
+    chosen one, is named above them. The number on a picture is how many are in the hive.
+    groups: [(title, [things])].  look(thing) -> (picture, colour).  about(thing): its name, and lines about it.
     grab(thing) -> what a drag takes along, for Carry.take()."""
 
-    TALL, GAP = 36, 4
+    W, TALL, GAP, TITLE = 44, 44, 5, 20
 
-    def __init__(self, parent, groups, look, about, chosen, command, carry, grab, least=124):
+    def __init__(self, parent, groups, look, about, chosen, command, carry, grab):
         super().__init__(parent, width=200, height=300, bg=surface(parent), highlightthickness=0, bd=0, takefocus=1,
                          cursor="hand2")
         self.look, self.about, self.chosen, self.command, self.carry, self.grab = look, about, chosen, command, carry, grab
-        self.least, self.count, self.over, self.boxes, self.wide, self.focused = least, {}, None, {}, 0, False
-        self.tip = tip_for(self)
+        self.count, self.over, self.boxes, self.wide, self.focused = {}, None, {}, 0, False
         self.groups = groups
         self.bind("<Configure>", lambda e: e.width != self.wide and self.arrange(e.width))
         self.bind("<Motion>", lambda e: self.point(self.thing_at(e.x, e.y)))
@@ -411,12 +415,16 @@ class Tray(tk.Canvas):
             self.bind(what, lambda e, on=on: (setattr(self, "focused", on), self.draw(self.chosen)))
         for key, d in (("Left", -1), ("Right", 1), ("Up", 0), ("Down", 0)):
             self.bind(f"<{key}>", lambda e, d=d, key=key: self.step(d, key) or "break")
-        self.bind("<Destroy>", lambda e: self.tip.hide() if self.tip.on is self else None)
 
     def regroup(self, groups):
         if groups != self.groups:
             self.groups = groups
             self.arrange(self.wide)
+
+    def spot(self, i, width):
+        """Where the i-th of a group stands, from the group's left top corner."""
+        n = max(1, (width + self.GAP) // (self.W + self.GAP))
+        return i % n * (self.W + self.GAP), i // n * (self.TALL + self.GAP)
 
     def arrange(self, width):
         self.wide = width
@@ -424,52 +432,77 @@ class Tray(tk.Canvas):
             return
         self.delete("all")
         self.boxes = {}
-        n = max(1, (width + self.GAP) // (self.least + self.GAP))
-        w, y = (width + self.GAP) // n - self.GAP, 0
+        y = 58 if width >= 480 else 90  # the words above them
         for title, things in self.groups:
-            self.create_text(0, y + 8, text=title, font=B(9), fill=FAINT, anchor="w")
-            y += 20
-            for i, b in enumerate(things):
-                self.boxes[b] = (i % n * (w + self.GAP), y + i // n * (self.TALL + self.GAP), w)
+            self.create_text(0, y + 7, text=title, font=B(9), fill=FAINT, anchor="w")
+            y += self.TITLE
+            spots = [self.spot(i, width) for i in range(len(things))]
+            for b, (dx, dy) in zip(things, spots):
+                self.boxes[b] = (dx, y + dy, self.W)
                 self.draw(b)
-            y += -(-len(things) // n) * (self.TALL + self.GAP) + 8
+            y += max((dy for _, dy in spots), default=0) + self.TALL + 10
         self.configure(height=y)
+        self.name()
+
+    def name(self):
+        """Say what the pointer is on, or what is chosen."""
+        b = self.over or self.chosen
+        self.delete("name")
+        if b not in self.boxes:
+            return
+        name, *lines = self.about(b).split("\n")
+        n = self.count.get(b, 0)
+        many = f"{n} in your hive" if n else ""
+        self.create_text(self.wide, 9, text=many, font=S(9), fill=HONEY_HI, anchor="e", tags="name")
+        room = self.wide - (theme.measure(self, many, S(9)) + 12 if many else 0)
+        self.create_text(0, 9, text=elided(self, name, S(11), room), font=S(11), fill=CREAM, anchor="w", tags="name")
+        self.create_text(0, 20, text=". ".join(lines), font=B(9), fill=MUTED, anchor="nw", width=self.wide, tags="name")
+
+    def tile(self, b, color, rim):
+        """The picture of an empty place of this colour; rim: the colour of its edge, or None."""
+        return round_rect(self, self.W, self.TALL, 8, mix(WAX, color, 0.45 if b in (self.over, self.chosen) else 0.2), rim, 2,
+                          str(self["bg"]))
+
+    def badge(self, x, y):
+        """Where the number of a thing at x, y stands."""
+        return x + self.W - 9, y + self.TALL - 9
 
     def draw(self, b):
         if b not in self.boxes:
             return
-        x, y, w = self.boxes[b]
+        x, y, _w = self.boxes[b]
         self.delete(b)
-        name, picture, base = self.look(b)
-        on = b == self.chosen
-        fill = mix(WAX, base, 0.5 if on else 0.42 if b == self.over else 0.2)
-        rim = POLLEN if on and self.focused else HONEY if on else None
-        self.create_image(x, y, anchor="nw", tags=b, image=round_rect(self, w, self.TALL, 7, fill, rim, 2, str(self["bg"])))
+        picture, color = self.look(b)
+        rim = None if b != self.chosen else POLLEN if self.focused else CREAM
+        self.create_image(x, y, anchor="nw", tags=b, image=self.tile(b, color, rim))
         if picture:
-            self.create_image(x + 21, y + self.TALL // 2, image=picture, tags=b)
+            self.create_image(x + self.W // 2, y + self.TALL // 2, image=picture, tags=b)
         n = self.count.get(b, 0)
-        room = w - 41 - 7 - (theme.measure(self, str(n), H(9)) + 3 if n else 0)
-        self.create_text(x + 41, y + self.TALL / 2, text=elided(self, name, B(9), room), font=B(9), fill=CREAM, anchor="w", tags=b)
         if n:
-            self.create_text(x + w - 7, y + self.TALL / 2, text=str(n), font=H(9), fill=HONEY_HI, anchor="e", tags=b)
+            at, wide = self.badge(x, y), max(16, theme.measure(self, str(n), H(8)) + 9)
+            self.create_image(*at, image=round_rect(self, wide, 16, 8, COMB), tags=b)
+            self.create_text(*at, text=str(n), font=H(8), fill=HONEY_HI, tags=b)
 
     def counted(self, count):
         before, self.count = self.count, count
         for b in self.boxes:
             if before.get(b, 0) != count.get(b, 0):
                 self.draw(b)
+        self.name()
+
+    def inside(self, dx, dy):
+        """Whether a point this far from a thing's left top corner is on it."""
+        return 0 <= dx < self.W and 0 <= dy < self.TALL
 
     def thing_at(self, px, py):
-        return next((b for b, (x, y, w) in self.boxes.items() if x <= px < x + w and y <= py < y + self.TALL), None)
+        return next((b for b, (x, y, _w) in self.boxes.items() if self.inside(px - x, py - y)), None)
 
     def point(self, b):
         if b != self.over:
             before, self.over = self.over, b
             for k in {before, b} - {None}:
                 self.draw(k)
-            self.tip.hide()
-            if b:
-                self.tip.wait(self, self.about(b), 450)
+            self.name()
 
     def press(self, event):
         b = self.thing_at(event.x, event.y)
@@ -481,6 +514,7 @@ class Tray(tk.Canvas):
         before, self.chosen = self.chosen, b
         for k in {before, b}:
             self.draw(k)
+        self.name()
         later(self, lambda: self.command(b))
 
     def step(self, d, key):
@@ -491,9 +525,30 @@ class Tray(tk.Canvas):
             return self.choose(order[(order.index(self.chosen) + d) % len(order)])
         x, y, _w = self.boxes[self.chosen]
         way = 1 if key == "Down" else -1
-        rows = [b for b, (bx, by, _bw) in self.boxes.items() if (by - y) * way > 0]
+        rows = [b for b, (_bx, by, _bw) in self.boxes.items() if (by - y) * way > self.TALL // 2]
         if rows:
-            self.choose(min(rows, key=lambda b: (abs(self.boxes[b][1] - y), abs(self.boxes[b][0] - x))))
+            self.choose(min(rows, key=lambda b: (abs(self.boxes[b][1] - y) + abs(self.boxes[b][0] - x), self.boxes[b][0])))
+
+
+class BeeTray(Tray):
+    """The bees in small slots that fit into each other, as in the hive."""
+
+    W, TALL, SLANT = SMALL = 72, 50, 16
+
+    def spot(self, i, width):
+        step = self.W - self.SLANT
+        n = max(1, (width - self.SLANT) // step)
+        return i % n * step, i // n * self.TALL + i % n % 2 * self.TALL // 2
+
+    def tile(self, b, color, rim):
+        return cell_picture(self, mix(color, CREAM, 0.25) if b == self.over else color, rim or FRAME, 3 if rim else 2, size=self.SMALL)
+
+    def badge(self, x, y):
+        return x + self.W - self.SLANT - 2, y + self.TALL - 10
+
+    def inside(self, dx, dy):
+        side = self.SLANT * abs(dy - self.TALL / 2) / (self.TALL / 2)
+        return 0 <= dy < self.TALL and side <= dx <= self.W - side
 
 
 class Tools(Segments):
@@ -679,17 +734,17 @@ class HivePage:
         self.hive_mutations = tk.Frame(side, bg=BG)
         Choice(self.hive_mutations, (*MUTATIONS, NO_MUTATION), self.hive_mutation or NO_MUTATION, self.hive_set_mutation,
                20).pack(side="left")
-        self.hive_basket = Tray(
+        self.hive_basket = BeeTray(
             side, [(title, [b for b, x in BEES.items() if (x["rarity"] == "Event") == (color is None) and color in (None, x["color"])])
                    for title, color in BASKET],
-            lambda b: (short_name(b), self.icons.get(f"Hive {b}", 32), CELL[BEES[b]["rarity"]]),
+            lambda b: (self.icons.get(f"Hive {b}", 40), CELL[BEES[b]["rarity"]]),
             lambda b: f"{BEES[b]['name']}, {BEES[b]['rarity'].lower()}\nGifted bonus: {BEES[b]['gifted']}",
-            self.hive_bee, self.hive_choose, self.hive_carry, lambda b: ("bee", b, self.icons.get(f"Hive {b}", 88)))
+            self.hive_bee, self.hive_choose, self.hive_carry, lambda b: ("bee", b, slot_picture(self.root, self.icons, b)))
         self.hive_beequips = Tray(
             side, self.hive_beequip_groups(hives.color_of(self.hive)),
-            lambda q: (BEEQUIPS[q]["name"], self.icons.get(f"Beequip {q}", 32), LINE), self.hive_about_beequip,
+            lambda q: (self.icons.get(f"Beequip {q}", 32), LINE), self.hive_about_beequip,
             self.hive_beequip, self.hive_choose_beequip, self.hive_carry,
-            lambda q: ("beequip", q, self.icons.get(f"Beequip {q}", 32)), 156)
+            lambda q: ("beequip", q, self.icons.get(f"Beequip {q}", 32)))
         self.hive_show_tool()
 
     def build_hive_parts(self, box):
@@ -774,8 +829,7 @@ class HivePage:
 
     def hive_about_beequip(self, q):
         x, color = BEEQUIPS[q], hives.color_of(self.hive)
-        text = (f"{x['name']}, from level {x['level']}\nFor {hives.who_wears(q)}\n"
-                f"At most {x['limit']} in a hive")
+        text = (f"{x['name']}, from level {x['level']}\nFor {hives.who_wears(q)}, at most {x['limit']} in a hive")
         good = next((w for w in hives.WEAR[color] if w[0] == q), None)
         if good:
             text += f"\nBest on {hives.listed(short_name(b) for b in good[3])} Bee, for {good[4]}"
@@ -794,7 +848,7 @@ class HivePage:
             return None
         if self.hive_tool == "wear" and s["beequip"]:
             return "beequip", s["beequip"], self.icons.get(f"Beequip {s['beequip']}", 32)
-        return "bee", s["bee"], self.icons.get(f"Hive {s['bee']}", 88)
+        return "bee", s["bee"], slot_picture(self.root, self.icons, s["bee"])
 
     def hive_why_not(self, kind, what, source, slot):
         if kind == "bee" or slot == source:
