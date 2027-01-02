@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bss.core.contracts import FakeClock
+from bss.core.contracts import BrokenOff, FakeClock
 from bss.macro import hop, live, webhook
 from bss.macro.engine import TaskFailed
 from bss.macro.tasks import HOP, GatherTask
@@ -93,6 +93,57 @@ class Log(unittest.TestCase):
                 (folder / name).write_text(text, encoding="utf-8")
                 os.utime(folder / name, (at, at))
             self.assertEqual(hop.last_joined(folder), ("2026-12-29T13:27:02.546Z", server(3)))
+
+
+class Watch(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.path = Path(d.name) / "0.1_Player_A_last.log"
+        self.path.write_text(line(1, 1), encoding="utf-8")
+        self.watch = hop.ServerWatch(d.name)
+        self.watch.look()
+        self.watch.settled()
+
+    def add(self, text):
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(text)
+        self.watch.look()
+
+    def test_another_server_until_it_has_settled(self):
+        self.add("2026-12-29T13:28:00Z,1,2,6 something else\n" * 200)
+        self.watch.check()
+        self.add(line(2, 5))
+        self.assertRaises(hop.OtherServer, self.watch.check)
+        self.assertRaises(BrokenOff, self.watch.check)
+        self.watch.settled()
+        self.watch.check()
+        self.add("x\n")  # the same line read again is no news
+        self.watch.check()
+
+    def test_a_line_that_is_half_written(self):
+        new = line(2, 5)
+        self.add(new[:len(new) // 2])
+        self.watch.check()
+        self.add(new[len(new) // 2:])
+        self.assertTrue(self.watch.moved())
+
+    def test_an_older_log_is_no_news(self):
+        (self.path.parent / "0.2_Player_B_last.log").write_text(line(7, 0), encoding="utf-8")
+        for _ in range(hop.ServerWatch.LIST_EVERY):
+            self.watch.look()
+        self.assertFalse(self.watch.moved())
+
+    def test_the_game_started_anew(self):
+        (self.path.parent / "0.3_Player_C_last.log").write_text(line(3, 8), encoding="utf-8")
+        for _ in range(hop.ServerWatch.LIST_EVERY):
+            self.watch.look()
+        self.assertTrue(self.watch.moved())
+
+    def test_no_log_is_no_change(self):
+        with hop.ServerWatch(self.path.parent / "none") as watch:
+            watch.check()
+            self.assertFalse(watch.moved())
 
 
 class Join(unittest.TestCase):

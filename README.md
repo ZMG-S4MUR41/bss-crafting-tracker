@@ -125,7 +125,7 @@ or Festive Planter you let it place), and turns in and accepts quests only for t
 presses an item's hotbar slot (only slot 1, the sprinkler), and presses E only on a prompt it has just read.
 
 - **Travel** is Natro Macro's: its walking paths, and its cannon and parachute flights where it has them
-  (`--move walk` to walk). After a disconnect it rejoins and claims a hive Natro's way;
+  (`--move walk` to walk). After a disconnect it rejoins and claims a hive Natro's way; when the game moves you to another server without a word (an update, say) it reads that in Roblox's log and claims a hive there at once;
   when that fails it tries again every few minutes for as long as the run goes on.
 - **Opening the game**: when Roblox is closed or shows its own pages at the start, the macro opens Bee Swarm Simulator and claims
   a free hive. It also claims one when you stand where you spawn without a hive: the game's red arrows to the free hives tell.

@@ -7,8 +7,10 @@ from unittest import mock
 from bss.core.contracts import Controller, FakeClock, RecordingBackend, StopRequested
 from bss.core.input import FocusLost
 from bss.macro import live, tasks
-from bss.macro.died import Died
+from bss.macro.crab import CrabWatch
+from bss.macro.died import DeathWatch, Died
 from bss.macro.engine import PAUSES, Engine, Task, TaskFailed
+from bss.macro.hop import ServerWatch
 from tests.test_whole_round import HiveRow
 
 
@@ -301,6 +303,34 @@ class Back(unittest.TestCase):
         engine = Engine(row.ctx, [Work()], recover=lambda ctx: live.bring_back(ctx, None, row.drv), log=row.ctx.log)
         self.assertEqual(engine.run(max_tasks=2), "max tasks")
         self.assertGreater(runs[1], 900)
+
+    def test_the_game_goes_to_another_server_during_a_task(self):
+        """2027-01-02: no message, no failure of the task's; it claims a hive at once instead of resetting."""
+        for on_pad in (False, True):  # True: a friend's server, where it has a hive
+            with self.subTest(on_pad=on_pad), mock.patch.object(live, "on_pad", lambda _ctx: on_pad):
+                self.change_during_a_task(on_pad)
+
+    def change_during_a_task(self, on_pad):
+        row, runs = self.row(combs=True), []
+        servers = ServerWatch("none")
+        servers.last = servers.known = ("t1", "a")
+        live.wire_watches(row.ctx, DeathWatch(None, now=row.clock.now), CrabWatch(None, now=row.clock.now), None, servers=servers)
+        row.ctx.state["memory_open"] = {"game": "mega"}
+
+        class Work(Task):
+            def run(self, ctx):
+                runs.append(round(ctx.controller.clock.now()))
+                if len(runs) == 1:
+                    servers.last = ("t2", "b")
+                    ctx.controller.wait(600)
+        engine = Engine(row.ctx, [Work()], recover=lambda ctx: live.bring_back(ctx, None, row.drv), log=row.ctx.log)
+        self.assertEqual(engine.run(max_tasks=2), "max tasks")
+        events = [e for e, _i in row.log]
+        self.assertEqual((events.count("broken_off"), events.count("fail"), events.count("not_back"), row.resets), (1, 0, 0, []))
+        self.assertEqual((len(self.joins), row.ctx.runner.hive_slot, row.ctx.state["away"]), (0 if on_pad else 1, 4, False))
+        self.assertIsNone(row.ctx.state["memory_open"])
+        self.assertLess(runs[1], 60)
+        self.assertFalse(servers.moved())
 
     def test_the_run_uses_it(self):
         self.assertIn("bring_back", live.run.__wrapped__.__code__.co_names)  # which itself needs the game

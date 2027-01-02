@@ -16,7 +16,8 @@ the routes expect; elsewhere it walks home (tasks.walk_home), and resets only wh
 ended somewhere else (tasks.off_course). Without
 --slot it finds your hive itself by walking the hive row once.
 
-If Roblox disconnects (the 20-minute idle kick, a lost connection, a server shutdown) it reconnects,
+If Roblox disconnects (the 20-minute idle kick, a lost connection, a server shutdown) it reconnects, and when the game
+puts the player into another server without a word it notices that from Roblox's log (hop.ServerWatch). Then it
 claims a free hive (a new server gives you a new one), works out the new slot and carries on. When that fails, or the
 way home does, it tries again for as long as the run goes on, with pauses that get longer (bring_back).
 """
@@ -60,7 +61,7 @@ from bss.macro.now import LiveState
 from bss.macro.pausing import MOVED, Hands, same_prompt
 from bss.macro.sprinkler import SprinklerSight, spin
 from bss.macro.wall import Wall
-from bss.macro.hop import HopTask, on_own_pages
+from bss.macro.hop import HopTask, ServerWatch, on_own_pages
 from bss.macro.snail import SnailWatch
 from bss.macro.stopping import stoppable
 from bss.core.contracts import BrokenOff, StopRequested
@@ -252,6 +253,8 @@ def back_in_game(ctx, ocr, drv):
         ctx.state["not_joined"] = failed + 1
         raise RuntimeError("couldn't get back into the game")
     ctx.state["not_joined"] = 0
+    if getattr(ctx, "servers", None):
+        ctx.servers.settled()  # a change after this is another one
     if getattr(ctx, "hunt", None):
         ctx.hunt.other_server()
     to_the_front(ctx, drv, 5)  # let the character and camera settle after loading
@@ -292,10 +295,15 @@ def change_server(ctx, ocr, drv):
     ctx.log("hop", worked=True, message="in another server", slot=ctx.runner.hive_slot)
 
 
+MOVED_S = 8  # from Roblox's word that it joins another server until the old one is surely gone from the picture
+
+
 def way_back(ctx, ocr, drv, failed=0):
     """One try to get onto the own pad with the camera the routes' way, first into the game and to a hive if need be.
     failed: how many tries in a row didn't work. Fails when this one doesn't either."""
     state = ctx.state
+    if state.pop("moved", None):  # the own pad would be the old server's
+        rest(ctx, MOVED_S)
     if put_away(ctx, drv):
         raise StopRequested()
     if ctx.detect.value("disconnected") is True or drv.game_window() is None:
@@ -310,6 +318,8 @@ def way_back(ctx, ocr, drv, failed=0):
             return back_in_game(ctx, ocr, drv)
         if state.get("away"):  # it has one after all, only the look that should have told missed it
             state.update(away=False, slot_unknown=True)
+            if getattr(ctx, "servers", None):
+                ctx.servers.settled()
     if state.get("slot_unknown") or state.get("where") == "unknown":  # the run's start, or that never worked
         go_to_hive(ctx, ocr, drv)
     else:
@@ -1011,11 +1021,18 @@ def mobs_from_before(ctx):
     ctx.state["mob_visits"] = {key: at - since for key, at in ctx.errands.mobs(ctx.now()).items()}
 
 
-def wire_watches(ctx, deaths, crabs, hide_menu, vicious=None, snails=None):
+def wire_watches(ctx, deaths, crabs, hide_menu, vicious=None, snails=None, servers=None):
     """Whoever waits on the controller hears from them. hide_menu closes the quest menu, if it is open."""
     ctx.deaths, ctx.crabs, ctx.hide_menu, ctx.vicious, ctx.snails = deaths, crabs, hide_menu, vicious, snails
 
+    ctx.servers = servers
+
     def interrupt():
+        if servers and not ctx.state.get("away") and servers.moved():  # away: it is on its way to a hive already
+            ctx.log("warn", message="the game went to another server: claiming a hive there")
+            ctx.state.update(away=True, wandered=False, moved=True,  # and there nothing is open
+                             question_open=False, feed_open=False, items_open=False, memory_open=None)
+            servers.check()
         deaths.check()  # first: who has died needn't run from anything any more
         crabs.check()
         if vicious:
@@ -1173,7 +1190,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
             DeathWatch(lambda: death_look(field_ocr, ctx.controller.clock), log=log, pause=pause) as deaths, \
             CrabWatch(crab_eyes, log=log, now=ctx.controller.clock.now, paused=paused) as crabs, \
             SnailWatch(crab_eyes, log=log, now=ctx.controller.clock.now, paused=paused) as snails, \
-            ViciousWatch(lambda: feed_reader(field_ocr), paused=paused) as vicious:
+            ViciousWatch(lambda: feed_reader(field_ocr), paused=paused) as vicious, ServerWatch() as servers:
         ctx.guard = guard
         ctx.detect = Detect(load_profile(), drv.game_frame, ctx.controller.clock, ocr=ocr)
         ctx.sprinkler = SprinklerSight(drv.game_frame, ctx.controller.wait)
@@ -1205,7 +1222,7 @@ def run(settings=None, pattern=None, size=None, reps=None, until_pct=None, gathe
         mobs_from_before(ctx)
         menu = questlog.QuestMenu(CheckedMouse(drv, lambda: before_click(ctx)), ocr, ctx.controller.wait,
                                   log=lambda m: write("warn", message=m), always_close=True)
-        wire_watches(ctx, deaths, crabs, menu.hide, vicious, snails)
+        wire_watches(ctx, deaths, crabs, menu.hide, vicious, snails, servers)
         # spare_ocr is free then: the quest watch only reads during a stay in a field
         ctx.feed_watch = lambda drops: FeedWatch(lambda: feed_look(spare_ocr), drops, ctx.controller.clock.now, paused)
 

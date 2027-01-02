@@ -530,10 +530,12 @@ class Notifier:
         self._problem("crab", "The Coconut Crab came", f"The macro leaves the {plain(info.get('field'))} field and stays "
                                                        f"away from it for {info.get('hours')} hours.", HONEY)
 
-    def _on_broken_off(self, _info):
-        """After a pause. The player was there, so nothing else about it is news."""
+    def _on_broken_off(self, info):
+        """After a pause: the player was there, so nothing else about it is news. Or the game changed the server."""
         if self.here and "fields" in self.groups:
-            self._put(embed(f"Left {plain(self.here)}", "After a pause it goes on from the hive.", BLUE))
+            why = ("The game went to another server. The macro claims a hive there." if "another server" in str(info.get("why"))
+                   else "After a pause it goes on from the hive.")
+            self._put(embed(f"Left {plain(self.here)}", why, BLUE))
         self.here = self.going = None
 
     def _on_off_field(self, info):

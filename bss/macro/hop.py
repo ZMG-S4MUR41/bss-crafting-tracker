@@ -16,9 +16,11 @@ import os
 import random
 import re
 import sys
+import threading
 import urllib.request
 from pathlib import Path
 
+from bss.core.contracts import BrokenOff
 from bss.macro.engine import Task, TaskFailed, rest
 from bss.macro.rejoin import BSS_PLACE_ID, JOIN_LINK
 from bss.macro.tasks import HOP, ConvertTask, hop_wanted, note
@@ -58,6 +60,77 @@ def last_joined(folder=None):
     except OSError:
         pass
     return None
+
+
+class OtherServer(BrokenOff):
+    """The game has put the player into another server: no fault of the task's, but there it has no hive yet."""
+
+
+class ServerWatch:
+    """Notices that the game went to another server without the macro: when its server closes for an update, Roblox sends
+    everybody to a new one, without the message of a lost connection. Nothing in the picture says so (2027-01-02: it
+    went on gathering in front of the hives, and then reset seven times to a hive it no longer had: 7 minutes).
+
+    A thread of its own reads what is new in Roblox's log. check() is for the controller (Controller.interrupt): it
+    raises OtherServer until settled(), which takes the server of now as the one it is to be in."""
+    EVERY = 2.0
+    LIST_EVERY = 10  # looks: the folder has hundreds of logs. In between only the newest is read (20 ms)
+    OVERLAP = 2000  # bytes read again: the line may have been half written
+
+    def __init__(self, folder=None):
+        self.folder = Path(folder or Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "logs")
+        self.last = self.known = None  # (when, server id)
+        self._read, self._quit, self._thread = {}, threading.Event(), None
+        self._logs, self._looks = [], 0
+
+    def look(self):
+        every_log = self._looks % self.LIST_EVERY == 0
+        if every_log:
+            logs = [p for p in self.folder.glob("*_Player_*.log") if "CrashHandler" not in p.name]
+            self._logs = sorted(logs, key=lambda p: p.stat().st_mtime, reverse=True)[:3]
+        self._looks += 1
+        for path in self._logs if every_log else self._logs[:1]:
+            start = max(0, self._read.get(path, 0) - self.OVERLAP)
+            with open(path, "rb") as f:
+                f.seek(start)
+                new = f.read()
+            self._read[path] = start + len(new)
+            for when, server in JOINED.findall(new[new.find(b"\n") + 1:] if start else new):  # not from amid a line
+                found = when.decode(), server.decode()
+                if self.last is None or found[0] > self.last[0]:
+                    self.last = found
+
+    def settled(self):
+        self.known = self.last
+
+    def moved(self):
+        return self.known is not None and self.last != self.known
+
+    def check(self):
+        if self.moved():
+            raise OtherServer("the game went to another server")
+
+    def _loop(self):
+        while not self._quit.wait(self.EVERY):
+            self._try()
+
+    def _try(self):
+        try:
+            self.look()
+        except OSError:  # without the log it is as it was before there was this watch
+            pass
+
+    def __enter__(self):
+        self._try()
+        self.settled()
+        self._thread = threading.Thread(target=self._loop, name="server watch", daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc):
+        self._quit.set()
+        self._thread.join(2)
+        return False
 
 
 LEFT = re.compile(rb"Joining game '[^']*' place (\d+)\b|returnToLuaApp: \(stage:")
