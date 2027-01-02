@@ -6,6 +6,7 @@ import unittest
 from bss.macro.settings import GIVERS
 from bss.paths import ICON_DIR, ICON_SIZES
 from bss.tracker.data import COUNTERS, QUESTLINES
+from bss.tracker.hive import BEEQUIPS, BEES
 from bss.tracker.planning import ICON_NAMES
 
 
@@ -15,6 +16,12 @@ class PicturesTest(unittest.TestCase):
         for name in [*ICON_NAMES, *givers, "Ant Pass"]:
             for size in ICON_SIZES:
                 self.assertTrue((ICON_DIR / f"{name.replace(' ', '_')}_{size}.png").exists(), f"{name} {size}")
+
+    def test_the_hive_builder_has_all_bees_and_beequips(self):
+        for names, sizes in (((f"Hive_{b}" for b in BEES), (32, 88)), ((f"Beequip_{q}" for q in BEEQUIPS), (24, 32))):
+            for name in names:
+                for size in sizes:
+                    self.assertTrue((ICON_DIR / f"{name}_{size}.png").exists(), f"{name} {size}")
 
     def test_none_is_bigger_than_its_frame(self):
         """Tide Popper was 40 wide and 81 tall, and ran over what stood under it."""

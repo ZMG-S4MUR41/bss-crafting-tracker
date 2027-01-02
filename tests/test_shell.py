@@ -1612,6 +1612,39 @@ class Parts(Case):
         self.root.update()
         self.assertEqual((c.get(), picked, c.listing), ("Clover", ["Clover"], None))
 
+    def test_drop_down_with_headings(self):
+        picked, zone = [], dict(Any=None, Rose="First", Clover="First", Spider="Second", Stump="Second", Cactus="Third")
+        names = list(zone) + [f"Field {n}" for n in range(15)]
+        c = Choice(self.f, names, "Clover", picked.append, group=lambda v: zone.get(v, "Last"))
+        c.pack()
+        self.root.update()
+        c.open()
+        self.root.update()
+        box = c.listing
+        self.assertEqual(box.lines[:9], [0, "First", 1, 2, "Second", 3, 4, "Third", 5])
+        self.assertEqual(sum(isinstance(x, int) for x in box.lines), len(names))
+        text = [box.canvas.itemcget(i, "text") for i in box.canvas.find_all() if box.canvas.type(i) == "text"]
+        self.assertLess(text.index("First"), text.index("Rose"))
+
+        def y(line):
+            return box.PAD + (line - box.first) * box.ROW + box.ROW // 2
+
+        def click(line):
+            for event in ("<Button-1>", "<ButtonRelease-1>"):
+                box.canvas.event_generate(event, x=30, y=y(line))
+            self.root.update()
+        click(4)  # a heading can't be chosen
+        self.assertEqual((c.get(), picked, c.listing), ("Clover", [], box))
+        for key in ("<Down>", "<Down>"):  # the keys go over the headings
+            box.canvas.event_generate(key)
+        self.assertEqual(box.at, 4)
+        box.canvas.event_generate("<End>")
+        self.assertEqual((box.at, box.first + box.shown), (len(names) - 1, len(box.lines)))
+        box.canvas.event_generate("<Home>")
+        self.assertEqual((box.at, box.first), (0, 0))
+        click(5)
+        self.assertEqual((c.get(), picked, c.listing), ("Spider", ["Spider"], None))
+
     def test_stepper(self):
         told = []
         s = Stepper(self.f, 5, told.append, low=1, high=1000)

@@ -184,6 +184,19 @@ def words(names):
     return " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
 
 
+def zone(field):
+    """The heading a field stands under in a drop-down: where it is, by the bees you need to get in. None for anything
+    that isn't a field."""
+    bees = load_fields().get(field, {}).get("bees")
+    return None if bees is None else f"{bees} bee zone" if bees else "Start, no gate"
+
+
+def by_zone(values):
+    """A drop-down's choices, the fields among them from the start of the map to its top, after everything else."""
+    fields = load_fields()
+    return sorted(values, key=lambda v: fields[v]["bees"] if v in fields else -1)
+
+
 def planted(s):
     """The planters the macro places with these settings, not those that are left alone."""
     return [slot["planter"] for slot in s["planters"]["slots"]
@@ -1940,7 +1953,7 @@ class MacroPage:
     def macro_choice(self, parent, text, value, values, command, width=16, key=None):
         if text:
             self.macro_label(parent, text)
-        box = Choice(parent, values, value, command, width, pictures=self.macro_picture)
+        box = Choice(parent, by_zone(values), value, command, width, pictures=self.macro_picture, group=zone)
         box.macro_key = key or ("choice", text)
         box.pack(side="left", padx=(0, 24))
         return box

@@ -178,15 +178,15 @@ class QuestsPage:
             if goal and not finished:
                 count, note, share = f"{n:,} of {QUESTS_NEEDED}", f"For the {goal}", n / QUESTS_NEEDED
         name = HONEY_HI if c.on else MUTED if finished else CREAM
-        draw_item(c, self.icons, giver.removesuffix(" repeats"), 24, 24, 18)
-        c.create_text(44, 18, text=giver, font=S(11) if note or c.on else B(11), fill=name, anchor="w")
+        draw_item(c, self.icons, giver.removesuffix(" repeats"), 32, 26, 18 if not note else 30)
+        c.create_text(52, 18, text=giver, font=S(11) if note or c.on else B(11), fill=name, anchor="w")
         if finished:
             c.create_text(w - 18, 18, text=GLYPH["check"], font=G(10), fill=LEAF)
         else:
             c.create_text(w - 12, 18, text=count, font=H(10), fill=CREAM if c.on or note else MUTED, anchor="e")
         if not note:
             return 36
-        c.create_text(44, 37, text=shorten(c, note, B(9), w - 56), font=B(9), fill=MUTED, anchor="w")
+        c.create_text(52, 37, text=shorten(c, note, B(9), w - 64), font=B(9), fill=MUTED, anchor="w")
         c.bar(12, w - 12, 53, share, tall=4)
         return 64
 

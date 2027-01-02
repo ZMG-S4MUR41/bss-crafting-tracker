@@ -267,6 +267,13 @@ def shapes(widget, key, w, h, layers):
     return kept(widget, (*key, w, h), lambda root: _picture(root, w, h, _paint(w, h, layers)))
 
 
+def veil(widget, key, w, h, points, color, share):
+    """A PhotoImage that covers a polygon so far (0 to 1) with a colour: what is under it looks dimmed."""
+    return kept(widget, (*key, w, h, share), lambda root: _picture(root, w, h, [
+        b"".join(row[x:x + 3] + bytes((round(row[x + 3] * share),)) for x in range(0, 4 * w, 4))
+        for row in _paint(w, h, [(points, color)])]))
+
+
 def round_rect(widget, w, h, radius=RADIUS, fill=WAX, outline=None, line=1, ground=None):
     """A PhotoImage of a rectangle with round corners, see-through outside. If what is behind it has one colour, say
     so (ground): it is painted into the corners, and Tk draws a picture without see-through parts much faster."""

@@ -1,37 +1,44 @@
 """The Hive builder: put your bees in the 50 slots, see what the hive is worth, and what to do next.
 
-The comb is drawn as in the game: five columns, the 2nd and the 4th half a slot higher. You pick what a click does (put
-a bee, gift it, give it a mutation, swap two, take one out) and click or drag over the slots; a right click takes a bee
-out. Everything else follows from the hive and is drawn again a moment after the last click.
+The comb is drawn as in the game: five columns, the 2nd and the 4th half a slot higher, each slot in the colour of its
+bee's rarity. Bees and beequips are dragged from their trays into the hive, from slot to slot, and out of it. You can also
+choose one and click the slots; what a click does is chosen over the tray (a bee, a beequip, gifted, a mutation, take out),
+and a right click takes out. Everything else follows from the hive and is drawn again a moment after the last change.
 """
 
 import copy
+import math
 import tkinter as tk
 
 from bss.tracker import hive as hives
-from bss.tracker.hive import BEES, COMBOS, MUTATIONS, SIZE
+from bss.tracker.hive import BEEQUIPS, BEES, COMBOS, MUTATIONS, SIZE
 from bss.ui import theme
+from bss.ui.theme import COMB, INK
 from bss.ui.pages.recipes import Flow, Rows
 from bss.ui.widgets import (
-    B, BG, Bar, Btn, CREAM, Card, Choice, EDGE, FAINT, G, GLYPH, H, HONEY, HONEY_HI, LEAF, LINE, MUTED, POLLEN, Pill, S,
+    B, BERRY, BG, Bar, Btn, CREAM, Card, Choice, EDGE, FAINT, G, GLYPH, H, HONEY, HONEY_HI, LEAF, LINE, MUTED, POLLEN, Pill, S,
     Segments, Stepper, Tiles, WAX, Words, elided, later, mix, round_rect, surface, tip_for,
 )
 
-WIDE, HIGH, SLANT = 94, 52, 20      # a slot, and how far its slanted sides reach in
+WIDE, HIGH, SLANT = 88, 62, 20      # a slot, and how far its slanted sides reach in
 STEP = WIDE - SLANT                 # from column to column
 EDGE_ROOM = 4                       # round the comb
 COMB_W = STEP * (hives.ACROSS - 1) + WIDE + 2 * EDGE_ROOM
 COMB_H = HIGH * 10 + HIGH // 2 + 2 * EDGE_ROOM
 FILL = {"blue": "#1d4f86", "red": "#86303c", "white": "#566166"}
+# A slot has the colour of its bee's rarity, as in the game
+CELL = {rarity: mix(color, BG, 0.14) for rarity, color in (
+    ("Common", "#a8703c"), ("Rare", "#c3ccd0"), ("Epic", "#e3bd34"), ("Legendary", "#4fc3d6"), ("Mythic", "#a98ae6"),
+    ("Event", "#67bd57"))}
 EMPTY = mix(BG, EDGE, 0.45)
 RIM = ("#ffd34d", "#ff8f6b", "#a5e887", "#7fd6ff", "#ff9de0", "#ffffff", "#c9a7ff", "#5fe0c0", "#ffb03b", "#e4f06a")
 SHORT = {"Ability Rate": "Ability", "Convert Amount": "Convert", "Critical Chance": "Critical",
          "Gather Amount": "Gather", "Instant Conversion": "Instant", "Movespeed": "Speed"}
-TOOLS = (("put", "Put a bee"), ("gift", "Gifted"), ("mutate", "Mutation"), ("swap", "Swap two"), ("out", "Take out"))
-SAY = {"put": "Choose a bee, then click the slots it is in. You can drag over several.",
+TOOLS = (("put", "Bees"), ("wear", "Beequips"), ("gift", "Gifted"), ("mutate", "Mutation"), ("out", "Take out"))
+SAY = {"put": "Drag a bee into the hive, onto another one to swap them, or out of the hive. Or choose one here and click its slots.",
+       "wear": "Drag a beequip onto a bee. Bees that can't wear the chosen one are dimmed.",
        "gift": "Click the bees that are gifted. Click again to undo it.",
        "mutate": "Choose a mutation and click the bees that have it.",
-       "swap": "Click two slots and their bees change places.",
        "out": "Click a slot to empty it. A right click does the same at any time."}
 NO_MUTATION = "No mutation"
 AUTO = "Automatic"    # the colour is what the bees say
@@ -63,31 +70,134 @@ def corner(slot):
 
 
 def cell_picture(widget, fill, rim, line):
-    return theme.shapes(widget, ("slot", fill, rim, line), WIDE, HIGH,
-                        [(hex_points(0, 0, 1), rim), (hex_points(0, 0, 1 + line), fill)])
+    layers = [(hex_points(0, 0, 1), rim), (hex_points(0, 0, 1 + line), fill)]
+    if line > 3:  # a dark line between the two, or a gold rim is lost on a yellow slot
+        layers.insert(1, (hex_points(0, 0, line - 0.5), BG))
+    return theme.shapes(widget, ("slot", fill, rim, line), WIDE, HIGH, layers)
 
 
 def short_name(bee):
     return BEES[bee]["name"].removesuffix(" Bee")
 
 
-class Comb(tk.Canvas):
-    """The 50 slots. act(slot, first) for a click (first) and for every slot dragged over; out(slot) for a right
-    click. With the keyboard: the arrows go from slot to slot, Enter does what a click does, Delete empties."""
+class Ghost(tk.Toplevel):
+    """The picture that follows the pointer while something is dragged. Clicks go through it."""
 
-    def __init__(self, parent, hive, act, done, out):
+    CLEAR = "#0f1417"  # almost the page's colour, so that soft edges don't shine
+
+    def __init__(self, parent, picture, x, y):
+        super().__init__(parent, bg=self.CLEAR)
+        self.withdraw()
+        self.overrideredirect(True)
+        self.attributes("-topmost", True, "-transparentcolor", self.CLEAR)
+        tk.Label(self, image=picture, bg=self.CLEAR, bd=0, highlightthickness=0).pack()
+        self.half = picture.width() // 2, picture.height() // 2
+        self.follow(x, y)
+        self.deiconify()
+
+    def follow(self, x, y):
+        self.geometry(f"+{x - self.half[0]}+{y - self.half[1]}")
+
+
+class Carry:
+    """Dragging a bee or a beequip, out of a tray or from slot to slot. take() at the press, move() and let_go() say
+    whether something is being dragged: a press that hardly moves stays a click.
+
+    why_not(kind, what, source, slot): why it can't go there, or None.  drop(kind, what, source, slot): let go there;
+    slot None is beside the comb. source is the slot it comes from, None from a tray."""
+
+    FAR, EDGE = 6, 44   # pixels until it counts as dragging; from the page's edge in which the page scrolls along
+
+    def __init__(self, comb, scroll, why_not, drop):
+        self.comb, self.scroll, self.why_not, self.drop = comb, scroll, why_not, drop
+        self.what = self.ghost = self.job = None
+        comb.bind("<Destroy>", lambda e: self.cancel(), add="+")
+
+    def take(self, event, kind, what, picture, source=None):
+        self.cancel()
+        self.what, self.picture, self.start = (kind, what, source), picture, (event.x_root, event.y_root)
+        self.widget = event.widget
+
+    def move(self, event):
+        if not self.what:
+            return False
+        self.at = event.x_root, event.y_root
+        if not self.ghost:
+            if max(abs(a - b) for a, b in zip(self.at, self.start)) < self.FAR:
+                return False
+            self.comb.tip.hide()
+            self.ghost = Ghost(self.comb, self.picture, *self.at)
+            self.comb.carried(self.what)
+            self.job = self.comb.after(30, self.along)
+        self.ghost.follow(*self.at)
+        self.aim()
+        return True
+
+    def slot(self):
+        """The slot under the pointer, if that part of the comb is in view."""
+        view, comb = self.scroll.view, self.comb
+        if not 0 <= self.at[1] - view.winfo_rooty() < view.winfo_height():
+            return None
+        return comb.slot(self.at[0] - comb.winfo_rootx(), self.at[1] - comb.winfo_rooty())
+
+    def aim(self):
+        slot = self.slot()
+        self.comb.aimed(slot, slot is not None and not self.why_not(*self.what, slot))
+
+    def along(self):
+        """Near the upper or lower edge the page moves along."""
+        view = self.scroll.view
+        y = self.at[1] - view.winfo_rooty()
+        way = -14 if y < self.EDGE else 14 if y > view.winfo_height() - self.EDGE else 0
+        if way and self.scroll.can(way):
+            self.scroll.jump(self.scroll.offset + way)
+            self.aim()
+        self.job = self.comb.after(30, self.along)
+
+    def let_go(self, event):
+        if not self.ghost:
+            self.what = None
+            return False
+        self.at = event.x_root, event.y_root
+        what, slot = self.what, self.slot()
+        self.cancel()
+        self.drop(*what, slot)
+        return True
+
+    def cancel(self):
+        """Nothing is dragged any more, and nothing has changed."""
+        ghost, job = self.ghost, self.job
+        self.what = self.ghost = self.job = None
+        if job:
+            self.comb.after_cancel(job)
+        if ghost:
+            ghost.destroy()
+            if self.comb.winfo_exists():
+                self.comb.carried(None)
+
+
+class Comb(tk.Canvas):
+    """The 50 slots, as in the game: the slot's colour is the bee's rarity. act(slot, first) for a click (first) and for
+    every slot painted over; out(slot) for a right click. grab(slot) says what a drag from this slot takes along, as
+    (kind, what, picture), or None: then the drag paints. With the keyboard: the arrows go from slot to slot, Enter does
+    what a click does, Delete empties."""
+
+    def __init__(self, parent, icons, hive, act, done, out, grab):
         super().__init__(parent, width=COMB_W, height=COMB_H, bg=surface(parent), highlightthickness=0, bd=0, takefocus=1,
                          cursor="hand2")
-        self.hive, self.act, self.done, self.out = hive, act, done, out
-        self.rims = {}          # slot -> the colour of the combo it is in
-        self.over = self.at = self.held = None  # slots: under the pointer, with the keyboard, chosen for a swap
-        self.last = None
+        self.icons, self.hive, self.act, self.done, self.out, self.grab = icons, hive, act, done, out, grab
+        self.rims, self.color = {}, "blue"      # slot -> the colour of the combo it is in; what the hive is rated as
+        self.over = self.at = None              # slots: under the pointer, with the keyboard
+        self.target, self.fits = None, True     # where what is dragged would go, and whether it can
+        self.away = None                        # what is being dragged: (kind, what, the slot it comes from)
+        self.beequip = None                     # bees that can't wear this one are dimmed
+        self.carry = self.last = self.pressed = None
         self.tip = tip_for(self)
         self.bind("<Motion>", lambda e: self.point(self.slot(e.x, e.y)))
         self.bind("<Leave>", lambda e: self.point(None))
         self.bind("<Button-1>", self.press)
         self.bind("<B1-Motion>", self.drag)
-        self.bind("<ButtonRelease-1>", lambda e: self.release())
+        self.bind("<ButtonRelease-1>", self.release)
         self.bind("<Button-3>", lambda e: self.slot(e.x, e.y) is not None and self.out(self.slot(e.x, e.y)))
         self.bind("<FocusIn>", lambda e: self.go(self.at if self.at is not None else 0))
         self.bind("<FocusOut>", lambda e: self.show(focus=False))
@@ -97,6 +207,7 @@ class Comb(tk.Canvas):
         for key in ("<Return>", "<space>"):
             self.bind(key, lambda e: self.enter() or "break")
         self.bind("<Delete>", lambda e: self.at is not None and self.out(self.at))
+        self.bind("<Escape>", self.leave)
         self.focus_on = False
         for k in range(SIZE):
             self.draw(k)
@@ -140,99 +251,188 @@ class Comb(tk.Canvas):
                 self.draw(k)
             self.tip.hide()
             if slot is not None and self.hive["slots"][slot]:
-                self.tip.wait(self, self.about(slot), 600)
+                self.tip.wait(self, self.about(slot), 350)
 
     def about(self, slot):
         s = self.hive["slots"][slot]
         b = BEES[s["bee"]]
         text = f"{'Gifted ' if s['gifted'] else ''}{b['name']}, {b['rarity'].lower()}"
         text += f"\nMutation: {s['mutation']}" if s["mutation"] else ""
-        return text + f"\nGifted bonus: {b['gifted']}"
+        text += f"\nWears: {BEEQUIPS[s['beequip']]['name']}" if s["beequip"] else ""
+        text += f"\nGifted bonus: {b['gifted']}"
+        suits = hives.MUTATED[self.color]
+        suits = suits.get(s["bee"], suits.get(None))
+        return text + (f"\nGood mutation: {' or '.join(suits)}" if suits and not s["mutation"] else "")
 
     def press(self, event):
         self.focus_set()
-        self.last = slot = self.slot(event.x, event.y)
-        if slot is not None:
-            self.go(slot)
-            self.act(slot, True)
+        self.last, self.pressed = self.slot(event.x, event.y), None
+        if self.last is None:
+            return
+        self.go(self.last)
+        taken = self.grab(self.last)
+        if taken:  # a click or the start of a drag: the next moves tell
+            self.pressed = self.last
+            self.carry.take(event, *taken, source=self.last)
+        else:
+            self.act(self.last, True)
+
+    def leave(self, _event):
+        """Escape: the drag ends where it began, and letting go of the button does nothing more."""
+        self.carry.cancel()
+        self.pressed = self.last = None
 
     def drag(self, event):
+        if self.pressed is not None:
+            self.carry.move(event)
+            return
         slot = self.slot(event.x, event.y)
         if slot is not None and self.last is not None and slot != self.last:
             self.last = slot
             self.act(slot, False)
 
-    def release(self):
+    def release(self, event):
+        if self.pressed is not None:
+            slot, self.pressed = self.pressed, None
+            if not self.carry.let_go(event) and slot == self.slot(event.x, event.y):
+                self.act(slot, True)
         self.last = None
         self.done()
+
+    # ---- what a drag shows
+
+    def carried(self, what):
+        """This is being dragged now, as (kind, what, source); None: nothing any more."""
+        before, self.away = self.away, what
+        self.aimed(None, True)
+        if "beequip" in (before and before[0], what and what[0]):
+            self.draw_all()
+        elif before or what:
+            slot = (before or what)[2]
+            if slot is not None:
+                self.draw(slot)
+
+    def aimed(self, slot, fits):
+        if (slot, fits) != (self.target, self.fits):
+            before, self.target, self.fits = self.target, slot, fits
+            for k in {before, slot} - {None}:
+                self.draw(k)
+
+    def can_wear(self, beequip):
+        """Dim the bees that can't wear this one; None: none."""
+        if beequip != self.beequip:
+            self.beequip = beequip
+            self.draw_all()
+
+    def draw_all(self):
+        for k in range(SIZE):
+            self.draw(k)
 
     def draw(self, k):
         tag, s = f"s{k}", self.hive["slots"][k]
         x, y = corner(k)
         self.delete(tag)
-        fill = FILL[BEES[s["bee"]]["color"]] if s else EMPTY
-        if k == self.over:
-            fill = mix(fill, CREAM, 0.14)
-        rim = self.rims.get(k)
-        line = 3 if rim else 1
-        if k == self.held:
-            rim, line = CREAM, 3
-        if k == self.at and self.focus_on:
-            rim, line = POLLEN, 3
-        self.create_image(x, y, anchor="nw", image=cell_picture(self, fill, rim or mix(BG, LINE, 0.35), line), tags=tag)
-        mid = y + HIGH / 2
+        kind, what, source = self.away or (None, None, None)
+        if kind == "bee" and source == k:
+            s = None  # it is at the pointer
+        beequip = what if kind == "beequip" else self.beequip
+        fill = CELL[BEES[s["bee"]]["rarity"]] if s else EMPTY
+        if k == self.over and not kind:
+            fill = mix(fill, CREAM, 0.16)
+        rim, line = self.rims.get(k), 4
+        if k == self.at and self.focus_on and not kind:
+            rim, line = POLLEN, 4
+        if k == self.target:
+            rim, line = (LEAF if self.fits else BERRY), 5
+        self.create_image(x, y, anchor="nw", tags=tag,
+                          image=cell_picture(self, fill, rim or mix(fill if s else BG, BG if s else LINE, 0.4), line if rim else 2))
+        mid, center = y + HIGH // 2, x + WIDE // 2
         if not s:
-            self.create_text(x + WIDE / 2, mid, text=GLYPH["add"], font=G(9), fill=LINE, tags=tag)
+            self.create_text(center, mid, text=GLYPH["add"], font=G(10), fill=mix(EMPTY, LINE, 0.7), tags=tag)
             return
-        small = SHORT.get(s["mutation"], s["mutation"])
-        parts = [("\u2605", B(7), HONEY, 9)] * s["gifted"] + [(short_name(s["bee"]), S(9), CREAM, 15)]
-        parts += [(small, B(8), mix(fill, CREAM, 0.8), 12)] if small else []
-        top = mid - sum(p[3] for p in parts) / 2
-        for text, font, color, tall in parts:
-            self.create_text(x + WIDE / 2, top + tall / 2, text=text, font=font, fill=color, tags=tag)
-            top += tall
+        picture = self.icons.get(f"Hive {s['bee']}", 88)
+        if picture:
+            self.create_image(x, y, anchor="nw", image=picture, tags=tag)
+        else:
+            self.create_text(center, mid, text=short_name(s["bee"]), font=S(9), fill=INK, tags=tag)
+        if s["mutation"]:
+            text = SHORT.get(s["mutation"], s["mutation"])
+            wide = theme.measure(self, text, S(8)) + 12
+            self.create_image(center, y + HIGH - 11, tags=tag, image=round_rect(self, wide, 15, 7, COMB))
+            self.create_text(center, y + HIGH - 11, text=text, font=S(8), fill=CREAM, tags=tag)
+        if s["gifted"]:
+            self.create_image(x + SLANT + 7, y + 13, image=star(self), tags=tag)
+        if s["beequip"] and not (kind == "beequip" and source == k):
+            shown = self.icons.get(f"Beequip {s['beequip']}", 24)
+            at = x + WIDE - SLANT - 4, y + 15
+            self.create_image(*at, image=round_rect(self, 28, 28, 14, mix(WAX, LINE, 0.55), COMB, 2), tags=tag)
+            if shown:
+                self.create_image(*at, image=shown, tags=tag)
+        if beequip and k != self.target and not hives.can_wear(s, beequip):
+            self.create_image(x, y, anchor="nw", tags=tag, image=theme.veil(
+                self, ("slot veil",), WIDE, HIGH, hex_points(0, 0, 1), BG, 0.72))
 
 
-class Basket(tk.Canvas):
-    """All 46 bees to choose from, by colour; the number beside a name is how many are in the hive."""
+def star(widget):
+    """The mark of a gifted bee: a gold star with a dark edge."""
+    def points(r):
+        return [(10 + r * (1 if i % 2 == 0 else 0.5) * math.sin(math.pi * i / 5),
+                 10.5 - r * (1 if i % 2 == 0 else 0.5) * math.cos(math.pi * i / 5)) for i in range(10)]
+    layers = []
+    for r, color in ((9.6, COMB), (7, HONEY)):
+        p = points(r)
+        layers.append(([v for i in range(1, 10, 2) for v in p[i]], color))  # the middle
+        layers += [([*p[i - 1], *p[i], *p[(i + 1) % 10]], color) for i in range(0, 10, 2)]
+    return theme.shapes(widget, ("gifted star",), 20, 20, layers)
 
-    TALL, GAP, LEAST = 28, 4, 94
 
-    def __init__(self, parent, chosen, command):
+class Tray(tk.Canvas):
+    """Pictures with names to choose from or to drag into the hive, in groups; the number beside a name is how many are
+    in the hive. groups: [(title, [things])].  look(thing) -> (name, picture, colour).  about(thing): the hover note.
+    grab(thing) -> what a drag takes along, for Carry.take()."""
+
+    TALL, GAP = 36, 4
+
+    def __init__(self, parent, groups, look, about, chosen, command, carry, grab, least=124):
         super().__init__(parent, width=200, height=300, bg=surface(parent), highlightthickness=0, bd=0, takefocus=1,
                          cursor="hand2")
-        self.chosen, self.command, self.count, self.over, self.boxes, self.wide = chosen, command, {}, None, {}, 0
-        self.focused = False
+        self.look, self.about, self.chosen, self.command, self.carry, self.grab = look, about, chosen, command, carry, grab
+        self.least, self.count, self.over, self.boxes, self.wide, self.focused = least, {}, None, {}, 0, False
         self.tip = tip_for(self)
-        self.groups = []
-        for title, color in BASKET:
-            self.groups.append((title, [b for b, x in BEES.items() if (x["rarity"] == "Event") == (color is None)
-                                        and color in (None, x["color"])]))
-        self.order = [b for _t, bees in self.groups for b in bees]
+        self.groups = groups
         self.bind("<Configure>", lambda e: e.width != self.wide and self.arrange(e.width))
-        self.bind("<Motion>", lambda e: self.point(self.bee_at(e.x, e.y)))
+        self.bind("<Motion>", lambda e: self.point(self.thing_at(e.x, e.y)))
         self.bind("<Leave>", lambda e: self.point(None))
-        self.bind("<Button-1>", lambda e: self.bee_at(e.x, e.y) and self.choose(self.bee_at(e.x, e.y)))
+        self.bind("<Button-1>", self.press)
+        self.bind("<B1-Motion>", lambda e: self.carry.move(e))
+        self.bind("<ButtonRelease-1>", lambda e: self.carry.let_go(e))
+        self.bind("<Escape>", lambda e: self.carry.cancel())
         for what, on in (("<FocusIn>", True), ("<FocusOut>", False)):
             self.bind(what, lambda e, on=on: (setattr(self, "focused", on), self.draw(self.chosen)))
         for key, d in (("Left", -1), ("Right", 1), ("Up", 0), ("Down", 0)):
             self.bind(f"<{key}>", lambda e, d=d, key=key: self.step(d, key) or "break")
         self.bind("<Destroy>", lambda e: self.tip.hide() if self.tip.on is self else None)
 
+    def regroup(self, groups):
+        if groups != self.groups:
+            self.groups = groups
+            self.arrange(self.wide)
+
     def arrange(self, width):
         self.wide = width
         if width < 100:
             return
         self.delete("all")
-        n = max(2, (width + self.GAP) // (self.LEAST + self.GAP))
+        self.boxes = {}
+        n = max(1, (width + self.GAP) // (self.least + self.GAP))
         w, y = (width + self.GAP) // n - self.GAP, 0
-        for title, bees in self.groups:
+        for title, things in self.groups:
             self.create_text(0, y + 8, text=title, font=B(9), fill=FAINT, anchor="w")
             y += 20
-            for i, b in enumerate(bees):
+            for i, b in enumerate(things):
                 self.boxes[b] = (i % n * (w + self.GAP), y + i // n * (self.TALL + self.GAP), w)
                 self.draw(b)
-            y += -(-len(bees) // n) * (self.TALL + self.GAP) + 8
+            y += -(-len(things) // n) * (self.TALL + self.GAP) + 8
         self.configure(height=y)
 
     def draw(self, b):
@@ -240,25 +440,26 @@ class Basket(tk.Canvas):
             return
         x, y, w = self.boxes[b]
         self.delete(b)
-        base = FILL[BEES[b]["color"]]
+        name, picture, base = self.look(b)
         on = b == self.chosen
-        fill = base if on else mix(WAX, base, 0.6 if b == self.over else 0.32)
+        fill = mix(WAX, base, 0.5 if on else 0.42 if b == self.over else 0.2)
         rim = POLLEN if on and self.focused else HONEY if on else None
         self.create_image(x, y, anchor="nw", tags=b, image=round_rect(self, w, self.TALL, 7, fill, rim, 2, str(self["bg"])))
+        if picture:
+            self.create_image(x + 21, y + self.TALL // 2, image=picture, tags=b)
         n = self.count.get(b, 0)
-        room = w - 16 - (theme.measure(self, str(n), H(9)) + 6 if n else 0)
-        self.create_text(x + 8, y + self.TALL / 2, text=elided(self, short_name(b), S(9), room), font=S(9), fill=CREAM,
-                         anchor="w", tags=b)
+        room = w - 41 - 7 - (theme.measure(self, str(n), H(9)) + 3 if n else 0)
+        self.create_text(x + 41, y + self.TALL / 2, text=elided(self, name, B(9), room), font=B(9), fill=CREAM, anchor="w", tags=b)
         if n:
-            self.create_text(x + w - 8, y + self.TALL / 2, text=str(n), font=H(9), fill=HONEY_HI, anchor="e", tags=b)
+            self.create_text(x + w - 7, y + self.TALL / 2, text=str(n), font=H(9), fill=HONEY_HI, anchor="e", tags=b)
 
     def counted(self, count):
         before, self.count = self.count, count
-        for b in self.order:
+        for b in self.boxes:
             if before.get(b, 0) != count.get(b, 0):
                 self.draw(b)
 
-    def bee_at(self, px, py):
+    def thing_at(self, px, py):
         return next((b for b, (x, y, w) in self.boxes.items() if x <= px < x + w and y <= py < y + self.TALL), None)
 
     def point(self, b):
@@ -268,18 +469,26 @@ class Basket(tk.Canvas):
                 self.draw(k)
             self.tip.hide()
             if b:
-                x = BEES[b]
-                self.tip.wait(self, f"{x['name']}, {x['rarity'].lower()}\nGifted bonus: {x['gifted']}", 600)
+                self.tip.wait(self, self.about(b), 450)
+
+    def press(self, event):
+        b = self.thing_at(event.x, event.y)
+        if b:
+            self.carry.take(event, *self.grab(b))
+            self.choose(b)
 
     def choose(self, b):
         before, self.chosen = self.chosen, b
-        for k in (before, b):
+        for k in {before, b}:
             self.draw(k)
         later(self, lambda: self.command(b))
 
     def step(self, d, key):
+        order = list(self.boxes)
+        if self.chosen not in order:
+            return self.choose(order[0]) if order else None
         if d:
-            return self.choose(self.order[(self.order.index(self.chosen) + d) % len(self.order)])
+            return self.choose(order[(order.index(self.chosen) + d) % len(order)])
         x, y, _w = self.boxes[self.chosen]
         way = 1 if key == "Down" else -1
         rows = [b for b, (bx, by, _bw) in self.boxes.items() if (by - y) * way > 0]
@@ -349,6 +558,7 @@ class HivePage:
     """Mixed into App. Uses hive (see tracker/hive.py), schedule_save() and the shell."""
 
     hive_tool, hive_bee, hive_mutation, hive_gift = "put", "basic", MUTATIONS[0], False
+    hive_beequip = "pinecone"
     hive_all = False        # every combo is listed, not only the best ones
     hive_query = ""
     hive_moves = ()         # the swaps to do in the game after "Move them"
@@ -366,7 +576,8 @@ class HivePage:
 
         top = tk.Frame(wrap, bg=BG)
         top.pack(fill="x", pady=(4, 0))
-        self.hive_comb = Comb(top, self.hive, self.hive_act, self.hive_done, self.hive_take_out)
+        self.hive_comb = Comb(top, self.icons, self.hive, self.hive_act, self.hive_done, self.hive_take_out, self.hive_grab)
+        self.hive_carry = self.hive_comb.carry = Carry(self.hive_comb, page.scroll, self.hive_why_not, self.hive_drop)
         self.hive_comb.pack(side="left", anchor="n")
         side = tk.Frame(top, bg=BG)
         side.pack(side="left", fill="both", expand=True, padx=(24, 0))
@@ -468,8 +679,17 @@ class HivePage:
         self.hive_mutations = tk.Frame(side, bg=BG)
         Choice(self.hive_mutations, (*MUTATIONS, NO_MUTATION), self.hive_mutation or NO_MUTATION, self.hive_set_mutation,
                20).pack(side="left")
-        self.hive_basket = Basket(side, self.hive_bee, self.hive_choose)
-        self.hive_basket.pack(fill="x")
+        self.hive_basket = Tray(
+            side, [(title, [b for b, x in BEES.items() if (x["rarity"] == "Event") == (color is None) and color in (None, x["color"])])
+                   for title, color in BASKET],
+            lambda b: (short_name(b), self.icons.get(f"Hive {b}", 32), CELL[BEES[b]["rarity"]]),
+            lambda b: f"{BEES[b]['name']}, {BEES[b]['rarity'].lower()}\nGifted bonus: {BEES[b]['gifted']}",
+            self.hive_bee, self.hive_choose, self.hive_carry, lambda b: ("bee", b, self.icons.get(f"Hive {b}", 88)))
+        self.hive_beequips = Tray(
+            side, self.hive_beequip_groups(hives.color_of(self.hive)),
+            lambda q: (BEEQUIPS[q]["name"], self.icons.get(f"Beequip {q}", 32), LINE), self.hive_about_beequip,
+            self.hive_beequip, self.hive_choose_beequip, self.hive_carry,
+            lambda q: ("beequip", q, self.icons.get(f"Beequip {q}", 32)), 156)
         self.hive_show_tool()
 
     def build_hive_parts(self, box):
@@ -483,13 +703,15 @@ class HivePage:
             bar = Bar(box, 5)
             bar.pack(fill="x", pady=(0, 12))
             self.hive_parts[key] = number, bar
-        Words(box, "100 is the best hive the guides know for this colour. Beequips, amulets and gear aren't in it, and the meta "
-              "with Hive Combos is new: these numbers are an estimate.", B(9), FAINT).pack(fill="x", pady=(2, 0))
+        Words(box, "100 is the best hive the guides know for this colour. Of beequips it counts which ones you have and who wears "
+              "them, not their stats; amulets and gear aren't in it. The meta with Hive Combos is new: these numbers are an estimate.", B(9), FAINT,
+              most=300).pack(fill="x", pady=(2, 0))  # wider than the column, it and the advice would push each other about
 
     def build_hive_guides(self, wrap):
         self.anchor("Hive builder", "Guide hives",
                     self.section(wrap, "Guide hives", "since Hive Combos came, December 25, 2026"))
-        Words(wrap, "Open one to compare or to start from. It takes the place of the hive above; Undo brings yours back.",
+        Words(wrap, "Open one to compare or to start from. It takes the place of the hive above; Undo brings yours back. All are "
+              "rated for honey, so the ones for Robo Bear's Challenge come out lower.",
               B(10), MUTED, most=900).pack(fill="x", pady=(0, 4))
         for color, name in COLOR_NAMES.items():
             tk.Label(wrap, text=name, font=S(12), fg=CREAM, bg=BG, anchor="w").pack(fill="x", pady=(14, 2))
@@ -500,7 +722,7 @@ class HivePage:
                 if g["color"] == color:
                     self.hive_guide_card(tiles, g)
             tiles.lay()
-        Words(wrap, "Where the bees stand and what the combos do is from bssmeta.org, cixgaming.com and the Bee Swarm Simulator Wiki.",
+        Words(wrap, "Where the bees stand and what the combos do is from bssmeta.org, cixgaming.com, the guides they link to and the Bee Swarm Simulator Wiki.",
               B(9), FAINT, most=900).pack(fill="x", pady=(10, 0))
 
     def hive_guide_card(self, tiles, g):
@@ -511,7 +733,7 @@ class HivePage:
         total = hives.rate(hives.guide(g["name"]), g["color"])["total"]
         tk.Label(head, text=str(total), font=H(12), fg=HONEY, bg=WAX).pack(side="right")
         n = len(g["combos"])
-        Words(card.body, f"Level {g['level']}" + (f", {n} combos" if n else ""), B(9), FAINT).pack(fill="x")
+        Words(card.body, f"Level {g['level']}" + (f", {n} combo{'s' * (n > 1)}" if n else ""), B(9), FAINT).pack(fill="x")
         Words(card.body, g["note"], B(9), MUTED).pack(fill="x", pady=(4, 0))
         card.clickable(lambda: self.hive_open_guide(g["name"]))
 
@@ -519,12 +741,16 @@ class HivePage:
 
     def hive_set_tool(self, tool):
         self.hive_tool = tool
-        self.hive_hold(None)
         self.hive_show_tool()
 
     def hive_show_tool(self):
         self.hive_tools.pick(self.hive_tool, tell=False)
-        self.hive_say.configure(text=SAY[self.hive_tool])
+        self.hive_say.configure(text=SAY[self.hive_tool], fg=FAINT)
+        wear = self.hive_tool == "wear"
+        self.hive_comb.can_wear(self.hive_beequip if wear else None)
+        shown, hidden = (self.hive_beequips, self.hive_basket)[::1 if wear else -1]
+        hidden.pack_forget()
+        shown.pack(fill="x")
         self.hive_mutations.pack_forget()
         if self.hive_tool == "mutate":
             self.hive_mutations.pack(fill="x", pady=(0, 10), before=self.hive_basket)
@@ -536,10 +762,88 @@ class HivePage:
     def hive_set_mutation(self, name):
         self.hive_mutation = None if name == NO_MUTATION else name
 
-    def hive_hold(self, slot):
-        before, self.hive_comb.held = self.hive_comb.held, slot
-        for k in {before, slot} - {None}:
-            self.hive_comb.draw(k)
+    def hive_choose_beequip(self, q):
+        self.hive_beequip = q
+        self.hive_set_tool("wear")
+
+    @staticmethod
+    def hive_beequip_groups(color):
+        """The ones the guides give a place in a hive of this colour first."""
+        good = [w[0] for w in hives.WEAR[color]]
+        return [(f"Good for a {color} hive", good), ("Others", [q for q in BEEQUIPS if q not in good])]
+
+    def hive_about_beequip(self, q):
+        x, color = BEEQUIPS[q], hives.color_of(self.hive)
+        text = (f"{x['name']}, from level {x['level']}\nFor {hives.who_wears(q)}\n"
+                f"At most {x['limit']} in a hive")
+        good = next((w for w in hives.WEAR[color] if w[0] == q), None)
+        if good:
+            text += f"\nBest on {hives.listed(short_name(b) for b in good[3])} Bee, for {good[4]}"
+        return text
+
+    def hive_tell(self, text, bad=False):
+        """A word about what just happened, where the help for the tool stands."""
+        self.hive_say.configure(text=text, fg=BERRY if bad else CREAM)
+
+    # ---- dragging
+
+    def hive_grab(self, slot):
+        """What a drag from this slot takes along: its bee, or with the beequips open its beequip."""
+        s = self.hive["slots"][slot]
+        if not s or self.hive_tool not in ("put", "wear"):
+            return None
+        if self.hive_tool == "wear" and s["beequip"]:
+            return "beequip", s["beequip"], self.icons.get(f"Beequip {s['beequip']}", 32)
+        return "bee", s["bee"], self.icons.get(f"Hive {s['bee']}", 88)
+
+    def hive_why_not(self, kind, what, source, slot):
+        if kind == "bee" or slot == source:
+            return None
+        return hives.why_not(self.hive, slot, what, moving=source is not None)
+
+    def hive_drop(self, kind, what, source, slot):
+        """Let go over a slot, or beside the comb (None)."""
+        slots = self.hive["slots"]
+        if slot == source:
+            return
+        if slot is None:  # out of the hive
+            if kind == "bee":
+                self.hive_take_out(source)
+            else:
+                self.hive_take_off(source)
+            return
+        no = self.hive_why_not(kind, what, source, slot)
+        if no:
+            self.hive_tell(no, bad=True)
+            return
+        here = slots[slot]
+        if kind == "beequip":
+            other = here["beequip"]
+            if source is None and other == what:
+                return
+            self.hive_remember()
+            slots[slot] = dict(here, beequip=what)
+            if source is not None:  # two that are both worn change places, if that works
+                giver = slots[source]
+                slots[source] = dict(giver, beequip=other if other and hives.can_wear(giver, other) else None)
+            self.hive_tell(f"{BEES[here['bee']]['name']} wears {BEEQUIPS[what]['name']} now.")
+        elif source is None:
+            if here and here["bee"] == what:
+                return
+            self.hive_remember()
+            slots[slot] = hives.bee(what)
+        else:
+            self.hive_remember()
+            slots[source], slots[slot] = here, slots[source]
+        self.hive_changed(slot, *(() if source is None else (source,)))
+
+    def hive_take_off(self, slot):
+        s = self.hive["slots"][slot]
+        if s and s["beequip"]:
+            self.hive_remember()
+            self.hive["slots"][slot] = dict(s, beequip=None)
+            self.hive_changed(slot)
+            self.hive_tell(f"{BEEQUIPS[s['beequip']]['name']} taken off.")
 
     def hive_remember(self):
         """Before a change: Undo comes back to this."""
@@ -548,28 +852,24 @@ class HivePage:
         self.hive_moves, self.hive_note = (), ""
 
     def hive_act(self, slot, first):
-        """A click on a slot, or dragging over it."""
+        """A click on a slot, or painting over it."""
         slots, tool = self.hive["slots"], self.hive_tool
         s = slots[slot]
-        if tool == "swap":
-            held = self.hive_comb.held
-            if held is None:
-                self.hive_hold(slot)
-            elif first or held != slot:
-                self.hive_hold(None)
-                if held != slot:
-                    self.hive_remember()
-                    slots[held], slots[slot] = slots[slot], slots[held]
-                    self.hive_changed(held, slot)
-            return
         if first and tool == "gift":
             self.hive_gift = not (s and s["gifted"])
         if tool == "put":
-            new = s if s and s["bee"] == self.hive_bee else hives.bee(self.hive_bee)
+            new = s if s and (not first or s["bee"] == self.hive_bee) else hives.bee(self.hive_bee)
+        elif tool == "wear":
+            if s and s["beequip"] == self.hive_beequip:
+                return self.hive_take_off(slot) if first else None
+            no = hives.why_not(self.hive, slot, self.hive_beequip)
+            if no:
+                return self.hive_tell(no, bad=True) if first else None
+            new = dict(s, beequip=self.hive_beequip)
         elif tool == "gift":
-            new = s and dict(s, gifted=self.hive_gift)
+            new = hives.undressed(s and dict(s, gifted=self.hive_gift))
         elif tool == "mutate":
-            new = s and dict(s, mutation=self.hive_mutation)
+            new = hives.undressed(s and dict(s, mutation=self.hive_mutation))
         else:
             new = None
         if first:
@@ -580,6 +880,8 @@ class HivePage:
                 self.hive_stroke = True
             slots[slot] = new
             self.hive_changed(slot)
+            if new and s and s["beequip"] and not new["beequip"] and tool != "put":
+                self.hive_tell(f"{BEEQUIPS[s['beequip']]['name']} came off: it is for {hives.who_wears(s['beequip'])}.")
 
     hive_stroke = False
 
@@ -611,7 +913,6 @@ class HivePage:
         self.hive_note, self.hive_moves = note, moves
         self.hive_level.set(self.hive["level"])
         self.hive_aim.set(AUTO if self.hive["aim"] == "auto" else COLOR_NAMES[self.hive["aim"]])
-        self.hive_hold(None)
         self.hive_changed(*range(SIZE))
 
     def hive_back(self):
@@ -679,7 +980,7 @@ class HivePage:
 
         self.hive_rims = {name: RIM[i % len(RIM)] for i, name in enumerate(found["combos"])}
         rims = {k: self.hive_rims[name] for name, slots in found["combos"].items() for k in slots}
-        before, self.hive_comb.rims = self.hive_comb.rims, rims
+        before, self.hive_comb.rims, self.hive_comb.color = self.hive_comb.rims, rims, color
         for k in range(SIZE):
             if before.get(k) != rims.get(k):
                 self.hive_comb.draw(k)
@@ -688,6 +989,8 @@ class HivePage:
             if s:
                 count[s["bee"]] = count.get(s["bee"], 0) + 1
         self.hive_basket.counted(count)
+        self.hive_beequips.regroup(self.hive_beequip_groups(color))
+        self.hive_beequips.counted({q: len(ks) for q, ks in hives.worn(self.hive).items()})
         self.render_hive_advice(color)
         self.render_hive_combos()
 

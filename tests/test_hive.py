@@ -30,7 +30,7 @@ class InAWindowNobodySees(unittest.TestCase):
 
 
 def load_tests(loader, tests, _pattern):
-    cases = (Page,) if os.environ.get(ALONE) else (Data, Combos, Moving, Rating, InAWindowNobodySees)
+    cases = (Page,) if os.environ.get(ALONE) else (Data, Beequips, Combos, Moving, Rating, InAWindowNobodySees)
     return unittest.TestSuite(loader.loadTestsFromTestCase(c) for c in cases)
 
 
@@ -96,6 +96,83 @@ class Data(unittest.TestCase):
             h = H.guide(g["name"])
             self.assertEqual(set(H.active(h)), set(g["combos"]), g["name"])
             self.assertEqual(H.color_of(h), g["color"], g["name"])
+
+
+class Beequips(unittest.TestCase):
+    def test_data(self):
+        self.assertEqual(len(H.BEEQUIPS), 41)
+        for q, x in H.BEEQUIPS.items():
+            self.assertTrue(1 <= x["limit"] <= 3 and 1 <= x["level"] <= 25, q)
+            self.assertLessEqual(set(x.get("bees", ())), set(H.BEES))
+            self.assertLessEqual(set(x.get("rarity", ())), set(H.RARITIES))
+            self.assertIn(x.get("mutation"), (None, *H.MUTATIONS))
+            self.assertTrue(H.who_wears(q))
+        for color in H.COLORS:
+            for q, many, value, bees, _look in H.WEAR[color]:
+                self.assertLessEqual(many, H.BEEQUIPS[q]["limit"], q)
+                for b in bees:
+                    mutation = H.BEEQUIPS[q].get("mutation") or "Attack"
+                    self.assertTrue(H.can_wear(H.bee(b, True, mutation), q), (color, q, b))
+            self.assertGreaterEqual(sum(w[1] * w[2] for w in H.WEAR[color]), H.DRESSED[color])
+            self.assertLessEqual(set(H.MUTATED[color]) - {None}, set(H.BEES))
+
+    def test_who_can_wear_what(self):
+        self.assertTrue(H.can_wear(H.bee("bear"), "pinecone"))
+        self.assertFalse(H.can_wear(H.bee("tadpole"), "pinecone"))
+        self.assertFalse(H.can_wear(H.bee("basic"), "pink-shades"))
+        self.assertTrue(H.can_wear(H.bee("basic", True), "pink-shades"))
+        self.assertTrue(H.can_wear(H.bee("looker"), "paperclip"))
+        self.assertFalse(H.can_wear(H.bee("music"), "paperclip"))
+        self.assertFalse(H.can_wear(H.bee("music", False, "Attack"), "bubble-light"))
+        self.assertTrue(H.can_wear(H.bee("music", False, "Energy"), "bubble-light"))
+        self.assertEqual(H.who_wears("thimble"), "any bee")
+        self.assertEqual(H.who_wears("demon-talisman"), "mutated Demon Bee")
+        self.assertEqual(H.who_wears("paperclip"), "rare or epic bees")
+        self.assertEqual(H.who_wears("bang-snap"), "common, rare or epic bees")
+
+    def test_limits(self):
+        h = hive({k: "diamond*" for k in range(20)})
+        for k in (0, 1):
+            self.assertIsNone(H.why_not(h, k, "elf-cap"))
+            h["slots"][k]["beequip"] = "elf-cap"
+        self.assertIn("2 Elf Caps at most", H.why_not(h, 2, "elf-cap"))
+        self.assertIsNone(H.why_not(h, 2, "elf-cap", moving=True))
+        self.assertIn("empty", H.why_not(h, 30, "elf-cap"))
+        for k in range(2, 15):
+            h["slots"][k]["beequip"] = "thimble"
+        self.assertIn("15 beequips at most", H.why_not(h, 16, "beret"))
+        self.assertIsNone(H.why_not(h, 1, "beret"))  # in place of the one it wears
+
+    def test_dressing_and_advice(self):
+        rng = random.Random(4)
+        for h in [H.guide(g["name"]) for g in H.GUIDES] + [some_hive(rng) for _ in range(15)]:
+            bare = dict(h, slots=[s and dict(s, beequip=None) for s in h["slots"]])
+            for color in H.COLORS:
+                new = H.dress(bare, color)
+                self.assertLessEqual(len(new), H.PLACES)
+                on = copy.deepcopy(bare)
+                for k, q in new.items():
+                    self.assertIsNone(H.why_not(on, k, q))
+                    self.assertLessEqual(H.BEEQUIPS[q]["level"], h["level"])
+                    on["slots"][k]["beequip"] = q
+                self.assertGreaterEqual(H.rate(on, color)["exact"], H.rate(bare, color)["exact"])
+        h = H.guide("Blue, four combos")
+        bare = dict(h, slots=[s and dict(s, beequip=None) for s in h["slots"]])
+        tip = next(t for t in H.advice(bare) if t["text"].startswith("Beequips to get first"))
+        self.assertIn("Pinecone for your Bear Bee and Bumble Bee", tip["text"])
+        k = next(k for k, s in enumerate(bare["slots"]) if s["bee"] == "buoyant")
+        bare["slots"][k]["beequip"] = "elf-cap"
+        self.assertIn("Move the Elf Cap from your Buoyant Bee to a Diamond Bee.", [t["text"] for t in H.advice(bare)])
+
+    def test_it_goes_where_its_bee_goes(self):
+        h = copy.deepcopy(H.guide("Blue, four combos"))
+        h["slots"][0], h["slots"][49] = h["slots"][49], h["slots"][0]
+        new, _combos, _swaps = H.arrange(h)
+        wears = [sorted((s["bee"], s["beequip"]) for s in x["slots"] if s["beequip"]) for x in (h, new)]
+        self.assertEqual(*wears)
+        on = hive({1: "bumble", 6: "buoyant", 7: "music"})
+        on["slots"][1]["beequip"] = "pinecone"
+        self.assertEqual(H.put_combo(on, "Emboldening Song")[0]["slots"][1]["beequip"], "pinecone")
 
 
 class Combos(unittest.TestCase):
@@ -257,12 +334,19 @@ class Rating(unittest.TestCase):
 
     def test_saved(self):
         h = H.guide("Red, six combos")
+        self.assertEqual(sum(map(len, H.worn(h).values())), 13)
         again = H.checked(json.loads(json.dumps(h)))
         self.assertEqual(again["slots"], h["slots"])
         self.assertEqual(again["level"], h["level"])
         for broken in (None, [], 5, {"slots": 3}, {"slots": [1, None, {"bee": "nobody"}, {"bee": ["x"]}], "level": "9"},
                        {"level": True, "aim": []}):
             self.assertEqual(H.checked(broken), H.new_hive())
+        old = json.loads(json.dumps(h))  # a file from before beequips
+        for s in old["slots"]:
+            del s["beequip"]
+        self.assertEqual(H.checked(old)["slots"], [dict(s, beequip=None) for s in h["slots"]])
+        wrong = H.checked({"slots": [{"bee": "shy", "beequip": q} for q in ("pinecone", ["x"], "nothing", *["thimble"] * 5)]})
+        self.assertEqual([s["beequip"] for s in wrong["slots"] if s], [None] * 3 + ["thimble"] * 3 + [None] * 2)
         odd = H.checked({"slots": [{"bee": "shy", "gifted": 1, "mutation": "Tall"}] * 70, "level": 99, "aim": "red"})
         self.assertEqual(odd["slots"], [H.bee("shy")] * 50)
         self.assertEqual((odd["level"], odd["aim"]), (25, "red"))
@@ -306,6 +390,30 @@ class Page(unittest.TestCase):
         self.root.update()
         self.assertEqual(self.errors, [])
 
+    def carry(self, widget, x, y, slot, beside=False):
+        """Drag what is at x, y in a widget to the middle of a slot, or to beside the comb."""
+        from bss.ui.pages.hive_builder import HIGH, WIDE, corner
+        comb = self.app.hive_comb
+        to_x, to_y = (-40, 200) if beside else (v + d // 2 for v, d in zip(corner(slot), (WIDE, HIGH)))
+        to_x += comb.winfo_rootx() - widget.winfo_rootx()
+        to_y += comb.winfo_rooty() - widget.winfo_rooty()
+        widget.event_generate("<Button-1>", x=x, y=y)
+        self.root.update()
+        for x, y in (((x + to_x) // 2 + 20, (y + to_y) // 2), (to_x, to_y)):
+            widget.event_generate("<B1-Motion>", x=x, y=y)
+        self.assertIsNotNone(self.app.hive_carry.ghost)
+        return lambda: (widget.event_generate("<ButtonRelease-1>", x=to_x, y=to_y), self.root.update(),
+                        self.assertIsNone(self.app.hive_carry.ghost))
+
+    def from_slot(self, slot, to, beside=False):
+        from bss.ui.pages.hive_builder import HIGH, WIDE, corner
+        x, y = corner(slot)
+        return self.carry(self.app.hive_comb, x + WIDE // 2, y + HIGH // 2, to, beside)
+
+    def from_tray(self, tray, thing, to):
+        x, y, _w = tray.boxes[thing]
+        return self.carry(tray, x + 15, y + 15, to)
+
     def click(self, *slots, button=1):
         """Press on the first slot, drag over the others, let go."""
         from bss.ui.pages.hive_builder import HIGH, WIDE, corner
@@ -323,7 +431,63 @@ class Page(unittest.TestCase):
         from bss.ui.widgets import walk
         return " | ".join(str(w["text"]) for w in walk(box) if "text" in w.keys())
 
-    def test_put_gift_mutate_swap_and_take_out(self):
+    def test_dragging_bees(self):
+        app, slots = self.app, self.app.hive["slots"]
+        self.from_tray(app.hive_basket, "tadpole", 12)()
+        self.from_tray(app.hive_basket, "music", 13)()
+        self.assertEqual(self.bees(), {12: "tadpole", 13: "music"})
+        self.assertEqual(app.hive_bee, "music")
+        slots[12].update(gifted=True, mutation="Energy")
+        self.from_slot(12, 13)()  # onto another bee: they change places
+        self.assertEqual(slots[13], H.bee("tadpole", True, "Energy"))
+        self.assertEqual(slots[12], H.bee("music"))
+        self.from_slot(12, 30)()
+        self.assertEqual(self.bees(), {13: "tadpole", 30: "music"})
+        self.from_slot(30, 30)()  # back where it came from
+        self.assertEqual(self.bees(), {13: "tadpole", 30: "music"})
+        self.from_slot(30, None, beside=True)()
+        self.assertEqual(self.bees(), {13: "tadpole"})
+        app.hive_back()
+        self.assertEqual(self.bees(), {13: "tadpole", 30: "music"})
+        end = self.from_slot(30, 31)
+        app.hive_comb.event_generate("<Escape>")
+        end()
+        self.assertEqual(self.bees(), {13: "tadpole", 30: "music"})
+        self.root.update()
+
+    def test_dragging_beequips(self):
+        app, slots = self.app, self.app.hive["slots"]
+        app.hive_set_tool("wear")
+        slots[6], slots[7], slots[8] = H.bee("bear"), H.bee("buoyant", True), H.bee("frosty", True)
+        app.hive_refresh()
+        self.root.update()
+        self.assertEqual(app.hive_beequips.groups[0][0], "Good for a blue hive")
+        self.from_tray(app.hive_beequips, "pinecone", 6)()
+        self.assertEqual(slots[6]["beequip"], "pinecone")
+        self.from_tray(app.hive_beequips, "pinecone", 7)()
+        self.assertIsNone(slots[7]["beequip"])
+        self.assertIn("Pinecone is for Bumble, Stubborn", app.hive_say["text"])
+        self.from_tray(app.hive_beequips, "elf-cap", 8)()
+        self.from_slot(6, 8)()  # both can wear the other's
+        self.assertEqual([slots[k]["beequip"] for k in (6, 8)], ["elf-cap", "pinecone"])
+        self.from_slot(6, 7)()
+        self.assertEqual([slots[k]["beequip"] for k in (6, 7)], [None, "elf-cap"])
+        self.from_slot(8, None, beside=True)()
+        self.assertEqual(H.worn(app.hive), {"elf-cap": [7]})
+        self.assertEqual(len(self.bees()), 3)
+        app.hive_choose_beequip("beret")
+        self.click(7)
+        self.assertEqual(slots[7]["beequip"], "beret")
+        self.click(7)
+        self.assertIsNone(slots[7]["beequip"])
+        app.hive_choose_beequip("smiley-sticker")
+        self.click(7)
+        app.hive_set_tool("gift")
+        self.click(7)  # not gifted any more: it can't wear that
+        self.assertEqual(slots[7], H.bee("buoyant"))
+        self.assertIn("came off", app.hive_say["text"])
+
+    def test_put_gift_mutate_and_take_out(self):
         app = self.app
         app.hive_choose("tadpole")
         self.click(1, 6, 11)
@@ -338,13 +502,8 @@ class Page(unittest.TestCase):
         self.click(1)
         self.click(0)  # an empty slot stays empty
         self.assertEqual(app.hive["slots"][1]["mutation"], "Energy")
-        app.hive_tools.pick("swap")
-        self.click(1)
-        self.click(49)
-        self.assertEqual(app.hive["slots"][49], H.bee("tadpole", True, "Energy"))
-        self.assertIsNone(app.hive["slots"][1])
         app.hive_tools.pick("out")
-        self.click(49)
+        self.click(1)
         self.assertEqual(self.bees(), {6: "tadpole", 11: "tadpole"})
         app.hive_tools.pick("put")
         self.click(6, button=3)
@@ -360,7 +519,7 @@ class Page(unittest.TestCase):
         app.hive_back()
         self.assertEqual(self.bees(), {})
         app.hive_back()  # nothing left: nothing happens
-        app.hive_open_guide("Red, six combos")
+        app.hive_open_guide("White, seven combos")
         app.hive_refresh()
         self.assertEqual(app.hive_total["text"], "100")
         app.hive_back()
@@ -382,11 +541,11 @@ class Page(unittest.TestCase):
         app = self.app
         app.hive_open_guide("Blue, level 15")
         app.hive_refresh()
-        self.assertEqual(app.hive_total["text"], "70")
+        self.assertEqual(app.hive_total["text"], "72")
         self.assertIn("Move them", self.words(app.hive_advice))
         app.hive_arrange()
         app.hive_refresh()
-        self.assertGreater(int(app.hive_total["text"]), 74)
+        self.assertGreater(int(app.hive_total["text"]), 76)
         self.assertIn("Swap these in the game", self.words(app.hive_advice))
         self.assertTrue(app.hive_comb.rims)
         app.hive_set_aim("red")
@@ -431,6 +590,7 @@ class Page(unittest.TestCase):
             self.root.geometry(size)
             self.root.update()
             app.hive_arrange()
+            app.hive_set_tool("wear" if size == "1020x640" else "put")
             app.hive_refresh()
             for _ in range(3):
                 self.root.update()

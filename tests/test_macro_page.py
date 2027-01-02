@@ -20,7 +20,7 @@ from bss.macro.memory import GAMES, items_of
 from bss.macro.quests import Quest, rank
 from bss.macro.session import uptime
 from bss.ui.macro_page import (BEESMAS, DISPENSERS, FIXED_TIME, GIVERS, LEAVE_ALONE, LOG_LINES, LOOK_AFTER, MEMORY, NECTAR_OF,
-                               NEWS, OWN_TIME, PLANTERS, VICIOUS_LEVELS, move_quest, board, newest_chart, summary, tidy)
+                               NEWS, OWN_TIME, PLANTERS, VICIOUS_LEVELS, board, by_zone, move_quest, newest_chart, summary, tidy, zone)
 from bss.ui.widgets import B, BERRY, GLYPH, HONEY, LEAF, MUTED, Btn, Choice, Entry, Switch, walk
 
 REAL_LOAD, REAL_PICTURE = macro_settings.load, chart.picture
@@ -92,6 +92,19 @@ class Tidy(unittest.TestCase):
         for token, on in (("", False), ("half.of it", False), (TOKEN, True)):
             s = self.tidy(bot={"on": True, "token": token, "user_id": ""})
             self.assertEqual(s["bot"], {"on": on, "token": token, "user_id": ""})
+
+
+class Zones(unittest.TestCase):
+    def test_every_field_stands_in_its_zone(self):
+        got = {}
+        for f in by_zone(["Nearest", *load_fields()]):
+            got.setdefault(zone(f), []).append(f)
+        self.assertEqual(list(got), [None, "Start, no gate", "5 bee zone", "10 bee zone", "15 bee zone", "25 bee zone",
+                                     "35 bee zone"])
+        self.assertEqual(got[None], ["Nearest"])
+        self.assertEqual(set(got["Start, no gate"]), {"Sunflower", "Dandelion", "Mushroom", "Blue Flower", "Clover"})
+        self.assertEqual(set(got["15 bee zone"]), {"Cactus", "Pumpkin", "Pine Tree", "Rose"})
+        self.assertEqual(set(got["35 bee zone"]), {"Coconut", "Pepper"})
 
 
 class Summary(unittest.TestCase):

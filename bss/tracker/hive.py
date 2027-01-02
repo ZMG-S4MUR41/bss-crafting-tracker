@@ -2,13 +2,14 @@
 
 A hive is {"slots": 50 slots, "level": the bees' average level, "aim": "auto" or a colour}. Slots go row by row from
 the top left, five in a row; the 2nd and 4th column sit half a slot higher. An empty one is None, else it is a bee:
-{"bee": "tadpole", "gifted": True, "mutation": "Energy" or None}.
+{"bee": "tadpole", "gifted": True, "mutation": "Energy" or None, "beequip": "elf-cap" or None}.
 
 A Hive Combo is a shape of bees. It works anywhere in the hive, but not turned or mirrored; a bee counts for one combo
 only and the same combo counts once. Shapes are in half slots: two bees on top of each other are 2 apart.
 
 The rating says how near a hive is to the best known one of its colour (100). It rests on the guides of players, named
-in the guide hives (data/hive.json); gear, beequips and amulets aren't in it.
+in the guide hives (data/hive.json). Of a beequip it counts which one it is and who wears it, not its stats; gear and
+amulets aren't in it.
 """
 
 import json
@@ -23,12 +24,13 @@ MUTATIONS = ("Ability Rate", "Attack", "Convert Amount", "Critical Chance", "Ene
              "Instant Conversion", "Movespeed")
 DATA = json.loads((Path(__file__).resolve().parent.parent / "data" / "hive.json").read_text(encoding="utf-8"))
 BEES, COMBOS, GUIDES = DATA["bees"], {c["name"]: c for c in DATA["combos"]}, DATA["hives"]
+BEEQUIPS = DATA["beequips"]
 RARITIES = ("Common", "Rare", "Epic", "Legendary", "Mythic", "Event")
 NORMAL = [b for b, x in BEES.items() if x["rarity"] not in ("Mythic", "Event")]
 
 # Most points for each part of the rating
-PARTS = (("size", "Bees in the hive", 10), ("level", "Level", 15), ("core", "Main bees", 35),
-         ("singles", "Single bees", 15), ("gifted", "Gifted", 10), ("combos", "Hive Combos", 15))
+PARTS = (("size", "Bees in the hive", 10), ("level", "Level", 12), ("core", "Main bees", 35),
+         ("singles", "Single bees", 12), ("gifted", "Gifted", 8), ("combos", "Hive Combos", 15), ("beequips", "Beequips", 8))
 MOST = {key: points for key, _name, points in PARTS}
 GOOD_LEVEL = 20     # full points for the level from here on
 
@@ -94,6 +96,72 @@ SINGLES = {
     "mixed": ((*NORMAL, "bear", "tabby", "festive"), 26),
 }
 LEFT_OUT = {"red": ("buoyant", "festive", "gummy")}  # the guides' finished hives go without these
+# Beequips worth a place: (which, how many, importance from 3 down to 1, who wears it, the best first, what to look for).
+# Nobody named: any bee that can
+WEAR = {
+    "blue": (("pinecone", 2, 3, ("bear", "bumble", "frosty"), "Pine Tree Forest capacity"),
+             ("elf-cap", 2, 3, ("diamond", "tabby", "gummy"), "Honey at Hive"),
+             ("camphor-lip-balm", 1, 3, ("bubble",), "Bubble Pollen"),
+             ("candy-ring", 1, 3, ("diamond",), "Honey at Hive and much Convert Amount"),
+             ("snow-tiara", 1, 3, ("diamond", "shocked", "stubborn"), "Blue Field Capacity"),
+             ("reindeer-antlers", 1, 3, ("puppy",), "the ability Focus"),
+             ("rose-headband", 1, 2, ("diamond",), "much Convert Amount"),
+             ("toy-drum", 1, 2, ("bucko",), "Bee Ability Pollen"),
+             ("autumn-sunhat", 1, 2, ("diamond", "looker", "exhausted"), "much Convert Amount"),
+             ("bead-lizard", 1, 2, ("basic", "looker", "hasty", "stubborn"), "the ability Token Link"),
+             ("whistle", 1, 1, ("cool", "commander"), "the ability Melody"),
+             ("festive-wreath", 1, 1, ("festive",), "Honey at Hive"),
+             ("beesmas-tree-hat", 3, 1, ("diamond", "buoyant"), "Convert Rate at Hive"),
+             ("beret", 2, 1, ("diamond", "buoyant"), "Convert Amount"),
+             ("paperclip", 1, 1, ("exhausted", "looker"), "the ability Token Link"),
+             ("kazoo", 1, 1, ("buoyant", "shocked"), "a hive bonus for capacity or blue pollen")),
+    "red": (("camphor-lip-balm", 1, 3, ("crimson", "stubborn"), "Pepper Patch Pollen"),
+            ("toy-drum", 2, 3, ("riley", "brave", "demo"), "Bee Ability Pollen"),
+            ("whistle", 1, 3, ("commander", "rage"), "Super-Crit Power"),
+            ("pink-shades", 1, 3, ("basic", "shy"), "Super-Crit Power"),
+            ("kazoo", 1, 3, ("shocked", "riley"), "Critical Power"),
+            ("toy-horn", 2, 3, ("lion", "rage", "crimson"), "Bee Ability Pollen"),
+            ("sweatband", 1, 3, ("digital",), "Red Gather Amount, 20% or more"),
+            ("paperclip", 2, 2, ("fire", "hasty", "looker"), "the ability Token Link"),
+            ("smiley-sticker", 2, 2, ("spicy",), "the ability Honey Mark"),
+            ("paper-angel", 2, 2, ("photon", "shy"), "Bee Ability Pollen"),
+            ("poinsettia", 2, 2, ("tadpole", "baby"), "Red Pollen"),
+            ("charm-bracelet", 1, 2, ("carpenter",), "the ability Melody"),
+            ("peppermint-antennas", 1, 1, ("bear",), "Ability Rate"),
+            ("bead-lizard", 1, 1, ("hasty", "basic"), "the ability Token Link"),
+            ("reindeer-antlers", 1, 1, ("puppy",), "the ability Baby Love")),
+    "white": (("toy-drum", 2, 3, ("demo", "brave"), "Bee Ability Pollen"),
+              ("paperclip", 2, 3, ("hasty", "stubborn", "looker"), "Token Lifespan or Token Link"),
+              ("whistle", 1, 3, ("commander",), "Super-Crit Power"),
+              ("pink-shades", 1, 3, ("honey", "basic"), "Super-Crit Power"),
+              ("kazoo", 1, 3, ("shocked",), "Super-Crit Power"),
+              ("toy-horn", 1, 3, ("lion",), "Bee Ability Pollen"),
+              ("smiley-sticker", 2, 3, ("precise", "basic", "honey", "stubborn"), "the ability Honey Mark"),
+              ("sweatband", 1, 3, ("digital",), "White Gather Amount, 26% or more"),
+              ("paper-angel", 2, 3, ("photon", "shy", "bomber"), "Bee Ability Pollen"),
+              ("bead-lizard", 1, 1, ("basic", "looker", "brave"), "the ability Token Link"),
+              ("peppermint-antennas", 1, 1, ("bear", "windy"), "Ability Rate"),
+              ("reindeer-antlers", 1, 1, ("puppy",), "the ability Baby Love")),
+    "mixed": (("pinecone", 2, 3, ("bear", "bumble", "bucko", "stubborn"), "Pine Tree Forest capacity"),
+              ("paper-angel", 2, 3, ("shy", "bomber", "rascal"), "Bee Ability Pollen"),
+              ("elf-cap", 2, 2, ("diamond", "tabby", "carpenter"), "Honey at Hive"),
+              ("toy-drum", 2, 2, ("brave", "demo", "bucko", "riley"), "Bee Ability Pollen"),
+              ("bead-lizard", 1, 1, ("basic", "looker"), "the ability Token Link")),
+}
+DRESSED = {"blue": 32, "red": 36, "white": 36, "mixed": 20}  # importance of all worn ones together for full points
+AVOID = {"blue": ("sweatband",), "white": ("autumn-sunhat",)}  # the guides say so
+PLACES = 15         # beequips in one hive at most; most players have up to 13 places
+# The mutations that suit a bee, the best first; None: every other bee
+MUTATED = {
+    "blue": {"buoyant": ("Ability Rate", "Movespeed"), "tadpole": ("Movespeed", "Ability Rate"), "diamond": ("Convert Amount",),
+             "puppy": ("Movespeed", "Ability Rate"), "digital": ("Ability Rate", "Gather Amount"),
+             **dict.fromkeys(("bear", "festive", "tabby"), ("Ability Rate",)), None: ("Movespeed",)},
+    "red": {"precise": ("Movespeed", "Attack"), "spicy": ("Attack", "Ability Rate"), "vector": ("Movespeed", "Ability Rate"),
+            "digital": ("Gather Amount",), **dict.fromkeys(("bear", "tabby"), ("Ability Rate",)), None: ("Movespeed",)},
+    "white": {"vector": ("Movespeed", "Ability Rate"), "precise": ("Movespeed", "Ability Rate"), "digital": ("Gather Amount",),
+              **dict.fromkeys(("bear", "tabby"), ("Ability Rate",)), None: ("Movespeed",)},
+    "mixed": {},
+}
 WEAK = 4    # bees aren't moved or asked for to get a combo worth less than this
 
 
@@ -113,8 +181,61 @@ def new_hive():
     return {"slots": [None] * SIZE, "level": 1, "aim": "auto"}
 
 
-def bee(name, gifted=False, mutation=None):
-    return {"bee": name, "gifted": bool(gifted), "mutation": mutation}
+def bee(name, gifted=False, mutation=None, beequip=None):
+    return {"bee": name, "gifted": bool(gifted), "mutation": mutation, "beequip": beequip}
+
+
+def can_wear(s, beequip):
+    """Whether this bee can wear it. Its level isn't asked for: only the hive's average is known."""
+    q, b = BEEQUIPS[beequip], BEES[s["bee"]]
+    return ((not (q.get("bees") or q.get("rarity") or q.get("color")) or s["bee"] in q.get("bees", ())
+             or b["rarity"] in q.get("rarity", ()) or b["color"] == q.get("color"))
+            and (s["gifted"] or not q.get("gifted")) and bool(s["mutation"] or not q.get("mutated"))
+            and q.get("mutation") in (None, s["mutation"]))
+
+
+def who_wears(beequip):
+    """The bees a beequip is for, in words."""
+    q = BEEQUIPS[beequip]
+    more = ("gifted " if q.get("gifted") else "") + ("mutated " if q.get("mutated") else "")
+    if q.get("bees"):
+        text = listed(BEES[b]["name"].removesuffix(" Bee") for b in q["bees"]) + " Bee" + "s" * (len(q["bees"]) > 1)
+    elif q.get("rarity"):
+        text = " or ".join(filter(None, (", ".join(q["rarity"][:-1]), q["rarity"][-1]))).lower() + " bees"
+    else:
+        text = f"{q.get('color', '')} bees".strip()
+    if q.get("mutation"):
+        text += f" with the mutation {q['mutation']}"
+    return f"{more}{text}" if more or q.get("bees") or q.get("rarity") or q.get("color") or q.get("mutation") else "any bee"
+
+
+def worn(hive):
+    """{beequip: the slots whose bees wear it}"""
+    out = {}
+    for k, s in enumerate(hive["slots"]):
+        if s and s["beequip"]:
+            out.setdefault(s["beequip"], []).append(k)
+    return out
+
+
+def why_not(hive, slot, beequip, moving=False):
+    """Why the bee in this slot can't get this beequip, None if it can. moving: it comes from another bee."""
+    s, q, have = hive["slots"][slot], BEEQUIPS[beequip], worn(hive)
+    if not s:
+        return "Beequips go on a bee: this slot is empty."
+    if not can_wear(s, beequip):
+        return f"{q['name']} is for {who_wears(beequip)}."
+    others = [k for k in have.get(beequip, ()) if k != slot]
+    if not moving and len(others) >= q["limit"]:
+        return f"A hive can have {q['limit']} {q['name']}{'' if q['limit'] == 1 else 's'} at most."
+    if not moving and not s["beequip"] and sum(map(len, have.values())) >= PLACES:
+        return f"A hive can have {PLACES} beequips at most."
+    return None
+
+
+def undressed(s):
+    """The bee, without its beequip if it can't wear that any more."""
+    return dict(s, beequip=None) if s and s["beequip"] and not can_wear(s, s["beequip"]) else s
 
 
 def checked(saved):
@@ -123,8 +244,10 @@ def checked(saved):
     slots = saved.get("slots")
     for k, s in enumerate(slots[:SIZE] if isinstance(slots, list) else ()):
         if isinstance(s, dict) and isinstance(s.get("bee"), str) and s["bee"] in BEES:
-            hive["slots"][k] = bee(s["bee"], s.get("gifted") is True,
-                                   s.get("mutation") if s.get("mutation") in MUTATIONS else None)
+            mutation, beequip = s.get("mutation"), s.get("beequip")
+            hive["slots"][k] = bee(s["bee"], s.get("gifted") is True, mutation if mutation in MUTATIONS else None)
+            if isinstance(beequip, str) and beequip in BEEQUIPS and not why_not(hive, k, beequip):
+                hive["slots"][k]["beequip"] = beequip
     level = saved.get("level")
     if isinstance(level, int) and not isinstance(level, bool):
         hive["level"] = min(TOP_LEVEL, max(1, level))
@@ -406,7 +529,7 @@ def put_combo(hive, name):
     out = list(slots)
     for k, b, g in place:
         same = slots[k] if fits(slots[k], b, False) else bee(b)
-        out[k] = bee(b, same["gifted"] or g, mutation or same["mutation"])
+        out[k] = undressed(bee(b, same["gifted"] or g, mutation or same["mutation"], same["beequip"]))
     return dict(hive, slots=out), tuple(k for k, _b, _g in place)
 
 
@@ -438,6 +561,35 @@ def _core(count, gifted, color, n, early):
     return got / total
 
 
+def _dressed(hive, color):
+    """Points for the beequips, 0 to 1: on the bees the guides give them to they count in full, on others less."""
+    have, got = worn(hive), 0
+    for beequip, many, value, bees, _look in WEAR[color]:
+        shares = sorted((1 if not bees or hive["slots"][k]["bee"] in bees else 0.7 for k in have.get(beequip, ())), reverse=True)
+        got += value * sum(shares[:many])
+    return min(1, got / DRESSED[color])
+
+
+def dress(hive, color, places=PLACES):
+    """{slot: beequip}: what the bees of this hive could still wear, the most important first, each on its best bee."""
+    have, out = worn(hive), {}
+    room = min(places, PLACES) - sum(map(len, have.values()))
+    for beequip, many, _value, bees, _look in sorted(WEAR[color], key=lambda w: -w[2]):
+        if BEEQUIPS[beequip]["level"] > hive["level"]:
+            continue
+        free = [k for k in filled(hive) if k not in out and not hive["slots"][k]["beequip"] and can_wear(hive["slots"][k], beequip)
+                and (not bees or hive["slots"][k]["bee"] in bees)]
+        # another bee each time, if there are some
+        firsts = {}
+        for k in sorted(free, key=lambda k: not hive["slots"][k]["gifted"]):
+            firsts.setdefault(hive["slots"][k]["bee"], k)
+        order = sorted(firsts.values(), key=lambda k: bees.index(hive["slots"][k]["bee"]) if bees else k)
+        order += [k for k in free if k not in order]
+        for k in order[:max(0, min(room - len(out), many - len(have.get(beequip, ()))))]:
+            out[k] = beequip
+    return out
+
+
 def is_early(hive, color):
     """Before the mythics: what such a hive needs next is something else."""
     main = [b for bees, *_ in CORE[color] for b in bees if BEES[b]["rarity"] == "Mythic"]
@@ -463,7 +615,7 @@ def rate(hive, color=None, combos=None):
     alone = sum(1 if gifted[b] else 0.5 if count[b] else 0 for b in singles)
     share = {"size": n / SIZE, "level": min(1, hive["level"] / GOOD_LEVEL) if n else 0, "core": core,
              "singles": min(1, alone / enough), "gifted": sum(gifted.values()) / SIZE,
-             "combos": min(1, sum(worth(c, color) for c in combos) / ENOUGH[color])}
+             "combos": min(1, sum(worth(c, color) for c in combos) / ENOUGH[color]), "beequips": _dressed(hive, color)}
     parts = {key: points * share[key] for key, _name, points in PARTS}
     return {"color": color, "parts": parts, "total": round(sum(parts.values())), "exact": sum(parts.values()),
             "combos": combos}
@@ -495,7 +647,7 @@ def spare(hive, color, combos=()):
         elif used[s["bee"]] < room[s["bee"]]:
             used[s["bee"]] += 1
         else:
-            out.append((room[s["bee"]] > 0, s["gifted"], RARITIES.index(BEES[s["bee"]]["rarity"]), k))
+            out.append((room[s["bee"]] > 0, bool(s["beequip"]), s["gifted"], RARITIES.index(BEES[s["bee"]]["rarity"]), k))
     return [k for *_x, k in sorted(out)]
 
 
@@ -626,7 +778,7 @@ def advice(hive, color=None):
              f"{listed(plural(c, b) for b, c in kinds.most_common(4))}.",
              _with(hive, {k: dict(slots[k], gifted=True) for k in ks}))
 
-    out += _combo_advice(hive, color, now, count, better)
+    out += _combo_advice(hive, color, now, count, better) + _beequip_advice(hive, color, now)
     out.sort(key=lambda a: -a["gain"])
     return out + _hints(hive, color, n, now["total"])
 
@@ -679,12 +831,62 @@ def _combo_advice(hive, color, now, count, better):
     return out
 
 
+def _beequip_advice(hive, color, now):
+    have, out, slots = worn(hive), [], hive["slots"]
+
+    def gain(new):
+        return round(MOST["beequips"] * _dressed(new, color) - now["parts"]["beequips"], 1)
+    new = list(dress(hive, color).items())
+    parts = {w[0]: w for w in WEAR[color]}
+    kinds = list(dict.fromkeys(q for _k, q in new))
+    for some in (kinds[:3], kinds[3:6]):
+        on = {k: q for k, q in new if q in some}
+        if not on:
+            continue
+        better = _with(hive, {k: dict(slots[k], beequip=q) for k, q in on.items()})
+        if gain(better) > 0:
+            said = (f"{BEEQUIPS[q]['name']} for your " + listed(dict.fromkeys(BEES[slots[k]["bee"]]["name"] for k in on if on[k] == q))
+                    + f" ({parts[q][4]})" for q in some)
+            out.append({"text": ("Beequips to get first: " if some == kinds[:3] else "Then these beequips: ") + listed(said) + ".",
+                        "gain": gain(better), "do": None})
+    for q, many, value, bees, _look in WEAR[color]:
+        wrong = [k for k in have.get(q, ()) if slots[k]["bee"] not in bees]
+        right = [k for k in filled(hive) if slots[k]["bee"] in bees and not slots[k]["beequip"] and can_wear(slots[k], q)]
+        if wrong and right and value > 1 and len(have[q]) <= many:
+            better = _with(hive, {wrong[0]: dict(slots[wrong[0]], beequip=None), right[0]: dict(slots[right[0]], beequip=q)})
+            out.append({"text": f"Move the {BEEQUIPS[q]['name']} from your {BEES[slots[wrong[0]]['bee']]['name']} to a "
+                        f"{BEES[slots[right[0]]['bee']]['name']}.", "gain": gain(better), "do": None})
+            break
+    idle = [BEEQUIPS[q]["name"] for q in have if q not in parts or q in AVOID.get(color, ())]
+    if idle and (sum(map(len, have.values())) >= 12 or any(q in have for q in AVOID.get(color, ()))):
+        out.append({"text": f"The {color} guides give no place to {listed(idle)}.", "gain": 0, "do": None})
+    return out
+
+
+def _mutation_hint(hive, color):
+    """Which main bees still want which mutation."""
+    short = []
+    for bees, *_ in CORE[color]:
+        suits = MUTATED[color].get(bees[0])
+        mine = [s for s in hive["slots"] if s and s["bee"] == bees[0]]
+        without = sum(not s["mutation"] for s in mine)
+        if suits and without:
+            short.append(f"{' or '.join(suits)} on {BEES[bees[0]]['name']}s ({without} without)")
+    if not short:
+        return None
+    return (f"Mutations of the main bees: {listed(short)}. Feed a Neonberry, then Bitterberries while the bee glows: 1 in 100 "
+            "each. Later, at a high level, they come out stronger.")
+
+
 def _hints(hive, color, n, total):
     """Things that no points are given for."""
     out, level = [], hive["level"]
     if total >= 95:
-        out.append("These are the bees of the best hives. What is left is outside this page: levels past 20, beequips, the "
-                   "mutations of the main bees, amulets and gear.")
+        out.append("These are the bees of the best hives. What is left is outside this page: levels past 20, the stats of your "
+                   "beequips, amulets and gear.")
+    mutation = n >= 45 and level >= 15 and not is_early(hive, color) and _mutation_hint(hive, color)
+    if mutation:
+        out.append(mutation)
     if color == "mixed" and n >= 45:
         out.append("With 50 bees and a Supreme Star Amulet a mixed hive falls behind: go blue next.")
     if color == "red" and level < 20:
@@ -708,10 +910,17 @@ def guide(name):
         single = kind and sum(1 for o in g["slots"] if o and o.strip("*") == kind) == 1
         slots.append(b and bee(kind, g["gifted"] == "all" or b.endswith("*") or g["gifted"] == "singles" and single))
     hive = {"slots": slots, "level": g["level"], "aim": "auto"}
+    if color_of(hive) != g["color"]:
+        hive["aim"] = g["color"]
     found = [(1, c, frozenset(ks)) for c, ks in standing(hive, ready=False) if c in g["combos"]]
     for _one, c, _ks in (chosen := _without_sharing(found)):
         for k, b, gift in next(p for p in places(c) if {q[0] for q in p} == _ks and all(slots[q[0]]["bee"] == q[1] for q in p)):
             slots[k] = bee(b, slots[k]["gifted"] or gift, COMBOS[c].get("mutation"))
+    wears = {int(k): q for k, q in g["wears"].items()} if "wears" in g else dress(hive, g["color"], 13) if sum(
+        map(bool, slots)) >= 45 else {}
+    for k, q in wears.items():
+        if not why_not(hive, k, q):
+            slots[k] = dict(slots[k], beequip=q)
     hive["named"] = sorted(c for _one, c, _ks in chosen)
     return hive
 

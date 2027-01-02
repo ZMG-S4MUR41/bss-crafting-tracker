@@ -43,12 +43,14 @@ double-click shortcut, point a Windows shortcut at `pythonw.exe` with `bss_track
   shapes of their digits.
 - **Macro**: choose whether the macro gathers in one field or works on your quests first, put quests in
   order, import gather patterns, and start it (see below).
-- **Hive builder**: put your bees in the 50 slots, with what is gifted, mutations and their level, for a blue, red, white
-  or mixed hive of any size. It shows which of the 204 Hive Combos work (the same outlines as in the game), rates the hive from 0 to 100
+- **Hive builder**: your hive as it looks in the game. Drag bees into the 50 slots, onto each other to swap them and out of
+  the hive to take them out, and drag beequips onto the bees that can wear them (or choose one and click). Say what is
+  gifted, the mutations and the level, for a blue, red, white or mixed hive of any size. It shows which of the 204 Hive Combos work (the same outlines as in the game), rates the hive from 0 to 100
   and lists what to improve, the most worthwhile first and with its points: missing bees and which to replace, what to gift, which combos
-  only need bees moved, and which slots to swap for that. Below are the combos with their shapes and 15 guide hives
-  to open, from 25 bees to finished. 100 stands for the best hive the guides know for that colour; beequips, amulets
-  and gear aren't counted. Hive Combos came on December 25, 2026, so the guides, and with them the rating, will still change.
+  only need bees moved, which slots to swap for that, and which beequips to get or move to another bee. Below are the
+  combos with their shapes and 24 guide hives to open, from 25 bees to finished, some for Robo Bear's Challenge. 100 stands
+  for the best hive the guides know for that colour; of beequips only which ones you have and who wears them counts, not
+  their stats, and amulets and gear aren't in it. Hive Combos came on December 25, 2026, so the guides, and with them the rating, will still change.
 
 Scrolling works with a mouse wheel or a two-finger trackpad swipe.
 
@@ -62,8 +64,8 @@ items, Ctrl+F filters the page, Alt+Left/Right go back and forward, Page Up/Down
 | `bss_tracker.py` | Starts the tracker |
 | `bss/` | The tracker's code (see Code layout below) |
 | `bss_ocr.ps1` | Windows OCR script. It's the only copy: edit it here, nothing rewrites it |
-| `bss_icons/` | Pictures of items and fields (their stamps), 24, 40 and 80 px |
-| `tools/get_icons.py` | Downloads missing item pictures from the wiki |
+| `bss_icons/` | Pictures of items, fields (their stamps), bears (their stickers), bees and beequips |
+| `tools/get_icons.py` | Downloads missing pictures |
 | `tests/` | Tests (`python -m unittest`) |
 | `old/` | Earlier versions, kept for reference. Run them from there, not from the main folder |
 | `BSS_MACRO_PLAN.md` | Plan for the farming and quest macro |
@@ -351,7 +353,7 @@ Screen positions were measured on a 1920x1009 window.
 | `bss/paths.py` | Where files live (project folder, save file, pictures, scans, OCR script) |
 | `bss/tracker/data.py` | Recipes, goals, quests, quest lines, shops, default inventory |
 | `bss/tracker/planning.py` | Crafting maths: plan, shopping, craft order, gather rates, time to goal |
-| `bss/tracker/hive.py`, `bss/data/hive.json` | The Hive builder: bees, combos and guide hives; which combos work, the rating, the advice |
+| `bss/tracker/hive.py`, `bss/data/hive.json` | The Hive builder: bees, combos and guide hives, beequips; which combos work, the rating, the advice |
 | `bss/tracker/ocr_parse.py` | Turning OCR text into items and counts; merging the screens of a scan |
 | `bss/tracker/inventory_grid.py`, `inventory_counts.py` | The inventory in Grid View: which item a cell shows, and its count |
 | `bss/tracker/inventory_scan.py` | Opening, scrolling and screenshotting the in-game inventory |
@@ -404,6 +406,7 @@ The ways home end differently from Natro's: along the hive row only until your o
 ramp first and back. A few long pushes against a wall end once the picture shows that the character stands.
 
 Recipes, item pictures and the field stamps come from the [Bee Swarm Simulator Wiki](https://bee-swarm-simulator.fandom.com/).
-What the Hive Combos need and do, and the guide hives, are from [bssmeta.org](https://bssmeta.org/), [cixgaming.com](https://cixgaming.com/)
-and the same wiki; the rating and the advice are worked out here.
+The pictures of bees, beequips and the bears' stickers are from [bssmeta.org](https://bssmeta.org/) and [bssmvalues.com](https://bssmvalues.com/).
+What the Hive Combos need and do, the guide hives and who wears which beequip are from bssmeta.org and the players' guides it
+links to, [cixgaming.com](https://cixgaming.com/) and the same wiki; the rating and the advice are worked out here.
 Bee Swarm Simulator is a Roblox game by Onett; this project isn't affiliated with it.

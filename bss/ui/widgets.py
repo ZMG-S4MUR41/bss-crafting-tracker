@@ -21,7 +21,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 
-from bss.paths import ICON_DIR, ICON_SIZES
+from bss.paths import EXTRA_SIZES, ICON_DIR, ICON_SIZES
 from bss.tracker.planning import ICON_NAMES, ITEM_COLORS
 from bss.ui import theme
 from bss.ui.theme import (  # noqa: F401  (pages take these from here too)
@@ -559,13 +559,15 @@ def elided(widget, text, font, most):
 
 class Choice(tk.Canvas):
     """Drop-down with fixed choices. command(value) when one is picked. pictures(value): a picture of 20 pixels to show
-    beside it, or None. The wheel scrolls the page, it never changes the choice."""
+    beside it, or None. group(value): the heading it stands under in the list, or None; the values have to be in that
+    order. The wheel scrolls the page, it never changes the choice."""
 
     HIGH, SIDE, ARROW = 36, 12, 30
     PICTURE = 30  # the room of a picture, with the space behind it
 
-    def __init__(self, parent, values, value, command, width=16, bg=None, font=None, pictures=None):
+    def __init__(self, parent, values, value, command, width=16, bg=None, font=None, pictures=None, group=None):
         self.values, self.command, self.words, self.pictures = list(values), command, font or B(11), pictures
+        self.group = group or (lambda _value: None)
         self.pictured = bool(pictures) and any(pictures(v) for v in self.values)
         self.wide = (width * theme.measure(parent, "0", self.words) + self.SIDE + self.ARROW
                      + (self.PICTURE if self.pictured else 0))
@@ -645,16 +647,26 @@ class Choice(tk.Canvas):
 
 class Listing(tk.Toplevel):
     """The open list of a Choice, a window of its own in front of everything. The pointer or Up and Down go through it,
-    letters jump to what begins with them, Enter or a click picks, Escape or a click elsewhere leaves it as it was."""
+    letters jump to what begins with them, Enter or a click picks, Escape or a click elsewhere leaves it as it was.
+
+    lines are what stands in it from top to bottom: the number of a value, or the text of a heading."""
 
     ROW, PAD, MOST = 34, 6, 10  # pixels; rows shown at a time
 
     def __init__(self, choice):
         super().__init__(choice, bg=WAX, highlightthickness=1, highlightbackground=LINE)
         self.choice, self.values = choice, choice.values
-        self.shown = min(self.MOST, len(self.values))
+        self.lines, last = [], None
+        for i, value in enumerate(self.values):
+            heading = choice.group(value)
+            if heading and heading != last:
+                self.lines.append(heading)
+            last = heading
+            self.lines.append(i)
+        self.headed = len(self.lines) > len(self.values)
+        self.shown = min(self.MOST + 3 * self.headed, len(self.lines))
         self.at = self.values.index(choice.get()) if choice.get() in self.values else 0
-        self.first = max(0, min(self.at - self.shown // 2, len(self.values) - self.shown))
+        self.first = max(0, min(self.lines.index(self.at) - self.shown // 2, len(self.lines) - self.shown))
         self.typed, self.typed_at = "", 0.0
         longest = max(theme.measure(self, v, choice.words) for v in self.values)
         self.wide = max(choice.wide - 2, min(460, longest + 62 + (choice.PICTURE if choice.pictured else 0)))
@@ -696,15 +708,21 @@ class Listing(tk.Toplevel):
         c.focus_force()
 
     def _row(self, y):
-        return self.first + max(0, min(self.shown - 1, (y - self.PAD) // self.ROW))
+        """The value at this height, None on a heading."""
+        line = self.lines[self.first + max(0, min(self.shown - 1, (y - self.PAD) // self.ROW))]
+        return line if isinstance(line, int) else None
 
     def _draw(self):
         c, choice = self.canvas, self.choice
         c.delete("all")
         now = choice.get()
-        bar = len(self.values) > self.shown
-        for i in range(self.first, self.first + self.shown):
-            value, y = self.values[i], self.PAD + (i - self.first) * self.ROW
+        bar = len(self.lines) > self.shown
+        for n, i in enumerate(self.lines[self.first:self.first + self.shown]):
+            y = self.PAD + n * self.ROW
+            if not isinstance(i, int):
+                c.create_text(self.PAD + 9, y + self.ROW - 7, anchor="sw", font=S(9), fill=FAINT, text=i)
+                continue
+            value = self.values[i]
             if i == self.at:
                 c.create_image(self.PAD, y, anchor="nw", image=round_rect(
                     c, self.wide - 2 * self.PAD - (8 if bar else 0), self.ROW, 6, HONEY_DIM if value == now else WAX_HI))
@@ -720,24 +738,28 @@ class Listing(tk.Toplevel):
                 c.create_text(self.wide - self.PAD - (26 if bar else 18), middle, text=GLYPH["check"], font=G(10), fill=HONEY)
         if bar:
             whole = self.high - 2 * self.PAD
-            size = max(24, whole * self.shown // len(self.values))
-            y = self.PAD + (whole - size) * self.first // (len(self.values) - self.shown)
+            size = max(24, whole * self.shown // len(self.lines))
+            y = self.PAD + (whole - size) * self.first // (len(self.lines) - self.shown)
             c.create_image(self.wide - 9, y, anchor="nw", image=round_rect(c, 4, size, 2, LINE))
 
     def _go(self, row, follow=True):
-        """To this row. follow: the list moves along, so that it shows."""
+        """To this value. follow: the list moves along, so that it shows, with its heading."""
+        if row is None:
+            return "break"
         row = max(0, min(len(self.values) - 1, row))
         first = self.first
         if follow:
-            first = max(row - self.shown + 1, min(first, row))
+            line = self.lines.index(row)
+            first = max(line - self.shown + 1, min(first, line - (line > 0 and not isinstance(self.lines[line - 1], int))))
         if (row, first) != (self.at, self.first):
             self.at, self.first = row, first
             self._draw()
         return "break"
 
     def _wheel(self, event):
-        self.first = max(0, min(len(self.values) - self.shown, self.first + (-3 if event.delta > 0 else 3)))
-        self.at = self._row(event.y)
+        self.first = max(0, min(len(self.lines) - self.shown, self.first + (-3 if event.delta > 0 else 3)))
+        row = self._row(event.y)
+        self.at = self.at if row is None else row
         self._draw()
         return "break"
 
@@ -757,7 +779,7 @@ class Listing(tk.Toplevel):
         return 0 <= x < self.winfo_width() and 0 <= y < self.winfo_height()
 
     def _click(self, event):
-        if self.pressed and self._inside(event):
+        if self.pressed and self._inside(event) and self._row(event.y) is not None:
             self.choice.close(self.values[self._row(event.y)])
         return "break"
 
@@ -1363,7 +1385,7 @@ class Icons:
         key = (name, size)
         if key not in self.cache:
             img = None
-            files = [s for s in ICON_SIZES if self.path(name, s).exists()]
+            files = [s for s in (*ICON_SIZES, *EXTRA_SIZES) if self.path(name, s).exists()]
             if files:  # the biggest that fits whole: a 40 pixel picture in a frame of 28 lost its edges
                 pick = max((s for s in files if s <= size), default=min(files))
                 try:
@@ -1384,7 +1406,7 @@ class Icons:
         src = tk.PhotoImage(master=self.root, file=str(source))
         biggest = max(src.width(), src.height())
         ICON_DIR.mkdir(exist_ok=True)
-        for s in ICON_SIZES:
+        for s in (*ICON_SIZES, *(s for s in EXTRA_SIZES if self.path(name, s).exists())):
             if biggest > s:
                 img = src.subsample(math.ceil(biggest / s))
             elif biggest < s:
